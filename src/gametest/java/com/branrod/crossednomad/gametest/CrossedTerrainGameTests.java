@@ -1303,7 +1303,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 			batchId = "village_warning_completion",
 			tickLimit = 700)
 	public void completedVillageWarningSearchClearsLocalObjective(TestContext context) {
-		prepareDynamicBreachArena(context);
+		prepareVillageWarningArena(context);
 		BlockPos bellPos = new BlockPos(6, FEET_Y, 2);
 		context.setBlockState(bellPos, Blocks.BELL);
 		VillagerEntity villager = context.spawnMob(EntityType.VILLAGER, new BlockPos(5, FEET_Y, 2));
@@ -1316,14 +1316,19 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		villager.discard();
 		warningSource.discard();
 
-		// Other GameTest batches execute concurrently and may place valid civilian
-		// targets within the production target selector's follow range. Use the
-		// goal-cleared spawn helper and drive this one production goal explicitly so
-		// its completion transition is deterministic while navigation/world ticks stay
-		// real.
+		// Other GameTest arenas leave civilians behind in the shared test world, and this
+		// arena is drawn wider than the 8x8x8 EMPTY_STRUCTURE it is placed on, so neighbours
+		// overlap and can open sight lines. context.spawnMob is not enough on its own:
+		// MobEntity#clearGoalsAndTasks clears the goal selector and the brain but leaves the
+		// target selector live, so the production villager/passive target goals would still
+		// acquire a foreign villager inside the 24-block Pack follow range and break the
+		// coordinate-only invariant asserted below. Drop the target goals outright, then drive
+		// this one production goal explicitly so its completion transition is deterministic
+		// while navigation/world ticks stay real.
 		var investigator = context.spawnMob(ModEntities.PACK_CROSSED, new BlockPos(5, FEET_Y, 2));
 		investigator.setPersistent();
 		investigator.refreshBuildBlockBudget();
+		investigator.clearTargetGoalsForTesting();
 		CrossedInvestigateVillageWarningGoal warningGoal = new CrossedInvestigateVillageWarningGoal(investigator);
 		context.assertTrue(warningGoal.canStart(),
 				"the production warning goal must accept the freshly-created nearby warning");
@@ -3231,6 +3236,51 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		return states.toString();
 	}
 
+	/**
+	 * The village-warning search picks random targets within SEARCH_RADIUS (12) of the warning.
+	 * The shared arena's 11x3 interior is far smaller than that, so nearly every pick lands
+	 * outside the walls, each unreachable pick records a path failure, and the goal's bounded
+	 * MAX_FAILED_PATH_ATTEMPTS budget can clear the investigation well before its 360-tick
+	 * duration elapses -- which made the search look unhealthy at random.
+	 *
+	 * <p>Widen into the z space this structure already owns (EMPTY_STRUCTURE is 8x8x8, and the
+	 * shared arena only uses z=0..4) rather than growing in x, where these arenas already
+	 * overflow their footprint and overlap their neighbours. Roof the box as well, so the tops
+	 * of the bedrock walls stop registering as reachable ground for search candidates.
+	 */
+	private static void prepareVillageWarningArena(TestContext context) {
+		prepareDynamicBreachArena(context);
+
+		for (int x = 0; x <= 12; x++) {
+			for (int y = ARENA_BOTTOM_Y; y <= ARENA_TOP_Y; y++) {
+				for (int z = 4; z <= 7; z++) {
+					context.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+				}
+			}
+		}
+		for (int x = 0; x <= 12; x++) {
+			for (int y = ARENA_BOTTOM_Y; y <= ARENA_TOP_Y; y++) {
+				context.setBlockState(new BlockPos(x, y, 7), Blocks.BEDROCK);
+			}
+		}
+		for (int y = ARENA_BOTTOM_Y; y <= ARENA_TOP_Y; y++) {
+			for (int z = 4; z <= 7; z++) {
+				context.setBlockState(new BlockPos(0, y, z), Blocks.BEDROCK);
+				context.setBlockState(new BlockPos(12, y, z), Blocks.BEDROCK);
+			}
+		}
+		for (int x = 1; x <= 11; x++) {
+			for (int z = 4; z <= 6; z++) {
+				context.setBlockState(new BlockPos(x, FLOOR_Y, z), Blocks.STONE);
+			}
+		}
+		for (int x = 0; x <= 12; x++) {
+			for (int z = 0; z <= 7; z++) {
+				context.setBlockState(new BlockPos(x, ARENA_TOP_Y + 1, z), Blocks.BEDROCK);
+			}
+		}
+	}
+
 	private static void prepareDynamicBreachArena(TestContext context) {
 		for (int x = 0; x <= 12; x++) {
 			for (int y = ARENA_BOTTOM_Y; y <= ARENA_TOP_Y; y++) {
@@ -4537,8 +4587,9 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 			BlockPos relativePos,
 			LivingEntity target,
 			UUID partyId) {
-		// TestContext.spawnMob deliberately clears every goal after spawning. Crossed
-		// terrain tests must retain the production goal selector, so use spawnEntity.
+		// TestContext.spawnMob clears the goal selector (and the brain) after spawning;
+		// it leaves the target selector alone. Crossed terrain tests must retain the
+		// production goal selector, so use spawnEntity.
 		// That lower-level helper also skips normal spawn initialization, so seed the
 		// same full construction budget that AbstractCrossedEntity#initialize supplies.
 		HunterCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, relativePos);

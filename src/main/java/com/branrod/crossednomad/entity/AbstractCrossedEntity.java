@@ -203,6 +203,21 @@ public abstract class AbstractCrossedEntity extends ZombieEntity implements Rang
 		this.targetSelector.add(PressureSettings.getAnimalTargetPriority(), new ActiveTargetGoal<>(this, PassiveEntity.class, getPassiveTargetChance(), true, false, this::canTargetPassive));
 	}
 
+	/**
+	 * Test hook: drops every target-selector goal and any current target so a fixture can
+	 * hold this Crossed to a coordinate-only objective.
+	 *
+	 * <p>{@link net.minecraft.test.TestContext#spawnMob} clears the goal selector only --
+	 * {@code MobEntity#clearGoalsAndTasks} touches {@code goalSelector} and the brain, never
+	 * {@code targetSelector}. Target goals therefore stay live and can acquire civilians that
+	 * neighbouring GameTest arenas leave behind in the shared test world, well inside a
+	 * Crossed follow range. Production code must never call this.
+	 */
+	public void clearTargetGoalsForTesting() {
+		this.targetSelector.clear(goal -> true);
+		this.setTarget(null);
+	}
+
 	@Override
 	protected boolean burnsInDaylight() {
 		return false;
