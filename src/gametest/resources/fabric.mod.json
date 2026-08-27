@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "crossed_nomad_gametest",
+  "version": "1.0.0",
+  "name": "Crossed Nomad Game Tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+      "com.branrod.crossednomad.gametest.CrossedTerrainGameTests"
+    ]
+  },
+  "depends": {
+    "crossed_nomad": "*",
+    "fabric-gametest-api-v1": "*"
+  }
+}

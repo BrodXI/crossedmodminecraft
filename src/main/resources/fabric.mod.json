@@ -1,0 +1,30 @@
+{
+	"schemaVersion": 1,
+	"id": "crossed_nomad",
+	"version": "${version}",
+	"name": "Crossed Nomad",
+	"description": "A Fabric survival-horror mod about staying mobile, quiet, and hard to track.",
+	"authors": [
+		"Brandon"
+	],
+	"contact": {},
+	"license": "All-Rights-Reserved",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.branrod.crossednomad.CrossedNomad"
+		],
+		"client": [
+			"com.branrod.crossednomad.CrossedNomadClient"
+		]
+	},
+	"mixins": [
+		"crossed_nomad.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.19.3",
+		"minecraft": "~1.21.1",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

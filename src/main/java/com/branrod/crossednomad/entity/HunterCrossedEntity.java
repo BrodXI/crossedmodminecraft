@@ -1,0 +1,165 @@
+package com.branrod.crossednomad.entity;
+
+import com.branrod.crossednomad.entity.ai.HunterInvestigateActivityGoal;
+import com.branrod.crossednomad.pressure.ActivitySign;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
+import com.branrod.crossednomad.pressure.PressureSettings;
+import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.attribute.DefaultAttributeContainer;
+import net.minecraft.entity.mob.ZombieEntity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.Items;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.random.Random;
+import net.minecraft.world.LocalDifficulty;
+import net.minecraft.world.World;
+
+public class HunterCrossedEntity extends AbstractCrossedEntity {
+	public HunterCrossedEntity(EntityType<? extends ZombieEntity> entityType, World world) {
+		super(entityType, world, 10);
+	}
+
+	public static DefaultAttributeContainer.Builder createAttributes() {
+		return createCrossedAttributes(24.0D, 5.0D, 0.29D, 3.0D, 40.0D);
+	}
+
+	@Override
+	public CrossedArchetype getArchetype() {
+		return CrossedArchetype.HUNTER;
+	}
+
+	@Override
+	protected void initGoals() {
+		super.initGoals();
+		this.goalSelector.add(6, new HunterInvestigateActivityGoal(this));
+	}
+
+	public double getActivityInvestigationSpeed() {
+		return 1.08D;
+	}
+
+	@Override
+	public float getVillagerConversionChance() {
+		return (float) (this.isHuntLeader()
+				? PressureSettings.getVillagerConversionChanceHuntLeader()
+				: PressureSettings.getVillagerConversionChanceHunter());
+	}
+
+	@Override
+	public int getLastKnownSearchRadius() {
+		return this.isHuntLeader() ? 18 : 16;
+	}
+
+	@Override
+	protected int getMinLastKnownSearchTicks() {
+		return 900;
+	}
+
+	@Override
+	protected int getMaxLastKnownSearchTicks() {
+		return 1800;
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+
+		if (PressureSettings.isActivitySignsEnabled() && !this.getWorld().isClient() && this.age % 40 == 0 && this.getWorld() instanceof ServerWorld world) {
+			LivingEntity target = this.getTarget();
+
+			if (target instanceof PlayerEntity player && this.getVisibilityCache().canSee(player)) {
+				ActivitySignManager.recordSign(world, player.getBlockPos(), ActivitySign.Type.TRACE, 5.5D, player.getUuid());
+			}
+		}
+	}
+
+	@Override
+	protected double getMeleeSpeed() {
+		return 1.12D;
+	}
+
+	@Override
+	protected int getPlayerTargetChance() {
+		return 5;
+	}
+
+	@Override
+	protected int getPassiveTargetChance() {
+		return 5;
+	}
+
+	@Override
+	public int getBlockBreakTicks(BreakTier tier) {
+		return 60;
+	}
+
+	@Override
+	public int getBlockBreakWarmupTicks() {
+		return 42;
+	}
+
+	@Override
+	public int getUrgentBlockBreakWarmupTicks() {
+		return 14;
+	}
+
+	@Override
+	public boolean canBreakMediumBlocks() {
+		return true;
+	}
+
+	@Override
+	public boolean canOpenCrossedDoors() {
+		return true;
+	}
+
+	@Override
+	public boolean canBuildToReach() {
+		return true;
+	}
+
+	@Override
+	public int getBuildBlockTicks() {
+		return 4;
+	}
+
+	@Override
+	public int getBreachScanSideRange() {
+		return 2;
+	}
+
+	@Override
+	public int getBreachScanForwardRange() {
+		return 3;
+	}
+
+	@Override
+	public int getBreachCoordinationRange() {
+		return 7;
+	}
+
+	@Override
+	public float getBreachCoordinationChance() {
+		return 0.8F;
+	}
+
+	@Override
+	protected void initEquipment(Random random, LocalDifficulty localDifficulty) {
+		equipMainHand(
+				random,
+				0.022F,
+				gear(Items.IRON_SWORD, 0.34F),
+				gear(Items.IRON_AXE, 0.64F),
+				gear(Items.CROSSBOW, 0.82F));
+		if (isHoldingRangedWeapon()) {
+			setRangedShotsRemaining(random.nextBetween(4, 8));
+		}
+
+		equipOffHand(random, Items.SHIELD, 0.26F, 0.014F);
+		equipChainArmor(random, 0.24F, 0.22F, 0.18F, 0.20F, 0.016F);
+		equipIronArmor(random, 0.10F, 0.09F, 0.07F, 0.08F, 0.012F);
+	}
+}

@@ -1,0 +1,5832 @@
+package com.branrod.crossednomad.entity.ai;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.PriorityQueue;
+import java.util.Set;
+
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.pressure.PressureSettings;
+import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
+import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
+import com.branrod.crossednomad.util.CrossedTerrainGeometry;
+import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.TrapdoorBlock;
+import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.ai.pathing.NavigationType;
+import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.shape.VoxelShape;
+import net.minecraft.util.shape.VoxelShapes;
+import net.minecraft.world.World;
+
+/**
+ * Bounded weighted-A* planner for local terrain access. Unlike the old bridge
+ * and breach heuristics, one search can compose walking, opening, mining,
+ * bridging, stepping up, and dropping down into a single verified route.
+ *
+ * <p>The planner never mutates the world. It searches a small loaded-only view
+ * with a per-node virtual edit overlay, then the goal revalidates every action
+ * against the live world immediately before execution.</p>
+ */
+final class CrossedTerrainPlanner {
+	private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
+	private static final double WALK_COST = 1.0D;
+	private static final double STEP_UP_COST = 1.25D;
+	private static final double DROP_COST = 1.15D;
+	private static final double OPEN_COST = 0.45D;
+	private static final double PLACE_BRIDGE_COST = 4.5D;
+	private static final double PLACE_STEP_COST = 5.25D;
+	private static final double PILLAR_UP_COST = 6.75D;
+	private static final double BREAK_WEAK_COST = 9.0D;
+	private static final double BREAK_MEDIUM_COST = 17.0D;
+	private static final double VERTICAL_HEURISTIC_WEIGHT = 1.35D;
+	private static final double MIN_FALLBACK_IMPROVEMENT = 1.25D;
+	private static final int MAX_VERIFIED_VERTICAL_FRONTIER = 128;
+	private static final int MAX_VERIFIED_HORIZONTAL_FRONTIER = 128;
+	private static final int MAX_FALLBACK_CANDIDATES = 64;
+	private static final int MAX_NATURAL_FRONTIER_CANDIDATES = 32;
+	private static final int MAX_NATURAL_VERIFICATION_NODES = 512;
+	private static final int MAX_EXCAVATION_VERIFICATION_CANDIDATES = 8;
+	private static final int MIN_VERIFIED_STAGED_PLACEMENTS = 2;
+	private static final int MAX_VERIFICATION_STEPS = 4096;
+	private static final int CONSTRUCTED_VERIFICATION_GENERATED_MULTIPLIER = 4;
+	private static final int MIN_NATURAL_CONTINUATION_RADIUS = 4;
+	private static final int GENERATED_STATE_MULTIPLIER = 4;
+	private static final int MAX_WATER_EXIT_RADIUS = 8;
+	private static final int MAX_WATER_EXIT_NODES = 128;
+	private static final int MAX_WATER_EXIT_ACTIONS = 128;
+	private static final int MAX_WATER_EXIT_SHORE_CANDIDATES = 64;
+	private static final Direction[] WATER_EXIT_DIRECTIONS = {
+			Direction.UP,
+			Direction.NORTH,
+			Direction.SOUTH,
+			Direction.WEST,
+			Direction.EAST
+	};
+	private static final Direction[] HORIZONTAL_DIRECTIONS = {
+			Direction.NORTH,
+			Direction.SOUTH,
+			Direction.WEST,
+			Direction.EAST
+	};
+
+	private CrossedTerrainPlanner() {
+	}
+
+	static Optional<TerrainPlan> findPlan(AbstractCrossedEntity mob, LivingEntity target) {
+		if (target == null || !target.isAlive() || target.isRemoved() || target.getWorld() != mob.getWorld()) {
+			return Optional.empty();
+		}
+
+		return findPlan(mob, target.getBlockPos());
+	}
+
+	static Optional<TerrainPlan> findPlan(AbstractCrossedEntity mob, BlockPos objective) {
+		return findPlan(mob, objective, true, true, true, Set.of());
+	}
+
+	static Optional<TerrainPlan> findPlan(
+			AbstractCrossedEntity mob,
+			BlockPos objective,
+			boolean allowConstruction,
+			boolean allowDestruction) {
+		return findPlan(mob, objective, allowConstruction, allowDestruction, allowDestruction, Set.of());
+	}
+
+	static Optional<TerrainPlan> findPlan(
+			AbstractCrossedEntity mob,
+			BlockPos objective,
+			boolean allowConstruction,
+			boolean allowDestruction,
+			Set<TerrainActionKey> forbiddenActions) {
+		return findPlan(
+				mob,
+				objective,
+				allowConstruction,
+				allowDestruction,
+				allowDestruction,
+				forbiddenActions);
+	}
+
+	static Optional<TerrainPlan> findPlan(
+			AbstractCrossedEntity mob,
+			BlockPos objective,
+			boolean allowConstruction,
+			boolean allowBreaking,
+			boolean allowOpening,
+			Set<TerrainActionKey> forbiddenActions) {
+		return findPlan(
+				mob,
+				objective,
+				allowConstruction,
+				allowBreaking,
+				allowOpening,
+				forbiddenActions,
+				2.25D,
+				1);
+	}
+
+	static Optional<TerrainPlan> findPlan(
+			AbstractCrossedEntity mob,
+			BlockPos objective,
+			boolean allowConstruction,
+			boolean allowBreaking,
+			boolean allowOpening,
+			Set<TerrainActionKey> forbiddenActions,
+			double goalRangeSquared,
+			int goalVerticalRange) {
+		if (mob == null || objective == null || mob.getWorld().isClient()) {
+			return Optional.empty();
+		}
+
+		World world = mob.getWorld();
+		boolean mutationsAllowed = CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world);
+		int planningPlacementLimit = !allowConstruction || mob.getMaxBuildBlocks() <= 0
+				? 0
+				: PressureSettings.getTerrainMaxActionsPerPlan();
+		Capabilities capabilities = new Capabilities(
+				mutationsAllowed && allowConstruction && mob.canBridgeGaps(),
+				mutationsAllowed && allowConstruction && mob.canBuildToReach(),
+				mutationsAllowed && allowConstruction && mob.canPillarToReach(),
+				mutationsAllowed && allowBreaking
+						&& PressureSettings.isBreachPlannerEnabled()
+						&& PressureSettings.getMaxBreachScanRadius() > 0,
+				mutationsAllowed && mob.canBreakMediumBlocks(),
+				mutationsAllowed && allowOpening
+						&& PressureSettings.isBreachPlannerEnabled()
+						&& PressureSettings.getMaxBreachScanRadius() > 0
+						&& mob.canOpenCrossedDoors(),
+				planningPlacementLimit,
+				PressureSettings.getTerrainMaxActionsPerPlan(),
+				PressureSettings.getTerrainMaxSafeDrop(),
+				PressureSettings.getTerrainHorizontalPlanRadius(),
+				PressureSettings.getTerrainVerticalPlanRange(),
+				PressureSettings.getTerrainMaxExpandedNodes(),
+				PressureSettings.getTerrainMaxActionsPerPlan(),
+				Math.max(0.25D, goalRangeSquared),
+				Math.max(1, goalVerticalRange));
+
+		WorldTerrainView terrain = new WorldTerrainView(mob, capabilities);
+		return findPlan(
+				terrain,
+				terrain.normalizeStart(mob.getBlockPos()),
+				objective,
+				capabilities,
+				forbiddenActions == null ? Set.of() : Set.copyOf(forbiddenActions));
+	}
+
+	static Optional<TerrainPlan> findPlan(
+			TerrainView terrain,
+			BlockPos start,
+			BlockPos objective,
+			Capabilities capabilities) {
+		return findPlan(terrain, start, objective, capabilities, Set.of());
+	}
+
+	static Optional<TerrainPlan> findPlan(
+			TerrainView terrain,
+			BlockPos start,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		Set<TerrainActionKey> forbidden = forbiddenActions == null ? Set.of() : forbiddenActions;
+		if (terrain != null
+				&& start != null
+				&& objective != null
+				&& capabilities != null
+				&& terrain.isWater(start)
+				&& !terrain.isLava(start)) {
+			return findWaterExitPlan(terrain, start, objective, capabilities, forbidden);
+		}
+
+		if (terrain != null
+				&& start != null
+				&& objective != null
+				&& capabilities != null
+				&& hasMutationCapability(capabilities)) {
+			// Search the position-only state space first. On irregular mountains a
+			// capability-rich search can queue hundreds of virtual break/build overlays
+			// before it reaches a longer safe contour. Natural traversal is both safer
+			// and substantially cheaper to search, so terrain mutation is considered
+			// only after this equally bounded pass fails.
+			Capabilities naturalOnly = new Capabilities(
+					false,
+					false,
+					false,
+					false,
+					false,
+					false,
+					0,
+					0,
+					capabilities.maxSafeDrop(),
+					capabilities.horizontalRadius(),
+					capabilities.verticalRange(),
+					capabilities.maxExpandedNodes(),
+					capabilities.maxActions(),
+					capabilities.goalRangeSquared(),
+					capabilities.goalVerticalRange());
+			Optional<TerrainPlan> naturalPlan = findPlanSinglePass(
+					terrain,
+					start,
+					objective,
+					naturalOnly,
+					forbidden);
+			if (naturalPlan.isPresent()) {
+				return naturalPlan;
+			}
+		}
+
+		if (terrain != null
+				&& start != null
+				&& objective != null
+				&& capabilities != null
+				&& objective.getY() <= start.getY()
+				&& (capabilities.canBuildUp() || capabilities.canPillar())) {
+			// Prefer the non-elevating state space when the objective is not above us.
+			// Generating both a level bridge and an elevated step at every empty cell
+			// creates 2^N virtual overlays on long winding gaps. If the flat pass cannot
+			// produce a complete or independently verified staged route, the unchanged
+			// full-capability pass below still handles climb-then-descend solutions.
+			Capabilities levelFirst = new Capabilities(
+					capabilities.canPlaceSupport(),
+					false,
+					false,
+					capabilities.canBreak(),
+					capabilities.canBreakMedium(),
+					capabilities.canOpen(),
+					capabilities.maxPlacements(),
+					capabilities.maxBreaks(),
+					capabilities.maxSafeDrop(),
+					capabilities.horizontalRadius(),
+					capabilities.verticalRange(),
+					capabilities.maxExpandedNodes(),
+					capabilities.maxActions(),
+					capabilities.goalRangeSquared(),
+					capabilities.goalVerticalRange());
+			Optional<TerrainPlan> levelPlan = findPlanSinglePass(
+					terrain,
+					start,
+					objective,
+					levelFirst,
+					forbidden);
+			if (levelPlan.isPresent()) {
+				return levelPlan;
+			}
+		}
+
+		return findPlanSinglePass(terrain, start, objective, capabilities, forbidden);
+	}
+
+	private static boolean hasMutationCapability(Capabilities capabilities) {
+		return capabilities.canPlaceSupport()
+				|| capabilities.canBuildUp()
+				|| capabilities.canPillar()
+				|| capabilities.canBreak()
+				|| capabilities.canOpen();
+	}
+
+	/**
+	 * Finds a reversible route from a water origin to a verified dry stand. The
+	 * search is deliberately independent of objective improvement: reaching the
+	 * only shore can require swimming away from the target first.
+	 */
+	private static Optional<TerrainPlan> findWaterExitPlan(
+			TerrainView terrain,
+			BlockPos start,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		if (capabilities.maxExpandedNodes() <= 0
+				|| capabilities.maxActions() <= 0
+				|| !isUsableWaterWaypoint(terrain, start)) {
+			return Optional.empty();
+		}
+
+		// Escaping water is a bounded locomotion recovery, not a breach scan. Weak
+		// archetypes must not become permanently stranded merely because their land
+		// terrain radius is smaller than an otherwise safe nearby shore.
+		int horizontalRadius = MAX_WATER_EXIT_RADIUS;
+		int verticalRadius = MAX_WATER_EXIT_RADIUS;
+		int nodeLimit = Math.min(
+				MAX_WATER_EXIT_NODES,
+				Math.max(1, capabilities.maxExpandedNodes() / 2));
+		int actionLimit = Math.min(MAX_WATER_EXIT_ACTIONS, capabilities.maxActions());
+		if (nodeLimit < 1 || actionLimit < 1) {
+			return Optional.empty();
+		}
+
+		PriorityQueue<WaterSearchNode> open = new PriorityQueue<>(Comparator
+				.comparingDouble((WaterSearchNode node) -> waterSearchPriority(node, start, objective))
+				.thenComparingInt(WaterSearchNode::depth)
+				// Preserve the declared UP/NORTH/SOUTH/WEST/EAST generation preference
+				// while making equal-priority queue order explicit and JVM-independent.
+				.thenComparingLong(WaterSearchNode::order)
+				.thenComparingInt(node -> node.pos().getY())
+				.thenComparingInt(node -> node.pos().getZ())
+				.thenComparingInt(node -> node.pos().getX()));
+		Map<Long, Integer> bestWaterDepth = new HashMap<>();
+		long nextWaterOrder = 0L;
+		WaterSearchNode root = new WaterSearchNode(start.toImmutable(), null, 0, nextWaterOrder++);
+		open.add(root);
+		bestWaterDepth.put(start.asLong(), 0);
+		Map<Long, WaterExitCandidate> shoreCandidates = new HashMap<>();
+		int expanded = 0;
+
+		while (!open.isEmpty() && expanded < nodeLimit) {
+			WaterSearchNode current = open.poll();
+			if (current.depth() != bestWaterDepth.getOrDefault(current.pos().asLong(), Integer.MAX_VALUE)) {
+				continue;
+			}
+			expanded++;
+
+			for (Direction horizontal : HORIZONTAL_DIRECTIONS) {
+				for (int dy = -1; dy <= 2; dy++) {
+					BlockPos shore = current.pos().offset(horizontal).add(0, dy, 0);
+					if (!withinWaterExitBounds(start, shore, horizontalRadius, verticalRadius)
+							|| current.depth() + 1 > actionLimit
+							|| !isDryWaterExit(terrain, shore)
+							|| !terrain.waterTransitionClear(current.pos(), shore)) {
+						continue;
+					}
+
+					TerrainAction finalStep = waterExitAction(current.pos(), shore);
+					if (forbiddenActions.contains(TerrainActionKey.of(finalStep))) {
+						continue;
+					}
+
+					double shoreHeuristic = heuristic(shore, objective);
+					double score = current.depth() + 1 + shoreHeuristic * 0.15D;
+					WaterExitCandidate candidate = new WaterExitCandidate(
+								current,
+								shore.toImmutable(),
+								score,
+								shoreHeuristic);
+					shoreCandidates.merge(
+							shore.asLong(),
+							candidate,
+							(existing, replacement) -> replacement.score() < existing.score()
+									? replacement
+									: existing);
+				}
+			}
+			if (current.depth() >= actionLimit) {
+				continue;
+			}
+
+			for (Direction direction : WATER_EXIT_DIRECTIONS) {
+				BlockPos next = current.pos().offset(direction);
+				int nextDepth = current.depth() + 1;
+				if (!withinWaterExitBounds(start, next, horizontalRadius, verticalRadius)
+						|| nextDepth >= bestWaterDepth.getOrDefault(next.asLong(), Integer.MAX_VALUE)
+						|| !isUsableWaterWaypoint(terrain, next)
+						|| !terrain.waterTransitionClear(current.pos(), next)) {
+					continue;
+				}
+
+				TerrainAction step = waterExitAction(current.pos(), next);
+				if (forbiddenActions.contains(TerrainActionKey.of(step))) {
+					continue;
+				}
+
+				bestWaterDepth.put(next.asLong(), nextDepth);
+				open.add(new WaterSearchNode(next.toImmutable(), current, nextDepth, nextWaterOrder++));
+			}
+		}
+
+		if (shoreCandidates.isEmpty()) {
+			return Optional.empty();
+		}
+
+		List<WaterExitCandidate> rankedCandidates = shoreCandidates.values().stream()
+				.sorted(Comparator.comparingDouble(WaterExitCandidate::score)
+						.thenComparingDouble(WaterExitCandidate::shoreHeuristic)
+						.thenComparingInt(CrossedTerrainPlanner::waterShoreDirectionRank)
+						.thenComparingInt(CrossedTerrainPlanner::waterShoreRiseRank)
+						.thenComparingInt(candidate -> candidate.shore().getY())
+						.thenComparingInt(candidate -> candidate.shore().getZ())
+						.thenComparingInt(candidate -> candidate.shore().getX()))
+				.limit(MAX_WATER_EXIT_SHORE_CANDIDATES)
+				.toList();
+		int remainingNodes = capabilities.maxExpandedNodes() - expanded;
+		int attempts = Math.min(rankedCandidates.size(), Math.max(0, remainingNodes));
+		int nodesPerAttempt = attempts <= 0 ? 0 : Math.max(1, remainingNodes / attempts);
+		TerrainPlan bestVerifiedContinuation = null;
+		for (int index = 0; index < rankedCandidates.size(); index++) {
+			WaterExitCandidate candidate = rankedCandidates.get(index);
+			List<TerrainAction> exitActions = buildWaterExitActions(start, candidate);
+			if (isDryGoal(terrain, candidate.shore(), objective, capabilities)) {
+				return Optional.of(waterOnlyPlan(start, objective, candidate.shore(), exitActions, expanded, true));
+			}
+			int remainingActions = capabilities.maxActions() - exitActions.size();
+			if (index >= attempts || remainingActions <= 0) {
+				continue;
+			}
+
+			Capabilities continuationCapabilities = new Capabilities(
+					capabilities.canPlaceSupport(),
+					capabilities.canBuildUp(),
+					capabilities.canPillar(),
+					capabilities.canBreak(),
+					capabilities.canBreakMedium(),
+					capabilities.canOpen(),
+					capabilities.maxPlacements(),
+					capabilities.maxBreaks(),
+					capabilities.maxSafeDrop(),
+					capabilities.horizontalRadius(),
+					capabilities.verticalRange(),
+					nodesPerAttempt,
+					remainingActions,
+					capabilities.goalRangeSquared(),
+					capabilities.goalVerticalRange());
+			Optional<TerrainPlan> continuation = findPlan(
+					terrain,
+					candidate.shore(),
+					objective,
+					continuationCapabilities,
+					forbiddenActions);
+			if (continuation.isPresent()) {
+				TerrainPlan dry = continuation.orElseThrow();
+				List<TerrainAction> combined = new ArrayList<>(exitActions.size() + dry.actions().size());
+				combined.addAll(exitActions);
+				combined.addAll(dry.actions());
+				TerrainPlan combinedPlan = new TerrainPlan(
+						start.toImmutable(),
+						objective.toImmutable(),
+						dry.endpoint(),
+						List.copyOf(combined),
+						exitActions.size() + dry.cost(),
+						expanded + dry.expandedNodes(),
+						dry.placements(),
+						dry.breaks(),
+						dry.reachesGoal());
+				if (combinedPlan.reachesGoal()) {
+					return Optional.of(combinedPlan);
+				}
+				if (bestVerifiedContinuation == null) {
+					bestVerifiedContinuation = combinedPlan;
+				}
+			}
+		}
+		if (bestVerifiedContinuation != null) {
+			return Optional.of(bestVerifiedContinuation);
+		}
+
+		WaterExitCandidate fallback = rankedCandidates.get(0);
+		return Optional.of(waterOnlyPlan(
+				start,
+				objective,
+				fallback.shore(),
+				buildWaterExitActions(start, fallback),
+				expanded,
+				false));
+	}
+
+	private static double waterSearchPriority(WaterSearchNode node, BlockPos start, BlockPos objective) {
+		int rise = Math.max(0, node.pos().getY() - start.getY());
+		return node.depth() * 0.35D + heuristic(node.pos(), objective) * 0.65D - rise * 0.4D;
+	}
+
+	private static int waterShoreDirectionRank(WaterExitCandidate candidate) {
+		BlockPos source = candidate.parent().pos();
+		BlockPos shore = candidate.shore();
+		int dx = shore.getX() - source.getX();
+		int dz = shore.getZ() - source.getZ();
+		if (dz < 0) {
+			return 0;
+		}
+		if (dz > 0) {
+			return 1;
+		}
+		return dx < 0 ? 2 : 3;
+	}
+
+	private static int waterShoreRiseRank(WaterExitCandidate candidate) {
+		return candidate.shore().getY() - candidate.parent().pos().getY() + 1;
+	}
+
+	private static List<TerrainAction> buildWaterExitActions(BlockPos start, WaterExitCandidate candidate) {
+		List<BlockPos> waterWaypoints = new ArrayList<>();
+		for (WaterSearchNode cursor = candidate.parent(); cursor.parent() != null; cursor = cursor.parent()) {
+			waterWaypoints.add(cursor.pos());
+		}
+		Collections.reverse(waterWaypoints);
+		List<TerrainAction> actions = new ArrayList<>(waterWaypoints.size() + 1);
+		BlockPos source = start.toImmutable();
+		for (BlockPos waypoint : waterWaypoints) {
+			actions.add(waterExitAction(source, waypoint));
+			source = waypoint;
+		}
+		actions.add(waterExitAction(source, candidate.shore()));
+		return List.copyOf(actions);
+	}
+
+	private static TerrainPlan waterOnlyPlan(
+			BlockPos start,
+			BlockPos objective,
+			BlockPos shore,
+			List<TerrainAction> actions,
+			int expanded,
+			boolean reachesGoal) {
+		return new TerrainPlan(
+				start.toImmutable(),
+				objective.toImmutable(),
+				shore.toImmutable(),
+				actions,
+				actions.size(),
+				expanded,
+				0,
+				0,
+				reachesGoal);
+	}
+
+	private static TerrainAction waterExitAction(BlockPos source, BlockPos destination) {
+		return new TerrainAction(
+				ActionType.WATER_EXIT,
+				destination.toImmutable(),
+				source.toImmutable(),
+				destination.toImmutable(),
+				BreakTier.NONE);
+	}
+
+	private static boolean isUsableWaterWaypoint(TerrainView terrain, BlockPos pos) {
+		return terrain.isWater(pos)
+				&& !terrain.isLava(pos)
+				&& terrain.cell(pos).loaded()
+				&& terrain.waterBodyClear(pos)
+				&& !terrain.waterExitOccupied(pos);
+	}
+
+	private static boolean isDryWaterExit(TerrainView terrain, BlockPos feet) {
+		Cell feetCell = terrain.cell(feet);
+		Cell headCell = terrain.cell(feet.up());
+		Cell floorCell = terrain.cell(feet.down());
+		return feetCell.loaded()
+				&& headCell.loaded()
+				&& floorCell.loaded()
+				&& !terrain.hasFluid(feet)
+				&& !terrain.hasFluid(feet.up())
+				&& feetCell.passable()
+				&& !feetCell.hazardous()
+				&& headCell.passable()
+				&& !headCell.hazardous()
+				&& floorCell.solid()
+				&& !floorCell.hazardous()
+				&& terrain.bodyClear(feet)
+				&& !terrain.waterExitOccupied(feet);
+	}
+
+	private static boolean withinWaterExitBounds(
+			BlockPos start,
+			BlockPos pos,
+			int horizontalRadius,
+			int verticalRadius) {
+		return Math.abs(pos.getX() - start.getX()) <= horizontalRadius
+				&& Math.abs(pos.getY() - start.getY()) <= verticalRadius
+				&& Math.abs(pos.getZ() - start.getZ()) <= horizontalRadius;
+	}
+
+	private static boolean isDryGoal(
+			TerrainView terrain,
+			BlockPos shore,
+			BlockPos objective,
+			Capabilities capabilities) {
+		return isGoal(terrain, Node.start(shore, heuristic(shore, objective)), objective, capabilities);
+	}
+
+	private static Optional<TerrainPlan> findPlanSinglePass(
+			TerrainView terrain,
+			BlockPos start,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		if (terrain == null || start == null || objective == null || capabilities == null
+				|| capabilities.maxExpandedNodes() <= 0 || capabilities.maxActions() <= 0) {
+		debugSearchFailure(terrain, "invalid-input start={} objective={}", start, objective);
+			return Optional.empty();
+		}
+
+		Cell startFeet = terrain.cell(start);
+		Cell startHead = terrain.cell(start.up());
+		Cell startFloor = terrain.cell(start.down());
+
+		if (!startFeet.loaded() || !startHead.loaded() || !startFloor.loaded()
+				|| !startFeet.passable() || startFeet.hazardous()
+				|| !startHead.passable() || startHead.hazardous()
+				|| !startFloor.solid() || startFloor.hazardous()
+				|| !terrain.bodyClear(start)) {
+			debugSearchFailure(
+					terrain,
+					"invalid-start start={} feet={} head={} floor={} bodyClear={}",
+					start,
+					startFeet,
+					startHead,
+					startFloor,
+					terrain.bodyClear(start));
+			return Optional.empty();
+		}
+
+		double initialHeuristic = heuristic(start, objective);
+		Node startNode = Node.start(start, initialHeuristic);
+		PriorityQueue<Node> open = new PriorityQueue<>(Comparator
+				.comparingDouble(Node::estimatedTotalCost)
+				.thenComparingDouble(Node::heuristic)
+				.thenComparingInt(Node::depth));
+		Map<StateKey, List<SearchLabel>> bestLabels = new HashMap<>();
+		open.add(startNode);
+		bestLabels.put(stateKey(startNode), new ArrayList<>(List.of(new SearchLabel(0.0D, 0))));
+		PriorityQueue<Node> fallbackCandidates = new PriorityQueue<>(
+				MAX_FALLBACK_CANDIDATES + 1,
+				Comparator.comparingDouble(Node::heuristic)
+						.thenComparingDouble(Node::cost)
+						.reversed());
+		PriorityQueue<Node> naturalFrontierCandidates = new PriorityQueue<>(
+				MAX_NATURAL_FRONTIER_CANDIDATES + 1,
+				Comparator.comparingDouble(Node::estimatedTotalCost)
+						.thenComparingDouble(Node::cost)
+						.reversed());
+		int generatedLimit = (int) Math.min(
+				Integer.MAX_VALUE,
+				Math.max(1L, (long) capabilities.maxExpandedNodes() * GENERATED_STATE_MULTIPLIER));
+		SearchBudget generationBudget = new SearchBudget(Math.max(0, generatedLimit - 1));
+		int expanded = 0;
+
+		while (!open.isEmpty() && expanded < capabilities.maxExpandedNodes()) {
+			Node current = open.poll();
+			List<SearchLabel> currentLabels = bestLabels.get(stateKey(current));
+
+			if (!containsLabel(currentLabels, current.cost(), current.depth())) {
+				continue;
+			}
+
+			expanded++;
+
+			if (current.depth() > 0 && isGoal(terrain, current, objective, capabilities)) {
+				TerrainPlan plan = reconstruct(current, start, objective, expanded, true);
+
+				if (!plan.actions().isEmpty() && plan.actions().size() <= capabilities.maxActions()) {
+					return Optional.of(plan);
+				}
+			}
+
+			rememberFallbackCandidate(
+					fallbackCandidates,
+					current,
+					initialHeuristic,
+					start,
+					objective,
+					capabilities);
+			rememberNaturalFrontierCandidate(
+					naturalFrontierCandidates,
+					current,
+					start,
+					capabilities);
+
+			if (current.depth() >= capabilities.maxActions()) {
+				continue;
+			}
+
+			for (Direction direction : orderedDirections(current.feet(), objective)) {
+				BlockPos horizontal = current.feet().offset(direction);
+				addTransition(terrain, open, bestLabels, current, horizontal, MoveKind.LEVEL, objective, start, capabilities, forbiddenActions, generationBudget);
+				addTransition(terrain, open, bestLabels, current, horizontal.up(), MoveKind.UP, objective, start, capabilities, forbiddenActions, generationBudget);
+
+				int maximumDrop = Math.min(Math.max(0, capabilities.maxSafeDrop()), Math.max(0, capabilities.verticalRange()));
+
+				for (int drop = 1; drop <= maximumDrop; drop++) {
+					BlockPos lower = horizontal.down(drop);
+					// Consider every safe landing. Stopping at the first syntactically valid
+					// drop made builders place an unnecessary one-block-lower ledge instead
+					// of noticing natural ground two or three blocks below it.
+					addTransition(terrain, open, bestLabels, current, lower, MoveKind.DOWN, objective, start, capabilities, forbiddenActions, generationBudget);
+				}
+			}
+
+			addOpenAndDropTransitions(
+					terrain,
+					open,
+					bestLabels,
+					current,
+					objective,
+					start,
+					capabilities,
+					forbiddenActions,
+					generationBudget);
+			addPillarTransition(terrain, open, bestLabels, current, objective, start, capabilities, forbiddenActions, generationBudget);
+		}
+
+		Node bestFallback = null;
+		VerificationBudget verificationBudget = new VerificationBudget(Math.min(
+				MAX_VERIFICATION_STEPS,
+				Math.max(64, capabilities.maxExpandedNodes())));
+		List<Node> orderedFallbacks = new ArrayList<>(fallbackCandidates);
+		orderedFallbacks.sort(Comparator
+				.comparingDouble(Node::heuristic)
+				.thenComparingDouble(Node::cost)
+				.thenComparingLong(node -> node.feet().asLong()));
+		orderedFallbacks = fairFallbackVerificationOrder(orderedFallbacks);
+		int excavationVerificationAttempts = 0;
+		int constructedVerificationCandidates = (int) orderedFallbacks.stream()
+				.filter(candidate -> !candidate.placed().isEmpty())
+				.count();
+		Set<ConstructionBranchKey> unseenConstructionBranches = new HashSet<>();
+		for (Node candidate : orderedFallbacks) {
+			ConstructionBranchKey branch = constructionBranchKey(candidate);
+			if (branch != null) {
+				unseenConstructionBranches.add(branch);
+			}
+		}
+		for (Node candidate : orderedFallbacks) {
+			boolean mayNeedExcavationProof = candidate.placed().isEmpty()
+					&& (!candidate.broken().isEmpty() || !candidate.opened().isEmpty());
+			boolean allowExcavationProof = mayNeedExcavationProof
+					&& excavationVerificationAttempts++ < MAX_EXCAVATION_VERIFICATION_CANDIDATES;
+			ConstructionBranchKey branch = constructionBranchKey(candidate);
+			boolean firstCandidateForBranch = branch != null
+					&& unseenConstructionBranches.contains(branch);
+			int constructedAttemptLimit = fairConstructedVerificationAttemptLimit(
+					verificationBudget,
+					firstCandidateForBranch
+							? unseenConstructionBranches.size()
+							: constructedVerificationCandidates);
+			boolean usefulFallback = isUsefulFallback(
+					terrain,
+					candidate,
+					initialHeuristic,
+					objective,
+					capabilities,
+					allowExcavationProof,
+					forbiddenActions,
+					verificationBudget,
+					constructedAttemptLimit);
+			if (usefulFallback
+					&& (bestFallback == null || isBetterFallback(candidate, bestFallback, objective))) {
+				bestFallback = candidate;
+			}
+			if (!candidate.placed().isEmpty()) {
+				constructedVerificationCandidates--;
+				if (firstCandidateForBranch) {
+					unseenConstructionBranches.remove(branch);
+				}
+			}
+		}
+
+		if (bestFallback == null && verificationBudget.hasRemaining()) {
+			Optional<VerifiedNaturalFallback> verifiedNaturalFallback = findVerifiedNaturalFallback(
+					terrain,
+					start,
+					objective,
+					initialHeuristic,
+					capabilities,
+					forbiddenActions,
+					naturalFrontierCandidates,
+					verificationBudget);
+			if (verifiedNaturalFallback.isPresent()) {
+				VerifiedNaturalFallback verified = verifiedNaturalFallback.orElseThrow();
+				bestFallback = verified.node();
+			}
+		}
+
+		if (bestFallback == null) {
+			debugSearchFailure(
+					terrain,
+					"no-fallback start={} objective={} expanded={}/{} open={} candidates={} naturalFrontiers={} verified={}",
+					start,
+					objective,
+					expanded,
+					capabilities.maxExpandedNodes(),
+					open.size(),
+					fallbackCandidates.size(),
+					naturalFrontierCandidates.size(),
+					verificationBudget.used());
+			return Optional.empty();
+		}
+
+		TerrainPlan fallback = reconstruct(
+				bestFallback,
+				start,
+				objective,
+				expanded + verificationBudget.used(),
+				isGoal(terrain, bestFallback, objective, capabilities));
+		return fallback.actions().isEmpty() || fallback.actions().size() > capabilities.maxActions()
+				? Optional.empty()
+				: Optional.of(fallback);
+	}
+
+	private static void debugSearchFailure(TerrainView terrain, String message, Object... args) {
+		if (!(terrain instanceof WorldTerrainView worldTerrain)
+				|| !PressureSettings.isDebugLoggingEnabled()
+				|| !worldTerrain.mob.getCommandTags().contains(TERRAIN_DEBUG_COMMAND_TAG)) {
+			return;
+		}
+
+		CrossedNomad.LOGGER.info("[TerrainPlannerDebug] mob={} id={} " + message,
+				prependDebugArguments(worldTerrain.mob, args));
+	}
+
+	private static Object[] prependDebugArguments(AbstractCrossedEntity mob, Object[] args) {
+		Object[] result = new Object[2 + args.length];
+		result[0] = mob.getType().getUntranslatedName();
+		result[1] = mob.getId();
+		System.arraycopy(args, 0, result, 2, args.length);
+		return result;
+	}
+
+	private static int fairConstructedVerificationAttemptLimit(
+			VerificationBudget shared,
+			int candidatesRemaining) {
+		if (shared == null || !shared.hasRemaining() || candidatesRemaining <= 0) {
+			return 0;
+		}
+
+		// Reserve a real slice for every remaining construction frontier. A minimum
+		// of sixteen expansions still proves ordinary narrow bridges/stairs, while a
+		// smaller candidate set automatically receives a larger share. Unused steps
+		// remain in the shared allowance for the next candidate.
+		int fairShare = (shared.remaining() + candidatesRemaining - 1) / candidatesRemaining;
+		return Math.min(shared.remaining(), Math.max(16, fairShare));
+	}
+
+	private static List<Node> fairFallbackVerificationOrder(List<Node> ordered) {
+		Map<ConstructionBranchKey, List<Node>> constructedByBranch = new LinkedHashMap<>();
+		List<Node> nonConstructed = new ArrayList<>();
+		for (Node candidate : ordered) {
+			ConstructionBranchKey branch = constructionBranchKey(candidate);
+			if (branch == null) {
+				nonConstructed.add(candidate);
+			} else {
+				constructedByBranch.computeIfAbsent(branch, ignored -> new ArrayList<>()).add(candidate);
+			}
+		}
+		for (Map.Entry<ConstructionBranchKey, List<Node>> entry : constructedByBranch.entrySet()) {
+			ConstructionBranchKey branch = entry.getKey();
+			entry.getValue().sort(Comparator
+					.comparingInt((Node candidate) -> constructionBranchProgress(candidate, branch))
+					.reversed()
+					.thenComparingDouble(Node::heuristic)
+					.thenComparingDouble(Node::cost));
+		}
+
+		List<Node> result = new ArrayList<>(ordered.size());
+		int round = 0;
+		boolean added;
+		do {
+			added = false;
+			for (List<Node> branch : constructedByBranch.values()) {
+				if (round < branch.size()) {
+					result.add(branch.get(round));
+					added = true;
+				}
+			}
+			round++;
+		} while (added);
+		result.addAll(nonConstructed);
+		return result;
+	}
+
+	private static int constructionBranchProgress(Node candidate, ConstructionBranchKey branch) {
+		BlockPos root = nodeRoot(candidate).feet();
+		int directionX = Integer.signum(branch.firstStand().getX() - root.getX());
+		int directionY = Integer.signum(branch.firstStand().getY() - root.getY());
+		int directionZ = Integer.signum(branch.firstStand().getZ() - root.getZ());
+		return (candidate.feet().getX() - root.getX()) * directionX
+				+ (candidate.feet().getY() - root.getY()) * directionY
+				+ (candidate.feet().getZ() - root.getZ()) * directionZ;
+	}
+
+	private static ConstructionBranchKey constructionBranchKey(Node node) {
+		if (node == null || node.placed().isEmpty()) {
+			return null;
+		}
+
+		List<Node> chain = new ArrayList<>();
+		for (Node cursor = node; cursor != null && cursor.parent() != null; cursor = cursor.parent()) {
+			chain.add(cursor);
+		}
+		Collections.reverse(chain);
+		for (Node step : chain) {
+			for (TerrainAction action : step.incomingActions()) {
+				if (action.type() == ActionType.PLACE_BRIDGE
+						|| action.type() == ActionType.PLACE_STEP
+						|| action.type() == ActionType.PILLAR_UP) {
+					return new ConstructionBranchKey(action.type(), action.standPos());
+				}
+			}
+		}
+		return null;
+	}
+
+	private static boolean addTransition(
+			TerrainView terrain,
+			PriorityQueue<Node> open,
+			Map<StateKey, List<SearchLabel>> bestLabels,
+			Node current,
+			BlockPos stand,
+			MoveKind moveKind,
+			BlockPos objective,
+			BlockPos searchStart,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			SearchBudget generationBudget) {
+		if (!insideBounds(stand, searchStart, capabilities) || current.feet().equals(stand)) {
+			return false;
+		}
+		if (moveKind == MoveKind.DOWN) {
+			BlockPos entryHatch = new BlockPos(
+					stand.getX(),
+					current.feet().getY() - 1,
+					stand.getZ());
+			if (terrain.isDropTrapdoor(entryHatch)) {
+				// Every hatch state uses OPEN_AND_DROP so the hatch and landing remain
+				// one serialized corridor instead of becoming an ordinary unclaimed drop.
+				return false;
+			}
+		}
+
+		int verticalDescent = current.feet().getY() - stand.getY();
+		boolean deepDrop = moveKind == MoveKind.DOWN && verticalDescent >= 2;
+
+		// Check the complete destination column before querying entity occupancy.
+		// World-backed TerrainView implementations can then reject an unloaded
+		// boundary without asking the entity index about that chunk.
+		if (!virtualCell(terrain, current, stand).loaded()
+				|| !virtualCell(terrain, current, stand.up()).loaded()
+				|| !virtualCell(terrain, current, stand.down()).loaded()
+				|| !deepDrop && terrain.occupied(stand)
+				|| moveKind != MoveKind.UP
+						&& !hasClearTransitionEnvelope(terrain, current, stand, moveKind)) {
+			return false;
+		}
+
+		Cell floor = virtualCell(terrain, current, stand.down());
+
+		if (!floor.loaded()
+				|| floor.hazardous()
+				|| !hasMutationCapability(capabilities) && floor.openable()) {
+			return false;
+		}
+
+		if (moveKind == MoveKind.DOWN
+				&& verticalDescent > 1
+				&& (!virtualCell(terrain, current, stand).passable()
+						|| !virtualCell(terrain, current, stand.up()).passable())) {
+			// A deep drop can only land in an already-clear column. Opening or mining
+			// its destination from the upper ledge would exceed interaction reach.
+			return false;
+		}
+
+		List<TerrainAction> actions = new ArrayList<>(6);
+		Set<Long> placed = current.placed();
+		Set<Long> broken = current.broken();
+		Set<Long> opened = current.opened();
+		int placements = current.placements();
+		int breaks = current.breaks();
+		TerrainAction placementAction = null;
+		double transitionCost = switch (moveKind) {
+			case LEVEL -> WALK_COST;
+			case UP -> STEP_UP_COST;
+			case DOWN -> DROP_COST + Math.max(0, current.feet().getY() - stand.getY()) * 0.20D;
+		};
+
+		if (moveKind == MoveKind.UP) {
+			BlockPos sourceOverhead = current.feet().up(2);
+			Cell overhead = virtualCell(terrain, placed, broken, opened, sourceOverhead);
+			if (!overhead.loaded() || overhead.hazardous()) {
+				return false;
+			}
+
+			if (!overhead.passable()) {
+				if (!isMutationEnvironmentSafe(terrain, sourceOverhead)) {
+					return false;
+				}
+
+				if (overhead.openable() && capabilities.canOpen()) {
+					opened = copyAndAdd(opened, sourceOverhead.asLong());
+					BlockPos companion = terrain.openCompanion(sourceOverhead);
+					if (companion != null) {
+						opened = copyAndAdd(opened, companion.asLong());
+					}
+					actions.add(new TerrainAction(
+							ActionType.OPEN,
+							sourceOverhead.toImmutable(),
+							current.feet().toImmutable(),
+							stand.toImmutable(),
+							BreakTier.NONE));
+					transitionCost += OPEN_COST;
+				} else {
+					if (!capabilities.canBreak()
+							|| overhead.breakTier() == BreakTier.NONE
+							|| overhead.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+							|| breaks >= capabilities.maxBreaks()) {
+						return false;
+					}
+
+					broken = copyAndBreak(terrain, broken, sourceOverhead);
+					breaks++;
+					actions.add(new TerrainAction(
+							ActionType.BREAK,
+							sourceOverhead.toImmutable(),
+							current.feet().toImmutable(),
+							stand.toImmutable(),
+							overhead.breakTier()));
+					transitionCost += overhead.breakTier() == BreakTier.WEAK
+							? BREAK_WEAK_COST
+							: BREAK_MEDIUM_COST;
+				}
+			}
+		}
+
+		if (!floor.solid()) {
+			boolean canPlace = moveKind == MoveKind.UP ? capabilities.canBuildUp() : capabilities.canPlaceSupport();
+			int descent = verticalDescent;
+
+			if (!canPlace
+					|| placements >= capabilities.maxPlacements()
+					|| !floor.buildable()
+					|| terrain.blockOccupied(stand.down())
+					// A lower ledge is reachable one block below the current edge. Deeper
+					// placements would let the search place blocks several metres away and
+					// then teleport the route down onto them.
+					|| moveKind == MoveKind.DOWN && descent > 1) {
+				return false;
+			}
+
+			BlockPos placementPos = stand.down();
+
+			if (placementPos.getX() == objective.getX() && placementPos.getZ() == objective.getZ()) {
+				return false;
+			}
+
+			placed = copyAndAdd(placed, placementPos.asLong());
+			placements++;
+			ActionType placementType = moveKind == MoveKind.UP ? ActionType.PLACE_STEP : ActionType.PLACE_BRIDGE;
+			placementAction = new TerrainAction(
+					placementType,
+					placementPos.toImmutable(),
+					current.feet().toImmutable(),
+					stand.toImmutable(),
+					BreakTier.NONE);
+			transitionCost += moveKind == MoveKind.UP ? PLACE_STEP_COST : PLACE_BRIDGE_COST;
+		}
+
+		ColumnResolution column = resolveColumn(
+				terrain,
+				current,
+				stand,
+				placed,
+				broken,
+				opened,
+				breaks,
+				capabilities);
+
+		if (column == null) {
+			return false;
+		}
+
+		actions.addAll(column.actions());
+		if (placementAction != null) {
+			// Clear a blocked destination from the current safe source before
+			// placing its support. The virtual overlay already includes the support
+			// for route validation, but the executor cannot safely place underneath
+			// an occupied feet/head column.
+			actions.add(placementAction);
+		}
+		transitionCost += column.cost();
+		broken = column.broken();
+		opened = column.opened();
+		breaks = column.breaks();
+		if (deepDrop && !terrain.dropBodyClear(
+				current.feet(), stand, placed, broken, opened, capabilities.maxSafeDrop())) {
+			return false;
+		}
+		if (!terrain.bodyClear(stand, placed, broken, opened)) {
+			return false;
+		}
+		if (!deepDrop && !terrain.landTransitionClear(
+				current.feet(), stand, placed, broken, opened)) {
+			return false;
+		}
+
+		BlockPos movementBlock = deepDrop
+				? new BlockPos(stand.getX(), current.feet().getY(), stand.getZ())
+				: stand;
+		actions.add(new TerrainAction(
+				deepDrop ? ActionType.DROP_DOWN : ActionType.MOVE,
+				movementBlock.toImmutable(),
+				current.feet().toImmutable(),
+				stand.toImmutable(),
+				BreakTier.NONE));
+
+		if (containsForbiddenAction(actions, forbiddenActions)) {
+			return false;
+		}
+
+		int nextDepth = current.depth() + actions.size();
+
+		if (nextDepth > capabilities.maxActions()) {
+			return false;
+		}
+
+		double nextCost = current.cost() + transitionCost;
+		double nextHeuristic = heuristic(stand, objective);
+		Node next = new Node(
+				stand.toImmutable(),
+				current,
+				List.copyOf(actions),
+				placed,
+				broken,
+				opened,
+				placements,
+				breaks,
+				nextDepth,
+				nextCost,
+				nextHeuristic);
+		return enqueueNode(open, bestLabels, next, generationBudget);
+	}
+
+	/**
+	 * Opens a closed trapdoor directly underneath the actor, or enters an already
+	 * open adjacent hatch, then follows that hatch's column to the first verified
+	 * safe landing. This is one action because releasing the hatch claim between
+	 * opening/entry and landing lets another group member enter the occupied shaft.
+	 */
+	private static boolean addOpenAndDropTransitions(
+			TerrainView terrain,
+			PriorityQueue<Node> open,
+			Map<StateKey, List<SearchLabel>> bestLabels,
+			Node current,
+			BlockPos objective,
+			BlockPos searchStart,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			SearchBudget generationBudget) {
+		if (capabilities.maxSafeDrop() <= 0) {
+			return false;
+		}
+
+		BlockPos actionSource = current.feet();
+		List<BlockPos> entries = new ArrayList<>(5);
+		entries.add(actionSource);
+		for (Direction direction : orderedDirections(actionSource, objective)) {
+			entries.add(actionSource.offset(direction));
+		}
+		int maximumDrop = Math.min(
+				Math.max(0, capabilities.maxSafeDrop()),
+				Math.max(0, capabilities.verticalRange()));
+		boolean addedTransition = false;
+		for (BlockPos entry : entries) {
+			BlockPos hatch = entry.down();
+			long hatchKey = hatch.asLong();
+			Cell hatchCell = virtualCell(terrain, current, hatch);
+			boolean alreadyOpen = hatchCell.passable() && !hatchCell.solid() && !hatchCell.openable();
+			if (current.placed().contains(hatchKey)
+					|| current.broken().contains(hatchKey)
+					|| !terrain.isDropTrapdoor(hatch)
+					|| !hatchCell.loaded()
+					|| !hatchCell.solid() && !hatchCell.passable()
+					|| hatchCell.hazardous()
+					|| !alreadyOpen && (!capabilities.canOpen() || !hatchCell.openable())
+					|| !entry.equals(actionSource) && !alreadyOpen
+					|| hatchCell.openable() && !isMutationEnvironmentSafe(terrain, hatch)) {
+				continue;
+			}
+
+			Cell entryFeet = virtualCell(terrain, current, entry);
+			Cell entryHead = virtualCell(terrain, current, entry.up());
+			if (!isClearLoadedCell(entryFeet)
+					|| !isClearLoadedCell(entryHead)) {
+				continue;
+			}
+
+			Set<Long> opened = copyAndAdd(current.opened(), hatchKey);
+			for (int drop = 1; drop <= maximumDrop; drop++) {
+				BlockPos landing = entry.down(drop);
+				if (!insideBounds(landing, searchStart, capabilities)) {
+					continue;
+				}
+
+				Cell landingFloor = virtualCell(
+						terrain,
+						current.placed(),
+						current.broken(),
+						opened,
+						landing.down());
+				if (!landingFloor.loaded() || !landingFloor.solid() || landingFloor.hazardous()) {
+					continue;
+				}
+
+				boolean clearColumn = true;
+				for (int y = landing.getY(); y < entry.getY(); y++) {
+					BlockPos sweptCell = new BlockPos(entry.getX(), y, entry.getZ());
+					Cell cell = virtualCell(
+							terrain,
+							current.placed(),
+							current.broken(),
+							opened,
+							sweptCell);
+					if (!isClearLoadedCell(cell)) {
+						clearColumn = false;
+						break;
+					}
+				}
+
+				if (!clearColumn
+						|| !terrain.openDropEntryClear(
+								actionSource,
+								entry,
+								current.placed(),
+								current.broken(),
+								opened)
+						|| !terrain.bodyClear(
+								landing,
+								current.placed(),
+								current.broken(),
+								opened)
+						|| !terrain.openDropBodyClear(
+								entry,
+								landing,
+								current.placed(),
+								current.broken(),
+								opened)) {
+					continue;
+				}
+
+				TerrainAction action = new TerrainAction(
+						ActionType.OPEN_AND_DROP,
+						hatch.toImmutable(),
+						actionSource.toImmutable(),
+						landing.toImmutable(),
+						BreakTier.NONE);
+				if (containsForbiddenAction(List.of(action), forbiddenActions)) {
+					continue;
+				}
+
+				int nextDepth = current.depth() + 1;
+				if (nextDepth > capabilities.maxActions()) {
+					return addedTransition;
+				}
+
+				double transitionCost = OPEN_COST
+						+ DROP_COST
+						+ drop * 0.20D
+						+ (entry.equals(actionSource) ? 0.0D : WALK_COST);
+				Node next = new Node(
+						landing.toImmutable(),
+						current,
+						List.of(action),
+						current.placed(),
+						current.broken(),
+						opened,
+						current.placements(),
+						current.breaks(),
+						nextDepth,
+						current.cost() + transitionCost,
+						heuristic(landing, objective));
+				addedTransition |= enqueueNode(open, bestLabels, next, generationBudget);
+				break;
+			}
+		}
+
+		return addedTransition;
+	}
+
+	/**
+	 * Adds the one genuinely vertical construction move. The placed block is the
+	 * mob's old feet cell and the resulting stand is exactly one block above it.
+	 * Execution therefore requires a jump/clear/place/land sequence and must not
+	 * be treated as an ordinary adjacent stair placement.
+	 */
+	private static boolean addPillarTransition(
+			TerrainView terrain,
+			PriorityQueue<Node> open,
+			Map<StateKey, List<SearchLabel>> bestLabels,
+			Node current,
+			BlockPos objective,
+			BlockPos searchStart,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			SearchBudget generationBudget) {
+		if (!capabilities.canPillar()
+				|| current.placements() >= capabilities.maxPlacements()
+				|| current.depth() >= capabilities.maxActions()) {
+			return false;
+		}
+
+		BlockPos placementPos = current.feet();
+		BlockPos stand = placementPos.up();
+		BlockPos head = stand.up();
+		Cell placementCell = virtualCell(terrain, current, placementPos);
+		Cell standCell = virtualCell(terrain, current, stand);
+		Cell headCell = virtualCell(terrain, current, head);
+		boolean placementWasOpened = current.opened().contains(placementPos.asLong())
+				&& !current.broken().contains(placementPos.asLong());
+
+		if (!insideBounds(stand, searchStart, capabilities)
+				|| !placementCell.loaded()
+				|| !placementCell.passable()
+				|| placementCell.hazardous()
+				|| !standCell.loaded()
+				|| standCell.hazardous()
+				|| !headCell.loaded()
+				|| headCell.hazardous()
+				|| terrain.occupied(stand)
+				|| terrain.blockOccupied(placementPos)
+				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)) {
+			return false;
+		}
+
+		List<TerrainAction> actions = new ArrayList<>(4);
+		Set<Long> broken = current.broken();
+		Set<Long> opened = current.opened();
+		int breaks = current.breaks();
+		double cost = current.cost();
+
+		// Opening a door is enough to walk through it, but an opened door still
+		// occupies the old feet cell and cannot become a pillar support. If a route
+		// later needs to rise from that doorway, explicitly remove the already-opened
+		// block first instead of rejecting the otherwise complete route forever.
+		if (placementWasOpened) {
+			Cell realPlacement = terrain.cell(placementPos);
+			if (!capabilities.canBreak()
+					|| !isMutationEnvironmentSafe(terrain, placementPos)
+					|| realPlacement.breakTier() == BreakTier.NONE
+					|| realPlacement.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+					|| breaks >= capabilities.maxBreaks()) {
+				return false;
+			}
+
+			broken = copyAndBreak(terrain, broken, placementPos);
+			breaks++;
+			actions.add(new TerrainAction(
+					ActionType.BREAK,
+					placementPos.toImmutable(),
+					current.feet().toImmutable(),
+					stand.toImmutable(),
+					realPlacement.breakTier()));
+			cost += realPlacement.breakTier() == BreakTier.WEAK ? BREAK_WEAK_COST : BREAK_MEDIUM_COST;
+		}
+
+		// A low ceiling should not permanently disable vertical pursuit. Clear only
+		// the two future body cells, from the current safe stand, before jumping.
+		// This remains part of a complete route, so a blocked shaft never receives
+		// cosmetic partial damage through fallback planning.
+		for (BlockPos clearance : List.of(head, stand)) {
+			Cell cell = virtualCell(terrain, current.placed(), broken, opened, clearance);
+
+			if (cell.passable()) {
+				continue;
+			}
+			if (!isMutationEnvironmentSafe(terrain, clearance)) {
+				return false;
+			}
+
+			boolean mustRemoveForHigherPillar = objective.getY() > clearance.getY() + 1;
+
+			if (cell.openable() && capabilities.canOpen() && !mustRemoveForHigherPillar) {
+				opened = copyAndAdd(opened, clearance.asLong());
+				BlockPos companion = terrain.openCompanion(clearance);
+				if (companion != null) {
+					opened = copyAndAdd(opened, companion.asLong());
+				}
+				actions.add(new TerrainAction(
+						ActionType.OPEN,
+						clearance.toImmutable(),
+						current.feet().toImmutable(),
+						stand.toImmutable(),
+						BreakTier.NONE));
+				cost += OPEN_COST;
+				continue;
+			}
+
+			if (!capabilities.canBreak()
+					|| cell.breakTier() == BreakTier.NONE
+					|| cell.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+					|| breaks >= capabilities.maxBreaks()) {
+				return false;
+			}
+
+			broken = copyAndBreak(terrain, broken, clearance);
+			breaks++;
+			actions.add(new TerrainAction(
+					ActionType.BREAK,
+					clearance.toImmutable(),
+					current.feet().toImmutable(),
+					stand.toImmutable(),
+					cell.breakTier()));
+			cost += cell.breakTier() == BreakTier.WEAK ? BREAK_WEAK_COST : BREAK_MEDIUM_COST;
+		}
+
+		Set<Long> placed = copyAndAdd(current.placed(), placementPos.asLong());
+		if (!terrain.bodyClear(stand, placed, broken, opened)) {
+			return false;
+		}
+
+		actions.add(new TerrainAction(
+				ActionType.PILLAR_UP,
+				placementPos.toImmutable(),
+				current.feet().toImmutable(),
+				stand.toImmutable(),
+				BreakTier.NONE));
+
+		if (containsForbiddenAction(actions, forbiddenActions)) {
+			return false;
+		}
+
+		int nextDepth = current.depth() + actions.size();
+
+		if (nextDepth > capabilities.maxActions()) {
+			return false;
+		}
+
+		Node next = new Node(
+				stand.toImmutable(),
+				current,
+				List.copyOf(actions),
+				placed,
+				broken,
+				opened,
+				current.placements() + 1,
+				breaks,
+				nextDepth,
+				cost + PILLAR_UP_COST,
+				heuristic(stand, objective));
+		return enqueueNode(open, bestLabels, next, generationBudget);
+	}
+
+	private static boolean isPillarPlacementBuildable(TerrainView terrain, Node current, BlockPos pos) {
+		long key = pos.asLong();
+
+		if (current.placed().contains(key)) {
+			return false;
+		}
+
+		if (current.broken().contains(key)) {
+			return !terrain.blockOccupied(pos);
+		}
+		if (current.opened().contains(key)) {
+			return false;
+		}
+
+		return terrain.pillarBuildable(pos);
+	}
+
+	private static boolean enqueueNode(
+			PriorityQueue<Node> open,
+			Map<StateKey, List<SearchLabel>> bestLabels,
+			Node next,
+			SearchBudget generationBudget) {
+		StateKey key = stateKey(next);
+		List<SearchLabel> labels = bestLabels.computeIfAbsent(key, ignored -> new ArrayList<>());
+
+		if (isDominated(labels, next.cost(), next.depth())) {
+			return false;
+		}
+
+		if (!generationBudget.tryConsume()) {
+			if (labels.isEmpty()) {
+				bestLabels.remove(key);
+			}
+			return false;
+		}
+
+		labels.removeIf(label -> dominates(next.cost(), next.depth(), label));
+		labels.add(new SearchLabel(next.cost(), next.depth()));
+		open.add(next);
+		return true;
+	}
+
+	private static void rememberFallbackCandidate(
+			PriorityQueue<Node> candidates,
+			Node node,
+			double initialHeuristic,
+			BlockPos searchStart,
+			BlockPos objective,
+			Capabilities capabilities) {
+		double improvement = initialHeuristic - node.heuristic();
+		boolean locallyExcavated = !node.broken().isEmpty() || !node.opened().isEmpty();
+		boolean locallyConstructed = !node.placed().isEmpty();
+		boolean naturalHorizontalProgress = !locallyExcavated
+				&& !locallyConstructed
+				&& horizontalProgress(searchStart, node.feet(), objective) >= MIN_FALLBACK_IMPROVEMENT;
+		boolean constructedFrontier = locallyConstructed
+				&& node.placements() >= MIN_VERIFIED_STAGED_PLACEMENTS
+				&& (
+				node.placements() >= capabilities.maxPlacements()
+						|| node.depth() >= capabilities.maxActions()
+						|| Math.max(
+								Math.abs(node.feet().getX() - searchStart.getX()),
+								Math.abs(node.feet().getZ() - searchStart.getZ()))
+								>= capabilities.horizontalRadius()
+						|| Math.abs(node.feet().getY() - searchStart.getY())
+								>= capabilities.verticalRange());
+		if (node.depth() <= 0
+				|| improvement < MIN_FALLBACK_IMPROVEMENT
+						&& (!locallyExcavated || improvement < 0.5D)
+						&& !constructedFrontier
+						&& !naturalHorizontalProgress) {
+			return;
+		}
+
+		candidates.offer(node);
+		if (candidates.size() > MAX_FALLBACK_CANDIDATES) {
+			candidates.poll();
+		}
+	}
+
+	private static void rememberNaturalFrontierCandidate(
+			PriorityQueue<Node> candidates,
+			Node node,
+			BlockPos searchStart,
+			Capabilities capabilities) {
+		if (capabilities.horizontalRadius() < MIN_NATURAL_CONTINUATION_RADIUS
+				|| capabilities.maxActions() <= capabilities.horizontalRadius()
+				|| node.depth() <= 0
+				|| node.depth() >= capabilities.maxActions()
+				|| !node.placed().isEmpty()
+				|| !node.broken().isEmpty()
+				|| !node.opened().isEmpty()) {
+			return;
+		}
+
+		int dx = Math.abs(node.feet().getX() - searchStart.getX());
+		int dz = Math.abs(node.feet().getZ() - searchStart.getZ());
+		if (Math.max(dx, dz) != capabilities.horizontalRadius()) {
+			return;
+		}
+
+		candidates.offer(node);
+		if (candidates.size() > MAX_NATURAL_FRONTIER_CANDIDATES) {
+			candidates.poll();
+		}
+	}
+
+	/**
+	 * Proves a pure-natural continuation beyond the ordinary local planning
+	 * window. The returned node includes the complete MOVE chain through the
+	 * temporarily sideways or heuristic-worsening section and is accepted only
+	 * after that chain reaches meaningful objective progress within the existing
+	 * action budget. This avoids both blind frontier wandering and oscillating
+	 * one-stage detours.
+	 */
+	private static Optional<VerifiedNaturalFallback> findVerifiedNaturalFallback(
+			TerrainView terrain,
+			BlockPos searchStart,
+			BlockPos objective,
+			double initialHeuristic,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			PriorityQueue<Node> frontierCandidates,
+			VerificationBudget verificationBudget) {
+		int proofRadius = naturalContinuationRadius(capabilities);
+		if (proofRadius <= capabilities.horizontalRadius()) {
+			return Optional.empty();
+		}
+
+		PriorityQueue<Node> open = new PriorityQueue<>(Comparator
+				.comparingDouble(Node::estimatedTotalCost)
+				.thenComparingDouble(Node::heuristic)
+				.thenComparingInt(Node::depth));
+		Map<StateKey, List<SearchLabel>> bestLabels = new HashMap<>();
+		List<Node> orderedFrontiers = new ArrayList<>(frontierCandidates);
+		if (orderedFrontiers.isEmpty()) {
+			if (capabilities.horizontalRadius() < MIN_NATURAL_CONTINUATION_RADIUS) {
+				return Optional.empty();
+			}
+			// The capability-rich search can exhaust its overlay-state budget before
+			// reaching a natural frontier. A position-only recovery seeded at the real
+			// start preserves the same loaded/action/vertical bounds without letting
+			// speculative mining and construction crowd out a valid contour route.
+			orderedFrontiers.add(Node.start(searchStart, initialHeuristic));
+		}
+		orderedFrontiers.sort(Comparator
+				.comparingDouble(Node::estimatedTotalCost)
+				.thenComparingDouble(Node::cost)
+				.thenComparingLong(node -> node.feet().asLong()));
+
+		for (Node frontier : orderedFrontiers) {
+			StateKey key = stateKey(frontier);
+			List<SearchLabel> labels = bestLabels.computeIfAbsent(key, ignored -> new ArrayList<>());
+			if (isDominated(labels, frontier.cost(), frontier.depth())) {
+				continue;
+			}
+
+			labels.removeIf(label -> dominates(frontier.cost(), frontier.depth(), label));
+			labels.add(new SearchLabel(frontier.cost(), frontier.depth()));
+			open.add(frontier);
+		}
+
+		int expansionLimit = Math.min(
+				MAX_NATURAL_VERIFICATION_NODES,
+				Math.max(1, capabilities.maxExpandedNodes()));
+		int generatedLimit = (int) Math.min(
+				Integer.MAX_VALUE,
+				Math.max(1L, (long) expansionLimit * GENERATED_STATE_MULTIPLIER));
+		SearchBudget generationBudget = new SearchBudget(generatedLimit);
+		int expanded = 0;
+
+		while (!open.isEmpty() && expanded < expansionLimit && verificationBudget.tryConsume()) {
+			Node current = open.poll();
+			List<SearchLabel> labels = bestLabels.get(stateKey(current));
+			if (!containsLabel(labels, current.cost(), current.depth())) {
+				continue;
+			}
+
+			expanded++;
+			boolean meaningfulProgress = initialHeuristic - current.heuristic() >= MIN_FALLBACK_IMPROVEMENT
+					|| horizontalProgress(searchStart, current.feet(), objective) >= MIN_FALLBACK_IMPROVEMENT;
+			if (current.depth() > 0
+					&& meaningfulProgress
+					&& (!isWithinGoalRange(current.feet(), objective, capabilities)
+							|| isGoal(terrain, current, objective, capabilities))) {
+				return Optional.of(new VerifiedNaturalFallback(current, expanded));
+			}
+
+			if (current.depth() >= capabilities.maxActions()) {
+				continue;
+			}
+
+			for (Direction direction : orderedDirections(current.feet(), objective)) {
+				BlockPos horizontal = current.feet().offset(direction);
+				addNaturalVerificationTransition(
+						terrain, open, bestLabels, current, horizontal, MoveKind.LEVEL,
+						objective, searchStart, proofRadius, capabilities, forbiddenActions, generationBudget);
+				addNaturalVerificationTransition(
+						terrain, open, bestLabels, current, horizontal.up(), MoveKind.UP,
+						objective, searchStart, proofRadius, capabilities, forbiddenActions, generationBudget);
+
+				int maximumDrop = Math.min(
+						Math.max(0, capabilities.maxSafeDrop()),
+						Math.max(0, capabilities.verticalRange()));
+				for (int drop = 1; drop <= maximumDrop; drop++) {
+					addNaturalVerificationTransition(
+							terrain, open, bestLabels, current, horizontal.down(drop), MoveKind.DOWN,
+							objective, searchStart, proofRadius, capabilities, forbiddenActions, generationBudget);
+				}
+			}
+		}
+
+		return Optional.empty();
+	}
+
+	private static void addNaturalVerificationTransition(
+			TerrainView terrain,
+			PriorityQueue<Node> open,
+			Map<StateKey, List<SearchLabel>> bestLabels,
+			Node current,
+			BlockPos stand,
+			MoveKind moveKind,
+			BlockPos objective,
+			BlockPos searchStart,
+			int proofRadius,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			SearchBudget generationBudget) {
+		if (current.feet().equals(stand)
+				|| !insideNaturalContinuationBounds(stand, searchStart, proofRadius, capabilities)) {
+			return;
+		}
+		int verticalDescent = current.feet().getY() - stand.getY();
+		boolean deepDrop = moveKind == MoveKind.DOWN && verticalDescent >= 2;
+		if (moveKind == MoveKind.DOWN) {
+			BlockPos entryHatch = new BlockPos(
+					stand.getX(), current.feet().getY() - 1, stand.getZ());
+			if (terrain.isDropTrapdoor(entryHatch)) {
+				return;
+			}
+		}
+
+		Cell feet = terrain.cell(stand);
+		Cell head = terrain.cell(stand.up());
+		Cell floor = terrain.cell(stand.down());
+		if (!isClearLoadedCell(feet)
+				|| !isClearLoadedCell(head)
+				|| !floor.loaded()
+				|| !floor.solid()
+				|| floor.hazardous()
+				|| floor.openable()
+				|| !hasClearTransitionEnvelope(terrain, current, stand, moveKind)
+				|| !deepDrop && terrain.occupied(stand)
+				|| deepDrop && !terrain.dropBodyClear(
+						current.feet(), stand, current.placed(), current.broken(), current.opened(),
+						capabilities.maxSafeDrop())
+				|| !terrain.bodyClear(stand)
+				|| !deepDrop && !terrain.landTransitionClear(
+						current.feet(), stand, current.placed(), current.broken(), current.opened())) {
+			return;
+		}
+
+		BlockPos movementBlock = deepDrop
+				? new BlockPos(stand.getX(), current.feet().getY(), stand.getZ())
+				: stand;
+		TerrainAction move = new TerrainAction(
+				deepDrop ? ActionType.DROP_DOWN : ActionType.MOVE,
+				movementBlock.toImmutable(),
+				current.feet().toImmutable(),
+				stand.toImmutable(),
+				BreakTier.NONE);
+		if (containsForbiddenAction(List.of(move), forbiddenActions)) {
+			return;
+		}
+
+		double transitionCost = switch (moveKind) {
+			case LEVEL -> WALK_COST;
+			case UP -> STEP_UP_COST;
+			case DOWN -> DROP_COST + Math.max(0, current.feet().getY() - stand.getY()) * 0.20D;
+		};
+		Node next = new Node(
+				stand.toImmutable(),
+				current,
+				List.of(move),
+				current.placed(),
+				current.broken(),
+				current.opened(),
+				current.placements(),
+				current.breaks(),
+				current.depth() + 1,
+				current.cost() + transitionCost,
+				heuristic(stand, objective));
+		enqueueNode(open, bestLabels, next, generationBudget);
+	}
+
+	private static int naturalContinuationRadius(Capabilities capabilities) {
+		long scaledRadius = Math.max(
+				(long) capabilities.horizontalRadius() + 1L,
+				(long) capabilities.horizontalRadius() * 4L);
+		return (int) Math.min(
+				MAX_VERIFIED_HORIZONTAL_FRONTIER,
+				Math.min((long) capabilities.maxActions(), scaledRadius));
+	}
+
+	private static boolean insideNaturalContinuationBounds(
+			BlockPos pos,
+			BlockPos start,
+			int proofRadius,
+			Capabilities capabilities) {
+		int dx = Math.abs(pos.getX() - start.getX());
+		int dz = Math.abs(pos.getZ() - start.getZ());
+		int dy = Math.abs(pos.getY() - start.getY());
+		return Math.max(dx, dz) <= proofRadius && dy <= capabilities.verticalRange();
+	}
+
+	private static ColumnResolution resolveColumn(
+			TerrainView terrain,
+			Node current,
+			BlockPos stand,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			int currentBreaks,
+			Capabilities capabilities) {
+		List<TerrainAction> actions = new ArrayList<>(3);
+		Set<Long> nextBroken = broken;
+		Set<Long> nextOpened = opened;
+		int breaks = currentBreaks;
+		double cost = 0.0D;
+
+		// Clear head space before feet space. This prevents a falling upper block
+		// from replacing a freshly cleared lower corridor cell.
+		for (BlockPos pos : List.of(stand.up(), stand)) {
+			Cell cell = virtualCell(terrain, placed, nextBroken, nextOpened, pos);
+
+			if (!cell.loaded() || cell.hazardous()) {
+				return null;
+			}
+
+			if (cell.passable()) {
+				continue;
+			}
+			if (!isMutationEnvironmentSafe(terrain, pos)) {
+				return null;
+			}
+
+			if (cell.openable() && capabilities.canOpen()) {
+				nextOpened = copyAndAdd(nextOpened, pos.asLong());
+				BlockPos companion = terrain.openCompanion(pos);
+				if (companion != null) {
+					nextOpened = copyAndAdd(nextOpened, companion.asLong());
+				}
+				actions.add(new TerrainAction(
+						ActionType.OPEN,
+						pos.toImmutable(),
+						current.feet().toImmutable(),
+						stand.toImmutable(),
+						BreakTier.NONE));
+				cost += OPEN_COST;
+				continue;
+			}
+
+			if (!capabilities.canBreak() || cell.breakTier() == BreakTier.NONE
+					|| cell.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+					|| breaks >= capabilities.maxBreaks()) {
+				return null;
+			}
+
+			nextBroken = copyAndBreak(terrain, nextBroken, pos);
+			breaks++;
+			actions.add(new TerrainAction(
+					ActionType.BREAK,
+					pos.toImmutable(),
+					current.feet().toImmutable(),
+					stand.toImmutable(),
+					cell.breakTier()));
+			cost += cell.breakTier() == BreakTier.WEAK ? BREAK_WEAK_COST : BREAK_MEDIUM_COST;
+		}
+
+		return new ColumnResolution(List.copyOf(actions), nextBroken, nextOpened, breaks, cost);
+	}
+
+	private static VerificationClearance resolveVerificationClearance(
+			TerrainView terrain,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			BlockPos pos,
+			BlockPos source,
+			BlockPos stand,
+			int currentBreaks,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		Cell cell = virtualCell(terrain, placed, broken, opened, pos);
+		if (!cell.loaded() || cell.hazardous()) {
+			return null;
+		}
+		if (cell.passable()) {
+			return new VerificationClearance(currentBreaks, 0);
+		}
+		if (placed.contains(pos.asLong()) || !isMutationEnvironmentSafe(terrain, pos)) {
+			return null;
+		}
+
+		if (capabilities.canOpen() && terrain.verificationOpenable(pos)) {
+			if (isForbiddenAction(
+					forbiddenActions,
+					ActionType.OPEN,
+					pos,
+					source,
+					stand)) {
+				return null;
+			}
+
+			opened.add(pos.asLong());
+			BlockPos companion = terrain.openCompanion(pos);
+			if (companion != null) {
+				opened.add(companion.asLong());
+			}
+			return new VerificationClearance(currentBreaks, 1);
+		}
+
+		BreakTier tier = terrain.verificationBreakTier(pos, capabilities.canBreakMedium());
+		if (!capabilities.canBreak()
+				|| tier == BreakTier.NONE
+				|| currentBreaks >= capabilities.maxBreaks()
+				|| isForbiddenAction(
+						forbiddenActions,
+						ActionType.BREAK,
+						pos,
+						source,
+						stand)) {
+			return null;
+		}
+
+		addBrokenWithCompanion(terrain, broken, pos);
+		return new VerificationClearance(currentBreaks + 1, 1);
+	}
+
+	private static boolean isMutationEnvironmentSafe(TerrainView terrain, BlockPos pos) {
+		if (!terrain.mutationEnvironmentSafe(pos)) {
+			return false;
+		}
+
+		BlockPos companion = terrain.openCompanion(pos);
+		return companion == null || terrain.mutationEnvironmentSafe(companion);
+	}
+
+	private static Cell virtualCell(TerrainView terrain, Node node, BlockPos pos) {
+		return virtualCell(terrain, node.placed(), node.broken(), node.opened(), pos);
+	}
+
+	private static Cell virtualCell(
+			TerrainView terrain,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			BlockPos pos) {
+		long key = pos.asLong();
+
+		if (containsPacked(placed, key)) {
+			return Cell.virtualSolid();
+		}
+
+		if (containsPacked(broken, key)) {
+			return Cell.virtualAir();
+		}
+
+		if (containsPacked(opened, key)) {
+			return Cell.virtualOpened();
+		}
+
+		return terrain.cell(pos);
+	}
+
+	/**
+	 * Packed block overlays are empty for the normal-route pass and for most
+	 * explored nodes. Avoiding {@link Long} boxing on that overwhelmingly common
+	 * path keeps read-only navigation from allocating three wrapper objects per
+	 * virtual cell lookup.
+	 */
+	private static boolean containsPacked(Set<Long> positions, long packedPos) {
+		return !positions.isEmpty() && positions.contains(packedPos);
+	}
+
+	private static TerrainPlan reconstruct(
+			Node goal,
+			BlockPos start,
+			BlockPos objective,
+			int expandedNodes,
+			boolean reachesGoal) {
+		List<List<TerrainAction>> reversedSegments = new ArrayList<>();
+		Node cursor = goal;
+
+		while (cursor != null && cursor.parent() != null) {
+			reversedSegments.add(cursor.incomingActions());
+			cursor = cursor.parent();
+		}
+
+		Collections.reverse(reversedSegments);
+		List<TerrainAction> actions = new ArrayList<>();
+
+		for (List<TerrainAction> segment : reversedSegments) {
+			actions.addAll(segment);
+		}
+
+		return new TerrainPlan(
+				start.toImmutable(),
+				objective.toImmutable(),
+				goal.feet().toImmutable(),
+				List.copyOf(actions),
+				goal.cost(),
+				expandedNodes,
+				goal.placements(),
+				goal.breaks(),
+				reachesGoal);
+	}
+
+	private static boolean isUsefulFallback(
+			TerrainView terrain,
+			Node node,
+			double initialHeuristic,
+			BlockPos objective,
+			Capabilities capabilities,
+			boolean allowExcavationProof,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget,
+			int constructedAttemptLimit) {
+		double improvement = initialHeuristic - node.heuristic();
+		boolean locallyExcavated = !node.broken().isEmpty() || !node.opened().isEmpty();
+		boolean locallyConstructed = !node.placed().isEmpty();
+		boolean naturalHorizontalProgress = !locallyExcavated
+				&& !locallyConstructed
+				&& horizontalProgress(nodeRoot(node).feet(), node.feet(), objective) >= MIN_FALLBACK_IMPROVEMENT;
+		if (node.depth() <= 0) {
+			return false;
+		}
+
+		TerrainPlan plan = reconstruct(node, nodeRoot(node).feet(), objective, 0, false);
+		boolean containsUnsupportedExtension = plan.actions().stream().anyMatch(action ->
+				action.type() == ActionType.PLACE_BRIDGE
+						|| action.type() == ActionType.PLACE_STEP
+						|| action.type() == ActionType.PILLAR_UP);
+		boolean locallyUseful = improvement >= MIN_FALLBACK_IMPROVEMENT
+				|| locallyExcavated && improvement >= 0.5D;
+		// Construction sometimes has to move sideways, climb away from a same-height
+		// objective, or otherwise become temporarily farther before the route turns.
+		// Such a stage is safe to execute only after the rolling verifier proves the
+		// complete loaded continuation; ordinary movement and excavation retain the
+		// stricter local-progress requirement.
+		if (!locallyUseful && !containsUnsupportedExtension && !naturalHorizontalProgress) {
+			return false;
+		}
+		if (isWithinGoalRange(node.feet(), objective, capabilities)
+				&& !isGoal(terrain, node, objective, capabilities)) {
+			return false;
+		}
+		boolean changedTerrain = plan.actions().stream().anyMatch(action ->
+				actionActuallyModifiesWorld(terrain, action));
+
+		if (!changedTerrain) {
+			return terrain.cell(node.feet().down()).solid();
+		}
+
+		boolean containsDestructiveWork = plan.actions().stream().anyMatch(action ->
+				action.type() == ActionType.BREAK
+						|| action.type() == ActionType.OPEN
+						|| action.type() == ActionType.OPEN_AND_DROP
+								&& terrain.cell(action.blockPos()).openable());
+		Cell realEndpointFloor = terrain.cell(node.feet().down());
+		boolean reconnectedToNaturalFloor = realEndpointFloor.loaded()
+				&& realEndpointFloor.solid()
+				&& !realEndpointFloor.hazardous();
+
+		// A partial bridge or vertical pillar may only be returned after its endpoint
+		// reconnects to real terrain. Earlier steps or breaks must not accidentally
+		// authorize a later bridge that ends on virtual support over open void.
+		boolean containsPillar = plan.actions().stream().anyMatch(action -> action.type() == ActionType.PILLAR_UP);
+		boolean containsBridge = plan.actions().stream().anyMatch(action -> action.type() == ActionType.PLACE_BRIDGE);
+		boolean containsStep = plan.actions().stream().anyMatch(action -> action.type() == ActionType.PLACE_STEP);
+		boolean needsVerifiedFrontier = containsUnsupportedExtension
+				&& (containsDestructiveWork || !reconnectedToNaturalFloor || !locallyUseful);
+		VerificationAttemptBudget constructedAttemptBudget = new VerificationAttemptBudget(
+				verificationBudget,
+				constructedAttemptLimit);
+		boolean verifiedFrontier = needsVerifiedFrontier && (containsPillar
+				&& hasVerifiedVerticalContinuation(
+						terrain,
+						node,
+						objective,
+						capabilities,
+						forbiddenActions,
+						verificationBudget,
+						constructedAttemptBudget)
+				|| (containsPillar || containsBridge || containsStep)
+						&& hasVerifiedConstructedContinuation(
+								terrain,
+								node,
+								objective,
+								capabilities,
+								forbiddenActions,
+								constructedAttemptBudget));
+		if (!locallyUseful) {
+			// Merely reaching a natural island or ledge does not make an initially
+			// worsening construction stage useful. Only a complete loaded continuation
+			// may authorize committing those blocks.
+			return verifiedFrontier;
+		}
+
+		if (containsDestructiveWork) {
+			// Never authorize cosmetic facade damage. A partial tunnel is returned
+			// only when either construction already proves the rest of the route or a
+			// separate loaded-only proof verifies a bounded breakable continuation to
+			// the objective. The executor still performs only this local stage and
+			// enforces the configured consecutive-break recovery between stages.
+			return containsUnsupportedExtension
+					? verifiedFrontier
+					: allowExcavationProof
+							&& reconnectedToNaturalFloor
+							&& hasVerifiedExcavationContinuation(
+									terrain,
+									node,
+									objective,
+									capabilities,
+									forbiddenActions,
+									verificationBudget);
+		}
+
+		return containsUnsupportedExtension
+				? reconnectedToNaturalFloor || verifiedFrontier
+				: reconnectedToNaturalFloor;
+	}
+
+	private static boolean actionActuallyModifiesWorld(TerrainView terrain, TerrainAction action) {
+		return action.type() == ActionType.OPEN_AND_DROP
+				? terrain.cell(action.blockPos()).openable()
+				: action.modifiesWorld();
+	}
+
+	/**
+	 * Proves that a locally staged tunnel is useful before any partial facade is
+	 * damaged. The proof is read-only, loaded-only, horizontally bounded by the
+	 * existing plan/action limits, and permits only walking plus blocks the same
+	 * actor is already allowed to mine. It deliberately does not place supports,
+	 * remove floors, or return blind intermediate work.
+	 */
+	private static boolean hasVerifiedExcavationContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget) {
+		if (!capabilities.canBreak()
+				|| capabilities.maxActions() < 4
+				|| !verificationBudget.hasRemaining()) {
+			return false;
+		}
+
+		int horizon = Math.min(
+				MAX_VERIFIED_HORIZONTAL_FRONTIER,
+				Math.max(capabilities.horizontalRadius() * 4, capabilities.horizontalRadius() + 1));
+		if (horizon <= 0) {
+			return false;
+		}
+
+		// Axis-ordered routes are intentionally sufficient here. Construction has
+		// broader detour proofs; excavation should not open one facade and then
+		// justify it with an unrelated distant route around the structure.
+		long dx = (long) objective.getX() - node.feet().getX();
+		long dz = (long) objective.getZ() - node.feet().getZ();
+		if (exceedsManhattanHorizon(dx, dz, horizon)) {
+			return false;
+		}
+
+		int allowedVertical = Math.min(
+				capabilities.goalVerticalRange(),
+				(int) Math.floor(Math.sqrt(capabilities.goalRangeSquared())));
+		int requiredRise = Math.max(
+				0,
+				objective.getY() - node.feet().getY() - allowedVertical);
+		int maximumUsefulRise = Math.max(
+				0,
+				objective.getY() + allowedVertical - node.feet().getY());
+		int requiredDrop = Math.max(
+				0,
+				node.feet().getY() - objective.getY() - allowedVertical);
+		int maximumDropPerStep = Math.max(0, capabilities.maxSafeDrop());
+		if (requiredRise > MAX_VERIFIED_VERTICAL_FRONTIER
+				|| requiredDrop > MAX_VERIFIED_VERTICAL_FRONTIER
+				|| requiredDrop > 0 && maximumDropPerStep <= 0) {
+			return false;
+		}
+
+		// A one-axis objective produces the same route for both axis orderings. Do
+		// not spend the shared rolling-proof allowance twice on that duplicate.
+		Set<List<Direction>> routes = new LinkedHashSet<>(2);
+		routes.add(axisOrderedRoute(dx, dz, true, horizon));
+		routes.add(axisOrderedRoute(dx, dz, false, horizon));
+		int routeIndex = 0;
+
+		for (List<Direction> route : routes) {
+			routeIndex++;
+			if (route.isEmpty() || route.size() > horizon) {
+				continue;
+			}
+
+			if (requiredRise > route.size()) {
+				// Excavation can climb at most one block per horizontal transition.
+				// A steeper ascent requires pillar/build-up capabilities instead.
+				continue;
+			}
+
+			long maximumRouteDrop = (long) route.size() * maximumDropPerStep;
+			if (requiredDrop > maximumRouteDrop) {
+				continue;
+			}
+
+			if (requiredRise > 0) {
+				int routesRemainingIncludingCurrent = routes.size() - routeIndex + 1;
+				int remainingBudget = verificationBudget.remaining();
+				int minimumCompleteProbe = route.size();
+				if (remainingBudget < minimumCompleteProbe) {
+					continue;
+				}
+
+				// Keep enough of the shared cap for another distinct axis ordering when
+				// both can receive at least one complete pass. Within this slice the
+				// dynamic proof explores near-feasible level/rise choices, rather than
+				// letting one impossible early/late schedule consume the whole budget.
+				int fairShare = (long) remainingBudget
+						>= (long) minimumCompleteProbe * routesRemainingIncludingCurrent
+						? remainingBudget / routesRemainingIncludingCurrent
+						: remainingBudget;
+				int attemptLimit = Math.min(
+						fairShare,
+						Math.max(minimumCompleteProbe, minimumCompleteProbe * 4));
+				VerificationAttemptBudget attemptBudget = new VerificationAttemptBudget(
+						verificationBudget,
+						attemptLimit);
+				if (probeAscendingExcavationContinuation(
+						terrain,
+						node,
+						objective,
+						capabilities,
+						route,
+						requiredRise,
+						Math.min(maximumUsefulRise, route.size()),
+						forbiddenActions,
+						attemptBudget)) {
+					return true;
+				}
+				continue;
+			}
+
+			if (probeExcavationContinuation(
+					terrain,
+					node,
+					objective,
+					capabilities,
+					route,
+					requiredDrop,
+					true,
+					forbiddenActions,
+					verificationBudget)
+					|| probeExcavationContinuation(
+							terrain,
+							node,
+							objective,
+							capabilities,
+							route,
+							requiredDrop,
+							false,
+							forbiddenActions,
+							verificationBudget)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Proves a staged ascending tunnel without granting any reach the local
+	 * planner does not have. Each transition moves exactly one horizontal block
+	 * and climbs by zero or one. A climb requires the source's swept overhead
+	 * cell to be clear before the move; only the destination feet/head column may
+	 * be opened or mined from that source.
+	 *
+	 * <p>The frontier is a bounded dynamic program over the number of rises used.
+	 * This covers mixed/irregular stair profiles that neither an all-early nor an
+	 * all-late schedule can solve, while the per-route slice and shared verification
+	 * budget keep the proof finite.</p>
+	 */
+	private static boolean probeAscendingExcavationContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			List<Direction> route,
+			int requiredRise,
+			int maximumUsefulRise,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationAttemptBudget attemptBudget) {
+		int verificationActionLimit = (int) Math.min(
+				MAX_VERIFICATION_STEPS,
+				(long) node.depth() + (long) capabilities.maxActions() * 4L);
+		List<ExcavationProofState> frontier = new ArrayList<>();
+		frontier.add(new ExcavationProofState(
+				node.feet().toImmutable(),
+				Set.copyOf(node.broken()),
+				Set.copyOf(node.opened()),
+				node.depth(),
+				node.breaks(),
+				0));
+
+		for (int step = 0; step < route.size(); step++) {
+			int stepsRemainingIncludingCurrent = route.size() - step;
+			Map<Integer, List<ExcavationProofState>> nextByRise = new HashMap<>();
+			frontier.sort(Comparator
+					.comparingInt((ExcavationProofState state) ->
+							Math.abs(objective.getY() - state.feet().getY()))
+					.thenComparingInt(ExcavationProofState::usedBreaks)
+					.thenComparingInt(ExcavationProofState::usedActions));
+
+			for (ExcavationProofState state : frontier) {
+				if (!attemptBudget.tryConsume()) {
+					return false;
+				}
+
+				int remainingRequiredRise = Math.max(0, requiredRise - state.rises());
+				boolean preferRise = remainingRequiredRise > 0
+						&& (long) remainingRequiredRise * 2L >= stepsRemainingIncludingCurrent;
+
+				for (int choice = 0; choice < 2; choice++) {
+					boolean rising = choice == 0 ? preferRise : !preferRise;
+					int stepsAfterCurrent = stepsRemainingIncludingCurrent - 1;
+					if (rising) {
+						if (state.rises() >= maximumUsefulRise
+								|| Math.max(0, requiredRise - state.rises() - 1) > stepsAfterCurrent) {
+							continue;
+						}
+					} else if (remainingRequiredRise > stepsAfterCurrent) {
+						continue;
+					}
+
+					ExcavationProofState advanced = advanceAscendingExcavationProof(
+							terrain,
+							node,
+							capabilities,
+							state,
+							route.get(step),
+							rising,
+							verificationActionLimit,
+							forbiddenActions);
+					if (advanced == null) {
+						continue;
+					}
+
+					if (advanced.rises() >= requiredRise
+							&& isVirtualGoal(
+									terrain,
+									advanced.feet(),
+									objective,
+									capabilities,
+									node.placed(),
+									advanced.broken(),
+									advanced.opened())) {
+						return true;
+					}
+
+					rememberExcavationProofState(nextByRise, advanced);
+				}
+			}
+
+			if (nextByRise.isEmpty()) {
+				return false;
+			}
+
+			frontier = nextByRise.values().stream()
+					.flatMap(List::stream)
+					.collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+		}
+
+		return frontier.stream().anyMatch(state -> state.rises() >= requiredRise
+				&& isVirtualGoal(
+						terrain,
+						state.feet(),
+						objective,
+						capabilities,
+						node.placed(),
+						state.broken(),
+						state.opened()));
+	}
+
+	private static ExcavationProofState advanceAscendingExcavationProof(
+			TerrainView terrain,
+			Node node,
+			Capabilities capabilities,
+			ExcavationProofState state,
+			Direction direction,
+			boolean rising,
+			int verificationActionLimit,
+			Set<TerrainActionKey> forbiddenActions) {
+		BlockPos source = state.feet();
+		BlockPos stand = source.offset(direction).up(rising ? 1 : 0);
+		Set<Long> broken = new HashSet<>(state.broken());
+		Set<Long> opened = new HashSet<>(state.opened());
+		int usedActions = state.usedActions();
+		int usedBreaks = state.usedBreaks();
+		if (rising) {
+			VerificationClearance overhead = resolveVerificationClearance(
+					terrain,
+					node.placed(),
+					broken,
+					opened,
+					source.up(2),
+					source,
+					stand,
+					usedBreaks,
+					capabilities,
+					forbiddenActions);
+			if (overhead == null) {
+				return null;
+			}
+			usedBreaks = overhead.breaks();
+			usedActions += overhead.actions();
+		}
+
+		Cell floor = virtualCell(
+				terrain,
+				node.placed(),
+				broken,
+				opened,
+				stand.down());
+		if (!floor.loaded()
+				|| !floor.solid()
+				|| floor.hazardous()
+				|| terrain.occupied(stand)) {
+			return null;
+		}
+
+		for (BlockPos clearance : List.of(stand.up(), stand)) {
+			Cell cell = virtualCell(terrain, node.placed(), broken, opened, clearance);
+			if (!cell.loaded() || cell.hazardous()) {
+				return null;
+			}
+			if (cell.passable()) {
+				continue;
+			}
+			if (node.placed().contains(clearance.asLong())) {
+				return null;
+			}
+
+			if (capabilities.canOpen() && terrain.verificationOpenable(clearance)) {
+				if (isForbiddenAction(
+						forbiddenActions,
+						ActionType.OPEN,
+						clearance,
+						source,
+						stand)) {
+					return null;
+				}
+
+				opened.add(clearance.asLong());
+				BlockPos companion = terrain.openCompanion(clearance);
+				if (companion != null) {
+					opened.add(companion.asLong());
+				}
+				usedActions++;
+			} else {
+				BreakTier tier = terrain.verificationBreakTier(
+						clearance,
+						capabilities.canBreakMedium());
+				if (!capabilities.canBreak()
+						|| tier == BreakTier.NONE
+						|| usedBreaks >= capabilities.maxBreaks()
+						|| isForbiddenAction(
+								forbiddenActions,
+								ActionType.BREAK,
+								clearance,
+								source,
+								stand)) {
+					return null;
+				}
+
+				addBrokenWithCompanion(terrain, broken, clearance);
+				usedActions++;
+				usedBreaks++;
+			}
+		}
+
+		if (isForbiddenAction(
+				forbiddenActions,
+				ActionType.MOVE,
+				stand,
+				source,
+				stand)) {
+			return null;
+		}
+
+		usedActions++;
+		if (usedActions > verificationActionLimit
+				|| usedBreaks > capabilities.maxBreaks()
+				|| !terrain.bodyClear(stand, node.placed(), broken, opened)) {
+			return null;
+		}
+
+		return new ExcavationProofState(
+				stand.toImmutable(),
+				Set.copyOf(broken),
+				Set.copyOf(opened),
+				usedActions,
+				usedBreaks,
+				state.rises() + (rising ? 1 : 0));
+	}
+
+	private static void rememberExcavationProofState(
+			Map<Integer, List<ExcavationProofState>> statesByRise,
+			ExcavationProofState candidate) {
+		List<ExcavationProofState> states = statesByRise.computeIfAbsent(
+				candidate.rises(),
+				ignored -> new ArrayList<>());
+		for (ExcavationProofState state : states) {
+			if (state.usedActions() <= candidate.usedActions()
+					&& state.usedBreaks() <= candidate.usedBreaks()) {
+				return;
+			}
+		}
+
+		states.removeIf(state -> candidate.usedActions() <= state.usedActions()
+				&& candidate.usedBreaks() <= state.usedBreaks());
+		states.add(candidate);
+	}
+
+	private static boolean probeExcavationContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			List<Direction> route,
+			int requiredDrop,
+			boolean dropEarly,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget) {
+		BlockPos.Mutable cursor = node.feet().mutableCopy();
+		Set<Long> broken = new HashSet<>(node.broken());
+		Set<Long> opened = new HashSet<>(node.opened());
+		int usedActions = node.depth();
+		int usedBreaks = node.breaks();
+		int verificationActionLimit = (int) Math.min(
+				MAX_VERIFICATION_STEPS,
+				(long) node.depth() + (long) capabilities.maxActions() * 4L);
+		int remainingDrop = requiredDrop;
+		int maximumDropPerStep = Math.max(0, capabilities.maxSafeDrop());
+
+		for (int step = 0; step < route.size(); step++) {
+			if (!verificationBudget.tryConsume()) {
+				return false;
+			}
+
+			BlockPos source = cursor.toImmutable();
+			cursor.move(route.get(step));
+			int stepsRemainingIncludingCurrent = route.size() - step;
+			int scheduledDrop = dropEarly
+					? Math.min(maximumDropPerStep, remainingDrop)
+					: Math.max(
+							0,
+							remainingDrop - (stepsRemainingIncludingCurrent - 1) * maximumDropPerStep);
+			if (scheduledDrop > 0) {
+				cursor.move(Direction.DOWN, scheduledDrop);
+				remainingDrop -= scheduledDrop;
+			}
+
+			BlockPos stand = cursor.toImmutable();
+			if (scheduledDrop > 0) {
+				BlockPos entryHatch = new BlockPos(
+						stand.getX(), source.getY() - 1, stand.getZ());
+				if (terrain.isDropTrapdoor(entryHatch)) {
+					return false;
+				}
+			}
+			if (scheduledDrop > 0
+					&& !hasClearVerifiedDropEnvelope(
+							terrain,
+							node.placed(),
+							broken,
+							opened,
+							source,
+							stand)) {
+				return false;
+			}
+
+			if (scheduledDrop > 1
+					&& (!isClearLoadedCell(virtualCell(terrain, node.placed(), broken, opened, stand))
+							|| !isClearLoadedCell(virtualCell(
+									terrain,
+									node.placed(),
+									broken,
+									opened,
+									stand.up())))) {
+				// The live planner cannot reach into a deep landing column to clear it
+				// from the upper ledge. Only an already-open destination can justify a
+				// two-or-more-block drop in a rolling excavation proof.
+				return false;
+			}
+
+			Cell floor = virtualCell(terrain, node.placed(), broken, opened, stand.down());
+			if (!floor.loaded()
+					|| !floor.solid()
+					|| floor.hazardous()
+					|| scheduledDrop < 2 && terrain.occupied(stand)) {
+				return false;
+			}
+
+			for (BlockPos clearance : List.of(stand.up(), stand)) {
+				Cell cell = virtualCell(terrain, node.placed(), broken, opened, clearance);
+				if (!cell.loaded() || cell.hazardous()) {
+					return false;
+				}
+
+				if (cell.passable()) {
+					continue;
+				}
+				if (node.placed().contains(clearance.asLong())) {
+					return false;
+				}
+
+				if (terrain.verificationOpenable(clearance)) {
+					if (isForbiddenAction(
+							forbiddenActions,
+							ActionType.OPEN,
+							clearance,
+							source,
+							stand)) {
+						return false;
+					}
+
+					opened.add(clearance.asLong());
+					BlockPos companion = terrain.openCompanion(clearance);
+					if (companion != null) {
+						opened.add(companion.asLong());
+					}
+					usedActions++;
+				} else {
+					BreakTier tier = terrain.verificationBreakTier(clearance, capabilities.canBreakMedium());
+					if (tier == BreakTier.NONE
+							|| isForbiddenAction(
+									forbiddenActions,
+									ActionType.BREAK,
+									clearance,
+									source,
+									stand)) {
+						return false;
+					}
+
+					addBrokenWithCompanion(terrain, broken, clearance);
+					usedActions++;
+					usedBreaks++;
+				}
+			}
+
+			BlockPos movementBlock = scheduledDrop >= 2
+					? new BlockPos(stand.getX(), source.getY(), stand.getZ())
+					: stand;
+			if (isForbiddenAction(
+					forbiddenActions,
+					scheduledDrop >= 2 ? ActionType.DROP_DOWN : ActionType.MOVE,
+					movementBlock,
+					source,
+					stand)) {
+				return false;
+			}
+
+			usedActions++;
+			if (scheduledDrop >= 2
+					&& !terrain.dropBodyClear(
+							source, stand, node.placed(), broken, opened, capabilities.maxSafeDrop())) {
+				return false;
+			}
+			if (usedActions > verificationActionLimit
+					|| usedBreaks > capabilities.maxBreaks()
+					|| !terrain.bodyClear(stand, node.placed(), broken, opened)) {
+				return false;
+			}
+
+			if (remainingDrop == 0
+					&& isVirtualGoal(
+							terrain,
+							stand,
+							objective,
+							capabilities,
+							node.placed(),
+							broken,
+							opened)) {
+				return true;
+			}
+		}
+
+		return remainingDrop == 0
+				&& isVirtualGoal(
+						terrain,
+						cursor.toImmutable(),
+						objective,
+						capabilities,
+						node.placed(),
+						broken,
+						opened);
+	}
+
+	private static boolean hasClearVerifiedDropEnvelope(
+			TerrainView terrain,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			BlockPos source,
+			BlockPos stand) {
+		for (int y = stand.getY() + 2; y <= source.getY() + 1; y++) {
+			if (!isClearLoadedCell(virtualCell(
+					terrain,
+					placed,
+					broken,
+					opened,
+					new BlockPos(stand.getX(), y, stand.getZ())))) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static boolean hasVerifiedConstructedContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget) {
+		return hasVerifiedConstructedContinuation(
+				terrain,
+				node,
+				objective,
+				capabilities,
+				forbiddenActions,
+				new VerificationAttemptBudget(
+						verificationBudget,
+						verificationBudget == null ? 0 : verificationBudget.remaining()));
+	}
+
+	private static boolean hasVerifiedConstructedContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationAttemptBudget verificationBudget) {
+		if ((!capabilities.canPlaceSupport() && !capabilities.canBuildUp() && !capabilities.canPillar())
+				|| !verificationBudget.hasRemaining()) {
+			return false;
+		}
+
+		int horizontalHorizon = Math.min(
+				MAX_VERIFIED_HORIZONTAL_FRONTIER,
+				Math.max(capabilities.horizontalRadius(), capabilities.horizontalRadius() * 4));
+		int verticalHorizon = Math.min(
+				MAX_VERIFIED_VERTICAL_FRONTIER,
+				Math.max(capabilities.verticalRange(), capabilities.verticalRange() * 4));
+		if (horizontalHorizon <= 0 || verticalHorizon <= 0) {
+			return false;
+		}
+		int verificationPlacementLimit = (int) Math.min(
+				MAX_VERIFICATION_STEPS,
+				(long) node.placements() + (long) capabilities.maxPlacements() * 4L);
+		int verificationActionLimit = (int) Math.min(
+				MAX_VERIFICATION_STEPS,
+				(long) node.depth() + (long) capabilities.maxActions() * 4L);
+
+		ConstructedProofState start = new ConstructedProofState(
+				node.feet(),
+				node.placed(),
+				node.broken(),
+				node.opened(),
+				node.placements(),
+				node.breaks(),
+				node.depth());
+		Comparator<ConstructedProofState> order = Comparator
+				.comparingDouble((ConstructedProofState state) ->
+						state.actions() + heuristic(state.feet(), objective) * 3.0D)
+				.thenComparingDouble(state -> heuristic(state.feet(), objective))
+				.thenComparingInt(ConstructedProofState::actions)
+				.thenComparingLong(state -> state.feet().asLong());
+		PriorityQueue<ConstructedProofState> open = new PriorityQueue<>(order);
+		Map<ConstructedProofKey, Integer> bestActions = new HashMap<>();
+		open.add(start);
+		bestActions.put(constructedProofKey(start), start.actions());
+		int generatedLimit = Math.max(
+				1,
+				Math.min(
+						MAX_VERIFICATION_STEPS * CONSTRUCTED_VERIFICATION_GENERATED_MULTIPLIER,
+						verificationBudget.remaining() * CONSTRUCTED_VERIFICATION_GENERATED_MULTIPLIER));
+		SearchBudget generationBudget = new SearchBudget(generatedLimit);
+
+		while (!open.isEmpty() && verificationBudget.tryConsume()) {
+			ConstructedProofState current = open.poll();
+			Integer knownActions = bestActions.get(constructedProofKey(current));
+			if (knownActions == null || knownActions != current.actions()) {
+				continue;
+			}
+
+			if (isVirtualGoal(
+					terrain,
+					current.feet(),
+					objective,
+					capabilities,
+					current.placed(),
+					current.broken(),
+					current.opened())) {
+				return true;
+			}
+			if (current.actions() >= verificationActionLimit) {
+				continue;
+			}
+
+			for (Direction direction : orderedDirections(current.feet(), objective)) {
+				BlockPos horizontal = current.feet().offset(direction);
+				enqueueConstructedVerificationTransition(
+						terrain, open, bestActions, generationBudget, current,
+						horizontal, MoveKind.LEVEL, node.feet(), objective,
+						horizontalHorizon, verticalHorizon, verificationPlacementLimit,
+						verificationActionLimit, capabilities, forbiddenActions);
+				enqueueConstructedVerificationTransition(
+						terrain, open, bestActions, generationBudget, current,
+						horizontal.up(), MoveKind.UP, node.feet(), objective,
+						horizontalHorizon, verticalHorizon, verificationPlacementLimit,
+						verificationActionLimit, capabilities, forbiddenActions);
+
+				int maximumDrop = Math.min(
+						Math.max(0, capabilities.maxSafeDrop()),
+						verticalHorizon);
+				for (int drop = 1; drop <= maximumDrop; drop++) {
+					enqueueConstructedVerificationTransition(
+							terrain, open, bestActions, generationBudget, current,
+							horizontal.down(drop), MoveKind.DOWN, node.feet(), objective,
+							horizontalHorizon, verticalHorizon, verificationPlacementLimit,
+							verificationActionLimit, capabilities, forbiddenActions);
+				}
+			}
+
+			enqueueConstructedOpenAndDropTransitions(
+					terrain, open, bestActions, generationBudget, current,
+					node.feet(), objective, horizontalHorizon, verticalHorizon,
+					verificationActionLimit, capabilities, forbiddenActions);
+			enqueueConstructedPillarTransition(
+					terrain, open, bestActions, generationBudget, current,
+					node.feet(), objective, horizontalHorizon, verticalHorizon,
+					verificationPlacementLimit, verificationActionLimit,
+					capabilities, forbiddenActions);
+		}
+
+		return false;
+	}
+
+	private static void enqueueConstructedVerificationTransition(
+			TerrainView terrain,
+			PriorityQueue<ConstructedProofState> open,
+			Map<ConstructedProofKey, Integer> bestActions,
+			SearchBudget generationBudget,
+			ConstructedProofState current,
+			BlockPos stand,
+			MoveKind moveKind,
+			BlockPos proofStart,
+			BlockPos objective,
+			int horizontalHorizon,
+			int verticalHorizon,
+			int verificationPlacementLimit,
+			int verificationActionLimit,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		if (current.feet().equals(stand)
+				|| !insideConstructedVerificationBounds(
+						stand, proofStart, horizontalHorizon, verticalHorizon)) {
+			return;
+		}
+
+		BlockPos source = current.feet();
+		if (moveKind == MoveKind.DOWN) {
+			BlockPos entryHatch = new BlockPos(
+					stand.getX(),
+					source.getY() - 1,
+					stand.getZ());
+			if (terrain.isDropTrapdoor(entryHatch)) {
+				// Keep every hatch traversal represented by the atomic serialized action,
+				// including already-open follower entries. Ordinary DOWN would bypass its
+				// failed-action key and undercount the verified action budget.
+				return;
+			}
+		}
+		int verticalDescent = source.getY() - stand.getY();
+		boolean deepDrop = moveKind == MoveKind.DOWN && verticalDescent >= 2;
+		if (moveKind == MoveKind.DOWN
+				&& !hasClearVerifiedDropEnvelope(
+						terrain,
+						current.placed(),
+						current.broken(),
+						current.opened(),
+						source,
+						stand)) {
+			return;
+		}
+
+		Set<Long> placed = new HashSet<>(current.placed());
+		Set<Long> broken = new HashSet<>(current.broken());
+		Set<Long> opened = new HashSet<>(current.opened());
+		int placements = current.placements();
+		int breaks = current.breaks();
+		int actions = current.actions();
+
+		if (moveKind == MoveKind.UP) {
+			ConstructedClearance overhead = clearConstructedVerificationCell(
+					terrain, placed, broken, opened, source.up(2), source, stand,
+					breaks, actions, capabilities, forbiddenActions, false);
+			if (overhead == null) {
+				return;
+			}
+			broken = overhead.broken();
+			opened = overhead.opened();
+			breaks = overhead.breaks();
+			actions = overhead.actions();
+		}
+
+		Cell feetCell = virtualCell(terrain, placed, broken, opened, stand);
+		Cell headCell = virtualCell(terrain, placed, broken, opened, stand.up());
+		if (!feetCell.loaded()
+				|| !headCell.loaded()
+				|| feetCell.hazardous()
+				|| headCell.hazardous()
+				|| !deepDrop && terrain.occupied(stand)) {
+			return;
+		}
+		if (verticalDescent > 1 && (!feetCell.passable() || !headCell.passable())) {
+			return;
+		}
+
+		Cell floor = virtualCell(terrain, placed, broken, opened, stand.down());
+		if (!floor.loaded() || floor.hazardous()) {
+			return;
+		}
+		if (placed.contains(stand.down().asLong())) {
+			// Every constructed proof is a simple continuation. Walking back onto an
+			// earlier virtual support only creates exponentially many loop-shaped
+			// overlays and can never be required to reach a new loaded frontier.
+			return;
+		}
+		if (!floor.solid()) {
+			boolean canPlace = moveKind == MoveKind.UP
+					? capabilities.canBuildUp()
+					: capabilities.canPlaceSupport();
+			BlockPos placement = stand.down();
+			ActionType placementType = moveKind == MoveKind.UP
+					? ActionType.PLACE_STEP
+					: ActionType.PLACE_BRIDGE;
+			if (!canPlace
+					|| placements >= verificationPlacementLimit
+					|| !floor.buildable()
+					|| terrain.blockOccupied(placement)
+					|| moveKind == MoveKind.DOWN && verticalDescent > 1
+					|| placement.getX() == objective.getX()
+							&& placement.getZ() == objective.getZ()
+					|| isForbiddenAction(
+							forbiddenActions,
+							placementType,
+							placement,
+							source,
+							stand)) {
+				return;
+			}
+			placed.add(placement.asLong());
+			placements++;
+			actions++;
+		}
+
+		for (BlockPos clearance : List.of(stand.up(), stand)) {
+			ConstructedClearance result = clearConstructedVerificationCell(
+					terrain, placed, broken, opened, clearance, source, stand,
+					breaks, actions, capabilities, forbiddenActions, false);
+			if (result == null) {
+				return;
+			}
+			broken = result.broken();
+			opened = result.opened();
+			breaks = result.breaks();
+			actions = result.actions();
+		}
+
+		if (deepDrop && !terrain.dropBodyClear(
+				source, stand, placed, broken, opened, capabilities.maxSafeDrop())) {
+			return;
+		}
+		BlockPos movementBlock = deepDrop
+				? new BlockPos(stand.getX(), source.getY(), stand.getZ())
+				: stand;
+		if (isForbiddenAction(
+				forbiddenActions,
+				deepDrop ? ActionType.DROP_DOWN : ActionType.MOVE,
+				movementBlock,
+				source,
+				stand)
+				|| ++actions > verificationActionLimit
+				|| placements > verificationPlacementLimit
+				|| breaks > capabilities.maxBreaks()
+				|| !terrain.bodyClear(stand, placed, broken, opened)) {
+			return;
+		}
+
+		enqueueConstructedProofState(
+				open,
+				bestActions,
+				generationBudget,
+				new ConstructedProofState(
+						stand.toImmutable(),
+						Set.copyOf(placed),
+						Set.copyOf(broken),
+						Set.copyOf(opened),
+						placements,
+						breaks,
+						actions));
+	}
+
+	/**
+	 * Mirrors the live planner's serialized hatch descent in rolling proof. A
+	 * closed hatch may only be opened directly underfoot and must pass the
+	 * loaded/protection/fluid-aware verification policy; an adjacent hatch is
+	 * usable only when it is already open. Opening (when needed), entering the
+	 * shaft, and landing remain one action so proof cannot bypass claim or action
+	 * limits that the executor must obey later.
+	 */
+	private static void enqueueConstructedOpenAndDropTransitions(
+			TerrainView terrain,
+			PriorityQueue<ConstructedProofState> open,
+			Map<ConstructedProofKey, Integer> bestActions,
+			SearchBudget generationBudget,
+			ConstructedProofState current,
+			BlockPos proofStart,
+			BlockPos objective,
+			int horizontalHorizon,
+			int verticalHorizon,
+			int verificationActionLimit,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		int maximumDrop = Math.min(
+				Math.max(0, capabilities.maxSafeDrop()),
+				Math.max(0, verticalHorizon));
+		if (maximumDrop <= 0 || current.actions() >= verificationActionLimit) {
+			return;
+		}
+
+		BlockPos actionSource = current.feet();
+		List<BlockPos> entries = new ArrayList<>(5);
+		entries.add(actionSource);
+		for (Direction direction : orderedDirections(actionSource, objective)) {
+			entries.add(actionSource.offset(direction));
+		}
+
+		for (BlockPos entry : entries) {
+			BlockPos hatch = entry.down();
+			long hatchKey = hatch.asLong();
+			Cell hatchCell = virtualCell(
+					terrain,
+					current.placed(),
+					current.broken(),
+					current.opened(),
+					hatch);
+			boolean alreadyOpen = hatchCell.loaded()
+					&& hatchCell.passable()
+					&& !hatchCell.solid()
+					&& !hatchCell.openable();
+			boolean mayOpen = !alreadyOpen
+					&& entry.equals(actionSource)
+					&& capabilities.canOpen()
+					&& terrain.verificationOpenable(hatch);
+			if (current.placed().contains(hatchKey)
+					|| current.broken().contains(hatchKey)
+					|| !terrain.isDropTrapdoor(hatch)
+					|| !hatchCell.loaded()
+					|| hatchCell.hazardous()
+					|| !alreadyOpen && !mayOpen
+					|| !entry.equals(actionSource) && !alreadyOpen) {
+				continue;
+			}
+
+			Cell entryFeet = virtualCell(
+					terrain,
+					current.placed(),
+					current.broken(),
+					current.opened(),
+					entry);
+			Cell entryHead = virtualCell(
+					terrain,
+					current.placed(),
+					current.broken(),
+					current.opened(),
+					entry.up());
+			if (!isClearLoadedCell(entryFeet)
+					|| !isClearLoadedCell(entryHead)
+					|| terrain.blockOccupied(entry)) {
+				continue;
+			}
+
+			Set<Long> opened = new HashSet<>(current.opened());
+			opened.add(hatchKey);
+			Set<Long> immutableOpened = Set.copyOf(opened);
+			for (int drop = 1; drop <= maximumDrop; drop++) {
+				BlockPos landing = entry.down(drop);
+				if (!insideConstructedVerificationBounds(
+						landing, proofStart, horizontalHorizon, verticalHorizon)) {
+					continue;
+				}
+
+				Cell landingFloor = virtualCell(
+						terrain,
+						current.placed(),
+						current.broken(),
+						immutableOpened,
+						landing.down());
+				if (!landingFloor.loaded() || !landingFloor.solid() || landingFloor.hazardous()) {
+					continue;
+				}
+
+				boolean clearColumn = true;
+				for (int y = landing.getY(); y < entry.getY(); y++) {
+					BlockPos sweptCell = new BlockPos(entry.getX(), y, entry.getZ());
+					Cell cell = virtualCell(
+							terrain,
+							current.placed(),
+							current.broken(),
+							immutableOpened,
+							sweptCell);
+					if (!isClearLoadedCell(cell) || terrain.blockOccupied(sweptCell)) {
+						clearColumn = false;
+						break;
+					}
+				}
+
+				if (!clearColumn
+						|| !terrain.openDropEntryClear(
+								actionSource,
+								entry,
+								current.placed(),
+								current.broken(),
+								immutableOpened)
+						|| !terrain.bodyClear(
+								landing,
+								current.placed(),
+								current.broken(),
+								immutableOpened)
+						|| !terrain.openDropBodyClear(
+								entry,
+								landing,
+								current.placed(),
+								current.broken(),
+								immutableOpened)
+						|| isForbiddenAction(
+								forbiddenActions,
+								ActionType.OPEN_AND_DROP,
+								hatch,
+								actionSource,
+								landing)) {
+					continue;
+				}
+
+				int actions = current.actions() + 1;
+				if (actions > verificationActionLimit) {
+					return;
+				}
+				enqueueConstructedProofState(
+						open,
+						bestActions,
+						generationBudget,
+						new ConstructedProofState(
+								landing.toImmutable(),
+								current.placed(),
+								current.broken(),
+								immutableOpened,
+								current.placements(),
+								current.breaks(),
+								actions));
+				break;
+			}
+		}
+	}
+
+	private static void enqueueConstructedPillarTransition(
+			TerrainView terrain,
+			PriorityQueue<ConstructedProofState> open,
+			Map<ConstructedProofKey, Integer> bestActions,
+			SearchBudget generationBudget,
+			ConstructedProofState current,
+			BlockPos proofStart,
+			BlockPos objective,
+			int horizontalHorizon,
+			int verticalHorizon,
+			int verificationPlacementLimit,
+			int verificationActionLimit,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions) {
+		if (!capabilities.canPillar()
+				|| current.placements() >= verificationPlacementLimit
+				|| current.actions() >= verificationActionLimit) {
+			return;
+		}
+
+		BlockPos source = current.feet();
+		BlockPos stand = source.up();
+		if (!insideConstructedVerificationBounds(
+				stand, proofStart, horizontalHorizon, verticalHorizon)) {
+			return;
+		}
+
+		Set<Long> placed = new HashSet<>(current.placed());
+		Set<Long> broken = new HashSet<>(current.broken());
+		Set<Long> opened = new HashSet<>(current.opened());
+		int breaks = current.breaks();
+		int actions = current.actions();
+		Cell placementCell = virtualCell(terrain, placed, broken, opened, source);
+		Cell standCell = virtualCell(terrain, placed, broken, opened, stand);
+		Cell headCell = virtualCell(terrain, placed, broken, opened, stand.up());
+		if (!placementCell.loaded()
+				|| !standCell.loaded()
+				|| !headCell.loaded()
+				|| placementCell.hazardous()
+				|| !placementCell.passable()
+				|| terrain.occupied(stand)
+				|| terrain.blockOccupied(source)) {
+			return;
+		}
+
+		if (opened.contains(source.asLong()) && !broken.contains(source.asLong())) {
+			ConstructedClearance removedDoor = clearConstructedVerificationCell(
+					terrain, placed, broken, opened, source, source, stand,
+					breaks, actions, capabilities, forbiddenActions, true);
+			if (removedDoor == null || !removedDoor.broken().contains(source.asLong())) {
+				return;
+			}
+			broken = removedDoor.broken();
+			opened = removedDoor.opened();
+			breaks = removedDoor.breaks();
+			actions = removedDoor.actions();
+		} else if (!broken.contains(source.asLong()) && !terrain.pillarBuildable(source)) {
+			return;
+		}
+
+		for (BlockPos clearance : List.of(stand.up(), stand)) {
+			ConstructedClearance result = clearConstructedVerificationCell(
+					terrain, placed, broken, opened, clearance, source, stand,
+					breaks, actions, capabilities, forbiddenActions, false);
+			if (result == null) {
+				return;
+			}
+			broken = result.broken();
+			opened = result.opened();
+			breaks = result.breaks();
+			actions = result.actions();
+		}
+
+		if (isForbiddenAction(
+				forbiddenActions,
+				ActionType.PILLAR_UP,
+				source,
+				source,
+				stand)
+				|| ++actions > verificationActionLimit
+				|| breaks > capabilities.maxBreaks()) {
+			return;
+		}
+
+		placed.add(source.asLong());
+		if (!terrain.bodyClear(stand, placed, broken, opened)) {
+			return;
+		}
+		enqueueConstructedProofState(
+				open,
+				bestActions,
+				generationBudget,
+				new ConstructedProofState(
+						stand.toImmutable(),
+						Set.copyOf(placed),
+						Set.copyOf(broken),
+						Set.copyOf(opened),
+						current.placements() + 1,
+						breaks,
+						actions));
+	}
+
+	private static ConstructedClearance clearConstructedVerificationCell(
+			TerrainView terrain,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			BlockPos pos,
+			BlockPos source,
+			BlockPos stand,
+			int currentBreaks,
+			int currentActions,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			boolean forceBreakOpened) {
+		Cell cell = virtualCell(terrain, placed, broken, opened, pos);
+		if (!cell.loaded() || cell.hazardous()) {
+			return null;
+		}
+		if (cell.passable() && !(forceBreakOpened && opened.contains(pos.asLong()))) {
+			return new ConstructedClearance(broken, opened, currentBreaks, currentActions);
+		}
+		if (placed.contains(pos.asLong())) {
+			return null;
+		}
+
+		if (!forceBreakOpened
+				&& capabilities.canOpen()
+				&& terrain.verificationOpenable(pos)) {
+			if (hasForbiddenActionForBlock(forbiddenActions, ActionType.OPEN, pos)) {
+				return null;
+			}
+			Set<Long> nextOpened = new HashSet<>(opened);
+			nextOpened.add(pos.asLong());
+			BlockPos companion = terrain.openCompanion(pos);
+			if (companion != null) {
+				nextOpened.add(companion.asLong());
+			}
+			return new ConstructedClearance(
+					broken, nextOpened, currentBreaks, currentActions + 1);
+		}
+
+		BreakTier tier = terrain.verificationBreakTier(pos, capabilities.canBreakMedium());
+		if (!capabilities.canBreak()
+				|| tier == BreakTier.NONE
+				|| currentBreaks >= capabilities.maxBreaks()
+				|| isForbiddenAction(
+						forbiddenActions, ActionType.BREAK, pos, source, stand)) {
+			return null;
+		}
+		Set<Long> nextBroken = new HashSet<>(broken);
+		addBrokenWithCompanion(terrain, nextBroken, pos);
+		return new ConstructedClearance(
+				nextBroken, opened, currentBreaks + 1, currentActions + 1);
+	}
+
+	private static void enqueueConstructedProofState(
+			PriorityQueue<ConstructedProofState> open,
+			Map<ConstructedProofKey, Integer> bestActions,
+			SearchBudget generationBudget,
+			ConstructedProofState candidate) {
+		ConstructedProofKey key = constructedProofKey(candidate);
+		Integer knownActions = bestActions.get(key);
+		if (knownActions != null && knownActions <= candidate.actions()) {
+			return;
+		}
+		if (!generationBudget.tryConsume()) {
+			return;
+		}
+		bestActions.put(key, candidate.actions());
+		open.add(candidate);
+	}
+
+	private static ConstructedProofKey constructedProofKey(ConstructedProofState state) {
+		return new ConstructedProofKey(
+				state.feet(), state.placed(), state.broken(), state.opened());
+	}
+
+	private static boolean insideConstructedVerificationBounds(
+			BlockPos pos,
+			BlockPos start,
+			int horizontalHorizon,
+			int verticalHorizon) {
+		return Math.max(
+				Math.abs(pos.getX() - start.getX()),
+				Math.abs(pos.getZ() - start.getZ())) <= horizontalHorizon
+				&& Math.abs(pos.getY() - start.getY()) <= verticalHorizon;
+	}
+
+	private static boolean probeConstructedContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			List<Direction> route,
+			int stepsToProbe,
+			int requiredRise,
+			int requiredDrop,
+			int pillarRise,
+			boolean riseEarly,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget) {
+		BlockPos.Mutable cursor = node.feet().mutableCopy();
+		Set<Long> placed = new HashSet<>(node.placed());
+		Set<Long> broken = new HashSet<>(node.broken());
+		Set<Long> opened = new HashSet<>(node.opened());
+		int breaks = node.breaks();
+		int horizontalArrivalAllowance = Math.max(
+				0,
+				(int) Math.floor(Math.sqrt(capabilities.goalRangeSquared())));
+		for (int step = 0; step < stepsToProbe; step++) {
+			if (!verificationBudget.tryConsume()) {
+				return false;
+			}
+
+			BlockPos source = cursor.toImmutable();
+			cursor.move(route.get(step));
+			int stepsRemainingIncludingCurrent = stepsToProbe - step;
+			boolean changingEarly = riseEarly;
+			boolean rising = requiredRise > 0
+					&& (changingEarly
+							|| requiredRise >= Math.max(
+									1,
+									stepsRemainingIncludingCurrent - horizontalArrivalAllowance));
+			boolean dropping = requiredDrop > 0
+					&& (changingEarly
+							|| requiredDrop >= Math.max(
+									1,
+									stepsRemainingIncludingCurrent - horizontalArrivalAllowance));
+			if (rising) {
+				BlockPos risingStand = cursor.toImmutable().up();
+				VerificationClearance overhead = resolveVerificationClearance(
+						terrain,
+						placed,
+						broken,
+						opened,
+						source.up(2),
+						source,
+						risingStand,
+						breaks,
+						capabilities,
+						forbiddenActions);
+				if (overhead == null) {
+					return false;
+				}
+				breaks = overhead.breaks();
+				cursor.move(Direction.UP);
+				requiredRise--;
+			} else if (dropping) {
+				cursor.move(Direction.DOWN);
+				requiredDrop--;
+			}
+			BlockPos stand = cursor.toImmutable();
+			if (dropping
+					&& !hasClearVerifiedDropEnvelope(
+							terrain,
+							placed,
+							broken,
+							opened,
+							source,
+							stand)) {
+				return false;
+			}
+
+			Cell prospectiveFeet = virtualCell(terrain, placed, broken, opened, stand);
+			if (!rising
+					&& !dropping
+					&& prospectiveFeet.loaded()
+					&& prospectiveFeet.solid()
+					&& !prospectiveFeet.hazardous()
+					&& isClearLoadedCell(virtualCell(terrain, placed, broken, opened, stand.up()))
+					&& isClearLoadedCell(virtualCell(terrain, placed, broken, opened, stand.up(2)))) {
+				// Mirror the local planner's ordinary one-block step-up. A proof that
+				// pillars beside a roof must be able to step onto that roof rather than
+				// treating its floor as an impassable wall at the old elevation.
+				VerificationClearance overhead = resolveVerificationClearance(
+						terrain,
+						placed,
+						broken,
+						opened,
+						source.up(2),
+						source,
+						stand.up(),
+						breaks,
+						capabilities,
+						forbiddenActions);
+				if (overhead != null) {
+					breaks = overhead.breaks();
+					cursor.move(Direction.UP);
+					stand = cursor.toImmutable();
+				}
+			}
+
+			BlockPos floorPos = stand.down();
+			Cell floor = virtualCell(terrain, placed, broken, opened, floorPos);
+
+			if (!floor.loaded()
+					|| floor.hazardous()
+					|| terrain.occupied(stand)) {
+				return false;
+			}
+
+			// A verified long bridge/stair route may terminate at a breakable wall.
+			// Prove that destination column here before authorizing construction over
+			// open space; otherwise builders either reject solvable bridge+breach
+			// combinations or build blindly toward protected blocks.
+			for (BlockPos clearance : List.of(stand.up(), stand)) {
+				Cell cell = virtualCell(terrain, placed, broken, opened, clearance);
+				if (!cell.loaded() || cell.hazardous()) {
+					return false;
+				}
+
+				if (cell.passable()) {
+					continue;
+				}
+				if (placed.contains(clearance.asLong())) {
+					return false;
+				}
+
+				if (terrain.verificationOpenable(clearance)) {
+					if (isForbiddenAction(
+							forbiddenActions,
+							ActionType.OPEN,
+							clearance,
+							source,
+							stand)) {
+						return false;
+					}
+
+					opened.add(clearance.asLong());
+					BlockPos companion = terrain.openCompanion(clearance);
+					if (companion != null) {
+						opened.add(companion.asLong());
+					}
+				} else {
+					BreakTier tier = terrain.verificationBreakTier(
+							clearance,
+							capabilities.canBreakMedium());
+					if (!capabilities.canBreak()
+							|| tier == BreakTier.NONE
+							|| breaks >= capabilities.maxBreaks()
+							|| isForbiddenAction(
+									forbiddenActions,
+									ActionType.BREAK,
+									clearance,
+									source,
+									stand)) {
+						return false;
+					}
+
+					addBrokenWithCompanion(terrain, broken, clearance);
+					breaks++;
+				}
+			}
+
+			if (floor.solid()) {
+				if (!terrain.bodyClear(stand, placed, broken, opened)) {
+					return false;
+				}
+
+				if (isForbiddenAction(
+						forbiddenActions,
+						ActionType.MOVE,
+						stand,
+						source,
+						stand)) {
+					return false;
+				}
+
+				if (isVirtualGoal(terrain, stand, objective, capabilities, placed, broken, opened)) {
+					return true;
+				}
+
+				// Natural ground is a useful part of the verified route, not proof by
+				// itself. Continue to the objective so a one-block island cannot authorize
+				// a blind partial bridge that ends at another dead end.
+				continue;
+			}
+
+			if (rising && !capabilities.canBuildUp()
+					|| !floor.buildable()
+					|| terrain.blockOccupied(floorPos)
+					|| floorPos.getX() == objective.getX() && floorPos.getZ() == objective.getZ()) {
+				return false;
+			}
+
+			ActionType placementType = rising ? ActionType.PLACE_STEP : ActionType.PLACE_BRIDGE;
+			if (isForbiddenAction(
+					forbiddenActions,
+					placementType,
+					floorPos,
+					source,
+					stand)
+					|| isForbiddenAction(
+							forbiddenActions,
+							ActionType.MOVE,
+							stand,
+							source,
+							stand)) {
+				return false;
+			}
+
+			placed.add(floorPos.asLong());
+			if (!terrain.bodyClear(stand, placed, broken, opened)) {
+				return false;
+			}
+
+			if (isVirtualGoal(terrain, stand, objective, capabilities, placed, broken, opened)) {
+				return true;
+			}
+		}
+
+		return pillarRise > 0
+				&& probePillarContinuation(
+						terrain,
+						cursor.toImmutable(),
+						objective,
+						capabilities,
+						placed,
+						broken,
+						opened,
+						breaks,
+						pillarRise,
+						forbiddenActions,
+						verificationBudget);
+	}
+
+	private static boolean probePillarContinuation(
+			TerrainView terrain,
+			BlockPos start,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<Long> initialPlaced,
+			Set<Long> initialBroken,
+			Set<Long> initialOpened,
+			int initialBreaks,
+			int requiredRise,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget) {
+		if (!capabilities.canPillar()
+				|| requiredRise <= 0
+				|| requiredRise > MAX_VERIFIED_VERTICAL_FRONTIER) {
+			return false;
+		}
+
+		BlockPos.Mutable cursor = start.mutableCopy();
+		Set<Long> placed = new HashSet<>(initialPlaced);
+		Set<Long> broken = new HashSet<>(initialBroken);
+		Set<Long> opened = new HashSet<>(initialOpened);
+		int breaks = initialBreaks;
+
+		for (int step = 0; step < requiredRise; step++) {
+			if (!verificationBudget.tryConsume()) {
+				return false;
+			}
+
+			BlockPos placement = cursor.toImmutable();
+			BlockPos stand = placement.up();
+			BlockPos head = stand.up();
+			Cell placementCell = virtualCell(terrain, placed, broken, opened, placement);
+			if (!placementCell.loaded()
+					|| placementCell.hazardous()
+					|| !placementCell.passable()
+					|| terrain.blockOccupied(placement)) {
+				return false;
+			}
+
+			if (opened.contains(placement.asLong())) {
+				BreakTier tier = terrain.verificationBreakTier(placement, capabilities.canBreakMedium());
+				if (!capabilities.canBreak()
+						|| tier == BreakTier.NONE
+						|| breaks >= capabilities.maxBreaks()
+						|| isForbiddenAction(
+								forbiddenActions,
+								ActionType.BREAK,
+								placement,
+								placement,
+								stand)) {
+					return false;
+				}
+
+				addBrokenWithCompanion(terrain, broken, placement);
+				breaks++;
+			} else if (!broken.contains(placement.asLong()) && !terrain.pillarBuildable(placement)) {
+				return false;
+			}
+
+			for (BlockPos clearance : List.of(head, stand)) {
+				Cell cell = virtualCell(terrain, placed, broken, opened, clearance);
+				if (!cell.loaded() || cell.hazardous()) {
+					return false;
+				}
+
+				if (cell.passable()) {
+					continue;
+				}
+				if (placed.contains(clearance.asLong())) {
+					return false;
+				}
+
+				BreakTier tier = terrain.verificationBreakTier(clearance, capabilities.canBreakMedium());
+				boolean mustRemoveForHigherPillar = objective.getY() > clearance.getY() + 1;
+				boolean canBreak = capabilities.canBreak()
+						&& tier != BreakTier.NONE
+						&& breaks < capabilities.maxBreaks();
+				boolean canOpen = !mustRemoveForHigherPillar
+						&& terrain.verificationOpenable(clearance);
+				if (!canBreak && !canOpen) {
+					return false;
+				}
+
+				boolean shouldOpen = canOpen;
+				ActionType clearType = shouldOpen ? ActionType.OPEN : ActionType.BREAK;
+				if (isForbiddenAction(
+						forbiddenActions,
+						clearType,
+						clearance,
+						placement,
+						stand)) {
+					return false;
+				}
+
+				if (shouldOpen) {
+					opened.add(clearance.asLong());
+					BlockPos companion = terrain.openCompanion(clearance);
+					if (companion != null) {
+						opened.add(companion.asLong());
+					}
+				} else {
+					addBrokenWithCompanion(terrain, broken, clearance);
+					breaks++;
+				}
+			}
+
+			if (isForbiddenAction(
+					forbiddenActions,
+					ActionType.PILLAR_UP,
+					placement,
+					placement,
+					stand)) {
+				return false;
+			}
+
+			placed.add(placement.asLong());
+			if (!terrain.bodyClear(stand, placed, broken, opened)) {
+				return false;
+			}
+
+			cursor.move(Direction.UP);
+		}
+
+		BlockPos verifiedTop = cursor.toImmutable();
+		if (isVirtualGoal(terrain, verifiedTop, objective, capabilities, placed, broken, opened)) {
+			return true;
+		}
+
+		// A broad roof may require bridge -> pillar -> lateral step/bridge. Reuse
+		// the horizontal verifier from the proven top state. Because the full
+		// required rise was consumed above, the recursive pass cannot repeat this
+		// pillar branch indefinitely; it only proves the final bounded lateral leg.
+		Node verifiedTopNode = new Node(
+				verifiedTop,
+				null,
+				List.of(),
+				Set.copyOf(placed),
+				Set.copyOf(broken),
+				Set.copyOf(opened),
+				placed.size(),
+				breaks,
+				0,
+				0.0D,
+				heuristic(verifiedTop, objective));
+		return hasVerifiedConstructedContinuation(
+				terrain,
+				verifiedTopNode,
+				objective,
+				capabilities,
+				forbiddenActions,
+				verificationBudget);
+	}
+
+	private static List<List<Direction>> verificationRoutes(
+			BlockPos start,
+			BlockPos objective,
+			int maximumSteps) {
+		int limit = Math.max(0, Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, maximumSteps));
+		if (limit <= 0) {
+			return List.of();
+		}
+
+		long dx = (long) objective.getX() - start.getX();
+		long dz = (long) objective.getZ() - start.getZ();
+		Set<List<Direction>> routes = new LinkedHashSet<>(84);
+		routes.add(axisOrderedRoute(dx, dz, true, limit));
+		routes.add(axisOrderedRoute(dx, dz, false, limit));
+
+		// Wider bounded offsets let a staged bridge prove a genuine switchback
+		// around broad walls, while the shared proof budget prevents the extra route
+		// diversity from multiplying into a server-tick spike.
+		int[] offsets = {-2, 2, -4, 4, -8, 8, -12, 12};
+		if (Math.abs(dx) >= Math.abs(dz)) {
+			for (int offset : offsets) {
+				List<Direction> route = new ArrayList<>(limit);
+				appendSteps(route, offset > 0 ? Direction.SOUTH : Direction.NORTH, Math.abs((long) offset), limit);
+				appendSteps(route, dx > 0 ? Direction.EAST : Direction.WEST, Math.abs(dx), limit);
+				long finalZ = dz - offset;
+				appendSteps(route, finalZ > 0 ? Direction.SOUTH : Direction.NORTH, Math.abs(finalZ), limit);
+				routes.add(List.copyOf(route));
+			}
+		} else {
+			for (int offset : offsets) {
+				List<Direction> route = new ArrayList<>(limit);
+				appendSteps(route, offset > 0 ? Direction.EAST : Direction.WEST, Math.abs((long) offset), limit);
+				appendSteps(route, dz > 0 ? Direction.SOUTH : Direction.NORTH, Math.abs(dz), limit);
+				long finalX = dx - offset;
+				appendSteps(route, finalX > 0 ? Direction.EAST : Direction.WEST, Math.abs(finalX), limit);
+				routes.add(List.copyOf(route));
+			}
+		}
+
+		// Also prove routes to nearby staging columns. This is essential when the
+		// objective stands on a roof or broad platform: a builder may need to bridge
+		// to a clear column, pillar beside the structure, then step/bridge laterally
+		// into melee range instead of trying to pillar through the target's floor.
+		int[][] approachOffsets = {
+			{-1, 0}, {1, 0}, {0, -1}, {0, 1},
+			{-1, -1}, {-1, 1}, {1, -1}, {1, 1}
+		};
+		for (int radius = 1; radius <= 4; radius++) {
+			for (int[] offset : approachOffsets) {
+				long approachDx = dx + (long) offset[0] * radius;
+				long approachDz = dz + (long) offset[1] * radius;
+				routes.add(axisOrderedRoute(approachDx, approachDz, true, limit));
+				routes.add(axisOrderedRoute(approachDx, approachDz, false, limit));
+			}
+		}
+
+		return List.copyOf(routes);
+	}
+
+	private static List<Direction> axisOrderedRoute(long dx, long dz, boolean xFirst, int maximumSteps) {
+		int limit = Math.max(0, Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, maximumSteps));
+		List<Direction> route = new ArrayList<>(limit);
+		if (xFirst) {
+			appendSteps(route, dx > 0 ? Direction.EAST : Direction.WEST, Math.abs(dx), limit);
+			appendSteps(route, dz > 0 ? Direction.SOUTH : Direction.NORTH, Math.abs(dz), limit);
+		} else {
+			appendSteps(route, dz > 0 ? Direction.SOUTH : Direction.NORTH, Math.abs(dz), limit);
+			appendSteps(route, dx > 0 ? Direction.EAST : Direction.WEST, Math.abs(dx), limit);
+		}
+		return List.copyOf(route);
+	}
+
+	private static void appendSteps(
+			List<Direction> route,
+			Direction direction,
+			long count,
+			int maximumSteps) {
+		long remaining = Math.max(0L, (long) maximumSteps - route.size());
+		int boundedCount = (int) Math.min(Math.max(0L, count), remaining);
+		for (int index = 0; index < boundedCount; index++) {
+			route.add(direction);
+		}
+	}
+
+	private static boolean exceedsManhattanHorizon(long dx, long dz, int horizon) {
+		long safeHorizon = Math.max(0, horizon);
+		long absoluteX = Math.abs(dx);
+		long absoluteZ = Math.abs(dz);
+		return absoluteX > safeHorizon || absoluteZ > safeHorizon - absoluteX;
+	}
+
+	private static boolean hasVerifiedVerticalContinuation(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<TerrainActionKey> forbiddenActions,
+			VerificationBudget verificationBudget,
+			VerificationAttemptBudget constructedAttemptBudget) {
+		if (!capabilities.canPillar()
+				|| !verificationBudget.hasRemaining()
+				|| objective.getY() <= node.feet().getY() + 1) {
+			return false;
+		}
+
+		double dx = (double) node.feet().getX() - objective.getX();
+		double dz = (double) node.feet().getZ() - objective.getZ();
+		double horizontalSquared = dx * dx + dz * dz;
+
+		int allowedVertical = Math.min(
+				capabilities.goalVerticalRange(),
+				(int) Math.floor(Math.sqrt(Math.max(0.0D, capabilities.goalRangeSquared() - horizontalSquared))));
+		int requiredRise = objective.getY() - node.feet().getY() - allowedVertical;
+		int horizon = Math.min(
+				MAX_VERIFIED_VERTICAL_FRONTIER,
+				Math.max(capabilities.verticalRange(), capabilities.verticalRange() * 4));
+		if (requiredRise <= 0 || requiredRise > horizon) {
+			return false;
+		}
+
+		BlockPos.Mutable cursor = node.feet().mutableCopy();
+		Set<Long> placed = new HashSet<>(node.placed());
+		Set<Long> broken = new HashSet<>(node.broken());
+		Set<Long> opened = new HashSet<>(node.opened());
+		int breaks = node.breaks();
+		for (int step = 0; step < requiredRise; step++) {
+			if (!verificationBudget.tryConsume()) {
+				return false;
+			}
+
+			BlockPos placement = cursor.toImmutable();
+			BlockPos stand = placement.up();
+			BlockPos head = stand.up();
+			Cell placementCell = virtualCell(terrain, placed, broken, opened, placement);
+
+			if (!placementCell.loaded()
+					|| placementCell.hazardous()
+					|| !placementCell.passable()
+					|| terrain.blockOccupied(placement)) {
+				return false;
+			}
+
+			if (opened.contains(placement.asLong())) {
+				BreakTier placementTier = terrain.verificationBreakTier(
+						placement,
+						capabilities.canBreakMedium());
+				if (!capabilities.canBreak()
+						|| placementTier == BreakTier.NONE
+						|| breaks >= capabilities.maxBreaks()
+						|| isForbiddenAction(
+								forbiddenActions,
+								ActionType.BREAK,
+								placement,
+								placement,
+								stand)) {
+					return false;
+				}
+
+				addBrokenWithCompanion(terrain, broken, placement);
+				breaks++;
+			} else if (!broken.contains(placement.asLong()) && !terrain.pillarBuildable(placement)) {
+				return false;
+			}
+
+			for (BlockPos clearance : List.of(head, stand)) {
+				Cell cell = virtualCell(terrain, placed, broken, opened, clearance);
+				if (!cell.loaded() || cell.hazardous()) {
+					return false;
+				}
+
+				if (cell.passable()) {
+					continue;
+				}
+				if (placed.contains(clearance.asLong())) {
+					return false;
+				}
+
+				BreakTier verificationTier = terrain.verificationBreakTier(
+						clearance,
+						capabilities.canBreakMedium());
+				boolean canBreak = capabilities.canBreak()
+						&& verificationTier != BreakTier.NONE
+						&& breaks < capabilities.maxBreaks();
+				boolean mustRemoveForHigherPillar = objective.getY() > clearance.getY() + 1;
+				boolean canOpen = !mustRemoveForHigherPillar
+						&& terrain.verificationOpenable(clearance);
+				boolean canClear = canBreak || canOpen;
+				if (!canClear) {
+					return false;
+				}
+
+				if (canOpen) {
+					if (isForbiddenAction(
+							forbiddenActions,
+							ActionType.OPEN,
+							clearance,
+							placement,
+							stand)) {
+						return false;
+					}
+					opened.add(clearance.asLong());
+					BlockPos companion = terrain.openCompanion(clearance);
+					if (companion != null) {
+						opened.add(companion.asLong());
+					}
+				} else {
+					if (isForbiddenAction(
+							forbiddenActions,
+							ActionType.BREAK,
+							clearance,
+							placement,
+							stand)) {
+						return false;
+					}
+					addBrokenWithCompanion(terrain, broken, clearance);
+					breaks++;
+				}
+			}
+
+			if (isForbiddenAction(
+					forbiddenActions,
+					ActionType.PILLAR_UP,
+					placement,
+					placement,
+					stand)) {
+				return false;
+			}
+
+			placed.add(placement.asLong());
+			if (!terrain.bodyClear(stand, placed, broken, opened)) {
+				return false;
+			}
+
+			cursor.move(Direction.UP);
+		}
+
+		BlockPos verifiedTop = cursor.toImmutable();
+		if (isVirtualGoal(terrain, verifiedTop, objective, capabilities, placed, broken, opened)) {
+			return true;
+		}
+
+		Node verifiedTopNode = new Node(
+				verifiedTop,
+				node,
+				List.of(),
+				Set.copyOf(placed),
+				Set.copyOf(broken),
+				Set.copyOf(opened),
+				node.placements() + requiredRise,
+				breaks,
+				node.depth(),
+				node.cost(),
+				heuristic(verifiedTop, objective));
+		return hasVerifiedConstructedContinuation(
+				terrain,
+				verifiedTopNode,
+				objective,
+				capabilities,
+				forbiddenActions,
+				constructedAttemptBudget);
+	}
+
+	private static Node nodeRoot(Node node) {
+		Node cursor = node;
+
+		while (cursor.parent() != null) {
+			cursor = cursor.parent();
+		}
+
+		return cursor;
+	}
+
+	private static boolean isBetterFallback(Node candidate, Node currentBest, BlockPos objective) {
+		boolean candidateNatural = isPureNatural(candidate);
+		boolean currentNatural = isPureNatural(currentBest);
+		if (candidateNatural && currentNatural) {
+			double candidateHorizontal = horizontalDistance(candidate.feet(), objective);
+			double currentHorizontal = horizontalDistance(currentBest.feet(), objective);
+			if (candidateHorizontal + 0.01D < currentHorizontal) {
+				return true;
+			}
+			if (currentHorizontal + 0.01D < candidateHorizontal) {
+				return false;
+			}
+		}
+
+		if (candidate.heuristic() + 0.01D < currentBest.heuristic()) {
+			return true;
+		}
+
+		return Math.abs(candidate.heuristic() - currentBest.heuristic()) <= 0.01D
+				&& candidate.cost() < currentBest.cost();
+	}
+
+	private static boolean isPureNatural(Node node) {
+		return node != null
+				&& node.placed().isEmpty()
+				&& node.broken().isEmpty()
+				&& node.opened().isEmpty();
+	}
+
+	private static double horizontalProgress(BlockPos start, BlockPos end, BlockPos objective) {
+		return horizontalDistance(start, objective) - horizontalDistance(end, objective);
+	}
+
+	private static double horizontalDistance(BlockPos pos, BlockPos objective) {
+		double dx = (double) pos.getX() - objective.getX();
+		double dz = (double) pos.getZ() - objective.getZ();
+		return Math.sqrt(dx * dx + dz * dz);
+	}
+
+	private static boolean isWithinGoalRange(BlockPos feet, BlockPos objective, Capabilities capabilities) {
+		double dx = (double) feet.getX() - objective.getX();
+		double dy = (double) feet.getY() - objective.getY();
+		double dz = (double) feet.getZ() - objective.getZ();
+		return Math.abs(dy) <= capabilities.goalVerticalRange()
+				&& dx * dx + dy * dy + dz * dz <= capabilities.goalRangeSquared();
+	}
+
+	private static boolean isGoal(
+			TerrainView terrain,
+			Node node,
+			BlockPos objective,
+			Capabilities capabilities) {
+		if (!isWithinGoalRange(node.feet(), objective, capabilities)) {
+			return false;
+		}
+
+		if (capabilities.goalRangeSquared() > 2.2501D || capabilities.goalVerticalRange() > 1) {
+			return true;
+		}
+
+		long dx = (long) objective.getX() - node.feet().getX();
+		long dz = (long) objective.getZ() - node.feet().getZ();
+		if (Math.abs(dx) != 1 || Math.abs(dz) != 1) {
+			return true;
+		}
+
+		// Diagonal melee range is not actionable when two orthogonal wall columns
+		// pinch the corner. Require at least one body-width aperture in the virtual
+		// world so a coordinate-close endpoint cannot make the mob stare forever.
+		BlockPos sideX = new BlockPos(objective.getX(), node.feet().getY(), node.feet().getZ());
+		BlockPos sideZ = new BlockPos(node.feet().getX(), node.feet().getY(), objective.getZ());
+		return isVirtualColumnClear(terrain, node, sideX) || isVirtualColumnClear(terrain, node, sideZ);
+	}
+
+	private static boolean isVirtualGoal(
+			TerrainView terrain,
+			BlockPos feet,
+			BlockPos objective,
+			Capabilities capabilities,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened) {
+		if (!isWithinGoalRange(feet, objective, capabilities)) {
+			return false;
+		}
+
+		if (capabilities.goalRangeSquared() > 2.2501D || capabilities.goalVerticalRange() > 1) {
+			return true;
+		}
+
+		long dx = (long) objective.getX() - feet.getX();
+		long dz = (long) objective.getZ() - feet.getZ();
+		if (Math.abs(dx) != 1 || Math.abs(dz) != 1) {
+			return true;
+		}
+
+		BlockPos sideX = new BlockPos(objective.getX(), feet.getY(), feet.getZ());
+		BlockPos sideZ = new BlockPos(feet.getX(), feet.getY(), objective.getZ());
+		return isVirtualColumnClear(terrain, placed, broken, opened, sideX)
+				|| isVirtualColumnClear(terrain, placed, broken, opened, sideZ);
+	}
+
+	private static boolean isVirtualColumnClear(TerrainView terrain, Node node, BlockPos feet) {
+		return isClearLoadedCell(virtualCell(terrain, node, feet))
+				&& isClearLoadedCell(virtualCell(terrain, node, feet.up()));
+	}
+
+	private static boolean isVirtualColumnClear(
+			TerrainView terrain,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			BlockPos feet) {
+		return isClearLoadedCell(virtualCell(terrain, placed, broken, opened, feet))
+				&& isClearLoadedCell(virtualCell(terrain, placed, broken, opened, feet.up()));
+	}
+
+	private static boolean insideBounds(BlockPos pos, BlockPos start, Capabilities capabilities) {
+		int dx = Math.abs(pos.getX() - start.getX());
+		int dz = Math.abs(pos.getZ() - start.getZ());
+		int dy = Math.abs(pos.getY() - start.getY());
+		return Math.max(dx, dz) <= capabilities.horizontalRadius() && dy <= capabilities.verticalRange();
+	}
+
+	/**
+	 * Validates cells swept by a one-block ascent or bounded descent that are not
+	 * part of the destination's feet/head column. Destination cells may be
+	 * opened or mined by {@link #resolveColumn}; the remaining sweep must already
+	 * be clear so the returned plan never implies walking through an overhang or
+	 * dropping through a wall.
+	 */
+	private static boolean hasClearTransitionEnvelope(
+			TerrainView terrain,
+			Node current,
+			BlockPos stand,
+			MoveKind moveKind) {
+		if (moveKind == MoveKind.LEVEL) {
+			return true;
+		}
+
+		if (moveKind == MoveKind.UP) {
+			Cell overhead = virtualCell(terrain, current, current.feet().up(2));
+			return isClearLoadedCell(overhead);
+		}
+
+		int currentY = current.feet().getY();
+
+		for (int y = stand.getY() + 2; y <= currentY + 1; y++) {
+			BlockPos sweptPos = new BlockPos(stand.getX(), y, stand.getZ());
+			Cell swept = virtualCell(terrain, current, sweptPos);
+
+			if (!isClearLoadedCell(swept)
+					|| terrain.occupied(new BlockPos(stand.getX(), Math.max(stand.getY(), y - 1), stand.getZ()))) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	private static boolean isClearLoadedCell(Cell cell) {
+		return cell.loaded() && cell.passable() && !cell.hazardous();
+	}
+
+	private static Direction[] orderedDirections(BlockPos from, BlockPos objective) {
+		Direction[] directions = HORIZONTAL_DIRECTIONS.clone();
+		Arrays.sort(directions, Comparator.comparingDouble(direction -> heuristic(from.offset(direction), objective)));
+		return directions;
+	}
+
+	private static double heuristic(BlockPos pos, BlockPos objective) {
+		double horizontal = horizontalDistance(pos, objective);
+		return horizontal + Math.abs(pos.getY() - objective.getY()) * VERTICAL_HEURISTIC_WEIGHT;
+	}
+
+	private static StateKey stateKey(Node node) {
+		return new StateKey(node.feet(), node.placed(), node.broken(), node.opened());
+	}
+
+	private static boolean containsLabel(List<SearchLabel> labels, double cost, int depth) {
+		if (labels == null) {
+			return false;
+		}
+
+		for (SearchLabel label : labels) {
+			if (Math.abs(label.cost() - cost) <= 0.0001D && label.depth() == depth) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static boolean isDominated(List<SearchLabel> labels, double cost, int depth) {
+		for (SearchLabel label : labels) {
+			if (label.cost() <= cost + 0.01D && label.depth() <= depth) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static boolean dominates(double cost, int depth, SearchLabel other) {
+		return cost <= other.cost() + 0.01D
+				&& depth <= other.depth()
+				&& (cost + 0.01D < other.cost() || depth < other.depth());
+	}
+
+	private static Set<Long> copyAndAdd(Set<Long> source, long value) {
+		Set<Long> copy = new HashSet<>(source);
+		copy.add(value);
+		return Set.copyOf(copy);
+	}
+
+	private static Set<Long> copyAndBreak(TerrainView terrain, Set<Long> source, BlockPos pos) {
+		Set<Long> copy = new HashSet<>(source);
+		addBrokenWithCompanion(terrain, copy, pos);
+		return Set.copyOf(copy);
+	}
+
+	private static void addBrokenWithCompanion(
+			TerrainView terrain,
+			Set<Long> broken,
+			BlockPos pos) {
+		broken.add(pos.asLong());
+		BlockPos companion = terrain.openCompanion(pos);
+		if (companion != null) {
+			// Vanilla removes both halves of a door when either half breaks. Mirror
+			// that atomic world result so a later pillar step never schedules a
+			// redundant break against the companion that will already be air.
+			broken.add(companion.asLong());
+		}
+	}
+
+	private static boolean containsForbiddenAction(
+			List<TerrainAction> actions,
+			Set<TerrainActionKey> forbiddenActions) {
+		if (forbiddenActions == null || forbiddenActions.isEmpty()) {
+			return false;
+		}
+
+		for (TerrainAction action : actions) {
+			if (forbiddenActions.contains(TerrainActionKey.of(action))) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static boolean isForbiddenAction(
+			Set<TerrainActionKey> forbiddenActions,
+			ActionType type,
+			BlockPos blockPos,
+			BlockPos sourcePos,
+			BlockPos standPos) {
+		return forbiddenActions != null
+				&& !forbiddenActions.isEmpty()
+				&& forbiddenActions.contains(new TerrainActionKey(type, blockPos, sourcePos, standPos));
+	}
+
+	private static boolean hasForbiddenActionForBlock(
+			Set<TerrainActionKey> forbiddenActions,
+			ActionType type,
+			BlockPos blockPos) {
+		if (forbiddenActions == null || forbiddenActions.isEmpty()) {
+			return false;
+		}
+
+		for (TerrainActionKey action : forbiddenActions) {
+			if (action.type() == type && action.blockPos().equals(blockPos)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	enum ActionType {
+		MOVE,
+		WATER_EXIT,
+		DROP_DOWN,
+		OPEN,
+		OPEN_AND_DROP,
+		BREAK,
+		PLACE_BRIDGE,
+		PLACE_STEP,
+		PILLAR_UP
+	}
+
+	record TerrainAction(
+			ActionType type,
+			BlockPos blockPos,
+			BlockPos sourcePos,
+			BlockPos standPos,
+			BreakTier breakTier) {
+		boolean modifiesWorld() {
+			return this.type == ActionType.OPEN
+					|| this.type == ActionType.OPEN_AND_DROP
+					|| this.type == ActionType.BREAK
+					|| this.type == ActionType.PLACE_BRIDGE
+					|| this.type == ActionType.PLACE_STEP
+					|| this.type == ActionType.PILLAR_UP;
+		}
+	}
+
+	record TerrainActionKey(ActionType type, BlockPos blockPos, BlockPos sourcePos, BlockPos standPos) {
+		TerrainActionKey {
+			blockPos = blockPos.toImmutable();
+			sourcePos = sourcePos.toImmutable();
+			standPos = (type == ActionType.BREAK || type == ActionType.OPEN)
+					? sourcePos
+					: standPos.toImmutable();
+		}
+
+		static TerrainActionKey of(TerrainAction action) {
+			return new TerrainActionKey(
+					action.type(),
+					action.blockPos().toImmutable(),
+					action.sourcePos().toImmutable(),
+					action.standPos().toImmutable());
+		}
+	}
+
+	record TerrainPlan(
+			BlockPos start,
+			BlockPos objective,
+			BlockPos endpoint,
+			List<TerrainAction> actions,
+			double cost,
+			int expandedNodes,
+			int placements,
+			int breaks,
+			boolean reachesGoal) {
+	}
+
+	record Capabilities(
+			boolean canPlaceSupport,
+			boolean canBuildUp,
+			boolean canPillar,
+			boolean canBreak,
+			boolean canBreakMedium,
+			boolean canOpen,
+			int maxPlacements,
+			int maxBreaks,
+			int maxSafeDrop,
+			int horizontalRadius,
+			int verticalRange,
+			int maxExpandedNodes,
+			int maxActions,
+			double goalRangeSquared,
+			int goalVerticalRange) {
+	}
+
+	interface TerrainView {
+		Cell cell(BlockPos pos);
+
+		/** True only for a loaded water cell; other fluids, including lava, are false. */
+		default boolean isWater(BlockPos pos) {
+			return false;
+		}
+
+		default boolean isLava(BlockPos pos) {
+			return false;
+		}
+
+		default boolean hasFluid(BlockPos pos) {
+			return isWater(pos) || isLava(pos);
+		}
+
+		/** Exact collision check for a body centered at a water waypoint. */
+		default boolean waterBodyClear(BlockPos feetPos) {
+			return isWater(feetPos) && !isLava(feetPos);
+		}
+
+		/** Exact swept-body check between adjacent water/shore waypoints. */
+		default boolean waterTransitionClear(BlockPos source, BlockPos destination) {
+			return source != null
+					&& destination != null
+					&& Math.abs(source.getX() - destination.getX())
+							+ Math.abs(source.getY() - destination.getY())
+							+ Math.abs(source.getZ() - destination.getZ()) == 1;
+		}
+
+		/** Dynamic hard blocker for a water route; organized Crossed remain soft. */
+		default boolean waterExitOccupied(BlockPos feetPos) {
+			return occupied(feetPos);
+		}
+
+		/** Returns whether another entity intersects a mob-sized body at this feet position. */
+		boolean occupied(BlockPos feetPos);
+
+		/** Returns whether another entity intersects this exact block volume. */
+		default boolean blockOccupied(BlockPos blockPos) {
+			return occupied(blockPos);
+		}
+
+		/** Planning check for a pillar cell after the actor jumps clear. */
+		default boolean pillarBuildable(BlockPos blockPos) {
+			return cell(blockPos).buildable();
+		}
+
+		/**
+		 * Validates a mob-sized body against real collision geometry at a stable
+		 * standing height. Synthetic test views and virtual edits use the discrete
+		 * cell model; world-backed views override this for slabs, stairs, snow,
+		 * doors, fences, walls, and other partial shapes.
+		 */
+		default boolean bodyClear(BlockPos feetPos) {
+			return true;
+		}
+
+		default boolean bodyClear(
+				BlockPos feetPos,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			return bodyClear(feetPos);
+		}
+
+		/**
+		 * Exact swept-body check between adjacent stable land stands after applying
+		 * the route's virtual placements, breaks, and openings.
+		 */
+		default boolean landTransitionClear(
+				BlockPos source,
+				BlockPos destination,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			return source != null && destination != null;
+		}
+
+		/** Distinguishes an open or closed floor hatch from doors and fence gates. */
+		default boolean isDropTrapdoor(BlockPos blockPos) {
+			return false;
+		}
+
+		/**
+		 * Validates the continuous body volume swept while falling through a virtually
+		 * opened hatch. Discrete synthetic views may rely on the explicit chute checks
+		 * performed by the planner; world views provide exact collision geometry.
+		 */
+		default boolean openDropBodyClear(
+				BlockPos source,
+				BlockPos landing,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			return true;
+		}
+
+		/**
+		 * Validates the horizontal body sweep from a stable source into an adjacent
+		 * already-open hatch before the vertical fall begins. Same-column hatch
+		 * openings have no horizontal approach and return true.
+		 */
+		default boolean openDropEntryClear(
+				BlockPos source,
+				BlockPos entry,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			return true;
+		}
+
+		/**
+		 * Validates the complete horizontal-entry and vertical body sweep of an
+		 * ordinary multi-block ledge drop. Implementations must reject fluids,
+		 * hazards, fall-altering blocks, collisions, and collidable entities.
+		 */
+		default boolean dropBodyClear(
+				BlockPos source,
+				BlockPos landing,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened,
+				int maximumSafeDrop) {
+			return true;
+		}
+
+		/** Returns the other half of a door that opens atomically, if present. */
+		default BlockPos openCompanion(BlockPos blockPos) {
+			return null;
+		}
+
+		/**
+		 * Loaded-neighbor safety gate for an edit that would open this cell. World
+		 * views reject adjacent fluid or an unknown neighboring chunk; synthetic
+		 * views may override it to exercise the same proof rule.
+		 */
+		default boolean mutationEnvironmentSafe(BlockPos blockPos) {
+			return true;
+		}
+
+		/** Loaded-only feasibility classification used by rolling-horizon proof. */
+		default BreakTier verificationBreakTier(BlockPos blockPos, boolean allowMedium) {
+			if (!CrossedTerrainPlanner.isMutationEnvironmentSafe(this, blockPos)) {
+				return BreakTier.NONE;
+			}
+			Cell cell = cell(blockPos);
+			return cell.breakTier() == BreakTier.MEDIUM && !allowMedium
+					? BreakTier.NONE
+					: cell.breakTier();
+		}
+
+		/** Loaded/protection-aware door feasibility for rolling proofs beyond the local scan radius. */
+		default boolean verificationOpenable(BlockPos blockPos) {
+			return CrossedTerrainPlanner.isMutationEnvironmentSafe(this, blockPos)
+					&& cell(blockPos).openable();
+		}
+	}
+
+	record Cell(
+			boolean loaded,
+			boolean passable,
+			boolean solid,
+			boolean buildable,
+			boolean openable,
+			boolean hazardous,
+			BreakTier breakTier) {
+		static Cell virtualAir() {
+			return new Cell(true, true, false, true, false, false, BreakTier.NONE);
+		}
+
+		static Cell virtualSolid() {
+			return new Cell(true, false, true, false, false, false, BreakTier.NONE);
+		}
+
+		static Cell virtualOpened() {
+			// Opening changes collision but does not replace the block with air. In
+			// particular, it must never become a virtual cobblestone placement cell.
+			return new Cell(true, true, false, false, false, false, BreakTier.NONE);
+		}
+	}
+
+	private enum MoveKind {
+		LEVEL,
+		UP,
+		DOWN
+	}
+
+	private record ColumnResolution(
+			List<TerrainAction> actions,
+			Set<Long> broken,
+			Set<Long> opened,
+			int breaks,
+			double cost) {
+	}
+
+	private record VerificationClearance(int breaks, int actions) {
+	}
+
+	/**
+	 * Exact virtual-world search identity. Java maps still tolerate ordinary hash
+	 * collisions by checking record equality; unlike the previous XOR key, two
+	 * different edit overlays can never be treated as the same state.
+	 */
+	private record StateKey(BlockPos feet, Set<Long> placed, Set<Long> broken, Set<Long> opened) {
+	}
+
+	private record ConstructionBranchKey(ActionType type, BlockPos firstStand) {
+		private ConstructionBranchKey {
+			firstStand = firstStand.toImmutable();
+		}
+	}
+
+	/** A Pareto label keeps both cost and remaining action capacity significant. */
+	private record SearchLabel(double cost, int depth) {
+	}
+
+	private record VerifiedNaturalFallback(Node node, int expandedNodes) {
+	}
+
+	private record WaterSearchNode(BlockPos pos, WaterSearchNode parent, int depth, long order) {
+	}
+
+	private record WaterExitCandidate(
+			WaterSearchNode parent,
+			BlockPos shore,
+			double score,
+			double shoreHeuristic) {
+	}
+
+	private record ExcavationProofState(
+			BlockPos feet,
+			Set<Long> broken,
+			Set<Long> opened,
+			int usedActions,
+			int usedBreaks,
+			int rises) {
+	}
+
+	private record ConstructedProofState(
+			BlockPos feet,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			int placements,
+			int breaks,
+			int actions) {
+	}
+
+	private record ConstructedProofKey(
+			BlockPos feet,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened) {
+	}
+
+	private record ConstructedClearance(
+			Set<Long> broken,
+			Set<Long> opened,
+			int breaks,
+			int actions) {
+	}
+
+	private static final class SearchBudget {
+		private int remaining;
+
+		private SearchBudget(int remaining) {
+			this.remaining = Math.max(0, remaining);
+		}
+
+		private boolean tryConsume() {
+			if (this.remaining <= 0) {
+				return false;
+			}
+
+			this.remaining--;
+			return true;
+		}
+	}
+
+	/**
+	 * One shared allowance for every rolling-horizon proof attempted by a single
+	 * planner call. The old independent per-candidate horizons could multiply into
+	 * hundreds of thousands of cell probes after the bounded A* had already ended.
+	 */
+	private static final class VerificationBudget {
+		private int remaining;
+		private int used;
+
+		private VerificationBudget(int maximumSteps) {
+			this.remaining = Math.max(0, maximumSteps);
+		}
+
+		private boolean tryConsume() {
+			if (this.remaining <= 0) {
+				return false;
+			}
+
+			this.remaining--;
+			this.used++;
+			return true;
+		}
+
+		private int used() {
+			return this.used;
+		}
+
+		private int remaining() {
+			return this.remaining;
+		}
+
+		private boolean hasRemaining() {
+			return this.remaining > 0;
+		}
+	}
+
+	/** A fair per-route slice that still charges every probe to the global cap. */
+	private static final class VerificationAttemptBudget {
+		private final VerificationBudget shared;
+		private int remaining;
+
+		private VerificationAttemptBudget(VerificationBudget shared, int maximumSteps) {
+			this.shared = shared;
+			this.remaining = Math.max(0, maximumSteps);
+		}
+
+		private boolean tryConsume() {
+			if (this.remaining <= 0 || !this.shared.tryConsume()) {
+				return false;
+			}
+
+			this.remaining--;
+			return true;
+		}
+
+		private int remaining() {
+			return this.shared == null ? 0 : Math.min(this.remaining, this.shared.remaining());
+		}
+
+		private boolean hasRemaining() {
+			return remaining() > 0;
+		}
+	}
+
+	private record Node(
+			BlockPos feet,
+			Node parent,
+			List<TerrainAction> incomingActions,
+			Set<Long> placed,
+			Set<Long> broken,
+			Set<Long> opened,
+			int placements,
+			int breaks,
+			int depth,
+			double cost,
+			double heuristic) {
+		static Node start(BlockPos feet, double heuristic) {
+			return new Node(
+					feet.toImmutable(),
+					null,
+					List.of(),
+					Set.of(),
+					Set.of(),
+					Set.of(),
+					0,
+					0,
+					0,
+					0.0D,
+					heuristic);
+		}
+
+		double estimatedTotalCost() {
+			return this.cost + this.heuristic;
+		}
+	}
+
+	private static final class WorldTerrainView implements TerrainView {
+		private final AbstractCrossedEntity mob;
+		private final World world;
+		private final Capabilities capabilities;
+		private final Long2ObjectOpenHashMap<Cell> cache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> bodyClearCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> waterBodyClearCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> waterCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> lavaCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> fluidCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> waterOccupancyCache = new Long2ObjectOpenHashMap<>();
+		private final Map<WaterTransitionKey, Boolean> waterTransitionCache = new HashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> occupancyCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> blockOccupancyCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Double> standYCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> mutationSafetyCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<BreakTier> weakVerificationBreakCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<BreakTier> mediumVerificationBreakCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> verificationOpenableCache = new Long2ObjectOpenHashMap<>();
+
+		private WorldTerrainView(AbstractCrossedEntity mob, Capabilities capabilities) {
+			this.mob = mob;
+			this.world = mob.getWorld();
+			this.capabilities = capabilities;
+		}
+
+		@Override
+		public Cell cell(BlockPos pos) {
+			return this.cache.computeIfAbsent(pos.asLong(), ignored -> classify(pos));
+		}
+
+		@Override
+		public boolean isWater(BlockPos pos) {
+			return this.waterCache.computeIfAbsent(
+					pos.asLong(),
+					ignored -> isLoaded(pos) && this.world.getFluidState(pos).isIn(FluidTags.WATER));
+		}
+
+		@Override
+		public boolean isLava(BlockPos pos) {
+			return this.lavaCache.computeIfAbsent(
+					pos.asLong(),
+					ignored -> isLoaded(pos) && this.world.getFluidState(pos).isIn(FluidTags.LAVA));
+		}
+
+		@Override
+		public boolean hasFluid(BlockPos pos) {
+			return this.fluidCache.computeIfAbsent(
+					pos.asLong(),
+					ignored -> !isLoaded(pos) || !this.world.getFluidState(pos).isEmpty());
+		}
+
+		@Override
+		public boolean waterBodyClear(BlockPos feetPos) {
+			return this.waterBodyClearCache.computeIfAbsent(
+					feetPos.asLong(),
+					ignored -> computeWaterBodyClear(feetPos));
+		}
+
+		private boolean computeWaterBodyClear(BlockPos feetPos) {
+			if (!isWater(feetPos) || isLava(feetPos)) {
+				return false;
+			}
+			BlockPos below = feetPos.down();
+			if (!isLoaded(below)
+					|| !this.world.isInBuildLimit(below)
+					|| !this.world.getWorldBorder().contains(below)
+					|| this.world.getBlockState(feetPos).isOf(Blocks.BUBBLE_COLUMN)
+					|| this.world.getBlockState(below).isOf(Blocks.MAGMA_BLOCK)
+					|| CrossedTerrainGeometry.isHazardous(this.world.getBlockState(below))) {
+				return false;
+			}
+
+			double centerX = feetPos.getX() + 0.5D;
+			double centerZ = feetPos.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			Box body = new Box(
+					centerX - halfWidth,
+					feetPos.getY() + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					feetPos.getY() + height,
+					centerZ + halfWidth);
+			return waterSweepClear(body);
+		}
+
+		@Override
+		public boolean waterTransitionClear(BlockPos source, BlockPos destination) {
+			if (source == null || destination == null) {
+				return false;
+			}
+			return this.waterTransitionCache.computeIfAbsent(
+					new WaterTransitionKey(source.asLong(), destination.asLong()),
+					ignored -> computeWaterTransitionClear(source, destination));
+		}
+
+		private boolean computeWaterTransitionClear(BlockPos source, BlockPos destination) {
+			if (source == null || destination == null || !waterBodyClear(source)) {
+				return false;
+			}
+
+			int dx = Math.abs(source.getX() - destination.getX());
+			int dy = Math.abs(source.getY() - destination.getY());
+			int dz = Math.abs(source.getZ() - destination.getZ());
+			boolean adjacentWater = dx + dy + dz == 1 && isWater(destination);
+			boolean adjacentShore = dx + dz == 1 && dy <= 2 && !hasFluid(destination);
+			if (!adjacentWater && !adjacentShore) {
+				return false;
+			}
+
+			double destinationY;
+			if (adjacentWater) {
+				if (!waterBodyClear(destination)) {
+					return false;
+				}
+				destinationY = destination.getY();
+			} else {
+				if (!bodyClear(destination)) {
+					return false;
+				}
+				destinationY = standY(destination);
+				if (!Double.isFinite(destinationY)) {
+					return false;
+				}
+			}
+
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			if (adjacentWater && source.getY() != destination.getY()) {
+				return waterSweepClear(verticalWaterSweep(
+						source,
+						source.getY(),
+						destinationY,
+						halfWidth,
+						height));
+			}
+			if (adjacentWater || Math.abs(destinationY - source.getY()) < 1.0E-6D) {
+				return waterSweepClear(horizontalWaterSweep(
+						source,
+						destination,
+						destinationY,
+						halfWidth,
+						height));
+			}
+
+			// A raised full-block bank must not fail because one large rectangular
+			// envelope includes the riser beneath the destination stand. Swim vertically
+			// in the water column, then translate at the safe dry stand height. Descending
+			// uses the inverse order for the same reason.
+			if (destinationY > source.getY()) {
+				return waterSweepClear(verticalWaterSweep(
+						source,
+						source.getY(),
+						destinationY,
+						halfWidth,
+						height))
+						&& waterSweepClear(horizontalWaterSweep(
+								source,
+								destination,
+								destinationY,
+								halfWidth,
+								height));
+			}
+
+			return waterSweepClear(horizontalWaterSweep(
+					source,
+					destination,
+					source.getY(),
+					halfWidth,
+					height))
+					&& waterSweepClear(verticalWaterSweep(
+							destination,
+							destinationY,
+							source.getY(),
+							halfWidth,
+							height));
+		}
+
+		private static Box horizontalWaterSweep(
+				BlockPos source,
+				BlockPos destination,
+				double y,
+				double halfWidth,
+				double height) {
+			double sourceX = source.getX() + 0.5D;
+			double sourceZ = source.getZ() + 0.5D;
+			double destinationX = destination.getX() + 0.5D;
+			double destinationZ = destination.getZ() + 0.5D;
+			return new Box(
+					Math.min(sourceX, destinationX) - halfWidth,
+					y + 0.001D,
+					Math.min(sourceZ, destinationZ) - halfWidth,
+					Math.max(sourceX, destinationX) + halfWidth,
+					y + height,
+					Math.max(sourceZ, destinationZ) + halfWidth);
+		}
+
+		private static Box verticalWaterSweep(
+				BlockPos column,
+				double lowY,
+				double highY,
+				double halfWidth,
+				double height) {
+			double centerX = column.getX() + 0.5D;
+			double centerZ = column.getZ() + 0.5D;
+			return new Box(
+					centerX - halfWidth,
+					Math.min(lowY, highY) + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					Math.max(lowY, highY) + height,
+					centerZ + halfWidth);
+		}
+
+		private record WaterTransitionKey(long source, long destination) {
+		}
+
+		private boolean waterSweepClear(Box sweep) {
+			BlockPos minimum = BlockPos.ofFloored(sweep.minX, sweep.minY, sweep.minZ);
+			BlockPos maximum = BlockPos.ofFloored(
+					sweep.maxX - 0.0001D,
+					sweep.maxY - 0.0001D,
+					sweep.maxZ - 0.0001D);
+			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+				if (!isLoaded(pos)
+						|| !this.world.isInBuildLimit(pos)
+						|| !this.world.getWorldBorder().contains(pos)) {
+					return false;
+				}
+
+				BlockState state = this.world.getBlockState(pos);
+				if (!state.getFluidState().isEmpty() && !state.getFluidState().isIn(FluidTags.WATER)) {
+					return false;
+				}
+				if (state.isOf(Blocks.BUBBLE_COLUMN)
+						|| CrossedTerrainGeometry.isHazardous(state) && !state.isOf(Blocks.WATER)) {
+					return false;
+				}
+				for (Box local : state.getCollisionShape(this.world, pos).getBoundingBoxes()) {
+					if (sweep.intersects(local.offset(pos))) {
+						return false;
+					}
+				}
+			}
+
+			return true;
+		}
+
+		@Override
+		public boolean occupied(BlockPos feetPos) {
+			return this.occupancyCache.computeIfAbsent(feetPos.asLong(), ignored -> computeOccupied(feetPos));
+		}
+
+		@Override
+		public boolean waterExitOccupied(BlockPos feetPos) {
+			return this.waterOccupancyCache.computeIfAbsent(
+					feetPos.asLong(),
+					ignored -> computeWaterExitOccupied(feetPos));
+		}
+
+		private boolean computeWaterExitOccupied(BlockPos feetPos) {
+			double centerX = feetPos.getX() + 0.5D;
+			double centerZ = feetPos.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.001D);
+			Box body = new Box(
+					centerX - halfWidth,
+					feetPos.getY() + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					feetPos.getY() + height,
+					centerZ + halfWidth);
+			return !this.world.getOtherEntities(
+					this.mob,
+					body,
+					entity -> CrossedTerrainGeometry.isHardTransientTerrainObstacle(entity)
+							&& entity != this.mob.getTarget()
+							&& !(entity instanceof AbstractCrossedEntity)).isEmpty();
+		}
+
+		private boolean computeOccupied(BlockPos feetPos) {
+			double centerX = feetPos.getX() + 0.5D;
+			double centerZ = feetPos.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.001D);
+			Box body = new Box(
+					centerX - halfWidth,
+					feetPos.getY() + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					feetPos.getY() + height,
+					centerZ + halfWidth);
+			// Other Crossed are dynamic route users, not terrain. Execution claims and
+			// live no-progress handling serialize them without making a crowded pack
+			// conclude that the only corridor is permanently unreachable.
+			return !this.world.getOtherEntities(
+					this.mob,
+					body,
+					entity -> CrossedTerrainGeometry.isHardTransientTerrainObstacle(entity)
+							&& !(entity instanceof AbstractCrossedEntity)).isEmpty();
+		}
+
+		private boolean isHardDropPlanningObstacle(Entity entity) {
+			if (!CrossedTerrainGeometry.isHardTransientTerrainObstacle(entity)
+					|| entity == this.mob.getTarget()) {
+				return false;
+			}
+			if (!(entity instanceof AbstractCrossedEntity other)) {
+				return true;
+			}
+
+			return !CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+					this.mob.getActiveRaidId(),
+					this.mob.getHuntingPartyId(),
+					this.mob.getCrewId(),
+					true,
+					other.getActiveRaidId(),
+					other.getHuntingPartyId(),
+					other.getCrewId(),
+					true);
+		}
+
+		@Override
+		public boolean blockOccupied(BlockPos blockPos) {
+			return this.blockOccupancyCache.computeIfAbsent(blockPos.asLong(), ignored ->
+					!this.world.getOtherEntities(
+							this.mob,
+							new Box(blockPos).contract(0.001D),
+							CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty());
+		}
+
+		private BlockPos normalizeStart(BlockPos rawStart) {
+			if (isWater(rawStart) && waterBodyClear(rawStart)) {
+				return rawStart.toImmutable();
+			}
+
+			if (isDiscreteStandValid(rawStart)) {
+				return rawStart.toImmutable();
+			}
+
+			// At the water surface, vanilla buoyancy places the floored entity feet in
+			// the air cell immediately above the fluid. Normalize back to the verified
+			// water column so a long swim keeps using one bounded WATER_EXIT route instead
+			// of dropping the plan and rescanning after every block.
+			BlockPos waterBelow = rawStart.down();
+			if (this.mob.getY() <= rawStart.getY() + 0.35D
+					&& isWater(waterBelow)
+					&& waterBodyClear(waterBelow)) {
+				return waterBelow.toImmutable();
+			}
+
+			// BlockPos floors the entity's actual Y. On a bottom slab, carpet, or
+			// snow layer that position names the support block itself rather than the
+			// path node above it. Normalize upward while keeping executor tolerances
+			// close enough to the actor's real feet position.
+			BlockPos above = rawStart.up();
+			if (isDiscreteStandValid(above)) {
+				return above.toImmutable();
+			}
+
+			// At a cliff edge the entity center can cross a block boundary while its
+			// collision footprint is still safely resting on the previous support.
+			// Choose the closest valid neighboring stand within that footprint so the
+			// planner can bridge from the real ledge instead of rejecting the raw,
+			// unsupported center coordinate. Executor centering/reach checks still
+			// revalidate this source before any world edit.
+			BlockPos best = null;
+			double bestDistanceSquared = Double.POSITIVE_INFINITY;
+			for (int dy = 0; dy <= 1; dy++) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if (dx == 0 && dz == 0) {
+							continue;
+						}
+
+						BlockPos candidate = rawStart.add(dx, dy, dz);
+						if (!isDiscreteStandValid(candidate)) {
+							continue;
+						}
+
+						double standY = standY(candidate);
+						if (!CrossedTerrainGeometry.isWithinActionSourceTolerance(
+								this.mob.getX(),
+								this.mob.getY(),
+								this.mob.getZ(),
+								candidate,
+								standY)) {
+							continue;
+						}
+
+						double deltaX = candidate.getX() + 0.5D - this.mob.getX();
+						double deltaY = standY - this.mob.getY();
+						double deltaZ = candidate.getZ() + 0.5D - this.mob.getZ();
+						double distanceSquared = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ;
+						if (distanceSquared < bestDistanceSquared) {
+							best = candidate.toImmutable();
+							bestDistanceSquared = distanceSquared;
+						}
+					}
+				}
+			}
+
+			return best == null ? rawStart.toImmutable() : best;
+		}
+
+		@Override
+		public boolean bodyClear(BlockPos feetPos) {
+			return this.bodyClearCache.computeIfAbsent(feetPos.asLong(), ignored -> computeBodyClear(feetPos));
+		}
+
+		@Override
+		public boolean bodyClear(
+				BlockPos feetPos,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			if ((placed == null || placed.isEmpty())
+					&& (broken == null || broken.isEmpty())
+					&& (opened == null || opened.isEmpty())) {
+				return bodyClear(feetPos);
+			}
+
+			return computeBodyClear(feetPos, placed, broken, opened);
+		}
+
+		@Override
+		public boolean landTransitionClear(
+				BlockPos source,
+				BlockPos destination,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			if (source == null || destination == null) {
+				return false;
+			}
+			int dx = Math.abs(source.getX() - destination.getX());
+			int dz = Math.abs(source.getZ() - destination.getZ());
+			if (dx + dz != 1) {
+				return false;
+			}
+
+			double sourceY = virtualStandY(source, placed, broken, opened);
+			double destinationY = virtualStandY(destination, placed, broken, opened);
+			if (!Double.isFinite(sourceY) || !Double.isFinite(destinationY)) {
+				return false;
+			}
+
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			if (destinationY > sourceY + 1.0E-6D) {
+				return virtualLandSweepClear(
+						verticalWaterSweep(source, sourceY, destinationY, halfWidth, height),
+						placed, broken, opened)
+						&& virtualLandSweepClear(
+								horizontalWaterSweep(source, destination, destinationY, halfWidth, height),
+								placed, broken, opened);
+			}
+			if (destinationY < sourceY - 1.0E-6D) {
+				return virtualLandSweepClear(
+						horizontalWaterSweep(source, destination, sourceY, halfWidth, height),
+						placed, broken, opened)
+						&& virtualLandSweepClear(
+								verticalWaterSweep(destination, destinationY, sourceY, halfWidth, height),
+								placed, broken, opened);
+			}
+			return virtualLandSweepClear(
+					horizontalWaterSweep(source, destination, sourceY, halfWidth, height),
+					placed, broken, opened);
+		}
+
+		private double virtualStandY(
+				BlockPos feetPos,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			long floorKey = feetPos.down().asLong();
+			if (containsPacked(placed, floorKey)) {
+				return feetPos.getY();
+			}
+			if (containsPacked(broken, floorKey) || containsPacked(opened, floorKey)) {
+				return Double.NaN;
+			}
+			return standY(feetPos);
+		}
+
+		private boolean virtualLandSweepClear(
+				Box sweep,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			BlockPos minimum = BlockPos.ofFloored(sweep.minX, sweep.minY, sweep.minZ);
+			BlockPos maximum = BlockPos.ofFloored(
+					sweep.maxX - 0.0001D,
+					sweep.maxY - 0.0001D,
+					sweep.maxZ - 0.0001D);
+			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+				if (!isLoaded(pos)) {
+					return false;
+				}
+				long key = pos.asLong();
+				if (containsPacked(broken, key)) {
+					continue;
+				}
+
+				VoxelShape shape;
+				if (containsPacked(placed, key)) {
+					shape = VoxelShapes.fullCube();
+				} else {
+					BlockState state = this.world.getBlockState(pos);
+					if (!state.getFluidState().isEmpty() || CrossedTerrainGeometry.isHazardous(state)) {
+						return false;
+					}
+					if (containsPacked(opened, key)
+							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
+						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
+					}
+					shape = state.getCollisionShape(this.world, pos);
+				}
+
+				for (Box local : shape.getBoundingBoxes()) {
+					if (sweep.intersects(local.offset(pos))) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		@Override
+		public BlockPos openCompanion(BlockPos blockPos) {
+			if (!isLoaded(blockPos)) {
+				return null;
+			}
+
+			BlockState state = this.world.getBlockState(blockPos);
+			if (!(state.getBlock() instanceof DoorBlock)
+					|| !state.contains(net.minecraft.state.property.Properties.DOUBLE_BLOCK_HALF)) {
+				return null;
+			}
+
+			return state.get(net.minecraft.state.property.Properties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.LOWER
+					? blockPos.up()
+					: blockPos.down();
+		}
+
+		@Override
+		public boolean isDropTrapdoor(BlockPos blockPos) {
+			if (!isLoaded(blockPos)) {
+				return false;
+			}
+
+			BlockState state = this.world.getBlockState(blockPos);
+			return state.getBlock() instanceof TrapdoorBlock
+					&& state.contains(TrapdoorBlock.OPEN);
+		}
+
+		@Override
+		public boolean openDropEntryClear(
+				BlockPos source,
+				BlockPos entry,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			if (source == null || entry == null || source.getY() != entry.getY()) {
+				return false;
+			}
+			if (source.equals(entry)) {
+				return true;
+			}
+
+			int dx = Math.abs(source.getX() - entry.getX());
+			int dz = Math.abs(source.getZ() - entry.getZ());
+			if (dx + dz != 1) {
+				return false;
+			}
+
+			double sourceY = placed.contains(source.down().asLong())
+					? source.getY()
+					: broken.contains(source.down().asLong()) || opened.contains(source.down().asLong())
+							? Double.NaN
+							: standY(source);
+			if (!Double.isFinite(sourceY)) {
+				return false;
+			}
+
+			double sourceX = source.getX() + 0.5D;
+			double sourceZ = source.getZ() + 0.5D;
+			double entryX = entry.getX() + 0.5D;
+			double entryZ = entry.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			Box sweep = new Box(
+					Math.min(sourceX, entryX) - halfWidth,
+					sourceY + 0.001D,
+					Math.min(sourceZ, entryZ) - halfWidth,
+					Math.max(sourceX, entryX) + halfWidth,
+					sourceY + height,
+					Math.max(sourceZ, entryZ) + halfWidth);
+			BlockPos minimum = BlockPos.ofFloored(sweep.minX, sweep.minY, sweep.minZ);
+			BlockPos maximum = BlockPos.ofFloored(
+					sweep.maxX - 0.0001D,
+					sweep.maxY - 0.0001D,
+					sweep.maxZ - 0.0001D);
+			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+				if (!isLoaded(pos)) {
+					return false;
+				}
+
+				long key = pos.asLong();
+				if (broken.contains(key)) {
+					continue;
+				}
+
+				VoxelShape shape;
+				if (placed.contains(key)) {
+					shape = VoxelShapes.fullCube();
+				} else {
+					BlockState state = this.world.getBlockState(pos);
+					if (!state.getFluidState().isEmpty()
+							|| CrossedTerrainGeometry.isHazardous(state)
+							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
+						return false;
+					}
+					if (opened.contains(key)
+							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
+						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
+					}
+					shape = state.getCollisionShape(this.world, pos);
+				}
+
+				for (Box local : shape.getBoundingBoxes()) {
+					if (sweep.intersects(local.offset(pos))) {
+						return false;
+					}
+				}
+			}
+
+			return this.world.getOtherEntities(
+					this.mob,
+					sweep,
+					this::isHardDropPlanningObstacle).isEmpty();
+		}
+
+		@Override
+		public boolean dropBodyClear(
+				BlockPos source,
+				BlockPos landing,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened,
+				int maximumSafeDrop) {
+			if (source == null
+					|| landing == null
+					|| maximumSafeDrop <= 0
+					|| landing.getY() >= source.getY()
+					|| Math.abs(source.getX() - landing.getX())
+							+ Math.abs(source.getZ() - landing.getZ()) != 1) {
+				return false;
+			}
+
+			BlockPos entry = new BlockPos(landing.getX(), source.getY(), landing.getZ());
+			if (!openDropEntryClear(source, entry, placed, broken, opened)) {
+				return false;
+			}
+
+			BlockState landingFloor = placed.contains(landing.down().asLong())
+					? Blocks.COBBLESTONE.getDefaultState()
+					: this.world.getBlockState(landing.down());
+			if (CrossedTerrainGeometry.bouncesOnLanding(landingFloor)) {
+				return false;
+			}
+
+			double sourceY = placed.contains(source.down().asLong())
+					? source.getY()
+					: broken.contains(source.down().asLong()) || opened.contains(source.down().asLong())
+							? Double.NaN
+							: standY(source);
+			double landingY = placed.contains(landing.down().asLong())
+					? landing.getY()
+					: standY(landing);
+			if (!Double.isFinite(sourceY)
+					|| !Double.isFinite(landingY)
+					|| landingY >= sourceY
+					|| sourceY - landingY > maximumSafeDrop + 0.001D) {
+				return false;
+			}
+
+			double centerX = landing.getX() + 0.5D;
+			double centerZ = landing.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			Box sweep = new Box(
+					centerX - halfWidth,
+					landingY + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					sourceY + height,
+					centerZ + halfWidth);
+			BlockPos minimum = BlockPos.ofFloored(sweep.minX, sweep.minY, sweep.minZ);
+			BlockPos maximum = BlockPos.ofFloored(
+					sweep.maxX - 0.0001D,
+					sweep.maxY - 0.0001D,
+					sweep.maxZ - 0.0001D);
+			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+				if (!isLoaded(pos)) {
+					return false;
+				}
+
+				long key = pos.asLong();
+				if (broken.contains(key)) {
+					continue;
+				}
+
+				VoxelShape shape;
+				if (placed.contains(key)) {
+					shape = VoxelShapes.fullCube();
+				} else {
+					BlockState state = this.world.getBlockState(pos);
+					if (!state.getFluidState().isEmpty()
+							|| CrossedTerrainGeometry.isHazardous(state)
+							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
+						return false;
+					}
+					if (opened.contains(key)
+							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
+						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
+					}
+					shape = state.getCollisionShape(this.world, pos);
+				}
+
+				for (Box local : shape.getBoundingBoxes()) {
+					if (sweep.intersects(local.offset(pos))) {
+						return false;
+					}
+				}
+			}
+
+			return this.world.getOtherEntities(
+					this.mob,
+					sweep,
+					this::isHardDropPlanningObstacle).isEmpty();
+		}
+
+		@Override
+		public boolean openDropBodyClear(
+				BlockPos source,
+				BlockPos landing,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			if (source == null
+					|| landing == null
+					|| source.getX() != landing.getX()
+					|| source.getZ() != landing.getZ()
+					|| landing.getY() >= source.getY()) {
+				return false;
+			}
+
+			BlockState landingFloor = placed.contains(landing.down().asLong())
+					? Blocks.COBBLESTONE.getDefaultState()
+					: this.world.getBlockState(landing.down());
+			if (CrossedTerrainGeometry.bouncesOnLanding(landingFloor)) {
+				return false;
+			}
+
+			double sourceY = standY(source);
+			if (!Double.isFinite(sourceY)
+					&& isDropTrapdoor(source.down())
+					&& cell(source.down()).passable()) {
+				sourceY = source.getY();
+			}
+			double landingY = placed.contains(landing.down().asLong())
+					? landing.getY()
+					: standY(landing);
+			if (!Double.isFinite(sourceY) || !Double.isFinite(landingY) || landingY >= sourceY) {
+				return false;
+			}
+
+			double centerX = source.getX() + 0.5D;
+			double centerZ = source.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			Box sweep = new Box(
+					centerX - halfWidth,
+					landingY + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					sourceY + height,
+					centerZ + halfWidth);
+			BlockPos minimum = BlockPos.ofFloored(sweep.minX, sweep.minY, sweep.minZ);
+			BlockPos maximum = BlockPos.ofFloored(
+					sweep.maxX - 0.0001D,
+					sweep.maxY - 0.0001D,
+					sweep.maxZ - 0.0001D);
+			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+				if (!isLoaded(pos)) {
+					return false;
+				}
+
+				long key = pos.asLong();
+				if (broken.contains(key)) {
+					continue;
+				}
+
+				VoxelShape shape;
+				if (placed.contains(key)) {
+					shape = VoxelShapes.fullCube();
+				} else {
+					BlockState state = this.world.getBlockState(pos);
+					if (!state.getFluidState().isEmpty()
+							|| CrossedTerrainGeometry.isHazardous(state)
+							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
+						return false;
+					}
+					if (opened.contains(key) && state.contains(TrapdoorBlock.OPEN)) {
+						state = state.with(TrapdoorBlock.OPEN, true);
+					}
+					shape = state.getCollisionShape(this.world, pos);
+				}
+
+				for (Box local : shape.getBoundingBoxes()) {
+					if (sweep.intersects(local.offset(pos))) {
+						return false;
+					}
+				}
+			}
+
+			return this.world.getOtherEntities(
+					this.mob,
+					sweep,
+					this::isHardDropPlanningObstacle).isEmpty();
+		}
+
+		@Override
+		public boolean mutationEnvironmentSafe(BlockPos blockPos) {
+			return blockPos != null && this.mutationSafetyCache.computeIfAbsent(
+					blockPos.asLong(),
+					ignored -> CrossedWorldModificationPolicy.hasLoadedFluidSafeNeighborhood(
+							this.world,
+							blockPos));
+		}
+
+		@Override
+		public BreakTier verificationBreakTier(BlockPos blockPos, boolean allowMedium) {
+			if (blockPos == null) {
+				return BreakTier.NONE;
+			}
+			Map<Long, BreakTier> verificationCache = allowMedium
+					? this.mediumVerificationBreakCache
+					: this.weakVerificationBreakCache;
+			return verificationCache.computeIfAbsent(
+					blockPos.asLong(),
+					ignored -> computeVerificationBreakTier(blockPos, allowMedium));
+		}
+
+		private BreakTier computeVerificationBreakTier(BlockPos blockPos, boolean allowMedium) {
+			if (!this.capabilities.canBreak()
+					|| !isLoaded(blockPos)
+					|| !mutationEnvironmentSafe(blockPos)) {
+				return BreakTier.NONE;
+			}
+
+			return usableBreakTier(blockPos, allowMedium);
+		}
+
+		@Override
+		public boolean verificationOpenable(BlockPos blockPos) {
+			return blockPos != null && this.verificationOpenableCache.computeIfAbsent(
+					blockPos.asLong(),
+					ignored -> computeVerificationOpenable(blockPos));
+		}
+
+		private boolean computeVerificationOpenable(BlockPos blockPos) {
+			if (!this.capabilities.canOpen()
+					|| !isLoaded(blockPos)
+					|| !mutationEnvironmentSafe(blockPos)) {
+				return false;
+			}
+
+			BlockState state = this.world.getBlockState(blockPos);
+			return state.contains(net.minecraft.state.property.Properties.OPEN)
+					&& !state.get(net.minecraft.state.property.Properties.OPEN)
+					&& CrossedWorldModificationPolicy.canOpen(this.world, blockPos, state, this.mob)
+					&& CrossedBlockBreakHelper.canCrossedOpen(
+							state,
+							this.mob.getArchetype(),
+							this.mob.isHuntLeader());
+		}
+
+		private boolean computeBodyClear(BlockPos feetPos) {
+			return computeBodyClear(feetPos, Set.of(), Set.of(), Set.of());
+		}
+
+		private boolean computeBodyClear(
+				BlockPos feetPos,
+				Set<Long> placed,
+				Set<Long> broken,
+				Set<Long> opened) {
+			if (!isLoaded(feetPos) || !isLoaded(feetPos.up()) || !isLoaded(feetPos.down())) {
+				return false;
+			}
+
+			long floorKey = feetPos.down().asLong();
+			double feetY = placed.contains(floorKey)
+					? feetPos.getY()
+					: broken.contains(floorKey) || opened.contains(floorKey)
+							? Double.NaN
+							: standY(feetPos);
+
+			if (!Double.isFinite(feetY)
+					|| feetY < feetPos.getY() - 1.001D
+					|| feetY > feetPos.getY() + 0.001D) {
+				return false;
+			}
+
+			double centerX = feetPos.getX() + 0.5D;
+			double centerZ = feetPos.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.002D);
+			Box body = new Box(
+					centerX - halfWidth,
+					feetY + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					feetY + height,
+					centerZ + halfWidth);
+			BlockPos minimum = BlockPos.ofFloored(body.minX, body.minY, body.minZ);
+			BlockPos maximum = BlockPos.ofFloored(
+					body.maxX - 0.0001D,
+					body.maxY - 0.0001D,
+					body.maxZ - 0.0001D);
+			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+				long key = pos.asLong();
+				if (broken.contains(key)) {
+					continue;
+				}
+
+				VoxelShape shape;
+				if (placed.contains(key)) {
+					shape = VoxelShapes.fullCube();
+				} else {
+					BlockState state = this.world.getBlockState(pos);
+					if (opened.contains(key) && state.contains(net.minecraft.state.property.Properties.OPEN)) {
+						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
+					}
+					shape = state.getCollisionShape(this.world, pos);
+				}
+
+				for (Box local : shape.getBoundingBoxes()) {
+					if (body.intersects(local.offset(pos))) {
+						return false;
+					}
+				}
+			}
+
+			return true;
+		}
+
+		@Override
+		public boolean pillarBuildable(BlockPos blockPos) {
+			if (!this.capabilities.canPillar()
+					|| !isLoaded(blockPos)
+					|| !this.world.getWorldBorder().contains(blockPos)
+					|| !this.world.isInBuildLimit(blockPos)
+					|| blockOccupied(blockPos)) {
+				return false;
+			}
+
+			return CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+					this.world,
+					blockPos,
+					Blocks.COBBLESTONE.getDefaultState(),
+					this.mob);
+		}
+
+		private Cell classify(BlockPos pos) {
+			if (!isLoaded(pos)
+					|| !this.world.getWorldBorder().contains(pos)
+					|| !this.world.isInBuildLimit(pos)) {
+				return new Cell(false, false, false, false, false, true, BreakTier.NONE);
+			}
+
+			BlockState state = this.world.getBlockState(pos);
+			boolean fluid = !state.getFluidState().isEmpty();
+			boolean waterloggedSupport = fluid
+					&& state.getFluidState().isIn(FluidTags.WATER)
+					&& hasUsableSupportSurface(state, pos);
+			boolean hazardous = fluid && !waterloggedSupport || CrossedTerrainGeometry.isHazardous(state);
+			boolean openEntrance = CrossedBreachPlanner.isOpenEntrance(state);
+			boolean passable = !hazardous
+					&& (state.getCollisionShape(this.world, pos).isEmpty()
+							|| state.canPathfindThrough(NavigationType.LAND));
+			boolean solid = (!fluid || waterloggedSupport)
+					&& !openEntrance
+					&& !hazardous
+					&& hasUsableSupportSurface(state, pos);
+			boolean constructionEnabled = this.capabilities.canPlaceSupport()
+					|| this.capabilities.canBuildUp()
+					|| this.capabilities.canPillar();
+			boolean buildable = constructionEnabled && CrossedWorldModificationPolicy.canPlace(
+					this.world,
+					pos,
+					Blocks.COBBLESTONE.getDefaultState(),
+					this.mob);
+			boolean withinBreachRadius = (this.capabilities.canBreak() || this.capabilities.canOpen())
+					&& isWithinLocalBreachRadius(pos);
+			boolean openable = this.capabilities.canOpen()
+					&& withinBreachRadius
+					&& !openEntrance
+					&& state.contains(net.minecraft.state.property.Properties.OPEN)
+					&& !state.get(net.minecraft.state.property.Properties.OPEN)
+					&& CrossedWorldModificationPolicy.canOpen(this.world, pos, state, this.mob)
+					&& CrossedBlockBreakHelper.canCrossedOpen(
+					state,
+					this.mob.getArchetype(),
+					this.mob.isHuntLeader());
+			BreakTier breakTier = this.capabilities.canBreak() && withinBreachRadius
+					? usableBreakTier(pos, this.capabilities.canBreakMedium())
+					: BreakTier.NONE;
+			return new Cell(true, passable, solid, buildable, openable, hazardous, breakTier);
+		}
+
+		private BreakTier usableBreakTier(BlockPos pos, boolean allowMedium) {
+			BreakTier tier = CrossedBlockBreakHelper.getBreakTier(
+					this.world,
+					pos,
+					allowMedium,
+					this.mob);
+			return tier != BreakTier.NONE && this.mob.getEffectiveBlockBreakTicks(tier) != Integer.MAX_VALUE
+					? tier
+					: BreakTier.NONE;
+		}
+
+		private boolean isDiscreteStandValid(BlockPos feetPos) {
+			Cell feet = cell(feetPos);
+			Cell head = cell(feetPos.up());
+			Cell floor = cell(feetPos.down());
+			return feet.loaded()
+					&& head.loaded()
+					&& floor.loaded()
+					&& feet.passable()
+					&& !feet.hazardous()
+					&& head.passable()
+					&& !head.hazardous()
+					&& floor.solid()
+					&& !floor.hazardous()
+					&& bodyClear(feetPos);
+		}
+
+		private boolean hasUsableSupportSurface(BlockState state, BlockPos pos) {
+			return Double.isFinite(standY(pos.up()));
+		}
+
+		private double standY(BlockPos feetPos) {
+			return feetPos == null
+					? Double.NaN
+					: this.standYCache.computeIfAbsent(
+							feetPos.asLong(),
+							ignored -> CrossedTerrainGeometry.findStandY(
+									this.world,
+									feetPos,
+									this.mob.getWidth()));
+		}
+
+		private boolean isWithinLocalBreachRadius(BlockPos pos) {
+			int radius = Math.max(0, PressureSettings.getMaxBreachScanRadius());
+			BlockPos origin = this.mob.getBlockPos();
+			return Math.abs(pos.getX() - origin.getX()) <= radius
+					&& Math.abs(pos.getY() - origin.getY()) <= radius
+					&& Math.abs(pos.getZ() - origin.getZ()) <= radius;
+		}
+
+		private boolean isLoaded(BlockPos pos) {
+			return !(this.world instanceof ServerWorld serverWorld)
+					|| serverWorld.isChunkLoaded(new ChunkPos(pos).toLong());
+		}
+
+	}
+}
