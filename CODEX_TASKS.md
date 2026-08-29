@@ -938,19 +938,19 @@ Rules:
 
 ## Current Status Checklist
 
-* [ ] Milestone 1 - Project Setup
-* [ ] Milestone 2 - Basic Crossed Entity
-* [ ] Milestone 3 - Four Archetypes
-* [ ] Milestone 4 - Archetype Gear
-* [ ] Milestone 5 - Basic Block Breaking
-* [ ] Milestone 6 - Trace Backend
-* [ ] Milestone 7 - Heat Backend
-* [ ] Milestone 8 - Server-to-Client Sync and HUD
-* [ ] Milestone 9 - Disturbance Backend
-* [ ] Milestone 10 - Heat-Based Hunting Parties
-* [ ] Milestone 11 - Hunter Tracking
-* [ ] Milestone 12 - Named Crew System
-* [ ] Milestone 13 - Group Cohesion
-* [ ] Milestone 14 - Early Raid Events
-* [ ] Milestone 15 - Config System
+* [x] Milestone 1 - Project Setup
+* [x] Milestone 2 - Basic Crossed Entity
+* [x] Milestone 3 - Four Archetypes
+* [x] Milestone 4 - Archetype Gear
+* [x] Milestone 5 - Basic Block Breaking
+* [x] Milestone 6 - Trace Backend
+* [x] Milestone 7 - Heat Backend
+* [x] Milestone 8 - Server-to-Client Sync and HUD
+* [x] Milestone 9 - Disturbance Backend
+* [x] Milestone 10 - Heat-Based Hunting Parties
+* [x] Milestone 11 - Hunter Tracking
+* [x] Milestone 12 - Named Crew System
+* [x] Milestone 13 - Group Cohesion
+* [x] Milestone 14 - Early Raid Events
+* [x] Milestone 15 - Config System
 * [ ] Milestone 16 - Polish and Testing (Java 21 build/deployment gate passes; client-visible jitter/animation and true multiplayer remain pending)
