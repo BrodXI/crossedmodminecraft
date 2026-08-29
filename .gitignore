@@ -1,12 +1,24 @@
+# Build and tooling output
 .gradle/
 build/
 out/
+
+# Fabric Loom development run directory (worlds, server configs, logs)
 run/
 
+# Runtime and profiling artifacts
+logs/
 *.class
-*.jar
 *.log
+*.jfr
+*.hprof
 
+# Compiled archives, but the Gradle wrapper jar MUST stay tracked:
+# without it ./gradlew cannot bootstrap on a fresh clone.
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
 .idea/
 *.iml
 .vscode/

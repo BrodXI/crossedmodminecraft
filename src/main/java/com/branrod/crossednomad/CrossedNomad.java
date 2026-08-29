@@ -19,7 +19,6 @@ import com.branrod.crossednomad.pressure.VillagerConversionManager;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.registry.ModItems;
-import com.branrod.crossednomad.util.CrossedBreachCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.village.VillagePressureManager;
 
@@ -52,7 +51,6 @@ public final class CrossedNomad implements ModInitializer {
 		CrossedNomadCommands.register();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> ConfigManager.load());
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-			CrossedBreachCoordinator.clear();
 			CrossedTerrainCoordinator.clear(server);
 			CrossedTerrainAccessGoal.clearPlannerBudget();
 		});

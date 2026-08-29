@@ -5739,7 +5739,7 @@ final class CrossedTerrainPlanner {
 					&& state.getFluidState().isIn(FluidTags.WATER)
 					&& hasUsableSupportSurface(state, pos);
 			boolean hazardous = fluid && !waterloggedSupport || CrossedTerrainGeometry.isHazardous(state);
-			boolean openEntrance = CrossedBreachPlanner.isOpenEntrance(state);
+			boolean openEntrance = CrossedBlockBreakHelper.isOpenEntrance(state);
 			boolean passable = !hazardous
 					&& (state.getCollisionShape(this.world, pos).isEmpty()
 							|| state.canPathfindThrough(NavigationType.LAND));

@@ -28,7 +28,6 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.DoorBlock;
 import net.minecraft.block.FallingBlock;
-import net.minecraft.block.FenceGateBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
@@ -154,6 +153,10 @@ public final class CrossedTerrainAccessGoal extends Goal {
 	private long lastActionStateResetAt;
 	private boolean breakAttemptChecked;
 	private int lastBreakProgress = -1;
+	// The cell the crack overlay was last sent for. Held independently of the plan and
+	// action index so the overlay can always be retracted from the exact block it was
+	// shown on, even after the plan is replaced or the index has moved on.
+	private BlockPos breakProgressPos;
 	private BlockState expectedState;
 	private double lastMoveDistanceSquared = Double.MAX_VALUE;
 	private int failedPlanAttempts;
@@ -3965,11 +3968,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 	}
 
 	private static boolean isOpenEntrance(BlockState state) {
-		return (state.getBlock() instanceof DoorBlock
-				|| state.getBlock() instanceof FenceGateBlock
-				|| state.getBlock() instanceof TrapdoorBlock)
-				&& state.contains(Properties.OPEN)
-				&& state.get(Properties.OPEN);
+		return CrossedBlockBreakHelper.isOpenEntrance(state);
 	}
 
 	private boolean isLoaded(BlockPos pos) {
@@ -4517,20 +4516,30 @@ public final class CrossedTerrainAccessGoal extends Goal {
 
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
 
-		if (action.type() == ActionType.BREAK) {
-			this.mob.getWorld().setBlockBreakingInfo(this.mob.getId(), action.blockPos(), progress);
-			this.lastBreakProgress = progress;
-		}
-	}
-
-	private void clearBreakProgress() {
-		if (this.lastBreakProgress < 0 || this.plan == null || this.actionIndex >= this.plan.actions().size()) {
-			this.lastBreakProgress = -1;
+		if (action.type() != ActionType.BREAK) {
 			return;
 		}
 
-		TerrainAction action = this.plan.actions().get(this.actionIndex);
-		this.mob.getWorld().setBlockBreakingInfo(this.mob.getId(), action.blockPos(), -1);
+		// Retract an overlay still showing on a different cell before claiming a new one,
+		// so a mid-plan action change cannot strand a permanent crack texture on clients.
+		if (this.breakProgressPos != null && !this.breakProgressPos.equals(action.blockPos())) {
+			clearBreakProgress();
+		}
+
+		this.mob.getWorld().setBlockBreakingInfo(this.mob.getId(), action.blockPos(), progress);
+		this.breakProgressPos = action.blockPos().toImmutable();
+		this.lastBreakProgress = progress;
+	}
+
+	private void clearBreakProgress() {
+		// Deliberately independent of this.plan and this.actionIndex: both are mutated while
+		// an overlay is live, and keying the retraction off them leaked the crack texture
+		// permanently whenever the plan was dropped or the index advanced first.
+		if (this.breakProgressPos != null) {
+			this.mob.getWorld().setBlockBreakingInfo(this.mob.getId(), this.breakProgressPos, -1);
+			this.breakProgressPos = null;
+		}
+
 		this.lastBreakProgress = -1;
 	}
 

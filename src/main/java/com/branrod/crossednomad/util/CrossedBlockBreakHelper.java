@@ -7,11 +7,15 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.DoorBlock;
+import net.minecraft.block.FenceGateBlock;
+import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.entity.Entity;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.registry.tag.TagKey;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -52,6 +56,21 @@ public final class CrossedBlockBreakHelper {
 		}
 
 		return BreakTier.NONE;
+	}
+
+	/**
+	 * True when this block is a door, fence gate, or trapdoor that currently stands open,
+	 * i.e. an entrance that is already passable and must not be broken.
+	 *
+	 * <p>The {@code contains} guard matters: a modded block may extend one of these classes
+	 * without carrying the OPEN property, and {@code state.get} on an absent property throws.
+	 */
+	public static boolean isOpenEntrance(BlockState state) {
+		return (state.getBlock() instanceof DoorBlock
+				|| state.getBlock() instanceof FenceGateBlock
+				|| state.getBlock() instanceof TrapdoorBlock)
+				&& state.contains(Properties.OPEN)
+				&& state.get(Properties.OPEN);
 	}
 
 	public static boolean isGlassLike(BlockState state) {
