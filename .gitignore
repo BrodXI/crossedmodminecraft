@@ -22,3 +22,6 @@ logs/
 .idea/
 *.iml
 .vscode/
+
+# Local agent settings
+.claude/settings.local.json

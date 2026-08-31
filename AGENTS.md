@@ -1,4 +1,4 @@
-# CLAUDE.md — Crossed Nomad
+# AGENTS.md — Crossed Nomad
 
 Fabric survival-horror mod for **Minecraft Java 1.21.1**. Hostile human-like mobs ("Crossed")
 detect evidence of player activity and escalate pressure against permanent settlement.
@@ -66,21 +66,27 @@ inside the structure.
 
 ### Phase and usage discipline
 
-Work on one phase per Claude run: (1) reproduce and isolate mining interference, (2) establish
+Work on one phase per Codex task: (1) reproduce and isolate mining interference, (2) establish
 the vanilla-first traversal/intent foundation, (3) adapt construction without changing its
 behaviour, (4) reintegrate exact breaching, (5) add group coordination and bounded structure
-searching, then (6) cut over and remove legacy code. Do not begin the next phase in the same run.
+searching, then (6) cut over and remove legacy code. Do not begin the next phase in the same task.
 
 Search for symbols and read narrow ranges; never bulk-read either terrain monolith. During a
 phase, run `compileJava` and focused tests first. Run the canonical Java 21 build once at the
 phase gate, not repeatedly after unchanged passing work. Do not deploy an incomplete V2 as the
-default. End every phase by updating `CLAUDE_HANDOFF.md` with the phase, exact changed symbols,
+default. End every phase by updating `CODEX_HANDOFF.md` with the phase, exact changed symbols,
 important ownership logic, validation, concerns, and the next phase's entrypoints.
 
 Tests must prove that natural detours never break/place blocks, temporary path failures do not
 trigger mining, future-break plans retire cleanly when a natural path appears, sealed legal
 obstructions still get exact breaches, and construction behaviour is unchanged. Never weaken
 assertions, quarantine new failures, or increase timeouts to mask a bad state transition.
+
+**Phase 2 boundary.** Build only the objective-provider contracts, the single traversal
+authority foundation, and the temporary legacy/V2 engine switch. Keep legacy selected by
+default. Do not migrate construction or breach execution yet. Phase 2 is not complete until
+tests prove engine exclusivity, fresh-probe-first routing, objective invalidation, one owner for
+stall escalation (including melee), and no false combat readiness through a close solid wall.
 
 ## Toolchain (do not change unless asked)
 
@@ -93,31 +99,34 @@ Declared in `gradle.properties` / `build.gradle`. Mod id `crossed_nomad`, group 
 
 ## Commands
 
-```bash
-./gradlew build          # compile + runGameTest + test + jars — the canonical gate
-./gradlew test           # JUnit only (299); --rerun-tasks to force
-./gradlew runGameTest    # 57 required GameTests on a headless server (10 quarantined optional)
-./gradlew runClient      # dev client
-./gradlew runServer      # dev dedicated server
+```powershell
+.\gradlew.bat clean build --warning-mode all --no-daemon --console=plain # canonical gate
+.\gradlew.bat test --rerun-tasks                                         # JUnit only (306)
+.\gradlew.bat runGameTest                                                # 57 required, 10 optional
+.\gradlew.bat runClient
+.\gradlew.bat runServer
 ```
 
 Two traps:
 - `build` runs `runGameTest` (`fabricApi.configureTests`), and a GameTest failure **aborts
   before `:test`** — so a red `build` says nothing about JUnit. Check which task failed.
 - If Gradle dies instantly with `JAVA_HOME is set to an invalid directory`, that is the
-  machine's stale `JAVA_HOME`, not a build break. Prefix:
-  `JAVA_HOME="C:/Program Files/Eclipse Adoptium/jdk-21.0.11.10-hotspot" ./gradlew build`
+  machine's stale `JAVA_HOME`, not a build break. Set
+  `$env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'`
+  in the current PowerShell session before running Gradle.
 
 ## Deploy (do this after every successful build)
 
 The live test instance is PrismLauncher `crossed`. After `./gradlew build` passes, install
 the jar there — this is expected as part of finishing a change, not a separate request:
 
-```bash
-MODS="C:/Users/Brandon/AppData/Roaming/PrismLauncher/instances/crossed/minecraft/mods"
-rm -f "$MODS"/crossed-nomad-*.jar "$MODS"/crossed-nomad-*.jar.disabled
-cp "build/libs/crossed-nomad-0.1.0.jar" "$MODS/"
-ls "$MODS" | grep -i crossed        # must list exactly one jar
+```powershell
+$mods = 'C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods'
+Get-ChildItem -LiteralPath $mods -File |
+    Where-Object Name -Match '^crossed-nomad-.*\.jar(?:\.disabled)?$' |
+    Remove-Item -Force
+Copy-Item -LiteralPath 'build\libs\crossed-nomad-0.1.0.jar' -Destination $mods
+Get-ChildItem -LiteralPath $mods -File | Where-Object Name -Match '^crossed-nomad-.*\.jar$'
 ```
 
 Rules: deploy `crossed-nomad-0.1.0.jar`, **never** the `-sources.jar`. **Remove every older
@@ -134,7 +143,7 @@ com/branrod/crossednomad/
   client/  HUD, cached client state, renderer      cohesion/ crew morale
   command/ /crossednomad                           config/   ConfigManager + config POJO
   entity/  4 archetypes + AbstractCrossedEntity    entity/ai/ all Goals + terrain planner
-  mixin/   VillagerEntityMixin (the only mixin)    network/  S2C payloads + sync loop
+  mixin/   Villager mixin + navigation accessor    network/  S2C payloads + sync loop
   pressure/ trace, heat, disturbance, hunts        raid/     raid lifecycle
   registry/ ModEntities, ModItems                  util/     coordinators, helpers, policy
   village/ bell warnings, village pressure
@@ -172,11 +181,11 @@ registers `PressureSyncPayload`/`DebugOverlayPayload` on `PayloadTypeRegistry.pl
 sent only past a delta or every 100 ticks, per-player state cleared on disconnect. Always
 guard with `ServerPlayNetworking.canSend(...)` so vanilla clients aren't sent payloads.
 
-**Mixins.** Exactly one — `VillagerEntityMixin`, in `crossed_nomad.mixins.json`
-(`JAVA_21`). Injects at `mobTick` HEAD to lazily add `VillagerFleeCrossedGoal` once per
-villager (guarded by a `@Unique` flag) because goals can't be added at construction for
-foreign entities. New mixins: register in the json, prefix members `crossedNomad$`, and
-verify the target name against Yarn 1.21.1.
+**Mixins.** Two are registered in `crossed_nomad.mixins.json` (`JAVA_21`).
+`VillagerEntityMixin` injects at `mobTick` HEAD to lazily add `VillagerFleeCrossedGoal` once
+per villager (guarded by a `@Unique` flag). `EntityNavigationAccessor` is accessor-only and
+exists solely for side-effect-free fresh vanilla path probes. New mixins: register in the
+json, prefix members `crossedNomad$`, and verify target names against Yarn 1.21.1.
 
 **Persistence.** Vanilla `PersistentState` on the **overworld** state manager for pressure
 and raids; per-entity state (budget, objectives, party id) in entity NBT.
