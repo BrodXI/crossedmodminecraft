@@ -37,6 +37,9 @@ public final class CrossedNavigationHelper {
 	private static final int DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES = 2;
 	private static final int MAX_RAYCAST_CHUNK_STEPS = 512;
 	private static final double MAX_STEP_UP = 1.001D;
+	private static final double BODY_APPROACH_STEP = 0.25D;
+	private static final int MAX_BODY_APPROACH_STEPS = 12;
+	private static final double BODY_APPROACH_EPSILON = 0.001D;
 
 	private CrossedNavigationHelper() {
 	}
@@ -154,7 +157,109 @@ public final class CrossedNavigationHelper {
 		// to suppress the terrain-access planner.
 		return isWorldBackedMeleeEndpoint(mob, end, target)
 				&& hasClearAttackLineFromEndpoint(mob, end, target)
+				&& hasBodySizedApproachFromEndpoint(mob, end, target)
 				&& isTerrainSafePath(mob, path, PressureSettings.getTerrainMaxSafeDrop());
+	}
+
+	/**
+	 * True when a mob-sized body can actually advance from {@code endpoint} to the
+	 * target, rather than merely see it from there.
+	 *
+	 * <p>A collider raycast proves only that a line of sight exists. A
+	 * one-block-high slit, a pane, a fence, or an arrow loop passes that ray while
+	 * stopping a two-block body, so accepting an endpoint on visibility alone lets
+	 * a Crossed settle outside an aperture it can never walk through and suppresses
+	 * every terrain plan that would open one. The endpoint is therefore validated
+	 * by sweeping the mob's own bounding box toward the target.</p>
+	 *
+	 * <p>The sweep is retried one block higher because a one-block rise is ordinary
+	 * walking, not an obstacle. Terrain is intentionally the only thing that can
+	 * reject it: other entities are transient and must not be mistaken for a wall.</p>
+	 */
+	public static boolean hasBodySizedApproachFromEndpoint(
+			MobEntity mob,
+			BlockPos endpoint,
+			LivingEntity target) {
+		if (mob == null || endpoint == null || target == null || mob.getWorld() != target.getWorld()) {
+			return false;
+		}
+
+		double standY = CrossedTerrainGeometry.findStandY(mob.getWorld(), endpoint, mob.getWidth());
+		return Double.isFinite(standY)
+				&& hasBodySizedApproach(
+						mob,
+						endpoint.getX() + 0.5D,
+						standY,
+						endpoint.getZ() + 0.5D,
+						target);
+	}
+
+	/** Swept-body reachability from the mob's own authoritative position. */
+	public static boolean hasBodySizedApproach(MobEntity mob, LivingEntity target) {
+		return mob != null
+				&& target != null
+				&& mob.getWorld() == target.getWorld()
+				&& hasBodySizedApproach(mob, mob.getX(), mob.getY(), mob.getZ(), target);
+	}
+
+	private static boolean hasBodySizedApproach(
+			MobEntity mob,
+			double startX,
+			double startY,
+			double startZ,
+			LivingEntity target) {
+		Box bounds = target.getBoundingBox();
+		double deltaX = signedDistanceOutside(startX, bounds.minX, bounds.maxX);
+		double deltaZ = signedDistanceOutside(startZ, bounds.minZ, bounds.maxZ);
+		double distance = Math.sqrt(deltaX * deltaX + deltaZ * deltaZ);
+
+		if (distance <= BODY_APPROACH_STEP) {
+			// Already touching the target's column: there is no corridor left to prove.
+			return true;
+		}
+
+		double halfWidth = Math.max(0.1D, mob.getWidth() * 0.5D - BODY_APPROACH_EPSILON);
+		double height = Math.max(1.0D, mob.getHeight() - 2.0D * BODY_APPROACH_EPSILON);
+		Box body = new Box(
+				startX - halfWidth,
+				startY + BODY_APPROACH_EPSILON,
+				startZ - halfWidth,
+				startX + halfWidth,
+				startY + height,
+				startZ + halfWidth);
+		int steps = Math.min(
+				MAX_BODY_APPROACH_STEPS,
+				Math.max(1, (int) Math.ceil(distance / BODY_APPROACH_STEP)));
+
+		return isSweptBodyClear(mob, body, deltaX, deltaZ, steps)
+				|| isSweptBodyClear(mob, body.offset(0.0D, MAX_STEP_UP, 0.0D), deltaX, deltaZ, steps);
+	}
+
+	private static boolean isSweptBodyClear(
+			MobEntity mob,
+			Box body,
+			double deltaX,
+			double deltaZ,
+			int steps) {
+		for (int step = 1; step <= steps; step++) {
+			double progress = (double) step / steps;
+			Box swept = body.offset(deltaX * progress, 0.0D, deltaZ * progress);
+
+			if (mob.getWorld().getBlockCollisions(mob, swept).iterator().hasNext()) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/** Signed gap from {@code value} to the nearest edge of [minimum, maximum]. */
+	private static double signedDistanceOutside(double value, double minimum, double maximum) {
+		if (value < minimum) {
+			return minimum - value;
+		}
+
+		return value > maximum ? maximum - value : 0.0D;
 	}
 
 	private static boolean isWorldBackedMeleeEndpoint(MobEntity mob, BlockPos endpoint, LivingEntity target) {

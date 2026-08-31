@@ -76,7 +76,8 @@ public final class CrossedWorldModificationPolicy {
 			boolean air,
 			boolean fullCube,
 			boolean protectedFromCrossed) {
-		return hasBlockEntity || !air && !fullCube && protectedFromCrossed;
+		return hasBlockEntity
+				|| !air && !fullCube && protectedFromCrossed;
 	}
 
 	public static boolean canPlace(World world, BlockPos pos, BlockState placementState, Entity actor) {

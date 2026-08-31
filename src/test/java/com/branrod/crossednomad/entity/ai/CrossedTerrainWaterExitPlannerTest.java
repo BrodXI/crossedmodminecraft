@@ -373,13 +373,52 @@ final class CrossedTerrainWaterExitPlannerTest {
 		assertEquals(plan.endpoint(), current);
 	}
 
+	@Test
+	void raisedBankExitSkipsTheCellTheTargetIsStandingIn() {
+		WaterTerrain terrain = new WaterTerrain();
+		terrain.water(pos(0, 1, -1));
+		terrain.water(pos(0, 1, 0));
+		terrain.water(pos(0, 1, 1));
+		terrain.stand(pos(1, 3, -1));
+		terrain.stand(pos(1, 3, 0));
+		terrain.stand(pos(1, 3, 1));
+		terrain.targetStandsOn(pos(1, 3, 0));
+
+		TerrainPlan plan = requirePlan(terrain, pos(0, 1, 0), pos(1, 3, 0), movement(8, 128, 16));
+
+		List<BlockPos> exits = plan.actions().stream()
+				.filter(action -> action.type() == ActionType.WATER_EXIT)
+				.map(TerrainAction::standPos)
+				.toList();
+		BlockPos shore = exits.get(exits.size() - 1);
+		assertFalse(exits.contains(pos(1, 3, 0)),
+				"the exit must not terminate in the cell the target already fills");
+		assertTrue(shore.equals(pos(1, 3, -1)) || shore.equals(pos(1, 3, 1)),
+				"the exit must take an adjacent free bank cell, got " + shore);
+	}
+
+	@Test
+	void aBankWhollyFilledByTheTargetYieldsNoWaterExit() {
+		WaterTerrain terrain = new WaterTerrain();
+		terrain.water(pos(0, 1, 0));
+		terrain.stand(pos(1, 3, 0));
+		terrain.targetStandsOn(pos(1, 3, 0));
+
+		assertTrue(CrossedTerrainPlanner.findPlan(
+				terrain,
+				pos(0, 1, 0),
+				pos(1, 3, 0),
+				movement(8, 128, 16)).isEmpty(),
+				"a single bank cell occupied by the target is not a usable exit");
+	}
+
 	private static Capabilities movement(int radius, int nodes, int actions) {
 		return movement(radius, 8, nodes, actions);
 	}
 
 	private static Capabilities movement(int radius, int verticalRange, int nodes, int actions) {
 		return new Capabilities(
-				false, false, false, false, false, false,
+				false, false, false, false, BreakTier.NONE, false,
 				0, 0, 3, radius, verticalRange, nodes, actions, 2.25D, 1);
 	}
 
@@ -395,6 +434,7 @@ final class CrossedTerrainWaterExitPlannerTest {
 		private final Set<Long> dryStands = new HashSet<>();
 		private final Set<Long> unsafeWaterBodies = new HashSet<>();
 		private final Set<Long> occupied = new HashSet<>();
+		private final Set<Long> targetCells = new HashSet<>();
 		private final Set<Transition> blockedTransitions = new HashSet<>();
 		private boolean throwOnUnloadedOccupancy;
 
@@ -406,6 +446,11 @@ final class CrossedTerrainWaterExitPlannerTest {
 		@Override
 		public boolean occupied(BlockPos feetPos) {
 			return waterExitOccupied(feetPos);
+		}
+
+		@Override
+		public boolean targetOccupies(BlockPos feetPos) {
+			return this.targetCells.contains(feetPos.asLong());
 		}
 
 		@Override
@@ -498,6 +543,10 @@ final class CrossedTerrainWaterExitPlannerTest {
 			for (int x = minX; x <= maxX; x++) {
 				stand(pos(x, y, z));
 			}
+		}
+
+		private void targetStandsOn(BlockPos feet) {
+			this.targetCells.add(feet.asLong());
 		}
 
 		private void blockTransition(BlockPos source, BlockPos destination) {

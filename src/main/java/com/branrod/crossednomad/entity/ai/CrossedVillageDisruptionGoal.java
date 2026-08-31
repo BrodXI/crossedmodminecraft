@@ -225,7 +225,7 @@ public class CrossedVillageDisruptionGoal extends Goal {
 			return BreakTier.NONE;
 		}
 
-		BreakTier tier = CrossedBlockBreakHelper.getBreakTier(world, pos, this.mob.canBreakMediumBlocks(), this.mob);
+		BreakTier tier = CrossedBlockBreakHelper.getBreakTier(world, pos, this.mob.getMaxBreakTier(), this.mob);
 
 		if (tier != BreakTier.NONE) {
 			return VillagePressureManager.isVillageDisruptionTarget(state) ? tier : BreakTier.NONE;
@@ -239,7 +239,7 @@ public class CrossedVillageDisruptionGoal extends Goal {
 			return BreakTier.WEAK;
 		}
 
-		return this.mob.canBreakMediumBlocks() ? BreakTier.MEDIUM : BreakTier.NONE;
+		return this.mob.getMaxBreakTier();
 	}
 
 	private boolean hasActiveVillageDisruptionContext() {

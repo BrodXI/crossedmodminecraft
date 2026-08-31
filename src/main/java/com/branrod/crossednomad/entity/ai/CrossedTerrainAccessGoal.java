@@ -704,8 +704,13 @@ public final class CrossedTerrainAccessGoal extends Goal {
 			return false;
 		}
 
+		boolean holdsThroughCombatReadiness = holdsPlanThroughCombatReadiness(
+				currentActionType(),
+				this.initializedActionIndex == this.actionIndex);
+
 		if (this.breakPhase != BreakPhase.SETTLING
 				&& !isCommittedTerrainFall()
+				&& !holdsThroughCombatReadiness
 				&& isReadyForMelee(objective.target())) {
 			finishPlan();
 			return false;
@@ -713,6 +718,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 
 		if (this.breakPhase != BreakPhase.SETTLING
 				&& !isCommittedTerrainFall()
+				&& !holdsThroughCombatReadiness
 				&& shouldDeferToRanged(objective.target())) {
 			finishPlan();
 			return false;
@@ -1766,7 +1772,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 			BreakTier liveTier = CrossedBlockBreakHelper.getBreakTier(
 					world,
 					action.blockPos(),
-					this.mob.canBreakMediumBlocks(),
+					this.mob.getMaxBreakTier(),
 					this.mob);
 			// getBreakTier performs the complete modification-policy check with this
 			// actor, so a second canBreak scan here would only duplicate protection work.
@@ -1836,7 +1842,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		BreakTier commitTier = CrossedBlockBreakHelper.getBreakTier(
 				world,
 				action.blockPos(),
-				this.mob.canBreakMediumBlocks(),
+				this.mob.getMaxBreakTier(),
 				this.mob);
 		if (commitTier == BreakTier.NONE) {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
@@ -3186,10 +3192,37 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		this.stallPathNodeIndex = path == null ? -1 : path.getCurrentNodeIndex();
 	}
 
+	/**
+	 * Attack range and line of sight together still only prove that the target is
+	 * visible and close. A pane, fence, or one-block slit satisfies both while no
+	 * mob-sized body can cross it, so requiring a swept-body approach keeps a
+	 * visible-but-sealed target from suppressing the terrain planner.
+	 */
 	private boolean isReadyForMelee(LivingEntity target) {
 		return target != null
 				&& this.mob.isInAttackRange(target)
-				&& this.mob.getVisibilityCache().canSee(target);
+				&& this.mob.getVisibilityCache().canSee(target)
+				&& CrossedNavigationHelper.hasBodySizedApproach(this.mob, target);
+	}
+
+	private ActionType currentActionType() {
+		return this.plan == null
+				|| this.actionIndex < 0
+				|| this.actionIndex >= this.plan.actions().size()
+				? null
+				: this.plan.actions().get(this.actionIndex).type();
+	}
+
+	/**
+	 * A started WATER_EXIT holds the actor above its own source cell with vertical
+	 * steering the executor applies every tick. Attack range measured from that
+	 * lifted position is transient: handing the plan to combat drops the actor
+	 * straight back into the pool and out of range, so the plan is rebuilt and the
+	 * lift restarts, forever, without the action ever ageing into its own timeouts.
+	 * Keep ownership until the exit lands or one of its bounded timeouts fires.
+	 */
+	static boolean holdsPlanThroughCombatReadiness(ActionType actionType, boolean actionInitialized) {
+		return actionType == ActionType.WATER_EXIT && actionInitialized;
 	}
 
 	private boolean shouldDeferToRanged(LivingEntity target) {

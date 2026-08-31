@@ -190,6 +190,7 @@ public final class PressureSettings {
 		double multiplier = switch (tier) {
 			case WEAK -> config().blockBreaking.weakBlockBreakMultiplier;
 			case MEDIUM -> config().blockBreaking.mediumBlockBreakMultiplier;
+			case STRONG -> config().blockBreaking.strongBlockBreakMultiplier;
 			default -> 1.0D;
 		};
 

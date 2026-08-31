@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -63,6 +64,7 @@ final class CrossedTerrainPlanner {
 	private static final double PILLAR_UP_COST = 6.75D;
 	private static final double BREAK_WEAK_COST = 9.0D;
 	private static final double BREAK_MEDIUM_COST = 17.0D;
+	private static final double BREAK_STRONG_COST = 34.0D;
 	private static final double VERTICAL_HEURISTIC_WEIGHT = 1.35D;
 	private static final double MIN_FALLBACK_IMPROVEMENT = 1.25D;
 	private static final int MAX_VERIFIED_VERTICAL_FRONTIER = 128;
@@ -175,7 +177,7 @@ final class CrossedTerrainPlanner {
 				mutationsAllowed && allowBreaking
 						&& PressureSettings.isBreachPlannerEnabled()
 						&& PressureSettings.getMaxBreachScanRadius() > 0,
-				mutationsAllowed && mob.canBreakMediumBlocks(),
+				mutationsAllowed ? mob.getMaxBreakTier() : BreakTier.NONE,
 				mutationsAllowed && allowOpening
 						&& PressureSettings.isBreachPlannerEnabled()
 						&& PressureSettings.getMaxBreachScanRadius() > 0
@@ -238,7 +240,7 @@ final class CrossedTerrainPlanner {
 					false,
 					false,
 					false,
-					false,
+					BreakTier.NONE,
 					false,
 					0,
 					0,
@@ -276,7 +278,7 @@ final class CrossedTerrainPlanner {
 					false,
 					false,
 					capabilities.canBreak(),
-					capabilities.canBreakMedium(),
+					capabilities.maxBreakTier(),
 					capabilities.canOpen(),
 					capabilities.maxPlacements(),
 					capabilities.maxBreaks(),
@@ -299,6 +301,15 @@ final class CrossedTerrainPlanner {
 		}
 
 		return findPlanSinglePass(terrain, start, objective, capabilities, forbidden);
+	}
+
+	/** Harder material costs more, so an equal route through softer material wins. */
+	private static double breakCost(BreakTier tier) {
+		return switch (tier) {
+			case WEAK -> BREAK_WEAK_COST;
+			case STRONG -> BREAK_STRONG_COST;
+			default -> BREAK_MEDIUM_COST;
+		};
 	}
 
 	private static boolean hasMutationCapability(Capabilities capabilities) {
@@ -451,7 +462,7 @@ final class CrossedTerrainPlanner {
 					capabilities.canBuildUp(),
 					capabilities.canPillar(),
 					capabilities.canBreak(),
-					capabilities.canBreakMedium(),
+					capabilities.maxBreakTier(),
 					capabilities.canOpen(),
 					capabilities.maxPlacements(),
 					capabilities.maxBreaks(),
@@ -596,7 +607,8 @@ final class CrossedTerrainPlanner {
 				&& floorCell.solid()
 				&& !floorCell.hazardous()
 				&& terrain.bodyClear(feet)
-				&& !terrain.waterExitOccupied(feet);
+				&& !terrain.waterExitOccupied(feet)
+				&& !terrain.targetOccupies(feet);
 	}
 
 	private static boolean withinWaterExitBounds(
@@ -1039,7 +1051,7 @@ final class CrossedTerrainPlanner {
 				} else {
 					if (!capabilities.canBreak()
 							|| overhead.breakTier() == BreakTier.NONE
-							|| overhead.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+							|| !capabilities.allowsTier(overhead.breakTier())
 							|| breaks >= capabilities.maxBreaks()) {
 						return false;
 					}
@@ -1052,9 +1064,7 @@ final class CrossedTerrainPlanner {
 							current.feet().toImmutable(),
 							stand.toImmutable(),
 							overhead.breakTier()));
-					transitionCost += overhead.breakTier() == BreakTier.WEAK
-							? BREAK_WEAK_COST
-							: BREAK_MEDIUM_COST;
+					transitionCost += breakCost(overhead.breakTier());
 				}
 			}
 		}
@@ -1373,7 +1383,7 @@ final class CrossedTerrainPlanner {
 			if (!capabilities.canBreak()
 					|| !isMutationEnvironmentSafe(terrain, placementPos)
 					|| realPlacement.breakTier() == BreakTier.NONE
-					|| realPlacement.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+					|| !capabilities.allowsTier(realPlacement.breakTier())
 					|| breaks >= capabilities.maxBreaks()) {
 				return false;
 			}
@@ -1386,7 +1396,7 @@ final class CrossedTerrainPlanner {
 					current.feet().toImmutable(),
 					stand.toImmutable(),
 					realPlacement.breakTier()));
-			cost += realPlacement.breakTier() == BreakTier.WEAK ? BREAK_WEAK_COST : BREAK_MEDIUM_COST;
+			cost += breakCost(realPlacement.breakTier());
 		}
 
 		// A low ceiling should not permanently disable vertical pursuit. Clear only
@@ -1423,7 +1433,7 @@ final class CrossedTerrainPlanner {
 
 			if (!capabilities.canBreak()
 					|| cell.breakTier() == BreakTier.NONE
-					|| cell.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+					|| !capabilities.allowsTier(cell.breakTier())
 					|| breaks >= capabilities.maxBreaks()) {
 				return false;
 			}
@@ -1436,7 +1446,7 @@ final class CrossedTerrainPlanner {
 					current.feet().toImmutable(),
 					stand.toImmutable(),
 					cell.breakTier()));
-			cost += cell.breakTier() == BreakTier.WEAK ? BREAK_WEAK_COST : BREAK_MEDIUM_COST;
+			cost += breakCost(cell.breakTier());
 		}
 
 		Set<Long> placed = copyAndAdd(current.placed(), placementPos.asLong());
@@ -1839,7 +1849,7 @@ final class CrossedTerrainPlanner {
 			}
 
 			if (!capabilities.canBreak() || cell.breakTier() == BreakTier.NONE
-					|| cell.breakTier() == BreakTier.MEDIUM && !capabilities.canBreakMedium()
+					|| !capabilities.allowsTier(cell.breakTier())
 					|| breaks >= capabilities.maxBreaks()) {
 				return null;
 			}
@@ -1852,7 +1862,7 @@ final class CrossedTerrainPlanner {
 					current.feet().toImmutable(),
 					stand.toImmutable(),
 					cell.breakTier()));
-			cost += cell.breakTier() == BreakTier.WEAK ? BREAK_WEAK_COST : BREAK_MEDIUM_COST;
+			cost += breakCost(cell.breakTier());
 		}
 
 		return new ColumnResolution(List.copyOf(actions), nextBroken, nextOpened, breaks, cost);
@@ -1898,7 +1908,7 @@ final class CrossedTerrainPlanner {
 			return new VerificationClearance(currentBreaks, 1);
 		}
 
-		BreakTier tier = terrain.verificationBreakTier(pos, capabilities.canBreakMedium());
+		BreakTier tier = terrain.verificationBreakTier(pos, capabilities.maxBreakTier());
 		if (!capabilities.canBreak()
 				|| tier == BreakTier.NONE
 				|| currentBreaks >= capabilities.maxBreaks()
@@ -2449,7 +2459,7 @@ final class CrossedTerrainPlanner {
 			} else {
 				BreakTier tier = terrain.verificationBreakTier(
 						clearance,
-						capabilities.canBreakMedium());
+						capabilities.maxBreakTier());
 				if (!capabilities.canBreak()
 						|| tier == BreakTier.NONE
 						|| usedBreaks >= capabilities.maxBreaks()
@@ -2621,7 +2631,7 @@ final class CrossedTerrainPlanner {
 					}
 					usedActions++;
 				} else {
-					BreakTier tier = terrain.verificationBreakTier(clearance, capabilities.canBreakMedium());
+					BreakTier tier = terrain.verificationBreakTier(clearance, capabilities.maxBreakTier());
 					if (tier == BreakTier.NONE
 							|| isForbiddenAction(
 									forbiddenActions,
@@ -3309,7 +3319,7 @@ final class CrossedTerrainPlanner {
 					broken, nextOpened, currentBreaks, currentActions + 1);
 		}
 
-		BreakTier tier = terrain.verificationBreakTier(pos, capabilities.canBreakMedium());
+		BreakTier tier = terrain.verificationBreakTier(pos, capabilities.maxBreakTier());
 		if (!capabilities.canBreak()
 				|| tier == BreakTier.NONE
 				|| currentBreaks >= capabilities.maxBreaks()
@@ -3504,7 +3514,7 @@ final class CrossedTerrainPlanner {
 				} else {
 					BreakTier tier = terrain.verificationBreakTier(
 							clearance,
-							capabilities.canBreakMedium());
+							capabilities.maxBreakTier());
 					if (!capabilities.canBreak()
 							|| tier == BreakTier.NONE
 							|| breaks >= capabilities.maxBreaks()
@@ -3635,7 +3645,7 @@ final class CrossedTerrainPlanner {
 			}
 
 			if (opened.contains(placement.asLong())) {
-				BreakTier tier = terrain.verificationBreakTier(placement, capabilities.canBreakMedium());
+				BreakTier tier = terrain.verificationBreakTier(placement, capabilities.maxBreakTier());
 				if (!capabilities.canBreak()
 						|| tier == BreakTier.NONE
 						|| breaks >= capabilities.maxBreaks()
@@ -3667,7 +3677,7 @@ final class CrossedTerrainPlanner {
 					return false;
 				}
 
-				BreakTier tier = terrain.verificationBreakTier(clearance, capabilities.canBreakMedium());
+				BreakTier tier = terrain.verificationBreakTier(clearance, capabilities.maxBreakTier());
 				boolean mustRemoveForHigherPillar = objective.getY() > clearance.getY() + 1;
 				boolean canBreak = capabilities.canBreak()
 						&& tier != BreakTier.NONE
@@ -3893,7 +3903,7 @@ final class CrossedTerrainPlanner {
 			if (opened.contains(placement.asLong())) {
 				BreakTier placementTier = terrain.verificationBreakTier(
 						placement,
-						capabilities.canBreakMedium());
+						capabilities.maxBreakTier());
 				if (!capabilities.canBreak()
 						|| placementTier == BreakTier.NONE
 						|| breaks >= capabilities.maxBreaks()
@@ -3927,7 +3937,7 @@ final class CrossedTerrainPlanner {
 
 				BreakTier verificationTier = terrain.verificationBreakTier(
 						clearance,
-						capabilities.canBreakMedium());
+						capabilities.maxBreakTier());
 				boolean canBreak = capabilities.canBreak()
 						&& verificationTier != BreakTier.NONE
 						&& breaks < capabilities.maxBreaks();
@@ -4361,7 +4371,7 @@ final class CrossedTerrainPlanner {
 			boolean canBuildUp,
 			boolean canPillar,
 			boolean canBreak,
-			boolean canBreakMedium,
+			BreakTier maxBreakTier,
 			boolean canOpen,
 			int maxPlacements,
 			int maxBreaks,
@@ -4372,6 +4382,10 @@ final class CrossedTerrainPlanner {
 			int maxActions,
 			double goalRangeSquared,
 			int goalVerticalRange) {
+		/** True when this actor may remove a block classified at {@code tier}. */
+		boolean allowsTier(BreakTier tier) {
+			return CrossedBlockBreakHelper.allows(tier, this.maxBreakTier) != BreakTier.NONE;
+		}
 	}
 
 	interface TerrainView {
@@ -4407,6 +4421,21 @@ final class CrossedTerrainPlanner {
 		/** Dynamic hard blocker for a water route; organized Crossed remain soft. */
 		default boolean waterExitOccupied(BlockPos feetPos) {
 			return occupied(feetPos);
+		}
+
+		/**
+		 * True when the pursued target's body already fills this feet cell.
+		 *
+		 * <p>The occupancy predicates only reject entities that are collision
+		 * obstacles, and a player is not one: entities overlap and push each other
+		 * apart instead. That is harmless for a cell the actor merely passes through,
+		 * but a water exit's shore cell is where the swimmer must come to rest. If the
+		 * target stands exactly there, every arrival is immediately pushed back off
+		 * the bank, and the executor reports a valid in-progress WATER_EXIT forever
+		 * while the actor bobs at the waterline.</p>
+		 */
+		default boolean targetOccupies(BlockPos feetPos) {
+			return false;
 		}
 
 		/** Returns whether another entity intersects a mob-sized body at this feet position. */
@@ -4516,14 +4545,12 @@ final class CrossedTerrainPlanner {
 		}
 
 		/** Loaded-only feasibility classification used by rolling-horizon proof. */
-		default BreakTier verificationBreakTier(BlockPos blockPos, boolean allowMedium) {
+		default BreakTier verificationBreakTier(BlockPos blockPos, BreakTier maxTier) {
 			if (!CrossedTerrainPlanner.isMutationEnvironmentSafe(this, blockPos)) {
 				return BreakTier.NONE;
 			}
 			Cell cell = cell(blockPos);
-			return cell.breakTier() == BreakTier.MEDIUM && !allowMedium
-					? BreakTier.NONE
-					: cell.breakTier();
+			return CrossedBlockBreakHelper.allows(cell.breakTier(), maxTier);
 		}
 
 		/** Loaded/protection-aware door feasibility for rolling proofs beyond the local scan radius. */
@@ -4761,13 +4788,14 @@ final class CrossedTerrainPlanner {
 		private final Long2ObjectOpenHashMap<Boolean> lavaCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> fluidCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> waterOccupancyCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> targetOccupancyCache = new Long2ObjectOpenHashMap<>();
 		private final Map<WaterTransitionKey, Boolean> waterTransitionCache = new HashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> occupancyCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> blockOccupancyCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Double> standYCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> mutationSafetyCache = new Long2ObjectOpenHashMap<>();
-		private final Long2ObjectOpenHashMap<BreakTier> weakVerificationBreakCache = new Long2ObjectOpenHashMap<>();
-		private final Long2ObjectOpenHashMap<BreakTier> mediumVerificationBreakCache = new Long2ObjectOpenHashMap<>();
+		private final EnumMap<BreakTier, Long2ObjectOpenHashMap<BreakTier>> verificationBreakCaches =
+				new EnumMap<>(BreakTier.class);
 		private final Long2ObjectOpenHashMap<Boolean> verificationOpenableCache = new Long2ObjectOpenHashMap<>();
 
 		private WorldTerrainView(AbstractCrossedEntity mob, Capabilities capabilities) {
@@ -5002,6 +5030,36 @@ final class CrossedTerrainPlanner {
 		@Override
 		public boolean occupied(BlockPos feetPos) {
 			return this.occupancyCache.computeIfAbsent(feetPos.asLong(), ignored -> computeOccupied(feetPos));
+		}
+
+		@Override
+		public boolean targetOccupies(BlockPos feetPos) {
+			return feetPos != null && this.targetOccupancyCache.computeIfAbsent(
+					feetPos.asLong(),
+					ignored -> computeTargetOccupies(feetPos));
+		}
+
+		private boolean computeTargetOccupies(BlockPos feetPos) {
+			LivingEntity target = this.mob.getTarget();
+			if (target == null
+					|| !target.isAlive()
+					|| target.isRemoved()
+					|| target.getWorld() != this.world) {
+				return false;
+			}
+
+			double centerX = feetPos.getX() + 0.5D;
+			double centerZ = feetPos.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+			double height = Math.max(1.0D, this.mob.getHeight() - 0.001D);
+			Box body = new Box(
+					centerX - halfWidth,
+					feetPos.getY() + 0.001D,
+					centerZ - halfWidth,
+					centerX + halfWidth,
+					feetPos.getY() + height,
+					centerZ + halfWidth);
+			return body.intersects(target.getBoundingBox());
 		}
 
 		@Override
@@ -5594,26 +5652,25 @@ final class CrossedTerrainPlanner {
 		}
 
 		@Override
-		public BreakTier verificationBreakTier(BlockPos blockPos, boolean allowMedium) {
+		public BreakTier verificationBreakTier(BlockPos blockPos, BreakTier maxTier) {
 			if (blockPos == null) {
 				return BreakTier.NONE;
 			}
-			Map<Long, BreakTier> verificationCache = allowMedium
-					? this.mediumVerificationBreakCache
-					: this.weakVerificationBreakCache;
-			return verificationCache.computeIfAbsent(
-					blockPos.asLong(),
-					ignored -> computeVerificationBreakTier(blockPos, allowMedium));
+			return this.verificationBreakCaches
+					.computeIfAbsent(maxTier, ignored -> new Long2ObjectOpenHashMap<>())
+					.computeIfAbsent(
+							blockPos.asLong(),
+							ignored -> computeVerificationBreakTier(blockPos, maxTier));
 		}
 
-		private BreakTier computeVerificationBreakTier(BlockPos blockPos, boolean allowMedium) {
+		private BreakTier computeVerificationBreakTier(BlockPos blockPos, BreakTier maxTier) {
 			if (!this.capabilities.canBreak()
 					|| !isLoaded(blockPos)
 					|| !mutationEnvironmentSafe(blockPos)) {
 				return BreakTier.NONE;
 			}
 
-			return usableBreakTier(blockPos, allowMedium);
+			return usableBreakTier(blockPos, maxTier);
 		}
 
 		@Override
@@ -5768,16 +5825,16 @@ final class CrossedTerrainPlanner {
 					this.mob.getArchetype(),
 					this.mob.isHuntLeader());
 			BreakTier breakTier = this.capabilities.canBreak() && withinBreachRadius
-					? usableBreakTier(pos, this.capabilities.canBreakMedium())
+					? usableBreakTier(pos, this.capabilities.maxBreakTier())
 					: BreakTier.NONE;
 			return new Cell(true, passable, solid, buildable, openable, hazardous, breakTier);
 		}
 
-		private BreakTier usableBreakTier(BlockPos pos, boolean allowMedium) {
+		private BreakTier usableBreakTier(BlockPos pos, BreakTier maxTier) {
 			BreakTier tier = CrossedBlockBreakHelper.getBreakTier(
 					this.world,
 					pos,
-					allowMedium,
+					maxTier,
 					this.mob);
 			return tier != BreakTier.NONE && this.mob.getEffectiveBlockBreakTicks(tier) != Integer.MAX_VALUE
 					? tier

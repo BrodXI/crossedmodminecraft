@@ -24,15 +24,21 @@ public final class CrossedBlockBreakHelper {
 	public static final TagKey<Block> WEAK_BREAKABLE = TagKey.of(RegistryKeys.BLOCK, id("crossed_breakable_weak"));
 	public static final TagKey<Block> MEDIUM_BREAKABLE = TagKey.of(RegistryKeys.BLOCK, id("crossed_breakable_medium"));
 	public static final TagKey<Block> UNBREAKABLE_BY_CROSSED = TagKey.of(RegistryKeys.BLOCK, id("unbreakable_by_crossed"));
+	/** Dirt, sand, glass, and other blocks a bare hand removes quickly. */
+	private static final float WEAK_MAX_HARDNESS = 1.0F;
+	/** Stone-tier building blocks: stone and stone bricks 1.5, cobblestone 2.0, deepslate 3.0. */
+	private static final float MEDIUM_MAX_HARDNESS = 3.0F;
+	/** Obsidian's hardness. Nothing this hard or harder is breakable by any Crossed. */
+	private static final float UNBREAKABLE_MIN_HARDNESS = 50.0F;
 
 	private CrossedBlockBreakHelper() {
 	}
 
-	public static BreakTier getBreakTier(World world, BlockPos pos, boolean canBreakMedium) {
-		return getBreakTier(world, pos, canBreakMedium, null);
+	public static BreakTier getBreakTier(World world, BlockPos pos, BreakTier maxTier) {
+		return getBreakTier(world, pos, maxTier, null);
 	}
 
-	public static BreakTier getBreakTier(World world, BlockPos pos, boolean canBreakMedium, Entity actor) {
+	public static BreakTier getBreakTier(World world, BlockPos pos, BreakTier maxTier, Entity actor) {
 		if (!PressureSettings.isBlockBreakingEnabled()) {
 			return BreakTier.NONE;
 		}
@@ -47,15 +53,55 @@ public final class CrossedBlockBreakHelper {
 			return BreakTier.NONE;
 		}
 
+		return allows(classify(world, pos, state), maxTier);
+	}
+
+	/**
+	 * Classifies a block's effort tier independently of who is breaking it.
+	 *
+	 * <p>The two datapack tags stay authoritative so a pack can retune a specific
+	 * block, but an untagged block is ranked by its own hardness rather than by an
+	 * enumerated block list. Anything softer than obsidian therefore has a tier:
+	 * a structure built from an unlisted block cannot silently become an
+	 * impenetrable shell.</p>
+	 */
+	public static BreakTier classify(World world, BlockPos pos, BlockState state) {
+		if (state == null || isProtectedFromCrossed(world, pos, state)) {
+			return BreakTier.NONE;
+		}
+
 		if (state.isIn(WEAK_BREAKABLE) || isFallbackWeak(state)) {
 			return BreakTier.WEAK;
 		}
 
-		if (canBreakMedium && (state.isIn(MEDIUM_BREAKABLE) || isFallbackMedium(state))) {
+		if (state.isIn(MEDIUM_BREAKABLE) || isFallbackMedium(state)) {
 			return BreakTier.MEDIUM;
 		}
 
-		return BreakTier.NONE;
+		float hardness = state.getHardness(world, pos);
+
+		if (hardness < 0.0F) {
+			return BreakTier.NONE;
+		}
+
+		if (hardness <= WEAK_MAX_HARDNESS) {
+			return BreakTier.WEAK;
+		}
+
+		if (hardness <= MEDIUM_MAX_HARDNESS) {
+			return BreakTier.MEDIUM;
+		}
+
+		return hardness < UNBREAKABLE_MIN_HARDNESS ? BreakTier.STRONG : BreakTier.NONE;
+	}
+
+	/** Returns {@code tier} when an actor capped at {@code maxTier} may break it. */
+	public static BreakTier allows(BreakTier tier, BreakTier maxTier) {
+		return tier != BreakTier.NONE
+				&& maxTier != null
+				&& tier.ordinal() <= maxTier.ordinal()
+				? tier
+				: BreakTier.NONE;
 	}
 
 	/**
@@ -212,9 +258,11 @@ public final class CrossedBlockBreakHelper {
 		return Identifier.of(CrossedNomad.MOD_ID, path);
 	}
 
+	/** Ordered effort tiers. Ordinal order is the capability ladder. */
 	public enum BreakTier {
 		NONE,
 		WEAK,
-		MEDIUM
+		MEDIUM,
+		STRONG
 	}
 }

@@ -138,17 +138,25 @@ public class NamedCrewCrossedEntity extends AbstractCrossedEntity {
 	}
 
 	@Override
-	public boolean canBreakMediumBlocks() {
-		return true;
+	public BreakTier getMaxBreakTier() {
+		return BreakTier.STRONG;
 	}
 
 	@Override
 	public int getBlockBreakTicks(BreakTier tier) {
 		if (this.getCrewRole() == CrewRole.BREACHER || this.isCrewLeader()) {
-			return tier == BreakTier.WEAK ? 38 : 118;
+			return switch (tier) {
+				case WEAK -> 38;
+				case STRONG -> 210;
+				default -> 118;
+			};
 		}
 
-		return tier == BreakTier.WEAK ? 45 : 140;
+		return switch (tier) {
+			case WEAK -> 45;
+			case STRONG -> 250;
+			default -> 140;
+		};
 	}
 
 	@Override

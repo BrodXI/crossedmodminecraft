@@ -20,6 +20,11 @@ public class ScatteredCrossedEntity extends AbstractCrossedEntity {
 	}
 
 	@Override
+	public BreakTier getMaxBreakTier() {
+		return BreakTier.MEDIUM;
+	}
+
+	@Override
 	public int getBlockBreakTicks(BreakTier tier) {
 		return 110;
 	}

@@ -172,6 +172,65 @@ final class CrossedTerrainAccessGoalTest {
 	}
 
 	@Test
+	void aStartedWaterExitIsNotSurrenderedToTransientCombatReadiness() {
+		// The executor lifts the actor above its own source cell, which can put a
+		// target on the bank inside attack range mid-exit. Releasing the plan there
+		// drops the actor back into the pool, so the exit must keep ownership.
+		assertTrue(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(
+				ActionType.WATER_EXIT, true));
+	}
+
+	@Test
+	void anUnstartedWaterExitStillYieldsToCombat() {
+		// Nothing is committed before the action initializes: an actor already able
+		// to fight from where it stands must not be dragged into the water first.
+		assertFalse(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(
+				ActionType.WATER_EXIT, false));
+	}
+
+	@Test
+	void onlyWaterExitHoldsThePlanThroughCombatReadiness() {
+		for (ActionType type : ActionType.values()) {
+			if (type == ActionType.WATER_EXIT) {
+				continue;
+			}
+			assertFalse(
+					CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(type, true),
+					type + " must still hand a combat-ready actor to its attack goals");
+		}
+		assertFalse(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(null, true));
+	}
+
+	@Test
+	void aHeldWaterExitStillAgesIntoItsOwnTimeoutInsteadOfCyclingForever() {
+		// Holding the plan through combat readiness is only safe because the action
+		// keeps ageing. Drive the real decision every tick with no progress and no
+		// re-initialization: it must invalidate inside the no-progress window.
+		long start = 1_000L;
+		long actionExpiresAt = start + 100L;
+		long lastProgressAt = start;
+		long invalidatedAt = -1L;
+		WaterExitProgressDecision outcome = WaterExitProgressDecision.CONTINUE;
+
+		for (long now = start; now <= start + 400L; now++) {
+			assertTrue(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(
+					ActionType.WATER_EXIT, true),
+					"a started water exit must stay owned while it ages");
+			WaterExitProgressDecision decision = CrossedTerrainAccessGoal.waterExitProgressDecision(
+					now, actionExpiresAt, lastProgressAt);
+			if (decision != WaterExitProgressDecision.CONTINUE) {
+				invalidatedAt = now;
+				outcome = decision;
+				break;
+			}
+		}
+
+		assertEquals(WaterExitProgressDecision.NO_PROGRESS, outcome);
+		assertEquals(start + 41L, invalidatedAt,
+				"a stalled water exit must invalidate one tick past the 40-tick window");
+	}
+
+	@Test
 	void reversibleWaterExitCancelsOnTargetOrDimensionChange() {
 		assertTrue(CrossedTerrainAccessGoal.reversibleWaterExitContextMatches(true, true));
 		assertFalse(CrossedTerrainAccessGoal.reversibleWaterExitContextMatches(true, false));

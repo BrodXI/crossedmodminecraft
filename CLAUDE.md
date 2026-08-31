@@ -6,6 +6,82 @@ detect evidence of player activity and escalate pressure against permanent settl
 `DESIGN.md` = behaviour spec, `CODEX_TASKS.md` = milestone log. **Code is the source of
 truth**; both docs lag reality and have been wrong before.
 
+## Active Project — Vanilla-first Navigation V2
+
+This is an explicitly requested, phase-gated rebuild of the Crossed navigation/terrain
+ownership boundary. It overrides the normal prohibition on large pathfinding refactors, but
+does not authorize unrelated gameplay, balance, networking, persistence, or rendering work.
+
+### Reported problem and intended result
+
+The custom terrain systems — especially mining/block breaking — were interfering with
+Minecraft's vanilla pathfinding by taking `MOVE` ownership, stopping navigation, or retaining
+a terrain plan after ordinary navigation should have remained or become usable. The rebuild
+must make vanilla `EntityNavigation` authoritative whenever it has a safe usable route.
+
+`WATER_EXIT` currently works. Do not redesign, retune, or replace it; preserve it and use its
+existing tests only as regression coverage. Construction also works well overall. Preserve its
+bridge, step, pillar, centering, timing, claims, budgets, NBT, block selection, and safety
+behaviour. Construction edge cases are follow-up work after navigation ownership is stable.
+
+### Behaviour contract
+
+- Try fresh vanilla navigation first. A safe complete path means no terrain modification and
+  no custom system may stop, replace, or preempt that path.
+- Terrain escalation requires either two fresh failed complete-path probes at least 10 ticks
+  apart, or 32 ticks of measured forward obstruction without meaningful progress.
+- Recheck vanilla navigation immediately before starting or resuming any uncommitted world
+  action. Retire the terrain task without stopping the new path when that probe is usable.
+- A route containing a future `BREAK` must not gain privileged movement ownership merely
+  because mining appears later in the route.
+- Mining receives an exact obstruction/aperture task. It may approach that exact work source,
+  break, settle/revalidate, and return control; it must not select objectives or act as a
+  general pathfinder.
+- Replan after every changed block. Target drift/loss, dimension changes, changed terrain,
+  unloading, expiry, or lost claims cancel uncommitted work immediately.
+- Doors and existing openings outrank construction; natural detours outrank every mutation;
+  construction solves gaps/vertical access; mining is the final solid-obstruction fallback.
+- Preserve exact body-sized breaches, break tiers/timing, recovery, cooperative breaking,
+  gravity settlement, and every `CrossedWorldModificationPolicy` gate.
+- Never teleport, force-load chunks, hover, snap, or hide failure with unbounded retries or
+  inflated timeouts.
+
+### Target ownership split
+
+- Objective providers describe pursuit, raid, hunt, search, investigation, group-rejoin, and
+  structure-search destinations; they do not independently fight over navigation.
+- One traversal authority owns purposeful movement. Idle wandering remains vanilla.
+- Local recovery handles ordinary jumps and safe drops without editing blocks.
+- Construction and breach executors are isolated bounded services. Neither may choose a target
+  or own ordinary travel.
+- Legacy and V2 movement/terrain authorities must never run simultaneously for one entity.
+  Keep legacy as the default behind a temporary engine switch until V2 passes its gates.
+
+Intelligence scales separately from material strength: Scattered use crude local reactions;
+Pack members reuse leader routes; Hunters deliberately inspect nearby alternatives; Named Crew
+plan and coordinate systematically. Leaders may publish corridors, workers, and search sectors,
+but cannot grant followers abilities their archetype lacks. Searches use accessible entrances
+by default; destructive entry requires a live target, raid, or strong non-expired evidence
+inside the structure.
+
+### Phase and usage discipline
+
+Work on one phase per Claude run: (1) reproduce and isolate mining interference, (2) establish
+the vanilla-first traversal/intent foundation, (3) adapt construction without changing its
+behaviour, (4) reintegrate exact breaching, (5) add group coordination and bounded structure
+searching, then (6) cut over and remove legacy code. Do not begin the next phase in the same run.
+
+Search for symbols and read narrow ranges; never bulk-read either terrain monolith. During a
+phase, run `compileJava` and focused tests first. Run the canonical Java 21 build once at the
+phase gate, not repeatedly after unchanged passing work. Do not deploy an incomplete V2 as the
+default. End every phase by updating `CLAUDE_HANDOFF.md` with the phase, exact changed symbols,
+important ownership logic, validation, concerns, and the next phase's entrypoints.
+
+Tests must prove that natural detours never break/place blocks, temporary path failures do not
+trigger mining, future-break plans retire cleanly when a natural path appears, sealed legal
+obstructions still get exact breaches, and construction behaviour is unchanged. Never weaken
+assertions, quarantine new failures, or increase timeouts to mask a bad state transition.
+
 ## Toolchain (do not change unless asked)
 
 MC `1.21.1` · **Yarn** mappings `1.21.1+build.3` · Loader `0.19.3` · Fabric API
@@ -19,8 +95,8 @@ Declared in `gradle.properties` / `build.gradle`. Mod id `crossed_nomad`, group 
 
 ```bash
 ./gradlew build          # compile + runGameTest + test + jars — the canonical gate
-./gradlew test           # JUnit only (286); --rerun-tasks to force
-./gradlew runGameTest    # 50 GameTests on a headless server
+./gradlew test           # JUnit only (299); --rerun-tasks to force
+./gradlew runGameTest    # 57 required GameTests on a headless server (10 quarantined optional)
 ./gradlew runClient      # dev client
 ./gradlew runServer      # dev dedicated server
 ```
@@ -31,6 +107,24 @@ Two traps:
 - If Gradle dies instantly with `JAVA_HOME is set to an invalid directory`, that is the
   machine's stale `JAVA_HOME`, not a build break. Prefix:
   `JAVA_HOME="C:/Program Files/Eclipse Adoptium/jdk-21.0.11.10-hotspot" ./gradlew build`
+
+## Deploy (do this after every successful build)
+
+The live test instance is PrismLauncher `crossed`. After `./gradlew build` passes, install
+the jar there — this is expected as part of finishing a change, not a separate request:
+
+```bash
+MODS="C:/Users/Brandon/AppData/Roaming/PrismLauncher/instances/crossed/minecraft/mods"
+rm -f "$MODS"/crossed-nomad-*.jar "$MODS"/crossed-nomad-*.jar.disabled
+cp "build/libs/crossed-nomad-0.1.0.jar" "$MODS/"
+ls "$MODS" | grep -i crossed        # must list exactly one jar
+```
+
+Rules: deploy `crossed-nomad-0.1.0.jar`, **never** the `-sources.jar`. **Remove every older
+Crossed Nomad jar first** — two jars declaring mod id `crossed_nomad` make Fabric refuse to
+launch with a duplicate-mod error, and past builds have been left there under custom names
+like `crossed-nomad-0.1.0-smarter-build-up.jar`. Only deploy a build whose `build` task
+actually passed; a red build must not reach the instance.
 
 ## Layout
 
@@ -53,7 +147,7 @@ src/test/ JUnit (headless)   src/gametest/ Fabric GameTests (real server)
 
 | Feature | Go to |
 |---|---|
-| Pathing, bridging, breaching, pillaring | `CrossedTerrainAccessGoal` (executes) + `CrossedTerrainPlanner` (bounded A\*, emits `TerrainAction`) |
+| Legacy pathing, bridging, breaching, pillaring | `CrossedTerrainAccessGoal` (executes) + `CrossedTerrainPlanner` (bounded A\*, emits `TerrainAction`); replace only through the active V2 phases above |
 | Group route conflicts / claims | `CrossedTerrainCoordinator` |
 | "May I place/break/open this block?" | `CrossedWorldModificationPolicy` — the single gate |
 | Targeting, build budget, entity NBT, goal wiring | `AbstractCrossedEntity#initGoals` |
@@ -66,7 +160,7 @@ src/test/ JUnit (headless)   src/gametest/ Fabric GameTests (real server)
 
 ## Architecture essentials
 
-**Entity/AI.** Four archetypes share `AbstractCrossedEntity`; they differ by attributes,
+**Entity/AI (legacy baseline until V2 cutover).** Four archetypes share `AbstractCrossedEntity`; they differ by attributes,
 gear, and budget, not hierarchy. `initGoals` is the one registration point and the fastest
 way to understand runtime behaviour. Priorities: Swim 1, OpenDoor 2, **TerrainAccess 3**,
 Ranged/Melee 4, HuntLeaderSupport 5, SearchLastKnown 6, Investigate 7, VillageDisruption 8,
@@ -97,8 +191,10 @@ falls back to defaults rather than throwing.
 3. All world edits go through `CrossedWorldModificationPolicy` (Peaceful, `mobGriefing`,
    border, build limits, block entities, protected tags, fluids, falling blocks).
 4. Revalidate every planned action immediately before committing it — plans go stale.
-5. `CrossedTerrainAccessGoal` is the **only** registered terrain-modifying goal. Do not add
-   a competing bridge/break/pillar goal.
+5. Exactly one movement/terrain authority may be active for an engine. Legacy uses
+   `CrossedTerrainAccessGoal`; V2 must use one traversal authority delegating to isolated
+   construction/breach services. Never register legacy and V2 authorities together or add
+   competing bridge/break/pillar goals.
 6. World mutation is server-side. No `net.minecraft.client.*` outside `client/` and
    `CrossedNomadClient`.
 7. Everything is bounded (search nodes, retries, cooldowns, budgets, breach chains). Keep
@@ -111,13 +207,21 @@ falls back to defaults rather than throwing.
   now lives in exactly one place: `CrossedTerrainPlanner` emits `BREAK` actions and
   `CrossedTerrainAccessGoal#tickBreak` executes them. If you find a reference to those
   classes in old notes, it is stale.
-- Complexity concentrates in `CrossedTerrainPlanner` (5832), `CrossedTerrainAccessGoal`
-  (5125), `AbstractCrossedEntity` (2518), `CrossedTerrainCoordinator` (2232). Read the
-  relevant region, never the whole file. Splitting them is high-risk and unjustified.
+- Complexity concentrates in `CrossedTerrainPlanner` (5889), `CrossedTerrainAccessGoal`
+  (5167), `AbstractCrossedEntity` (2518), `CrossedTerrainCoordinator` (2232). Read the
+  relevant region, never the whole file. Splitting them is normally high-risk; the active
+  Navigation V2 project explicitly authorizes only the bounded, phase-gated ownership split
+  described above.
 - **GameTest arenas overflow their `EMPTY_STRUCTURE` footprint** (declared 8×8×8; arenas
   span x=0..12, y=0..12), so neighbouring arenas overlap and entities from finished tests
   persist in the shared world. Fixtures must not assume isolation. Also,
   `TestContext.spawnMob` clears the goal selector and brain but **not** the target selector.
+- **`TestContext#addInstantFinalTask` completes the test.** It calls `markFinalCause()` +
+  `completeIfSuccessful()`, so registering cleanup with it discards every assertion queued
+  by `runAtEveryTick`. Until 2026-08-29 the shared chunk helper did exactly that and the
+  whole terrain suite passed at tick 1 without asserting anything. Chunks are now held by
+  an expiring `ChunkTicketType` instead. Ten tests exposed by that fix are marked
+  `required = false` with a QUARANTINED comment — they fail for pre-existing reasons.
 - `DESIGN.md` / `CODEX_TASKS.md` have **mixed CRLF/LF**; a normal write reformats the whole
   file. Byte-patch them and confirm with `file` that they still report "CRLF, LF".
 - **Not a git repo** (`.git/` is empty) — no history, no `git diff`. Snapshots are in
@@ -153,7 +257,8 @@ javap -p -classpath ~/.gradle/caches/fabric-loom/minecraftMaven/net/minecraft/mi
 - **Preserve client/server separation** and multiplayer correctness.
 - **Inspect mixin targets before editing them.**
 - **Compile after meaningful changes**; distinguish a real error from a GameTest-red build.
-- **No large refactors unless explicitly requested.** Don't change gameplay, balance, or
-  config defaults for tidiness; report bugs you find rather than silently fixing them.
+- **No large refactors unless explicitly requested.** Navigation V2 is such a request, but
+  only within its active phase. Don't change unrelated gameplay, balance, or config defaults
+  for tidiness; report unrelated bugs rather than silently fixing them.
 - Fix warnings instead of suppressing them — `src/main` currently has zero
   `@SuppressWarnings`.

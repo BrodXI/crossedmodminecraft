@@ -92,6 +92,11 @@ public class HunterCrossedEntity extends AbstractCrossedEntity {
 	}
 
 	@Override
+	public BreakTier getMaxBreakTier() {
+		return BreakTier.MEDIUM;
+	}
+
+	@Override
 	public int getBlockBreakTicks(BreakTier tier) {
 		return 60;
 	}
@@ -104,11 +109,6 @@ public class HunterCrossedEntity extends AbstractCrossedEntity {
 	@Override
 	public int getUrgentBlockBreakWarmupTicks() {
 		return 14;
-	}
-
-	@Override
-	public boolean canBreakMediumBlocks() {
-		return true;
 	}
 
 	@Override

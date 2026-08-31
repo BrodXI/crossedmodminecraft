@@ -307,12 +307,21 @@ public abstract class AbstractCrossedEntity extends ZombieEntity implements Rang
 		return 10;
 	}
 
-	public boolean canBreakMediumBlocks() {
-		return false;
+	/**
+	 * The hardest tier this Crossed may remove. Keep the base conservative so a
+	 * new archetype does not silently inherit stone-breaking; stronger archetypes
+	 * opt in explicitly.
+	 */
+	public BreakTier getMaxBreakTier() {
+		return BreakTier.WEAK;
 	}
 
 	public int getBlockBreakTicks(BreakTier tier) {
-		return tier == BreakTier.WEAK ? 90 : 180;
+		return switch (tier) {
+			case WEAK -> 90;
+			case STRONG -> 320;
+			default -> 180;
+		};
 	}
 
 	public int getBlockBreakWarmupTicks() {

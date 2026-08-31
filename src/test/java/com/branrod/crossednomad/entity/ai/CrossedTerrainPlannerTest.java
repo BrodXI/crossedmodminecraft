@@ -135,7 +135,7 @@ final class CrossedTerrainPlannerTest {
 		BlockPos start = pos(0, 1, 0);
 		BlockPos objective = pos(12, 1, 0);
 		Capabilities investigation = new Capabilities(
-				false, false, false, false, false, false,
+				false, false, false, false, BreakTier.NONE, false,
 				0, 0, 3, 16, 8, 256, 32, 100.0D, 5);
 
 		TerrainPlan plan = requirePlan(terrain, start, objective, investigation);
@@ -208,7 +208,7 @@ final class CrossedTerrainPlannerTest {
 		BlockPos objective = pos(5, 1, 0);
 
 		Capabilities raisedBridge = new Capabilities(
-				true, true, false, false, false, false,
+				true, true, false, false, BreakTier.NONE, false,
 				8, 0, 3, 12, 8, 512, 24, 2.25D, 1);
 		TerrainPlan plan = requirePlan(terrain, start, objective, raisedBridge);
 
@@ -559,7 +559,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.gapStand(pos(9, 1, 0));
 		terrain.stand(objective);
 		Capabilities stagedBuilder = new Capabilities(
-				true, true, false, false, false, false,
+				true, true, false, false, BreakTier.NONE, false,
 				4, 0, 3, 4, 8, 2048, 20, 2.25D, 1);
 
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedBuilder);
@@ -586,7 +586,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.gapStand(pos(9, 1, 0));
 		terrain.stand(objective);
 		Capabilities stagedBuilder = new Capabilities(
-				true, true, false, false, false, false,
+				true, true, false, false, BreakTier.NONE, false,
 				4, 0, 3, 4, 8, 2048, 20, 2.25D, 1);
 
 		assertTrue(CrossedTerrainPlanner.findPlan(
@@ -673,7 +673,7 @@ final class CrossedTerrainPlannerTest {
 		}
 
 		Capabilities stagedBuilder = new Capabilities(
-				true, true, false, false, false, false,
+				true, true, false, false, BreakTier.NONE, false,
 				4, 0, 3, 4, 8, 1024, 16, 2.25D, 1);
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedBuilder);
 
@@ -980,7 +980,7 @@ final class CrossedTerrainPlannerTest {
 			terrain.stand(pos(x, 1, 0));
 		}
 		Capabilities huntLike = new Capabilities(
-				true, true, true, true, true, true,
+				true, true, true, true, BreakTier.MEDIUM, true,
 				64, 64, 3, 20, 16, 768, 64, 100.0D, 5);
 
 		TerrainPlan plan = requirePlan(terrain, start, objective, huntLike);
@@ -1022,7 +1022,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.stand(objective);
 		terrain.put(start.up(2), WEAK);
 		Capabilities ascendingBreacher = new Capabilities(
-				false, false, false, true, false, false,
+				false, false, false, true, BreakTier.WEAK, false,
 				0, 1, 3, 8, 8, 320, 8, 2.25D, 1);
 
 		TerrainPlan plan = requirePlan(terrain, start, objective, ascendingBreacher);
@@ -1047,7 +1047,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.wall(firstStep, WEAK);
 		terrain.stand(objective);
 		Capabilities exactAscendingBuilder = new Capabilities(
-				false, true, false, true, false, true,
+				false, true, false, true, BreakTier.WEAK, true,
 				1, 2, 3, 4, 8, 320, 5, 2.25D, 1);
 
 		TerrainPlan plan = requirePlan(terrain, start, objective, exactAscendingBuilder);
@@ -1079,7 +1079,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.wall(firstStep, WEAK);
 		terrain.stand(objective);
 		Capabilities exactBudget = new Capabilities(
-				false, true, false, true, false, false,
+				false, true, false, true, BreakTier.WEAK, false,
 				1, 3, 3, 4, 8, 320, 5, 2.25D, 1);
 
 		TerrainPlan plan = requirePlan(terrain, start, objective, exactBudget);
@@ -1088,10 +1088,10 @@ final class CrossedTerrainPlannerTest {
 		assertReplayInvariants(terrain, plan, exactBudget);
 
 		Capabilities shortOneAction = new Capabilities(
-				false, true, false, true, false, false,
+				false, true, false, true, BreakTier.WEAK, false,
 				1, 3, 3, 4, 8, 320, 4, 2.25D, 1);
 		Capabilities shortOneBreak = new Capabilities(
-				false, true, false, true, false, false,
+				false, true, false, true, BreakTier.WEAK, false,
 				1, 2, 3, 4, 8, 320, 5, 2.25D, 1);
 		assertTrue(CrossedTerrainPlanner.findPlan(terrain, start, objective, shortOneAction).isEmpty());
 		assertTrue(CrossedTerrainPlanner.findPlan(terrain, start, objective, shortOneBreak).isEmpty());
@@ -1597,7 +1597,7 @@ final class CrossedTerrainPlannerTest {
 				terrain,
 				start,
 				objective,
-				new Capabilities(false, true, true, true, false, false, 4, 2, 3, 4, 6, 256, 12, 2.25D, 1));
+				new Capabilities(false, true, true, true, BreakTier.WEAK, false, 4, 2, 3, 4, 6, 256, 12, 2.25D, 1));
 
 		assertEquals(List.of(pos(0, 3, 0), pos(0, 4, 0)), actionBlocks(plan, ActionType.BREAK));
 		assertEquals(
@@ -1679,7 +1679,7 @@ final class CrossedTerrainPlannerTest {
 				terrain,
 				start,
 				objective,
-				new Capabilities(false, true, true, true, true, false, 16, 16, 3, 4, 16, 768, 64, 2.25D, 1));
+				new Capabilities(false, true, true, true, BreakTier.MEDIUM, false, 16, 16, 3, 4, 16, 768, 64, 2.25D, 1));
 
 		assertEquals(List.of(pos(0, 3, 0)), actionBlocks(plan, ActionType.BREAK));
 		assertEquals(6, actionBlocks(plan, ActionType.PILLAR_UP).size());
@@ -1753,7 +1753,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.stand(pos(3, 1, 0));
 		terrain.stand(objective);
 		Capabilities stagedClimber = new Capabilities(
-				true, true, true, false, false, false,
+				true, true, true, false, BreakTier.NONE, false,
 				2, 0, 3, 4, 8, 1024, 12, 2.25D, 1);
 
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedClimber);
@@ -1774,7 +1774,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.stand(objective);
 		terrain.throwOnUnloadedOccupancy = true;
 		Capabilities stagedClimber = new Capabilities(
-				true, true, true, false, false, false,
+				true, true, true, false, BreakTier.NONE, false,
 				2, 0, 3, 4, 8, 256, 12, 2.25D, 1);
 
 		assertTrue(CrossedTerrainPlanner.findPlan(
@@ -1807,7 +1807,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.stand(objective);
 
 		Capabilities stagedTower = new Capabilities(
-				true, true, true, false, false, false,
+				true, true, true, false, BreakTier.NONE, false,
 				4, 0, 3, 4, 4, 512, 12, 2.25D, 1);
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedTower);
 
@@ -1893,7 +1893,7 @@ final class CrossedTerrainPlannerTest {
 		}
 		terrain.stand(objective);
 		Capabilities stagedDescendingBreacher = new Capabilities(
-				false, false, false, true, false, false,
+				false, false, false, true, BreakTier.WEAK, false,
 				0, 32, 1, 3, 12, 1024, 12, 2.25D, 1);
 
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedDescendingBreacher);
@@ -1921,7 +1921,7 @@ final class CrossedTerrainPlannerTest {
 		}
 		terrain.stand(objective);
 		Capabilities stagedAscendingBreacher = new Capabilities(
-				false, false, false, true, false, false,
+				false, false, false, true, BreakTier.WEAK, false,
 				0, 32, 1, 3, 12, 1024, 12, 2.25D, 1);
 
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedAscendingBreacher);
@@ -1949,7 +1949,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.stand(objective);
 		terrain.put(pos(6, 6, 0), WEAK);
 		Capabilities stagedAscendingBreacher = new Capabilities(
-				false, false, false, true, false, false,
+				false, false, false, true, BreakTier.WEAK, false,
 				0, 32, 1, 3, 12, 1024, 12, 2.25D, 1);
 
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedAscendingBreacher);
@@ -1978,7 +1978,7 @@ final class CrossedTerrainPlannerTest {
 		// local planner cannot clear that non-destination cell during the move.
 		terrain.put(pos(6, 6, 0), UNBREAKABLE);
 		Capabilities stagedAscendingBreacher = new Capabilities(
-				false, false, false, true, false, false,
+				false, false, false, true, BreakTier.WEAK, false,
 				0, 32, 1, 3, 12, 1024, 12, 2.25D, 1);
 
 		Optional<TerrainPlan> plan = CrossedTerrainPlanner.findPlan(
@@ -2132,7 +2132,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.linkOpenCompanions(lower, upper);
 		terrain.rejectFluidExposingMutation(lower);
 		assertFalse(terrain.verificationOpenable(upper));
-		assertEquals(BreakTier.NONE, terrain.verificationBreakTier(upper, true));
+		assertEquals(BreakTier.NONE, terrain.verificationBreakTier(upper, BreakTier.MEDIUM));
 
 		Optional<TerrainPlan> plan = CrossedTerrainPlanner.findPlan(
 				terrain,
@@ -2156,7 +2156,7 @@ final class CrossedTerrainPlannerTest {
 		terrain.put(upper, CLOSED_ENTRY);
 		terrain.linkOpenCompanions(lower, upper);
 		assertTrue(terrain.verificationOpenable(upper));
-		assertEquals(BreakTier.WEAK, terrain.verificationBreakTier(upper, true));
+		assertEquals(BreakTier.WEAK, terrain.verificationBreakTier(upper, BreakTier.MEDIUM));
 
 		TerrainPlan plan = requirePlan(terrain, start, objective, openOnly(8, 320, 24));
 
@@ -2234,7 +2234,7 @@ final class CrossedTerrainPlannerTest {
 		BlockPos start = pos(0, 4, 0);
 		BlockPos objective = pos(8, 1, 0);
 		Capabilities stagedBuilder = new Capabilities(
-				true, false, false, false, false, true,
+				true, false, false, false, BreakTier.NONE, true,
 				4, 0, 3, 4, 8, 2048, 16, 2.25D, 1);
 
 		TerrainPlan stage = requirePlan(terrain, start, objective, stagedBuilder);
@@ -2253,7 +2253,7 @@ final class CrossedTerrainPlannerTest {
 		BlockPos hatch = pos(6, 3, 0);
 		terrain.rejectFluidExposingMutation(hatch);
 		Capabilities stagedBuilder = new Capabilities(
-				true, false, false, false, false, true,
+				true, false, false, false, BreakTier.NONE, true,
 				4, 0, 3, 4, 8, 2048, 16, 2.25D, 1);
 
 		assertTrue(CrossedTerrainPlanner.findPlan(
@@ -2560,7 +2560,7 @@ final class CrossedTerrainPlannerTest {
 	void seededMixedTerrainPlansReplayWithinEveryDeclaredBound() {
 		Random random = new Random(0x5EEDC0DEL);
 		Capabilities capabilities = new Capabilities(
-				true, true, false, true, false, true,
+				true, true, false, true, BreakTier.WEAK, true,
 				6, 4, 2, 8, 4, 512, 18, 2.25D, 1);
 		int plansFound = 0;
 
@@ -2611,36 +2611,104 @@ final class CrossedTerrainPlannerTest {
 		return plan;
 	}
 
+	@Test
+	void breaksOnlyTheSillUnderAVisibleOneBlockSlit() {
+		GridTerrain terrain = slitShelterTerrain(MEDIUM);
+		BlockPos start = pos(0, 1, 0);
+		BlockPos objective = pos(4, 1, 0);
+
+		TerrainPlan plan = requirePlan(terrain, start, objective, mediumBreach(4, 8, 6000, 24));
+
+		assertEquals(List.of(pos(2, 1, 0)), actionBlocks(plan, ActionType.BREAK),
+				"the sill under the aperture is the only block a mob-sized body is stopped by");
+		assertEquals(1, plan.breaks());
+		assertReplayInvariants(terrain, plan, mediumBreach(4, 8, 6000, 24));
+		assertGoalRange(plan.endpoint(), objective);
+	}
+
+	@Test
+	void aVisibleOneBlockSlitIsNotTraversableWithoutRemovingItsSill() {
+		GridTerrain terrain = slitShelterTerrain(UNBREAKABLE);
+
+		assertTrue(CrossedTerrainPlanner.findPlan(
+				terrain,
+				pos(0, 1, 0),
+				pos(4, 1, 0),
+				mediumBreach(4, 8, 6000, 24)).isEmpty(),
+				"a one-block aperture the body cannot fit through is not a route");
+	}
+
+	@Test
+	void aBreakerCappedBelowTheSillTierCannotEnterTheSlit() {
+		GridTerrain terrain = slitShelterTerrain(MEDIUM);
+
+		assertTrue(CrossedTerrainPlanner.findPlan(
+				terrain,
+				pos(0, 1, 0),
+				pos(4, 1, 0),
+				breachOnly(4, 8, 6000, 24)).isEmpty(),
+				"a weak-only breaker must not plan through a medium sill");
+	}
+
+	@Test
+	void anAlreadyWalkableApertureIsCrossedWithoutBreakingAnything() {
+		GridTerrain terrain = slitShelterTerrain(MEDIUM);
+		terrain.put(pos(2, 1, 0), AIR);
+		BlockPos objective = pos(4, 1, 0);
+
+		TerrainPlan plan = requirePlan(terrain, pos(0, 1, 0), objective, mediumBreach(4, 8, 6000, 24));
+
+		assertEquals(0, plan.breaks(), "an open two-block passage must not be widened");
+		assertTrue(plan.actions().stream().noneMatch(TerrainAction::modifiesWorld));
+		assertGoalRange(plan.endpoint(), objective);
+	}
+
+	/**
+	 * A sealed shelter whose only aperture is one block high at head height, with a
+	 * sill directly beneath it. The target is visible straight through the slit
+	 * while no mob-sized body fits until the sill is removed.
+	 */
+	private static GridTerrain slitShelterTerrain(Cell sill) {
+		GridTerrain terrain = new GridTerrain();
+		terrain.flatArea(0, 1, 0, 0, 1);
+		terrain.put(pos(2, 0, 0), FLOOR);
+		terrain.put(pos(2, 1, 0), sill);
+		terrain.put(pos(2, 2, 0), AIR);
+		terrain.put(pos(2, 3, 0), UNBREAKABLE);
+		terrain.flatArea(3, 4, 0, 0, 1);
+		return terrain;
+	}
+
 	private static Capabilities movementOnly(int radius, int expandedNodes, int actions) {
-		return new Capabilities(false, false, false, false, false, false, 0, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(false, false, false, false, BreakTier.NONE, false, 0, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities bridgeOnly(int placements, int radius, int expandedNodes, int actions) {
-		return new Capabilities(true, false, false, false, false, false, placements, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(true, false, false, false, BreakTier.NONE, false, placements, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities pillarOnly(int placements, int verticalRange, int expandedNodes, int actions) {
-		return new Capabilities(false, true, true, false, false, false, placements, 0, 3, 4, verticalRange, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(false, true, true, false, BreakTier.NONE, false, placements, 0, 3, 4, verticalRange, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities stepOnly(int placements, int radius, int expandedNodes, int actions) {
-		return new Capabilities(false, true, false, false, false, false, placements, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(false, true, false, false, BreakTier.NONE, false, placements, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities openOnly(int radius, int expandedNodes, int actions) {
-		return new Capabilities(false, false, false, false, false, true, 0, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(false, false, false, false, BreakTier.NONE, true, 0, 0, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities breachOnly(int breaks, int radius, int expandedNodes, int actions) {
-		return new Capabilities(false, false, false, true, false, false, 0, breaks, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(false, false, false, true, BreakTier.WEAK, false, 0, breaks, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities mediumBreach(int breaks, int radius, int expandedNodes, int actions) {
-		return new Capabilities(false, false, false, true, true, false, 0, breaks, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(false, false, false, true, BreakTier.MEDIUM, false, 0, breaks, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static Capabilities fullAccess(int placements, int breaks, int radius, int expandedNodes, int actions) {
-		return new Capabilities(true, true, true, true, true, true, placements, breaks, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
+		return new Capabilities(true, true, true, true, BreakTier.MEDIUM, true, placements, breaks, 3, radius, 8, expandedNodes, actions, 2.25D, 1);
 	}
 
 	private static GridTerrain trapdoorDropTerrain() {

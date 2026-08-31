@@ -163,6 +163,7 @@ public final class CrossedNomadConfig {
 		public boolean breachPlannerEnabled = true;
 		public double weakBlockBreakMultiplier = 1.0D;
 		public double mediumBlockBreakMultiplier = 1.0D;
+		public double strongBlockBreakMultiplier = 1.0D;
 		public boolean groupBreachAssistEnabled = true;
 		public int maxBreachScanRadius = 4;
 		public int maxConsecutiveBreachBlocks = 3;
@@ -174,6 +175,7 @@ public final class CrossedNomadConfig {
 		private void validate() {
 			this.weakBlockBreakMultiplier = clampDouble(this.weakBlockBreakMultiplier, 1.0D, 0.0D, 8.0D);
 			this.mediumBlockBreakMultiplier = clampDouble(this.mediumBlockBreakMultiplier, 1.0D, 0.0D, 8.0D);
+			this.strongBlockBreakMultiplier = clampDouble(this.strongBlockBreakMultiplier, 1.0D, 0.0D, 8.0D);
 			this.maxBreachScanRadius = clampInt(this.maxBreachScanRadius, 4, 0, 8);
 			this.maxConsecutiveBreachBlocks = clampInt(this.maxConsecutiveBreachBlocks, 3, 1, 12);
 			this.breachRecoveryTicks = clampInt(this.breachRecoveryTicks, 100, 20, 2400);
