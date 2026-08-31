@@ -3,6 +3,7 @@
 	"package": "com.branrod.crossednomad.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
+		"EntityNavigationAccessor",
 		"VillagerEntityMixin"
 	],
 	"injectors": {

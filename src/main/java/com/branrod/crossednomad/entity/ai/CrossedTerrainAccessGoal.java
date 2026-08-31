@@ -18,6 +18,7 @@ import com.branrod.crossednomad.pressure.DisturbanceManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
@@ -62,6 +63,8 @@ public final class CrossedTerrainAccessGoal extends Goal {
 	private static final int BLOCK_BREAK_WORLD_EVENT = 2001;
 	private static final int ACCESS_STALL_TICKS = 16;
 	private static final int IDLE_ACCESS_STALL_TICKS = 10;
+	private static final int BREACH_PROBE_CONFIRMATION_GAP_TICKS = 10;
+	private static final int BREACH_OBSTRUCTION_STALL_TICKS = 32;
 	private static final int NORMAL_PATH_RECHECK_TICKS = 12;
 	private static final int NORMAL_PATH_ENTRY_LOOKAHEAD_NODES = 8;
 	private static final int MOVE_RETRY_TICKS = 7;
@@ -168,6 +171,9 @@ public final class CrossedTerrainAccessGoal extends Goal {
 	private long nextRetainedRouteRefreshAt;
 	private boolean postModificationHandoff;
 	private boolean claimedPathProbePending;
+	private Path freshNaturalPath;
+	private boolean naturalPathHandoffPending;
+	private long firstFailedNaturalPathProbeAt = -1L;
 	private boolean running;
 	private PillarPhase pillarPhase = PillarPhase.CENTERING;
 	private OpenDropPhase openDropPhase = OpenDropPhase.CENTERING;
@@ -592,6 +598,21 @@ public final class CrossedTerrainAccessGoal extends Goal {
 			return false;
 		}
 
+		// Mining is the last resort, so it needs stronger evidence than the escalation
+		// window that also admits doors, detours, and construction. The planner is always
+		// given identical inputs, so route composition, breach tiers, and apertures are
+		// unchanged; only the moment a destructive route may start is deferred. The same
+		// stall keeps accumulating while confirmation accrues, so a genuinely sealed legal
+		// obstruction still earns its exact breach.
+		if (!isBreachEscalationConfirmed(now)
+				&& this.plan.actions().stream().anyMatch(action -> action.type() == ActionType.BREAK)) {
+			this.plan = null;
+			this.failedPlanAttempts = 0;
+			this.nextPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
+			this.lastDecision = "breach-unconfirmed";
+			return false;
+		}
+
 		TerrainAction firstMutation = this.plan.actions().stream()
 				.filter(TerrainAction::modifiesWorld)
 				.findFirst()
@@ -732,9 +753,29 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		return true;
 	}
 
+	/**
+	 * Gives up the terrain plan because ordinary navigation can reach the objective, and
+	 * hands the verified route to the navigator instead of clearing it. Conceding to vanilla
+	 * must not cost the actor the very path that justified conceding.
+	 */
+	private void retireForNaturalPath(String reason) {
+		Path handoff = this.freshNaturalPath;
+		finishPlan();
+		this.lastDecision = reason;
+		if (handoff != null) {
+			this.mob.getNavigation().startMovingAlong(handoff, MOVE_SPEED);
+			this.naturalPathHandoffPending = true;
+		}
+	}
+
+	static boolean shouldPreserveNavigationOnStop(boolean naturalPathHandoffPending) {
+		return naturalPathHandoffPending;
+	}
+
 	@Override
 	public void start() {
 		this.running = true;
+		this.naturalPathHandoffPending = false;
 		// The remaining plan may survive a short higher-priority interruption, but
 		// action windups are restarted by stop() so an old absolute timeout can never
 		// make a freshly resumed move or break fail immediately.
@@ -747,7 +788,11 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		// being elected as the pack's active terrain worker and yielding forever.
 		this.running = false;
 		clearBreakProgress();
-		this.mob.getNavigation().stop();
+		boolean preserveNavigation = shouldPreserveNavigationOnStop(this.naturalPathHandoffPending);
+		this.naturalPathHandoffPending = false;
+		if (!preserveNavigation) {
+			this.mob.getNavigation().stop();
+		}
 		if (resumeCommittedTerrainFall(this.mob.getWorld().getTime())) {
 			// A physical descent is irreversible even if another goal briefly wins the
 			// scheduler. Keep the entry/landing claim until the bounded fall resolves.
@@ -973,25 +1018,69 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		}
 
 		NormalPathProbeResult result = probeNormalPath(currentObjective(), true);
-		if (!shouldRetireStalledMove(measuredStall, hasPendingWorldModification(), result)) {
+		if (!shouldRetireStalledMove(measuredStall, hasCommittedWorldModification(), result)) {
 			return false;
 		}
 
-		finishPlan();
-		this.lastDecision = "stalled-move-natural-handoff";
+		retireForNaturalPath("stalled-move-natural-handoff");
 		return true;
+	}
+
+	/**
+	 * Whether this plan has already changed the world. Populated only after a placement,
+	 * break, or opening actually succeeds, so it distinguishes a half-built route from a
+	 * route that merely intends to mutate later.
+	 */
+	private boolean hasCommittedWorldModification() {
+		return !this.committedTerrainCells.isEmpty();
+	}
+
+	private boolean isBreachEscalationConfirmed(long now) {
+		return breachEscalationConfirmed(
+				now,
+				this.firstFailedNaturalPathProbeAt,
+				this.stalledSince,
+				BREACH_PROBE_CONFIRMATION_GAP_TICKS,
+				BREACH_OBSTRUCTION_STALL_TICKS);
+	}
+
+	/**
+	 * Whether destruction has earned its place as the last resort.
+	 *
+	 * <p>Either two genuinely recomputed complete-path probes failed at least
+	 * {@code confirmationGapTicks} apart, or forward obstruction has been measured for
+	 * {@code obstructionTicks} without meaningful progress. A single failed probe is not
+	 * enough: ordinary navigation reports transient failures for reasons that resolve on
+	 * their own, and mining is irreversible.</p>
+	 */
+	static boolean breachEscalationConfirmed(
+			long now,
+			long firstFailedProbeAt,
+			long stalledSince,
+			int confirmationGapTicks,
+			int obstructionTicks) {
+		boolean secondFailedProbeIsDue = firstFailedProbeAt >= 0L
+				&& now - firstFailedProbeAt >= confirmationGapTicks;
+		boolean sustainedObstruction = stalledSince >= 0L
+				&& now - stalledSince >= obstructionTicks;
+		return secondFailedProbeIsDue || sustainedObstruction;
 	}
 
 	static boolean shouldRetireStalledMove(
 			boolean measuredStall,
-			boolean pendingWorldModification,
+			boolean committedWorldModification,
 			NormalPathProbeResult naturalPath) {
-		// A MOVE prefix belongs to the already-serialized modification route. Giving
-		// it back to ordinary pursuit before later edits complete causes ownership and
-		// local movement state to oscillate on a partial bridge. Natural handoff is
-		// only valid once the remainder is pure traversal.
+		// A MOVE prefix that is walking away from blocks this plan has already placed or
+		// broken belongs to that half-built route; handing it back to ordinary pursuit
+		// mid-bridge oscillates ownership and local movement state.
+		//
+		// A merely *planned* later mutation earns no such protection. Terrain work is a
+		// fallback for the absence of a route, so a route that has not yet cost anything
+		// must yield the moment ordinary navigation can solve the objective — otherwise a
+		// BREAK at the end of a plan silently buys the whole approach privileged movement
+		// ownership over vanilla navigation.
 		return measuredStall
-				&& !pendingWorldModification
+				&& !committedWorldModification
 				&& naturalPath == NormalPathProbeResult.USABLE;
 	}
 
@@ -2766,8 +2855,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		// pure deferral, and non-mutating MOVE contention keeps its short claim wait.
 		if (action.modifiesWorld()
 				&& contendedWorldActionHasNaturalPath(probeNormalPath(currentObjective(), false))) {
-			finishPlan();
-			this.lastDecision = "contended-natural-path";
+			retireForNaturalPath("contended-natural-path");
 			return false;
 		}
 
@@ -2826,8 +2914,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 				yield false;
 			}
 			case RETIRE_PLAN -> {
-				finishPlan();
-				this.lastDecision = "claimed-natural-path";
+				retireForNaturalPath("claimed-natural-path");
 				yield true;
 			}
 			case WAIT -> {
@@ -2924,7 +3011,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 					this.lastDecision = "post-modification-handoff";
 					return;
 				}
-				finishPlan();
+				retireForNaturalPath("completed-action-natural-path");
 				return;
 			}
 		}
@@ -3021,9 +3108,14 @@ public final class CrossedTerrainAccessGoal extends Goal {
 			return this.lastNormalPathResult;
 		}
 
+		// Vanilla short-circuits findPathTo back to the live currentPath whenever that path
+		// is unfinished and aimed at the same target cell, so calling it directly returned
+		// the very route this probe exists to second-guess. The probe helper hides the live
+		// route for the call and restores the navigator afterwards, so this answer is both
+		// genuinely recomputed and free of side effects on ordinary navigation.
 		Path path = target == null
-				? this.mob.getNavigation().findPathTo(objective.pos(), 0)
-				: this.mob.getNavigation().findPathTo(target, 1);
+				? CrossedNaturalPathProbe.findFreshPathTo(this.mob, objective.pos(), 0)
+				: CrossedNaturalPathProbe.findFreshPathTo(this.mob, target, 1);
 		boolean endpointValidated = target == null
 				? path != null
 						&& path.reachesTarget()
@@ -3039,6 +3131,16 @@ public final class CrossedTerrainAccessGoal extends Goal {
 		if (usable && pathContainsForbiddenClosedEntry(path)) {
 			usable = false;
 		}
+		// Retiring in favour of ordinary navigation must not also destroy the route that
+		// justified retiring. Keep the verified path so stop() can hand it to the navigator
+		// instead of clearing it.
+		this.freshNaturalPath = usable ? path : null;
+		// Only a genuinely recomputed complete-path answer counts toward breach
+		// confirmation. A cached answer, or an UNKNOWN from a saturated probe budget,
+		// is not evidence that ordinary navigation failed.
+		this.firstFailedNaturalPathProbeAt = usable
+				? -1L
+				: this.firstFailedNaturalPathProbeAt < 0L ? now : this.firstFailedNaturalPathProbeAt;
 		this.lastNormalPathResult = NormalPathProbeResult.fromUsable(usable);
 		return this.lastNormalPathResult;
 	}
@@ -3175,6 +3277,7 @@ public final class CrossedTerrainAccessGoal extends Goal {
 	}
 
 	private void resetStallProbe(AccessObjective objective) {
+		this.firstFailedNaturalPathProbeAt = -1L;
 		this.stallTarget = objective == null ? null : objective.target();
 		this.stallObjectivePos = objective == null ? null : objective.pos().toImmutable();
 		this.stallObjectiveKind = objective == null ? null : objective.kind();

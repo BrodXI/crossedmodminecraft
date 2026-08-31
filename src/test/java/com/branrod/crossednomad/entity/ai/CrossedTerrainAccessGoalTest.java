@@ -926,6 +926,146 @@ final class CrossedTerrainAccessGoalTest {
 				actorIntersects);
 	}
 
+	// --- Navigation V2 Phase 1: vanilla-first ownership regressions ---------------------
+
+	/**
+	 * (1) A complete natural route or detour never triggers mining.
+	 */
+	@Test
+	void aUsableNaturalRouteNeverAuthorisesTerrainWork() {
+		assertFalse(CrossedTerrainAccessGoal.normalPathAllowsTerrainWork(
+				NormalPathProbeResult.USABLE, false),
+				"a usable ordinary route must block a new terrain plan");
+		assertFalse(CrossedTerrainAccessGoal.normalPathAllowsTerrainWork(
+				NormalPathProbeResult.USABLE, true),
+				"a usable ordinary route must also retire an already verified terrain plan");
+		assertEquals(
+				ClaimedPathDecision.RETIRE_PLAN,
+				CrossedTerrainAccessGoal.claimedPathDecision(NormalPathProbeResult.USABLE),
+				"a usable ordinary route must retire even a claimed world action");
+	}
+
+	/**
+	 * (2) Temporary null, partial, or stale paths do not trigger mining.
+	 *
+	 * <p>The first pair of assertions is the Phase 1 root cause in miniature. Vanilla
+	 * {@code findPathToAny} short-circuits and hands back the live {@code currentPath}
+	 * whenever it is unfinished and aimed at the same target cell, so the "forced recompute"
+	 * at the stall gate used to receive the exact path already recorded as stalled. A path
+	 * always repeats itself, so that answer could only ever be UNUSABLE, and mining was
+	 * authorised by a probe that never ran.</p>
+	 */
+	@Test
+	void aStalledRouteCanNeverCertifyItselfAsAFreshAlternative() {
+		Path stalled = path(true, new BlockPos(0, 64, 0), new BlockPos(1, 64, 0), new BlockPos(2, 64, 0));
+		PathProgressSignature signature = CrossedTerrainAccessGoal.pathProgressSignature(stalled);
+
+		assertTrue(CrossedTerrainAccessGoal.repeatsStalledPath(stalled, signature),
+				"the identical path object must be recognised as a repeat");
+		assertFalse(CrossedTerrainAccessGoal.endpointValidatedPathIsUsable(true, true),
+				"a repeated stalled route is not a usable alternative even when endpoint-valid");
+
+		// A single failed probe, and a stall shorter than the obstruction window, is not
+		// confirmation. This is what keeps a transient null or partial path from mining.
+		assertFalse(CrossedTerrainAccessGoal.breachEscalationConfirmed(100L, 95L, 90L, 10, 32),
+				"one failed probe five ticks ago must not authorise mining");
+		assertFalse(CrossedTerrainAccessGoal.breachEscalationConfirmed(100L, -1L, 90L, 10, 32),
+				"no failed probe at all must not authorise mining");
+		assertFalse(CrossedTerrainAccessGoal.breachEscalationConfirmed(100L, -1L, -1L, 10, 32),
+				"an unmeasured stall must not authorise mining");
+	}
+
+	/**
+	 * (3) A retained future-BREAK plan retires when vanilla navigation becomes usable.
+	 *
+	 * <p>Ownership is earned by what a plan has already committed, not by what it intends.
+	 * A plan whose remaining actions merely contain a BREAK has spent nothing, so it must
+	 * yield the moment ordinary navigation can solve the objective.</p>
+	 */
+	@Test
+	void anUncommittedFutureBreakDoesNotBuyMovementOwnership() {
+		assertTrue(CrossedTerrainAccessGoal.shouldRetireStalledMove(
+				true, false, NormalPathProbeResult.USABLE),
+				"an uncommitted plan must hand movement back to vanilla navigation");
+		assertFalse(CrossedTerrainAccessGoal.shouldRetireStalledMove(
+				true, true, NormalPathProbeResult.USABLE),
+				"a route that has already placed or broken a block keeps its executor");
+		assertFalse(CrossedTerrainAccessGoal.shouldRetireStalledMove(
+				false, false, NormalPathProbeResult.USABLE),
+				"handoff still requires a measured stall");
+		assertFalse(CrossedTerrainAccessGoal.shouldRetireStalledMove(
+				true, false, NormalPathProbeResult.UNKNOWN),
+				"a saturated probe budget is not proof that ordinary navigation works");
+	}
+
+	/**
+	 * (4) Cancelling mining does not stop the newly usable normal path.
+	 */
+	@Test
+	void retiringForANaturalPathPreservesThatPath() {
+		assertTrue(CrossedTerrainAccessGoal.shouldPreserveNavigationOnStop(true),
+				"conceding to ordinary navigation must not clear the route that justified it");
+		assertFalse(CrossedTerrainAccessGoal.shouldPreserveNavigationOnStop(false),
+				"every other stop still clears the terrain route");
+	}
+
+	/**
+	 * (5) A genuinely sealed legal obstruction still gets the exact required breach.
+	 */
+	@Test
+	void aSealedObstructionStillConfirmsItsBreach() {
+		assertTrue(CrossedTerrainAccessGoal.breachEscalationConfirmed(110L, 100L, 100L, 10, 32),
+				"a second failed probe ten ticks after the first confirms the breach");
+		assertTrue(CrossedTerrainAccessGoal.breachEscalationConfirmed(132L, -1L, 100L, 10, 32),
+				"thirty-two ticks of measured obstruction confirms the breach on its own");
+		assertTrue(CrossedTerrainAccessGoal.breachEscalationConfirmed(200L, 100L, 100L, 10, 32),
+				"confirmation does not expire while the obstruction persists");
+	}
+
+	/**
+	 * (6) WATER_EXIT and construction ownership rules are unchanged.
+	 *
+	 * <p>Pinned here as regression coverage only. The shoreline hold still applies to a
+	 * started WATER_EXIT and to nothing else, and the confirmation gate added for mining
+	 * reaches no other action type.</p>
+	 */
+	@Test
+	void waterExitAndConstructionOwnershipRulesAreUntouched() {
+		assertTrue(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(
+				ActionType.WATER_EXIT, true));
+		assertFalse(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(
+				ActionType.WATER_EXIT, false));
+		for (ActionType type : ActionType.values()) {
+			if (type != ActionType.WATER_EXIT) {
+				assertFalse(CrossedTerrainAccessGoal.holdsPlanThroughCombatReadiness(type, true),
+						type + " must not hold the plan through combat readiness");
+			}
+		}
+		assertTrue(CrossedTerrainAccessGoal.shouldPreferVerifiedWaterExit(true, false));
+		assertTrue(CrossedTerrainAccessGoal.shouldPreferVerifiedWaterExit(false, true));
+		assertFalse(CrossedTerrainAccessGoal.shouldPreferVerifiedWaterExit(false, false));
+	}
+
+	/**
+	 * (7) Cancellation stays safe. An UNKNOWN probe must never read as permission on any of
+	 * the three decision surfaces, so a saturated probe budget cannot substitute for the
+	 * target, loading, policy, fluid, and gravity checks that cancel uncommitted work.
+	 */
+	@Test
+	void aSaturatedProbeBudgetIsNeverPermission() {
+		assertEquals(
+				ClaimedPathDecision.WAIT,
+				CrossedTerrainAccessGoal.claimedPathDecision(NormalPathProbeResult.UNKNOWN));
+		assertFalse(CrossedTerrainAccessGoal.normalPathAllowsClaimedWorldMutation(
+				NormalPathProbeResult.UNKNOWN),
+				"an unknown ordinary route must never authorise a claimed mutation");
+		assertFalse(CrossedTerrainAccessGoal.normalPathAllowsTerrainWork(
+				NormalPathProbeResult.UNKNOWN, false),
+				"an unknown ordinary route must not authorise a brand new terrain plan");
+		assertFalse(CrossedTerrainAccessGoal.contendedWorldActionHasNaturalPath(
+				NormalPathProbeResult.UNKNOWN));
+	}
+
 	private static Path path(boolean reachesTarget, BlockPos... nodes) {
 		List<PathNode> pathNodes = new ArrayList<>(nodes.length);
 		for (BlockPos node : nodes) {
