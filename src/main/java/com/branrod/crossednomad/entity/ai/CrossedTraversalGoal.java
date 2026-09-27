@@ -70,12 +70,14 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final double TERMINAL_EDGE_HOLD_RADIUS_SQUARED = 4.0D;
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
+	private static final double PARKOUR_REPLAY_MIN_SPEED = 1.25D;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
 	private final AbstractCrossedEntity mob;
 	private final List<CrossedObjectiveProvider> providers;
 	private final CrossedTraversalGuidance guidance;
 	private final TraversalEscalation escalation = new TraversalEscalation();
 	private final PlayerParkourTrail parkourTrail = new PlayerParkourTrail();
+	private final PlayerParkourReplay parkourReplay = new PlayerParkourReplay();
 	private TraversalObjective objective;
 	private Path ownedPath;
 	private long ownedRequest = -1L;
@@ -183,6 +185,10 @@ public final class CrossedTraversalGoal extends Goal {
 			clearSchedulerPreflight();
 			return true;
 		}
+		if (this.parkourReplay.isActive()) {
+			clearSchedulerPreflight();
+			return this.mob.isAlive();
+		}
 		TraversalObjective raw = currentObjective(false);
 		cacheSchedulerPreflight(raw);
 		return raw != null;
@@ -194,7 +200,8 @@ public final class CrossedTraversalGoal extends Goal {
 	@Override
 	public boolean canStop() {
 		return !this.construction.isCommittedJumping() && !this.construction.isLanding()
-				&& !this.breach.isSettling() && !this.opening.isCommittedFall();
+				&& !this.breach.isSettling() && !this.opening.isCommittedFall()
+				&& !this.parkourReplay.isActive();
 	}
 
 	@Override
@@ -223,6 +230,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.guidance.stop();
 		cancelTerrainTask("goal-stopped");
 		this.villageDisruption.cancel();
+		this.parkourReplay.reset();
 		stopOwnedPath();
 		this.objective = null;
 		this.objectiveAnchor = null;
@@ -270,6 +278,9 @@ public final class CrossedTraversalGoal extends Goal {
 			} else {
 				tickExactTask(this.mob.getWorld().getTime());
 			}
+			return;
+		}
+		if (this.parkourReplay.isActive() && tickActiveParkourReplay()) {
 			return;
 		}
 					TraversalObjective raw = consumeSchedulerPreflightOrResolve();
@@ -610,6 +621,12 @@ public final class CrossedTraversalGoal extends Goal {
 					}
 					return;
 				}
+			if (usefulPartial
+					&& shouldAttemptParkourReplay(complete, true, this.lastProbe)
+					&& this.pendingAction == null
+					&& tryStartParkourReplay(world, next, now)) {
+				return;
+			}
 			if (usefulPartial) {
 				if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
 					rememberOwnedPath(next.target() == null ? 0 : 1, false);
@@ -627,6 +644,10 @@ public final class CrossedTraversalGoal extends Goal {
 					resetEscalationEvidence();
 				return;
 			}
+					if (shouldAttemptParkourReplay(complete, false, this.lastProbe)
+							&& tryStartParkourReplay(world, next, now)) {
+						return;
+					}
 					if (this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
 				}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
@@ -1316,6 +1337,10 @@ public final class CrossedTraversalGoal extends Goal {
 			this.parkourTrail.reset();
 			return;
 		}
+		observeParkourPlayer(player, world);
+	}
+
+	private void observeParkourPlayer(PlayerEntity player, ServerWorld world) {
 		PlayerParkourTrail.Link link = this.parkourTrail.observe(
 				player.getUuid(), player.getBlockPos(), player.getPos(), player.isOnGround(), world.getTime());
 		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
@@ -1769,6 +1794,184 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
 		this.mob.setMovementSpeed(0.0F);
 		this.mob.setVelocity(0.0D, velocity.y, 0.0D);
+	}
+
+	private boolean tryStartParkourReplay(ServerWorld world, TraversalObjective next, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity)
+				|| this.pendingAction != null
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
+			return false;
+		}
+
+		for (PlayerParkourTrail.Link link : this.parkourTrail.links(now)) {
+			if (!parkourLinkAdvancesTowardObjective(link, next.position())) {
+				continue;
+			}
+			boolean valid = isParkourLinkPhysicallyValid(world, link);
+			PlayerParkourReplay.Decision decision = this.parkourReplay.start(
+					link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid);
+			if (decision != PlayerParkourReplay.Decision.TAKEOFF) {
+				continue;
+			}
+
+			clearTerminalEdgeHold();
+			cancelTerrainTask("parkour-replay-start");
+			stopOwnedPath();
+			resetEscalationEvidence();
+			this.arrived = false;
+			this.nextProbeAt = 0L;
+			steerParkourReplay(link, true);
+			logParkourReplay("TAKEOFF", link, now);
+			return true;
+		}
+		return false;
+	}
+
+	private boolean tickActiveParkourReplay() {
+		if (!(this.mob.getWorld() instanceof ServerWorld world)
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(this.mob.getTarget() instanceof PlayerEntity player)
+				|| !this.mob.isValidLiveTarget(player)) {
+			this.parkourReplay.reset();
+			return false;
+		}
+
+		observeParkourPlayer(player, world);
+		PlayerParkourTrail.Link link = this.parkourReplay.activeLink();
+		PlayerParkourReplay.Decision decision = this.parkourReplay.tick(
+				world.getTime(), this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(),
+				isParkourLinkPhysicallyValid(world, link));
+		switch (decision) {
+			case TAKEOFF -> {
+				steerParkourReplay(link, true);
+				return true;
+			}
+			case STEER -> {
+				steerParkourReplay(link, false);
+				return true;
+			}
+			case COMPLETE -> {
+				logParkourReplay("COMPLETE", link, world.getTime());
+				this.progressPosition = this.mob.getPos();
+				this.nextProbeAt = 0L;
+				this.arrived = false;
+				resetEscalationEvidence();
+				return false;
+			}
+			case ABORT -> {
+				logParkourReplay("ABORT", link, world.getTime());
+				this.nextProbeAt = 0L;
+				return false;
+			}
+			case NONE -> {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	private void steerParkourReplay(PlayerParkourTrail.Link link, boolean takeoff) {
+		if (link == null) {
+			return;
+		}
+		double landingX = link.landing().getX() + 0.5D;
+		double landingZ = link.landing().getZ() + 0.5D;
+		double speed = Math.max(PARKOUR_REPLAY_MIN_SPEED, this.objective == null ? 0.0D : this.objective.speed());
+		this.mob.getLookControl().lookAt(landingX, link.landing().getY() + 0.8D, landingZ, 30.0F, 30.0F);
+		this.mob.getMoveControl().moveTo(landingX, link.landing().getY(), landingZ, speed);
+		if (takeoff) {
+			Vec3d takeoffVelocity = PlayerParkourReplay.takeoffVelocity(link, this.mob.getVelocity().y);
+			this.mob.setVelocity(takeoffVelocity);
+			this.mob.getJumpControl().setActive();
+		}
+	}
+
+	private boolean isParkourLinkPhysicallyValid(ServerWorld world, PlayerParkourTrail.Link link) {
+		if (world == null || link == null
+				|| !isSafeParkourStand(world, link.launch())
+				|| !isSafeParkourStand(world, link.landing())) {
+			return false;
+		}
+
+		double launchY = CrossedTerrainGeometry.findStandY(world, link.launch(), this.mob.getWidth());
+		double landingY = CrossedTerrainGeometry.findStandY(world, link.landing(), this.mob.getWidth());
+		if (!Double.isFinite(launchY) || !Double.isFinite(landingY)) {
+			return false;
+		}
+
+		double launchX = link.launch().getX() + 0.5D;
+		double launchZ = link.launch().getZ() + 0.5D;
+		double landingX = link.landing().getX() + 0.5D;
+		double landingZ = link.landing().getZ() + 0.5D;
+		int samples = Math.max(4, (int) Math.ceil(Math.sqrt(link.horizontalDistanceSquared()) * 4.0D));
+		double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D);
+		double height = Math.max(1.0D, this.mob.getHeight() - 0.02D);
+		for (int sample = 0; sample <= samples; sample++) {
+			double t = (double) sample / samples;
+			double x = launchX + (landingX - launchX) * t;
+			double z = launchZ + (landingZ - launchZ) * t;
+			double y = launchY + (landingY - launchY) * t + 0.85D * 4.0D * t * (1.0D - t);
+			Box body = new Box(
+					x - halfWidth, y + 0.01D, z - halfWidth,
+					x + halfWidth, y + height, z + halfWidth);
+			if (world.getBlockCollisions(this.mob, body).iterator().hasNext()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private boolean isSafeParkourStand(ServerWorld world, BlockPos feet) {
+		if (feet == null
+				|| !world.isInBuildLimit(feet) || !world.isInBuildLimit(feet.up()) || !world.isInBuildLimit(feet.down())
+				|| !world.getWorldBorder().contains(feet)
+				|| !world.isChunkLoaded(new ChunkPos(feet).toLong())) {
+			return false;
+		}
+		BlockState feetState = world.getBlockState(feet);
+		BlockState headState = world.getBlockState(feet.up());
+		BlockState floorState = world.getBlockState(feet.down());
+		return feetState.getCollisionShape(world, feet).isEmpty()
+				&& headState.getCollisionShape(world, feet.up()).isEmpty()
+				&& feetState.getFluidState().isEmpty()
+				&& headState.getFluidState().isEmpty()
+				&& !CrossedTerrainGeometry.isHazardous(feetState)
+				&& !CrossedTerrainGeometry.isHazardous(headState)
+				&& !CrossedTerrainGeometry.isHazardous(floorState)
+				&& Double.isFinite(CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
+	}
+
+	static boolean parkourLinkAdvancesTowardObjective(PlayerParkourTrail.Link link, BlockPos target) {
+		if (link == null || target == null) {
+			return false;
+		}
+		return squaredBlockDistance(link.landing(), target) + 0.25D
+				< squaredBlockDistance(link.launch(), target);
+	}
+
+	static boolean shouldAttemptParkourReplay(
+			boolean completeVanilla,
+			boolean usefulPartial,
+			TraversalEscalation.Probe probe) {
+		return !completeVanilla
+				&& (usefulPartial || probe == TraversalEscalation.Probe.FAILED);
+	}
+
+	private static double squaredBlockDistance(BlockPos first, BlockPos second) {
+		double dx = first.getX() - second.getX();
+		double dy = first.getY() - second.getY();
+		double dz = first.getZ() - second.getZ();
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	private void logParkourReplay(String result, PlayerParkourTrail.Link link, long now) {
+		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[ParkourReplayDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}",
+					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity());
+		}
 	}
 
 	/** Called before vanilla's collision impulse; direction is that impulse on this mob. */
