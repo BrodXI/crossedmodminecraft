@@ -10,6 +10,7 @@ import java.util.WeakHashMap;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
@@ -74,6 +75,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private final List<CrossedObjectiveProvider> providers;
 	private final CrossedTraversalGuidance guidance;
 	private final TraversalEscalation escalation = new TraversalEscalation();
+	private final PlayerParkourTrail parkourTrail = new PlayerParkourTrail();
 	private TraversalObjective objective;
 	private Path ownedPath;
 	private long ownedRequest = -1L;
@@ -1272,40 +1274,51 @@ public final class CrossedTraversalGoal extends Goal {
 	public int getOpeningStarts() { return this.openingStarts; }
 	public boolean isWaterExitActive() { return this.waterExit.isActive(); }
 
-			private TraversalObjective currentObjective(boolean captureRangedVisibility) {
-				if (!this.mob.isAlive() || !(this.mob.getWorld() instanceof ServerWorld world)) {
-					this.targetSnapshot = null;
-					clearGuidanceRawObjective();
-					return null;
-				}
-			CrossedObjectiveProviders.TargetSnapshot targetSnapshot =
-					CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
-			AbstractCrossedEntity leader = CrossedTraversalGuidance.leader(this.mob);
-			LivingEntity leaderTarget = leader == null ? null : leader.getTarget();
-			if (CrossedObjectiveProviders.shouldAdoptLeaderTarget(this.mob, leader, leaderTarget, targetSnapshot.target())) {
-				this.mob.setTarget(leaderTarget);
-				targetSnapshot = CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
-			}
-			this.targetSnapshot = targetSnapshot;
-			for (CrossedObjectiveProvider provider : this.providers) {
-				TraversalObjective candidate = provider.currentObjective(this.mob, targetSnapshot);
+	private TraversalObjective currentObjective(boolean captureRangedVisibility) {
+		if (!this.mob.isAlive() || !(this.mob.getWorld() instanceof ServerWorld world)) {
+			this.targetSnapshot = null;
+			clearGuidanceRawObjective();
+			return null;
+		}
+		CrossedObjectiveProviders.TargetSnapshot targetSnapshot =
+				CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
+		AbstractCrossedEntity leader = CrossedTraversalGuidance.leader(this.mob);
+		LivingEntity leaderTarget = leader == null ? null : leader.getTarget();
+		if (CrossedObjectiveProviders.shouldAdoptLeaderTarget(this.mob, leader, leaderTarget, targetSnapshot.target())) {
+			this.mob.setTarget(leaderTarget);
+			targetSnapshot = CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
+		}
+		this.targetSnapshot = targetSnapshot;
+		observeParkourTarget(targetSnapshot, world);
+		for (CrossedObjectiveProvider provider : this.providers) {
+			TraversalObjective candidate = provider.currentObjective(this.mob, targetSnapshot);
 			if (candidate != null) {
 				BlockPos pos = candidate.position();
 				BlockPos action = candidate.advisoryActionPos();
-					if (candidate.dimension().equals(world.getRegistryKey())
-							&& world.isInBuildLimit(pos) && world.getWorldBorder().contains(pos)
-							&& world.isChunkLoaded(new ChunkPos(pos).toLong())
-							&& (action == null || world.isInBuildLimit(action) && world.getWorldBorder().contains(action)
-									&& world.isChunkLoaded(new ChunkPos(action).toLong()))) {
-							CrossedObjectiveProviders.retireWarningActivityAfterEarlierWinner(this.providers, this.mob, provider);
-							rememberGuidanceRawObjective(candidate, world);
-							return candidate;
-					}
-			}
+				if (candidate.dimension().equals(world.getRegistryKey())
+						&& world.isInBuildLimit(pos) && world.getWorldBorder().contains(pos)
+						&& world.isChunkLoaded(new ChunkPos(pos).toLong())
+						&& (action == null || world.isInBuildLimit(action) && world.getWorldBorder().contains(action)
+								&& world.isChunkLoaded(new ChunkPos(action).toLong()))) {
+					CrossedObjectiveProviders.retireWarningActivityAfterEarlierWinner(this.providers, this.mob, provider);
+					rememberGuidanceRawObjective(candidate, world);
+					return candidate;
 				}
-				rememberGuidanceRawObjective(null, world);
-				return null;
 			}
+		}
+		rememberGuidanceRawObjective(null, world);
+		return null;
+	}
+
+	private void observeParkourTarget(CrossedObjectiveProviders.TargetSnapshot snapshot, ServerWorld world) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(snapshot.target() instanceof PlayerEntity player)) {
+			this.parkourTrail.reset();
+			return;
+		}
+		this.parkourTrail.observe(
+				player.getUuid(), player.getBlockPos(), player.getPos(), player.isOnGround(), world.getTime());
+	}
 
 				TraversalObjective rawObjective() {
 					clearSchedulerPreflight();
