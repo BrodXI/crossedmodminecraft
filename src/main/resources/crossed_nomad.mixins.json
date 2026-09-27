@@ -1,0 +1,13 @@
+{
+	"required": true,
+	"package": "com.branrod.crossednomad.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"mixins": [
+		"EntityNavigationAccessor",
+		"EntityNavigationRequestMixin",
+		"VillagerEntityMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

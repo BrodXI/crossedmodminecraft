@@ -1,0 +1,3081 @@
+package com.branrod.crossednomad.entity;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.UUID;
+import java.util.List;
+import java.util.function.Predicate;
+
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.cohesion.CohesionState;
+import com.branrod.crossednomad.cohesion.CrewCohesionData;
+import com.branrod.crossednomad.cohesion.CrewCohesionManager;
+import com.branrod.crossednomad.entity.ai.CrossedObjectiveProviders;
+import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
+import com.branrod.crossednomad.entity.ai.TraversalObjective;
+import com.branrod.crossednomad.entity.ai.CrossedTraversalMeleeGoal;
+import com.branrod.crossednomad.entity.ai.CrossedOpenDoorGoal;
+import com.branrod.crossednomad.entity.ai.CrossedPlayerTargetGoal;
+import com.branrod.crossednomad.entity.ai.CrossedRangedAttackGoal;
+import com.branrod.crossednomad.pressure.PressureSettings;
+import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
+import com.branrod.crossednomad.util.CrossedTerrainGeometry;
+
+import net.minecraft.block.BlockState;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityData;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.SpawnReason;
+import net.minecraft.entity.ai.RangedAttackMob;
+import net.minecraft.entity.ai.goal.ActiveTargetGoal;
+import net.minecraft.entity.ai.goal.LookAroundGoal;
+import net.minecraft.entity.ai.goal.LookAtEntityGoal;
+import net.minecraft.entity.ai.goal.RevengeGoal;
+import net.minecraft.entity.ai.goal.SwimGoal;
+import net.minecraft.entity.ai.goal.WanderAroundFarGoal;
+import net.minecraft.entity.ai.pathing.EntityNavigation;
+import net.minecraft.entity.ai.pathing.MobNavigation;
+import net.minecraft.entity.ai.pathing.PathNodeType;
+import net.minecraft.entity.attribute.EntityAttributeInstance;
+import net.minecraft.entity.attribute.DefaultAttributeContainer;
+import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.mob.HostileEntity;
+import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.ZombieEntity;
+import net.minecraft.entity.passive.GolemEntity;
+import net.minecraft.entity.passive.PassiveEntity;
+import net.minecraft.entity.passive.VillagerEntity;
+import net.minecraft.entity.passive.WanderingTraderEntity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.projectile.PersistentProjectileEntity;
+import net.minecraft.entity.projectile.ProjectileUtil;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtElement;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.Hand;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.random.Random;
+import net.minecraft.world.LocalDifficulty;
+import net.minecraft.world.ServerWorldAccess;
+import net.minecraft.world.World;
+
+	public abstract class AbstractCrossedEntity extends ZombieEntity implements RangedAttackMob {
+		private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
+		private static final double HUNTING_GOAL_ENTITY_RADIUS_SQUARED = 196.0D;
+	private static final double HUNTING_DIRECT_THREAT_DISTANCE_SQUARED = 25.0D;
+	private static final double HUNTING_PATH_BLOCK_DISTANCE_SQUARED = 9.0D;
+	private static final double HUNTING_PATH_BLOCK_WIDTH_SQUARED = 2.25D;
+	private static final double GOLEM_RETALIATION_RADIUS = 18.0D;
+	private static final double GOLEM_RETALIATION_RADIUS_SQUARED = GOLEM_RETALIATION_RADIUS * GOLEM_RETALIATION_RADIUS;
+	private static final double LOST_TARGET_FORGET_DISTANCE_MULTIPLIER = 2.0D;
+	private static final int LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS = 40;
+	private static final int PRIORITY_TARGET_RECHECK_TICKS = 10;
+	private static final int PRIORITY_PLAYER_PATH_RECHECK_TICKS = 40;
+	private static final int GOLEM_THREAT_SCAN_RECHECK_TICKS = 40;
+	private static final int PRIORITY_CIVILIAN_COMMITMENT_TICKS = 600;
+	private static final int PRIORITY_CIVILIAN_UNSEEN_TICKS = 200;
+	private static final double HUNTING_TRAVEL_PLAYER_NOTICE_RANGE = 18.0D;
+	private static final double HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE = 24.0D;
+	private static final double SNEAKING_NOTICE_MULTIPLIER = 0.55D;
+	private static final int TERRAIN_CLAIM_WAIT_ALLOWANCE_TICKS = 400;
+	private static final int TERRAIN_OBJECTIVE_TRANSITION_ALLOWANCE_TICKS = 40;
+	private static final int TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS = 4200;
+	private static final int TERRAIN_NONCONSTRUCTION_HARD_CAP_TICKS = 4800;
+	private static final int TERRAIN_CONSTRUCTION_HARD_CAP_TICKS = 48000;
+	private static final String HUNTING_TERRAIN_WATCHDOG_NBT = "HuntingTerrainObjectiveWatchdog";
+	private static final String LAST_KNOWN_TERRAIN_WATCHDOG_NBT = "LastKnownTerrainObjectiveWatchdog";
+	private static final String VILLAGE_WARNING_TERRAIN_WATCHDOG_NBT = "VillageWarningTerrainObjectiveWatchdog";
+
+	private CrossedRole crossedRole = CrossedRole.NORMAL;
+	private UUID huntingPartyId;
+	private UUID activeRaidId;
+	private UUID huntingPartyPlayerTargetUuid;
+	private UUID huntingPartyLeaderUuid;
+	private BlockPos huntingPartyInvestigationTarget;
+	private String coordinateObjectiveDimension;
+	private long huntingPartyInvestigationUntil = -1L;
+	private long huntingPartyInvestigationCopiedExpiryCap = -1L;
+	private boolean huntingPartyInvestigationReached;
+	private boolean huntLeaderStatsApplied;
+	private UUID rememberedPlayerTargetUuid;
+	private long rememberedPlayerTargetRevision;
+	private BlockPos lastKnownTargetPos;
+	private UUID lastKnownTargetPlayerUuid;
+	private long lastKnownTargetPlayerRevision = -1L;
+	private long lastKnownTargetSeenAt = -1L;
+	private long lastKnownTargetSearchUntil = -1L;
+	private long lastKnownTargetSearchCopiedExpiryCap = -1L;
+	private BlockPos villageWarningInvestigationTarget;
+	private long villageWarningInvestigationUntil = -1L;
+	private long villageWarningInvestigationCopiedExpiryCap = -1L;
+	private UUID villageWarningInvestigationGeneration;
+	private long villageWarningInvestigationRevision;
+	private TerrainObjectiveWatchdog recoveryCreditOwner;
+	private long recoveryCreditDeadline;
+	private final TerrainObjectiveWatchdog huntingObjectiveWatchdog = new TerrainObjectiveWatchdog();
+	private final TerrainObjectiveWatchdog lastKnownObjectiveWatchdog = new TerrainObjectiveWatchdog();
+	private final TerrainObjectiveWatchdog villageWarningObjectiveWatchdog = new TerrainObjectiveWatchdog();
+	private UUID priorityCivilianTargetUuid;
+	private BlockPos priorityCivilianTargetPos;
+	private long priorityCivilianTargetUntil = -1L;
+	private UUID crewId;
+	private UUID crewLeaderUuid;
+	private CrewRole crewRole = CrewRole.NORMAL;
+	private int buildBlocksAvailable;
+	private long nextBuildBlockRecoveryTick = -1L;
+	private long lastBuildBlockRecoveryTick = -1L;
+	private long lastBuildBlockConsumeTick = -1L;
+	private boolean lastBuildBlockRecoveryStableGround;
+	private int terrainConsecutiveBreaks;
+	private long terrainBreakRecoveryUntil = -1L;
+	private long terrainBreakChainExpiresAt = -1L;
+	private int rangedShotsRemaining;
+	private int persistedCohesionValue = CrewCohesionData.MAX_COHESION;
+	private long nextPriorityPlayerPathCheckTick;
+	private UUID lastHiddenPlayerPathCandidateUuid;
+	private UUID cachedThreateningGolemUuid;
+	private boolean cachedThreateningGolemResult;
+	private long nextGolemThreatScanTick;
+		private String lastTerrainDebugStateKey;
+	private long traversalEvidenceRevision;
+	private long traversalTargetRevision;
+	private long huntingPartyPlayerTargetRevision;
+	private PlayerEntity assignedPlayerObservationPlayer;
+	private UUID assignedPlayerObservationUuid;
+	private World assignedPlayerObservationWorld;
+	private long assignedPlayerObservationTick = Long.MIN_VALUE;
+	private long assignedPlayerObservationRevision = Long.MIN_VALUE;
+	private double assignedPlayerObservationMobX;
+	private double assignedPlayerObservationMobY;
+	private double assignedPlayerObservationMobZ;
+	private double assignedPlayerObservationMobEyeY;
+	private double assignedPlayerObservationPlayerX;
+	private double assignedPlayerObservationPlayerY;
+	private double assignedPlayerObservationPlayerZ;
+	private double assignedPlayerObservationPlayerEyeY;
+	private boolean assignedPlayerObservationResult;
+
+	public long getTraversalEvidenceRevision() { return this.traversalEvidenceRevision; }
+	public long getTraversalTargetRevision() { return this.traversalTargetRevision; }
+	public long getVillageWarningInvestigationRevision() { return this.villageWarningInvestigationRevision; }
+	private CrossedTraversalGoal traversalGoal;
+
+	protected AbstractCrossedEntity(EntityType<? extends ZombieEntity> entityType, World world, int experiencePoints) {
+		super(entityType, world);
+		this.coordinateObjectiveDimension = world.getRegistryKey().getValue().toString();
+		this.experiencePoints = experiencePoints;
+	}
+
+	protected static DefaultAttributeContainer.Builder createCrossedAttributes(
+			double maxHealth,
+			double attackDamage,
+			double movementSpeed,
+			double armor,
+			double followRange) {
+		return HostileEntity.createHostileAttributes()
+				.add(EntityAttributes.GENERIC_MAX_HEALTH, maxHealth)
+				.add(EntityAttributes.GENERIC_ATTACK_DAMAGE, attackDamage)
+				.add(EntityAttributes.GENERIC_MOVEMENT_SPEED, movementSpeed)
+				.add(EntityAttributes.GENERIC_ARMOR, armor)
+				.add(EntityAttributes.GENERIC_FOLLOW_RANGE, followRange)
+				.add(EntityAttributes.ZOMBIE_SPAWN_REINFORCEMENTS, 0.0D);
+	}
+
+	@Override
+	protected void initGoals() {
+		configureNavigation();
+		int playerPriority = PressureSettings.getPlayerTargetPriority();
+		int villagerPriority = PressureSettings.getVillagerTargetPriority();
+
+		this.goalSelector.add(1, new SwimGoal(this));
+		this.goalSelector.add(2, new CrossedOpenDoorGoal(this));
+		this.traversalGoal = new CrossedTraversalGoal(this, CrossedObjectiveProviders.defaults());
+		this.goalSelector.add(3, this.traversalGoal);
+		this.goalSelector.add(4, new CrossedRangedAttackGoal(this));
+		this.goalSelector.add(4, new CrossedTraversalMeleeGoal(this));
+		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()));
+		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
+		this.goalSelector.add(10, new LookAroundGoal(this));
+
+		this.targetSelector.add(playerPriority, new CrossedPlayerTargetGoal(this, getPlayerTargetChance()));
+		this.targetSelector.add(playerPriority + 1, new RevengeGoal(this));
+		this.targetSelector.add(villagerPriority, new RememberingTargetGoal<>(
+				this,
+				VillagerEntity.class,
+				10,
+				this::canTargetInvestigationPriority,
+				PRIORITY_CIVILIAN_UNSEEN_TICKS));
+		this.targetSelector.add(villagerPriority + 1, new RememberingTargetGoal<>(
+				this,
+				WanderingTraderEntity.class,
+				10,
+				this::canTargetInvestigationPriority,
+				PRIORITY_CIVILIAN_UNSEEN_TICKS));
+		this.targetSelector.add(villagerPriority + 1, new ActiveTargetGoal<>(this, GolemEntity.class, 10, true, false, this::canTargetGolem));
+		this.targetSelector.add(PressureSettings.getAnimalTargetPriority(), new ActiveTargetGoal<>(this, PassiveEntity.class, getPassiveTargetChance(), true, false, this::canTargetPassive));
+	}
+
+	public CrossedTraversalGoal getTraversalGoal() { return this.traversalGoal; }
+
+	@Override
+	protected boolean burnsInDaylight() {
+		return false;
+	}
+
+	@Override
+	protected boolean canConvertInWater() {
+		return false;
+	}
+
+	@Override
+	public boolean onKilledOther(ServerWorld world, LivingEntity other) {
+		// Crossed use their own delayed villager conversion system, not vanilla zombie villagers.
+		return true;
+	}
+
+	@Override
+	public void tick() {
+		validateCoordinateObjectiveDimension();
+		if (!this.getWorld().isClient()
+				&& this.activeRaidId != null
+				&& !CrossedRaidManager.isRaidAssignmentActive(
+						this.activeRaidId,
+						this.getUuid(),
+						this.getWorld().getRegistryKey())) {
+			finishRaidAssignment();
+		}
+		super.tick();
+		// GoalSelector/terrain work may have changed LOS geometry during super.tick().
+		// Never carry that admission into the post-super tracking phase; those calls
+		// share one new exact observation for the remainder of this world tick.
+		invalidateAssignedPlayerObservation();
+
+		if (!this.getWorld().isClient()) {
+			tickBuildBlockRecovery();
+			tickAssignedHuntingPlayer();
+			tickPlayerTargetMemory();
+			tickPriorityTargeting();
+			tickTerrainDebugLogging();
+		}
+	}
+
+		private void tickTerrainDebugLogging() {
+			if (!PressureSettings.isDebugLoggingEnabled()
+					|| !this.getCommandTags().contains(TERRAIN_DEBUG_COMMAND_TAG)) {
+				this.lastTerrainDebugStateKey = null;
+				return;
+			}
+
+			String stateKey = this.traversalGoal == null
+					? "traversal unavailable"
+					: this.traversalGoal.getDebugStateKey();
+			if (stateKey.equals(this.lastTerrainDebugStateKey)) {
+				return;
+			}
+			this.lastTerrainDebugStateKey = stateKey;
+
+			BlockPos objective = getActiveBreachGoalPos();
+			CrossedNomad.LOGGER.info(
+					"[TerrainAccessDebug] mob={} id={} uuid={} tags={} tick={} pos={} objective={} velocity={} :: {}",
+					this.getType().getUntranslatedName(),
+					this.getId(),
+					this.getUuid(),
+					this.getCommandTags().stream().sorted().toList(),
+					this.getWorld().getTime(),
+					this.getBlockPos().toShortString(),
+					objective == null ? "none" : objective.toShortString(),
+				this.getVelocity(),
+				getTerrainDebugSummary());
+	}
+
+	@Override
+	public boolean isBaby() {
+		return false;
+	}
+
+	@Override
+	public void setBaby(boolean baby) {
+		super.setBaby(false);
+	}
+
+	@Override
+	public EntityData initialize(ServerWorldAccess world, LocalDifficulty difficulty, SpawnReason spawnReason, EntityData entityData) {
+		EntityData initializedData = super.initialize(world, difficulty, spawnReason, entityData);
+		this.setBaby(false);
+		refreshBuildBlockBudget();
+		return initializedData;
+	}
+
+	protected double getMeleeSpeed() {
+		return 1.05D;
+	}
+
+	/** V2 resolves this live so post-construction crew-role assignment can change pursuit speed. */
+	public double getTraversalPursuitSpeed() {
+		return getMeleeSpeed();
+	}
+
+	protected double getWanderSpeed() {
+		return 0.85D;
+	}
+
+	public double getHuntingPartyInvestigateSpeed() {
+		return 1.02D;
+	}
+
+	protected int getPlayerTargetChance() {
+		return 10;
+	}
+
+	protected int getPassiveTargetChance() {
+		return 10;
+	}
+
+	/**
+	 * The hardest tier this Crossed may remove. Keep the base conservative so a
+	 * new archetype does not silently inherit stone-breaking; stronger archetypes
+	 * opt in explicitly.
+	 */
+	public BreakTier getMaxBreakTier() {
+		return BreakTier.WEAK;
+	}
+
+	public int getBlockBreakTicks(BreakTier tier) {
+		return switch (tier) {
+			case WEAK -> 90;
+			case STRONG -> 320;
+			default -> 180;
+		};
+	}
+
+	public int getBlockBreakWarmupTicks() {
+		return 70;
+	}
+
+	public int getUrgentBlockBreakWarmupTicks() {
+		return Math.min(25, getBlockBreakWarmupTicks());
+	}
+
+	public float getBlockBreakAttemptChance() {
+		return 1.0F;
+	}
+
+	public CrossedArchetype getArchetype() {
+		return CrossedArchetype.SCATTERED;
+	}
+
+	public CrossedIntelligenceCapabilities getIntelligenceCapabilities() {
+		return CrossedIntelligenceCapabilities.forMob(this);
+	}
+
+	public int getMaximumPlannedDrop() {
+		return getIntelligenceCapabilities().maxSafeDrop(
+				PressureSettings.getTerrainMaxSafeDrop(),
+				PressureSettings.getTerrainVerticalPlanRange());
+	}
+
+	/** Vanilla's land node maker consults this before admitting a fall edge. */
+	@Override
+	public int getSafeFallDistance() {
+		return getIntelligenceCapabilities().canTakeRecklessFalls()
+				? getMaximumPlannedDrop()
+				: Math.min(super.getSafeFallDistance(), getMaximumPlannedDrop());
+	}
+
+	public boolean canOpenCrossedDoors() {
+		return this.isHuntLeader() || this.getArchetype() != CrossedArchetype.SCATTERED;
+	}
+
+	public int getBreachScanSideRange() {
+		return 1;
+	}
+
+	public int getBreachScanForwardRange() {
+		return 2;
+	}
+
+	public int getBreachScanHeight() {
+		return 3;
+	}
+
+	public int getBreachCoordinationRange() {
+		return 4;
+	}
+
+	public float getBreachCoordinationChance() {
+		return 0.25F;
+	}
+
+	public int getEffectiveBlockBreakTicks(BreakTier tier) {
+		int ticks = PressureSettings.applyBreakMultiplier(tier, getBlockBreakTicks(tier));
+
+		return switch (getCohesionState()) {
+			case STRAINED -> Math.round(ticks * 1.12F);
+			case CHAOTIC -> Math.round(ticks * 1.35F);
+			case BROKEN -> Math.round(ticks * 1.60F);
+			default -> ticks;
+		};
+	}
+
+	public int getEffectiveBlockBreakWarmupTicks(boolean urgent) {
+		int ticks = urgent ? getUrgentBlockBreakWarmupTicks() : getBlockBreakWarmupTicks();
+
+		return switch (getCohesionState()) {
+			case STRAINED -> Math.round(ticks * 1.20F);
+			case CHAOTIC -> Math.round(ticks * 1.70F);
+			case BROKEN -> Math.round(ticks * 2.20F);
+			default -> ticks;
+		};
+	}
+
+	public float getEffectiveBlockBreakAttemptChance() {
+		float chance = getBlockBreakAttemptChance();
+
+		return switch (getCohesionState()) {
+			case STRAINED -> chance * 0.85F;
+			case CHAOTIC -> chance * 0.45F;
+			case BROKEN -> chance * 0.25F;
+			default -> chance;
+		};
+	}
+
+	public int getEffectiveBreachCoordinationRange() {
+		int range = Math.min(getBreachCoordinationRange(), PressureSettings.getMaxBreachScanRadius() * 3);
+
+		return switch (getCohesionState()) {
+			case STRAINED -> Math.max(1, range - 2);
+			case CHAOTIC -> Math.max(1, range / 2);
+			case BROKEN -> 1;
+			default -> range;
+		};
+	}
+
+	public float getEffectiveBreachCoordinationChance() {
+		float chance = PressureSettings.isGroupBreachAssistEnabled() ? getBreachCoordinationChance() : 0.0F;
+
+		return switch (getCohesionState()) {
+			case STRAINED -> chance * 0.70F;
+			case CHAOTIC -> chance * 0.25F;
+			case BROKEN -> 0.0F;
+			default -> chance;
+		};
+	}
+
+	public double getEffectiveHuntingPartyInvestigateSpeed() {
+		double speed = getHuntingPartyInvestigateSpeed();
+
+		return switch (getCohesionState()) {
+			case STRAINED -> speed * 0.92D;
+			case CHAOTIC -> speed * 0.78D;
+			case BROKEN -> speed * 0.70D;
+			default -> speed;
+		};
+	}
+
+	public int getEffectiveLastKnownSearchRadius() {
+		int radius = getLastKnownSearchRadius();
+
+		return switch (getCohesionState()) {
+			case STRAINED -> Math.max(4, radius - 3);
+			case CHAOTIC -> Math.max(4, radius / 2);
+			case BROKEN -> 4;
+			default -> radius;
+		};
+	}
+
+	public int getEffectiveMaxLastKnownSearchPathFailures() {
+		int failures = getMaxLastKnownSearchPathFailures();
+
+		return switch (getCohesionState()) {
+			case STRAINED -> Math.max(2, failures - 1);
+			case CHAOTIC -> Math.max(1, failures / 2);
+			case BROKEN -> 1;
+			default -> failures;
+		};
+	}
+
+	public float getVillagerConversionChance() {
+		return (float) (this.isHuntLeader()
+				? PressureSettings.getVillagerConversionChanceHuntLeader()
+				: PressureSettings.getVillagerConversionChanceScattered());
+	}
+
+	public boolean canBuildToReach() {
+		return true;
+	}
+
+	public boolean canPillarToReach() {
+		return getIntelligenceCapabilities().canPillar();
+	}
+
+	public boolean canBridgeGaps() {
+		return true;
+	}
+
+	public int getMaxBridgeBlocks() {
+		return getMaxBuildBlocks();
+	}
+
+	public int getMaxBuildBlocks() {
+		// The shared placement budget caps a burst of terrain work. Spent blocks
+		// recover slowly through the configured traversal recovery interval so an
+		// entity is not permanently disabled after its first obstacle.
+		return switch (getArchetype()) {
+			case SCATTERED -> PressureSettings.getScatteredBuildBudget();
+			case PACK -> PressureSettings.getPackBuildBudget();
+			case HUNTER -> PressureSettings.getHunterBuildBudget();
+			case NAMED_CREW -> PressureSettings.getNamedCrewBuildBudget();
+		};
+	}
+
+	public int getBuildBlockTicks() {
+		return 5;
+	}
+
+	public int getBuildBlocksAvailable() {
+		return this.buildBlocksAvailable;
+	}
+
+	public String getTerrainDebugSummary() {
+		return this.traversalGoal == null ? "traversal unavailable" : this.traversalGoal.getDebugSummary();
+	}
+
+	public boolean isTerrainAccessActiveFor(LivingEntity target) {
+		return isTerrainAccessActive() && this.traversalGoal.getObjective() != null
+				&& this.traversalGoal.getObjective().target() == target;
+	}
+
+	public boolean isTerrainAccessActive() {
+		return this.traversalGoal != null && this.traversalGoal.hasTerrainAccessPrivilege();
+	}
+
+	public boolean isTerrainModificationActive() {
+		return this.traversalGoal != null
+				&& (this.traversalGoal.isConstructionActive()
+						|| this.traversalGoal.isBreachActive()
+						|| this.traversalGoal.isOpeningActive());
+	}
+
+	public boolean isCrowdPassageYielding() {
+		return this.traversalGoal != null && this.traversalGoal.isCrowdPassageYielding();
+	}
+
+	private boolean isTerrainModificationRouteActive() {
+		return isTerrainAccessActive();
+	}
+
+	@Override
+	public void pushAwayFrom(Entity entity) {
+		if (entity instanceof AbstractCrossedEntity other) {
+			// Protect the elected executor while it walks an unfinished route as well
+			// as during the exact edit. Otherwise followers that are already near a
+			// partial bridge can pin the owner before its next placement. This excludes
+			// MOVE-only and completed plans, so ordinary separation still drains the
+			// finished choke.
+			boolean thisTerrainActive = this.isTerrainModificationRouteActive();
+			boolean otherTerrainActive = other.isTerrainModificationRouteActive();
+			boolean organizedTerrainWork = CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+					this.activeRaidId,
+					this.huntingPartyId,
+					this.crewId,
+					thisTerrainActive,
+					other.activeRaidId,
+					other.huntingPartyId,
+					other.crewId,
+					otherTerrainActive);
+			LivingEntity thisTarget = this.getTarget();
+			LivingEntity otherTarget = other.getTarget();
+			if (thisTarget != null && thisTarget == otherTarget) {
+				// A finished partial can vanish from vanilla navigation while dense
+				// neighbors keep adding velocity toward its unsupported last edge.
+				// Reject only the outward impulse on a latched, cautious waiter.
+				// Once a support or complete path exists, the latch retires and vanilla
+				// separation still drains the completed one-wide bridge normally.
+				double separationX = other.getX() - this.getX();
+				double separationZ = other.getZ() - this.getZ();
+				if (this.traversalGoal != null && this.traversalGoal.wouldPushThroughUnsafeTerminalEdge(
+						thisTarget, -separationX, -separationZ)
+						|| other.traversalGoal != null && other.traversalGoal.wouldPushThroughUnsafeTerminalEdge(
+								thisTarget, separationX, separationZ)) {
+					return;
+				}
+			}
+			boolean thisUnsafeEdge = this.isNearUnsafeTerrainEdge();
+			boolean otherUnsafeEdge = other.isNearUnsafeTerrainEdge();
+			boolean crowdPassageYield = CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+					thisTarget == null ? null : thisTarget.getUuid(),
+					thisTarget != null && this.isInConstrictedPassageToward(thisTarget),
+					this.isCrowdPassageYielding(),
+					thisUnsafeEdge,
+					otherTarget == null ? null : otherTarget.getUuid(),
+					otherTarget != null && other.isInConstrictedPassageToward(otherTarget),
+					other.isCrowdPassageYielding(),
+					otherUnsafeEdge);
+			boolean sharedObjectiveTerrainWork = CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+					thisTarget == null ? null : thisTarget.getUuid(),
+					thisTerrainActive,
+					otherTarget == null ? null : otherTarget.getUuid(),
+					otherTerrainActive);
+			boolean unsafeEdgeDuringTerrainWork = (thisTerrainActive || otherTerrainActive)
+					&& (thisUnsafeEdge || otherUnsafeEdge);
+			if (organizedTerrainWork
+					|| crowdPassageYield
+					|| sharedObjectiveTerrainWork
+					|| unsafeEdgeDuringTerrainWork) {
+				// Organized members avoid construction fights only while their elected route
+				// still has an unfinished mutation. Once it becomes pure traversal, vanilla separation
+				// resumes so a large group can drain through the completed choke. A narrow
+				// but fully supported passage must also retain vanilla separation; suppressing
+				// it there stacks the whole group into one immovable collision cell. Edge
+				// suppression is therefore scoped to unfinished world work; completed-route
+				// traversal uses the deterministic passage queue plus ordinary separation.
+				return;
+			}
+		}
+
+		super.pushAwayFrom(entity);
+	}
+
+	/**
+	 * Returns whether the current one-block lane is physically pinched on both
+	 * sides perpendicular to the target direction. This keeps doorway right-of-way
+	 * handling out of open ground and broad-wall collisions, where vanilla lateral
+	 * separation is useful.
+	 */
+	public boolean isInConstrictedPassageToward(LivingEntity target) {
+		if (target == null || target.getWorld() != this.getWorld() || !(this.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+
+		double targetDx = target.getX() - this.getX();
+		double targetDz = target.getZ() - this.getZ();
+		if (targetDx * targetDx + targetDz * targetDz < 0.01D) {
+			return false;
+		}
+
+		BlockPos feet = this.getBlockPos();
+		boolean xDominant = Math.abs(targetDx) >= Math.abs(targetDz);
+		Direction firstSide = xDominant ? Direction.NORTH : Direction.WEST;
+		Direction forward = xDominant
+				? (targetDx >= 0.0D ? Direction.EAST : Direction.WEST)
+				: (targetDz >= 0.0D ? Direction.SOUTH : Direction.NORTH);
+		return isConstrictedPassageCell(world, feet, firstSide)
+				|| isConstrictedPassageCell(world, feet.offset(forward), firstSide);
+	}
+
+	private static boolean isConstrictedPassageCell(
+			ServerWorld world,
+			BlockPos feet,
+			Direction firstSide) {
+		return isBlockingPassageSide(world, feet.offset(firstSide))
+				&& isBlockingPassageSide(world, feet.offset(firstSide.getOpposite()));
+	}
+
+	private static boolean isBlockingPassageSide(ServerWorld world, BlockPos sideFeet) {
+		if (!world.isChunkLoaded(new ChunkPos(sideFeet).toLong())) {
+			return false;
+		}
+
+		// A one-wide bridge is just as constricted as a walled corridor. Treat a
+		// side as a passage boundary when it cannot safely hold a Crossed body:
+		// solid walls, missing support, hazards, and fluids all qualify. This lets
+		// deterministic right-of-way drain a completed bridge without steering a
+		// yielding mob sideways into the void.
+		return !CrossedNavigationHelper.isValidGroundPos(world, sideFeet);
+	}
+
+	private boolean isNearUnsafeTerrainEdge() {
+		if (!(this.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+
+		BlockPos feet = this.getBlockPos();
+		for (Direction direction : Direction.Type.HORIZONTAL) {
+			BlockPos floor = feet.offset(direction).down();
+			if (!world.isChunkLoaded(new ChunkPos(floor).toLong())) {
+				return true;
+			}
+
+			BlockState state = world.getBlockState(floor);
+			if (CrossedTerrainGeometry.isHazardous(state)
+					|| !CrossedTerrainGeometry.hasUsableSupport(world, floor, this.getWidth())) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	public long getNextBuildBlockRecoveryTick() {
+		if (this.buildBlocksAvailable > 0 || this.buildBlocksAvailable >= getMaxBuildBlocks()) {
+			return this.getWorld().getTime();
+		}
+
+		return this.nextBuildBlockRecoveryTick >= 0L
+				? this.nextBuildBlockRecoveryTick
+				: this.getWorld().getTime() + PressureSettings.getTerrainBuildBudgetRecoveryTicks();
+	}
+
+	public boolean consumeBuildBlock() {
+		if (getMaxBuildBlocks() <= 0 || this.buildBlocksAvailable <= 0) {
+			return false;
+		}
+
+		this.buildBlocksAvailable--;
+		this.lastBuildBlockConsumeTick = this.getWorld().getTime();
+		if (this.nextBuildBlockRecoveryTick < 0L) {
+			this.nextBuildBlockRecoveryTick = this.getWorld().getTime()
+					+ PressureSettings.getTerrainBuildBudgetRecoveryTicks();
+		}
+		return true;
+	}
+
+	public void refundBuildBlock() {
+		int maximum = Math.max(0, getMaxBuildBlocks());
+		if (maximum <= 0) {
+			this.buildBlocksAvailable = 0;
+			this.nextBuildBlockRecoveryTick = -1L;
+			return;
+		}
+
+		this.buildBlocksAvailable = Math.min(maximum, this.buildBlocksAvailable + 1);
+		if (this.buildBlocksAvailable >= maximum) {
+			this.nextBuildBlockRecoveryTick = -1L;
+		}
+	}
+
+	public void refreshBuildBlockBudget() {
+		this.buildBlocksAvailable = Math.max(0, getMaxBuildBlocks());
+		this.nextBuildBlockRecoveryTick = -1L;
+	}
+
+	public String getBuildBlockBudgetDebugSummary() {
+		return "world=" + this.getWorld().getTime()
+				+ " budget=" + this.buildBlocksAvailable + "/" + Math.max(0, getMaxBuildBlocks())
+				+ " next=" + this.nextBuildBlockRecoveryTick
+				+ " recovered=" + this.lastBuildBlockRecoveryTick
+				+ " consumed=" + this.lastBuildBlockConsumeTick
+				+ " stable=" + this.lastBuildBlockRecoveryStableGround;
+	}
+
+	public int getTerrainConsecutiveBreaks() {
+		decayTerrainBreakChain();
+		return this.terrainConsecutiveBreaks;
+	}
+
+	public boolean isTerrainBreakRecoveryActive() {
+		decayTerrainBreakChain();
+		return currentTerrainBreakChainState().recoveryActive(
+				this.getWorld().getTime(),
+				PressureSettings.getMaxConsecutiveBreachBlocks());
+	}
+
+	public long getTerrainBreakRecoveryUntil() {
+		decayTerrainBreakChain();
+		return this.terrainBreakRecoveryUntil;
+	}
+
+	public void recordTerrainBreak() {
+		this.recoveryCreditOwner = null;
+		for (TerrainObjectiveWatchdog watchdog : List.of(this.huntingObjectiveWatchdog,
+				this.lastKnownObjectiveWatchdog, this.villageWarningObjectiveWatchdog)) {
+			if (terrainWorkBelongsTo(watchdog)) {
+				this.recoveryCreditOwner = watchdog;
+				this.recoveryCreditDeadline = objectiveDeadline(watchdog);
+				break;
+			}
+		}
+		applyTerrainBreakChainState(TerrainBreakChainState.recordBreak(
+				currentTerrainBreakChainState(),
+				this.getWorld().getTime(),
+				PressureSettings.getMaxConsecutiveBreachBlocks(),
+				PressureSettings.getBreachRecoveryTicks(),
+				TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS));
+	}
+
+	private void decayTerrainBreakChain() {
+		long now = this.getWorld().getTime();
+		TerrainBreakChainState.State state = currentTerrainBreakChainState();
+		if (this.isTerrainAccessActive()) {
+			// A retained, bounded terrain plan may spend the complete configured
+			// break allowance on its next block. Keep a partial burst intact while
+			// that verified work remains active; once the plan ends the same finite
+			// allowance becomes an idle expiry instead of an indefinite counter.
+			state = TerrainBreakChainState.retainThroughActiveTerrainWork(
+					state,
+					now,
+					PressureSettings.getMaxConsecutiveBreachBlocks(),
+					TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS);
+		}
+		applyTerrainBreakChainState(TerrainBreakChainState.update(
+				state,
+				now,
+				PressureSettings.getMaxConsecutiveBreachBlocks(),
+				PressureSettings.getBreachRecoveryTicks(),
+				TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS));
+	}
+
+	private TerrainBreakChainState.State currentTerrainBreakChainState() {
+		return new TerrainBreakChainState.State(
+				this.terrainConsecutiveBreaks,
+				this.terrainBreakRecoveryUntil,
+				this.terrainBreakChainExpiresAt);
+	}
+
+	private void applyTerrainBreakChainState(TerrainBreakChainState.State state) {
+		this.terrainConsecutiveBreaks = state.consecutiveBreaks();
+		this.terrainBreakRecoveryUntil = state.recoveryUntil();
+		this.terrainBreakChainExpiresAt = state.chainExpiresAt();
+	}
+
+	private void tickBuildBlockRecovery() {
+		int maximum = Math.max(0, getMaxBuildBlocks());
+		long now = this.getWorld().getTime();
+		int previousAvailable = this.buildBlocksAvailable;
+		this.lastBuildBlockRecoveryStableGround = this.isOnGround() && !this.isTouchingWater();
+		BuildBlockRecoveryState.State recovery = BuildBlockRecoveryState.update(
+				new BuildBlockRecoveryState.State(
+						this.buildBlocksAvailable,
+						this.nextBuildBlockRecoveryTick),
+				now,
+				maximum,
+				PressureSettings.getTerrainBuildBudgetRecoveryTicks(),
+				this.lastBuildBlockRecoveryStableGround);
+		this.buildBlocksAvailable = recovery.availableBlocks();
+		this.nextBuildBlockRecoveryTick = recovery.nextRecoveryTick();
+		if (this.buildBlocksAvailable > previousAvailable) {
+			this.lastBuildBlockRecoveryTick = now;
+		}
+	}
+
+	public void assignCrewRole(UUID crewId, UUID leaderUuid, CrewRole role) {
+		if (!java.util.Objects.equals(crewId, this.crewId) || !java.util.Objects.equals(leaderUuid, this.crewLeaderUuid)) { this.traversalEvidenceRevision++; }
+		this.crewId = crewId;
+		this.crewLeaderUuid = leaderUuid;
+		this.crewRole = role == null ? CrewRole.NORMAL : role;
+		onCrewRoleAssigned(this.crewRole);
+
+		if (canBuildToReach()) {
+			refreshBuildBlockBudget();
+		}
+	}
+
+	public void makeCrewLeader(UUID crewId) {
+		if (!java.util.Objects.equals(crewId, this.crewId) || !this.getUuid().equals(this.crewLeaderUuid)) { this.traversalEvidenceRevision++; }
+		this.crewId = crewId;
+		this.crewLeaderUuid = this.getUuid();
+		this.crewRole = CrewRole.LEADER;
+
+		if (!this.isHuntLeader()) {
+			makeHuntLeader(this.getRandom(), true);
+		} else {
+			hideHuntLeaderName();
+		}
+
+		onCrewRoleAssigned(this.crewRole);
+
+		if (canBuildToReach()) {
+			refreshBuildBlockBudget();
+		}
+	}
+
+	public boolean isCrewLeader() {
+		return this.crewRole == CrewRole.LEADER && this.crewLeaderUuid != null && this.crewLeaderUuid.equals(this.getUuid());
+	}
+
+	public boolean isNamedCrewMember() {
+		return this.getArchetype() == CrossedArchetype.NAMED_CREW && this.crewId != null;
+	}
+
+	public CrewRole getCrewRole() {
+		return this.crewRole;
+	}
+
+	public UUID getCrewId() {
+		return this.crewId;
+	}
+
+	public UUID getCrewLeaderUuid() {
+		return this.crewLeaderUuid;
+	}
+
+	public AbstractCrossedEntity getCrewLeader() {
+		if (this.crewLeaderUuid == null || this.crewId == null) {
+			return null;
+		}
+
+		if (this.crewLeaderUuid.equals(this.getUuid())) {
+			return this.isCrewLeader() ? this : null;
+		}
+
+		if (!(this.getWorld() instanceof ServerWorld serverWorld)) {
+			return null;
+		}
+
+		Entity entity = serverWorld.getEntity(this.crewLeaderUuid);
+		return entity instanceof AbstractCrossedEntity crossed
+				&& crossed.isAlive() && !crossed.isRemoved() && crossed.getWorld() == this.getWorld()
+				&& this.crewId.equals(crossed.crewId) && crossed.isCrewLeader()
+				&& crossed.getUuid().equals(crossed.crewLeaderUuid) ? crossed : null;
+	}
+
+	protected void onCrewRoleAssigned(CrewRole role) {
+	}
+
+	public void makeConvertedVillagerCrossed() {
+		for (EquipmentSlot slot : EquipmentSlot.values()) {
+			this.equipStack(slot, ItemStack.EMPTY);
+			this.setEquipmentDropChance(slot, 0.0F);
+		}
+
+		setAttributeBaseAtMost(EntityAttributes.GENERIC_MAX_HEALTH, 12.0D);
+		setAttributeBaseAtMost(EntityAttributes.GENERIC_ATTACK_DAMAGE, 2.25D);
+		setAttributeBaseAtMost(EntityAttributes.GENERIC_ARMOR, 0.0D);
+		setAttributeBaseAtMost(EntityAttributes.GENERIC_MOVEMENT_SPEED, 0.255D);
+		this.setHealth((float) this.getAttributeValue(EntityAttributes.GENERIC_MAX_HEALTH));
+	}
+
+	/** Shared live-reference boundary for combat and leader propagation. */
+	public boolean isValidLiveTarget(LivingEntity target) {
+		return target != null && target != this && target.isAlive() && !target.isRemoved()
+				&& target.getWorld() == this.getWorld()
+				&& (!(target instanceof PlayerEntity player) || !player.isCreative() && !player.isSpectator());
+	}
+
+	/** Admission to live-coordinate tracking; assigned V2 hunts require a fresh observation. */
+	public boolean canTrackLiveTarget(LivingEntity target) {
+		if (!isValidLiveTarget(target)) {
+			if (requiresFreshAssignedPlayerObservation(target)) {
+				invalidateAssignedPlayerObservation();
+			}
+			return false;
+		}
+		if (this.traversalGoal != null && this.traversalGoal.isCertifiedConfinedBreachFor(target)) {
+			return true;
+		}
+		return !(target instanceof PlayerEntity player) || this.activeRaidId != null
+					|| this.huntingPartyPlayerTargetUuid == null
+					|| !player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
+					|| canObserveAssignedPlayer(player);
+	}
+
+	/** True when V2 admission already proved fresh LOS for this exact assigned player reference. */
+	public boolean requiresFreshAssignedPlayerObservation(LivingEntity target) {
+		return target instanceof PlayerEntity player
+				&& this.activeRaidId == null
+				&& this.huntingPartyPlayerTargetUuid != null
+				&& player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
+				// A retained confined break bypasses observation, so callers must measure
+				// ranged visibility themselves instead of treating admission as LOS proof.
+				&& (this.traversalGoal == null || !this.traversalGoal.isCertifiedConfinedBreachFor(player));
+	}
+
+	@Override
+	public LivingEntity getTarget() {
+		LivingEntity target = super.getTarget();
+		if (target != null && !canTrackLiveTarget(target)) {
+			this.traversalTargetRevision++;
+			super.setTarget(null);
+			if (isValidLiveTarget(target)) {
+				startSearchFromRememberedPlayer();
+				this.rememberedPlayerTargetUuid = null;
+			}
+			if (target instanceof PlayerEntity player && (player.isCreative() || player.isSpectator())) {
+				this.rememberedPlayerTargetUuid = null;
+				clearLastKnownTargetSearch();
+			}
+			return null;
+		}
+		return target;
+	}
+
+	@Override
+	public void setTarget(LivingEntity target) {
+		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
+		LivingEntity previous = super.getTarget();
+		if (previous != valid) { this.traversalTargetRevision++; }
+		// Stamp player identity at the same transition that changes the live target. If A's
+		// remembered coordinate has not yet been refreshed for B, advancing the generation
+		// makes A's evidence ineligible immediately instead of leaving a one-tick relabel race.
+		if (valid instanceof PlayerEntity player
+				&& (!(previous instanceof PlayerEntity previousPlayer)
+						|| !previousPlayer.getUuid().equals(player.getUuid()))) {
+			rememberPlayerTargetIdentity(player);
+			if (this.lastKnownTargetSearchUntil >= 0L
+					&& this.lastKnownTargetPlayerUuid != null
+					&& !evidenceMatchesPlayerGeneration(player.getUuid(), this.rememberedPlayerTargetRevision,
+							this.lastKnownTargetPos, this.lastKnownTargetPlayerUuid, this.lastKnownTargetPlayerRevision)) {
+				deactivateLastKnownTargetSearch();
+			}
+		}
+		super.setTarget(valid);
+	}
+
+	/** All coordinate assignments are created in the actor's current dimension. */
+	private void validateCoordinateObjectiveDimension() {
+		String current = this.getWorld().getRegistryKey().getValue().toString();
+		if (!current.equals(this.coordinateObjectiveDimension)) {
+			finishRaidAssignment();
+			clearLastKnownTargetSearch();
+			clearVillageWarningInvestigation();
+			clearPriorityCivilianTarget();
+			this.rememberedPlayerTargetUuid = null;
+			this.coordinateObjectiveDimension = current;
+		}
+	}
+
+	public BlockPos getLastKnownTargetPos() {
+		validateCoordinateObjectiveDimension();
+		return this.lastKnownTargetPos;
+	}
+
+	public BlockPos getActiveBreachGoalPos() {
+		LivingEntity target = this.getTarget();
+
+		if (target != null && target.isAlive()
+				&& (!(target instanceof PlayerEntity player) || isValidDirectPlayerTarget(player))) {
+			return target.getBlockPos();
+		}
+
+		if (this.hasActiveLastKnownTargetSearch()) {
+			return this.lastKnownTargetPos;
+		}
+
+		if (this.hasActiveHuntingPartyInvestigation()) {
+			return this.huntingPartyInvestigationTarget;
+		}
+
+		if (this.hasActiveVillageWarningInvestigation()) {
+			return this.villageWarningInvestigationTarget;
+		}
+
+		return null;
+	}
+
+	public boolean hasActiveLastKnownTargetSearch() {
+		validateCoordinateObjectiveDimension();
+		if (this.lastKnownTargetPos == null || this.lastKnownTargetSearchUntil < 0L) {
+			return false;
+		}
+		if (this.lastKnownTargetSearchCopiedExpiryCap >= 0L
+				&& this.getWorld().getTime() > this.lastKnownTargetSearchCopiedExpiryCap) {
+			this.clearLastKnownTargetSearch();
+			return false;
+		}
+
+		TerrainObjectiveWatchdog.Decision deadline = updateTerrainObjectiveDeadline(
+				this.lastKnownObjectiveWatchdog,
+				this.lastKnownTargetSearchUntil,
+				false);
+		if (deadline.expired()) {
+			this.clearLastKnownTargetSearch();
+			return false;
+		}
+
+		return true;
+	}
+
+	public void startLastKnownTargetSearch(BlockPos pos) {
+		startLastKnownTargetSearch(pos, false);
+	}
+
+	/**
+	 * Copies already-observed search evidence without minting a new lifetime. A repeated
+	 * leader copy may shorten a stale local copy to the source deadline, but it can never
+	 * roll the follower beyond the source evidence.
+	 */
+	public void copyLastKnownTargetSearchFrom(AbstractCrossedEntity source) {
+		validateCoordinateObjectiveDimension();
+		if (source == null || source == this || source.getWorld() != this.getWorld()
+				|| source != this.getCrewLeader() && source != this.getHuntingPartyLeader()
+				|| !source.hasActiveLastKnownTargetSearch()) {
+			return;
+		}
+
+		BlockPos sourcePos = source.getLastKnownTargetPos();
+		long now = this.getWorld().getTime();
+		long sourceUntil = source.lastKnownTargetSearchUntil;
+		long sourceExpiryCap = source.lastKnownTargetSearchCopiedExpiryCap >= 0L
+				? Math.min(sourceUntil, source.lastKnownTargetSearchCopiedExpiryCap)
+				: sourceUntil;
+		if (sourcePos == null || sourceUntil <= now) {
+			return;
+		}
+
+		boolean activeSameEvidence = this.hasActiveLastKnownTargetSearch()
+				&& sourcePos.equals(this.lastKnownTargetPos);
+		if (activeSameEvidence && this.lastKnownTargetSearchUntil <= sourceUntil) {
+			this.lastKnownTargetSearchCopiedExpiryCap = this.lastKnownTargetSearchCopiedExpiryCap < 0L
+					? sourceExpiryCap
+					: Math.min(this.lastKnownTargetSearchCopiedExpiryCap, sourceExpiryCap);
+			return;
+		}
+
+		boolean sameEvidence = sourcePos.equals(this.lastKnownTargetPos) && this.lastKnownTargetSearchUntil >= 0L;
+		if (!sameEvidence) {
+			this.traversalEvidenceRevision++;
+		}
+		this.lastKnownTargetPos = sourcePos.toImmutable();
+		this.lastKnownTargetPlayerUuid = null;
+		this.lastKnownTargetPlayerRevision = -1L;
+		this.lastKnownTargetSearchUntil = sourceUntil;
+		this.lastKnownTargetSearchCopiedExpiryCap = sameEvidence && this.lastKnownTargetSearchCopiedExpiryCap >= 0L
+				? Math.min(this.lastKnownTargetSearchCopiedExpiryCap, sourceExpiryCap)
+				: sourceExpiryCap;
+		if (this.recoveryCreditOwner == this.lastKnownObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.lastKnownObjectiveWatchdog.reset(
+				now,
+				this.lastKnownTargetSearchUntil,
+				this.getX(),
+				this.getY(),
+				this.getZ());
+	}
+
+	private void startLastKnownTargetSearch(BlockPos pos, boolean preservePlayerBinding) {
+		validateCoordinateObjectiveDimension();
+		if (pos == null) {
+			return;
+		}
+
+		if (!preservePlayerBinding) {
+			this.lastKnownTargetPlayerUuid = null;
+			this.lastKnownTargetPlayerRevision = -1L;
+		}
+		if (!pos.equals(this.lastKnownTargetPos) || this.lastKnownTargetSearchUntil < 0L) { this.traversalEvidenceRevision++; }
+		long now = this.getWorld().getTime();
+		this.lastKnownTargetPos = pos.toImmutable();
+		this.lastKnownTargetSearchUntil = Math.max(this.lastKnownTargetSearchUntil, now + getLastKnownSearchDurationTicks());
+		this.lastKnownTargetSearchCopiedExpiryCap = -1L;
+		if (this.recoveryCreditOwner == this.lastKnownObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.lastKnownObjectiveWatchdog.reset(
+				now,
+				this.lastKnownTargetSearchUntil,
+				this.getX(),
+				this.getY(),
+				this.getZ());
+	}
+
+	public void clearLastKnownTargetSearch() {
+		if (this.lastKnownTargetPos != null) { this.traversalEvidenceRevision++; }
+		this.lastKnownTargetPos = null;
+		this.lastKnownTargetPlayerUuid = null;
+		this.lastKnownTargetPlayerRevision = -1L;
+		this.lastKnownTargetSeenAt = -1L;
+		this.lastKnownTargetSearchUntil = -1L;
+		this.lastKnownTargetSearchCopiedExpiryCap = -1L;
+		if (this.recoveryCreditOwner == this.lastKnownObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.lastKnownObjectiveWatchdog.clear();
+	}
+
+	private void deactivateLastKnownTargetSearch() {
+		this.lastKnownTargetSearchUntil = -1L;
+		this.lastKnownTargetSearchCopiedExpiryCap = -1L;
+	}
+
+	public int getLastKnownSearchRadius() {
+		return this.isHuntLeader() ? 18 : 8;
+	}
+
+	public int getMaxLastKnownSearchPathFailures() {
+		return this.isHuntLeader() ? 8 : 5;
+	}
+
+	protected int getMinLastKnownSearchTicks() {
+		return 200;
+	}
+
+	protected int getMaxLastKnownSearchTicks() {
+		return 400;
+	}
+
+	public void makeHuntLeader(Random random, boolean extremePressure) {
+		this.crossedRole = CrossedRole.HUNT_LEADER;
+		this.huntingPartyLeaderUuid = this.getUuid();
+		hideHuntLeaderName();
+		applyHuntLeaderStats(extremePressure);
+		equipHuntLeaderGear(random, extremePressure);
+		this.rangedShotsRemaining = 0;
+		// TODO: Future milestone can add special leader replacement after cohesion loss.
+	}
+
+	public boolean isHuntLeader() {
+		return this.crossedRole == CrossedRole.HUNT_LEADER;
+	}
+
+	public boolean isInHuntingParty() {
+		return this.huntingPartyId != null || this.isHuntLeader() || this.huntingPartyLeaderUuid != null || this.huntingPartyInvestigationTarget != null;
+	}
+
+	public boolean isOrganizedForCohesion() {
+		return this.crewId != null || this.isHuntLeader() || this.huntingPartyLeaderUuid != null;
+	}
+
+	public void setHuntingPartyId(UUID huntingPartyId) {
+		if (!java.util.Objects.equals(this.huntingPartyId, huntingPartyId)) {
+			this.traversalEvidenceRevision++;
+			resetHuntingObjectiveCreditForIdentityChange();
+		}
+		this.huntingPartyId = huntingPartyId;
+	}
+
+	public UUID getHuntingPartyId() {
+		return this.huntingPartyId;
+	}
+
+	public void setActiveRaidId(UUID activeRaidId) {
+		if (!java.util.Objects.equals(this.activeRaidId, activeRaidId)) {
+			this.traversalEvidenceRevision++;
+			resetHuntingObjectiveCreditForIdentityChange();
+		}
+		this.activeRaidId = activeRaidId;
+
+		if (activeRaidId != null) {
+			setHuntingPartyPlayerTargetUuid(null);
+		}
+	}
+
+	private void resetHuntingObjectiveCreditForIdentityChange() {
+		if (this.recoveryCreditOwner == this.huntingObjectiveWatchdog) {
+			this.recoveryCreditOwner = null;
+		}
+		if (this.huntingPartyInvestigationTarget != null) {
+			this.huntingObjectiveWatchdog.reset(
+					this.getWorld().getTime(),
+					this.huntingPartyInvestigationUntil,
+					this.getX(),
+					this.getY(),
+					this.getZ());
+		}
+	}
+
+	public UUID getActiveRaidId() {
+		return this.activeRaidId;
+	}
+
+	public void assignHuntingPartyPlayerTarget(ServerPlayerEntity player) {
+		if (player == null || this.activeRaidId != null) {
+			return;
+		}
+
+		setHuntingPartyPlayerTargetUuid(player.getUuid());
+		if (!canObserveAssignedPlayer(player)) { return; }
+		rememberPlayerTargetIdentity(player);
+		rememberLastKnownTarget(player);
+		this.setTarget(player);
+	}
+
+	public boolean isTravelingToRaidGoal() {
+		return this.activeRaidId != null && isTravelingToHuntingGoal();
+	}
+
+	public boolean canTargetPlayerDuringRaidApproach(PlayerEntity player) {
+		if (!isTravelingToRaidGoal()) {
+			return true;
+		}
+
+		return this.getAttacker() == player
+				|| this.squaredDistanceTo(player) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED
+				|| isDirectHuntingPathBlocker(player);
+	}
+
+	public int getPersistedCohesionValue() {
+		return this.persistedCohesionValue;
+	}
+
+	public void setPersistedCohesionValue(int value) {
+		this.persistedCohesionValue = Math.max(CrewCohesionData.MIN_COHESION, Math.min(CrewCohesionData.MAX_COHESION, value));
+	}
+
+	public CohesionState getCohesionState() {
+		return CrewCohesionManager.getState(this);
+	}
+
+	public int getCohesionValue() {
+		return CrewCohesionManager.getValue(this);
+	}
+
+	public boolean hasChaoticOrBrokenCohesion() {
+		return getCohesionState().isChaoticOrWorse();
+	}
+
+	public boolean hasBrokenCohesion() {
+		return getCohesionState().isBroken();
+	}
+
+	public int getRangedShotsRemaining() {
+		return this.rangedShotsRemaining;
+	}
+
+	public void setRangedShotsRemaining(int shots) {
+		this.rangedShotsRemaining = Math.max(0, shots);
+	}
+
+	public boolean canUseRangedAttack() {
+		boolean hasAmmo = !PressureSettings.isRangedAmmoLimitEnabled() || this.rangedShotsRemaining > 0;
+		boolean canUseLeaderSupport = this.isHuntLeader() && PressureSettings.isLeaderRangedSupportEnabled();
+		boolean canUseCrewRanged = this.getCrewRole() == CrewRole.RANGED && PressureSettings.isRangedCrossedEnabled();
+
+		return hasAmmo
+				&& this.isHoldingRangedWeapon()
+				&& (this.getArchetype() == CrossedArchetype.HUNTER || canUseCrewRanged || canUseLeaderSupport);
+	}
+
+	public boolean shouldUseRangedAttack(LivingEntity target) {
+		return shouldUseRangedAttack(target, canShootRangedTarget(target));
+	}
+
+	/** V2 may reuse the visibility decision captured while resolving the current objective. */
+	public boolean shouldUseRangedAttack(LivingEntity target, boolean canShootTarget) {
+		if (!canShootTarget) {
+			return false;
+		}
+
+		double distanceSquared = this.squaredDistanceTo(target);
+
+		if (distanceSquared > getRangedAttackRangeSquared()) {
+			return false;
+		}
+
+		if (!isDedicatedRangedRole()
+				&& distanceSquared <= 9.0D
+				&& target.getY() - this.getY() <= 2.0D) {
+			return false;
+		}
+
+		return true;
+	}
+
+	public boolean canShootRangedTarget(LivingEntity target) {
+		if (!canUseRangedAttack()
+				|| target == null
+				|| !target.isAlive()
+				|| target.isRemoved()
+				|| target instanceof AbstractCrossedEntity) {
+			return false;
+		}
+
+		if (target instanceof PlayerEntity player && (player.isSpectator() || player.isCreative())) {
+			return false;
+		}
+
+		return this.getVisibilityCache().canSee(target);
+	}
+
+	public boolean isHoldingRangedWeapon() {
+		return isRangedWeapon(this.getMainHandStack()) || isRangedWeapon(this.getOffHandStack());
+	}
+
+	public boolean isHoldingCrossbowWeapon() {
+		return this.getMainHandStack().isOf(Items.CROSSBOW) || this.getOffHandStack().isOf(Items.CROSSBOW);
+	}
+
+	public boolean isDedicatedRangedRole() {
+		return this.getCrewRole() == CrewRole.RANGED;
+	}
+
+	public int getRangedAttackWarmupTicks() {
+		if (isHoldingCrossbowWeapon()) {
+			if (isDedicatedRangedRole()) {
+				return 25;
+			}
+
+			return 30;
+		}
+
+		return 22;
+	}
+
+	public int getRangedAttackCooldownTicks() {
+		if (isHoldingCrossbowWeapon()) {
+			if (isDedicatedRangedRole()) {
+				return 38;
+			}
+
+			return 55;
+		}
+
+		if (isDedicatedRangedRole()) {
+			return 32;
+		}
+
+		return 45;
+	}
+
+	public double getRangedAttackRangeSquared() {
+		if (isDedicatedRangedRole()) {
+			return 441.0D;
+		}
+
+		return 324.0D;
+	}
+
+	@Override
+	public void shootAt(LivingEntity target, float pullProgress) {
+		if (!canShootRangedTarget(target)) {
+			return;
+		}
+
+		ItemStack weaponStack = getRangedWeaponStack();
+
+		if (weaponStack.isEmpty()) {
+			return;
+		}
+
+		ItemStack arrowStack = new ItemStack(Items.ARROW);
+		PersistentProjectileEntity projectile = ProjectileUtil.createArrowProjectile(this, arrowStack, pullProgress, weaponStack);
+		double dx = target.getX() - this.getX();
+		double dy = target.getBodyY(0.3333333333333333D) - projectile.getY();
+		double dz = target.getZ() - this.getZ();
+		double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
+		float speed = weaponStack.isOf(Items.CROSSBOW) ? 1.75F : 1.6F;
+		projectile.setVelocity(dx, dy + horizontalDistance * 0.2D, dz, speed, getRangedInaccuracy());
+
+		if (this.getWorld().spawnEntity(projectile)) {
+			consumeRangedShot();
+			this.swingHand(getRangedWeaponHand());
+			this.playSound(SoundEvents.ENTITY_SKELETON_SHOOT, 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
+		}
+	}
+
+	private float getRangedInaccuracy() {
+		if (isDedicatedRangedRole()) {
+			return 10.0F;
+		}
+
+		return 13.0F;
+	}
+
+	private void consumeRangedShot() {
+		if (!PressureSettings.isRangedAmmoLimitEnabled()) {
+			return;
+		}
+
+		if (this.rangedShotsRemaining <= 0) {
+			return;
+		}
+
+		this.rangedShotsRemaining--;
+	}
+
+	private ItemStack getRangedWeaponStack() {
+		if (isRangedWeapon(this.getMainHandStack())) {
+			return this.getMainHandStack();
+		}
+
+		if (isRangedWeapon(this.getOffHandStack())) {
+			return this.getOffHandStack();
+		}
+
+		return ItemStack.EMPTY;
+	}
+
+	private Hand getRangedWeaponHand() {
+		return isRangedWeapon(this.getMainHandStack()) ? Hand.MAIN_HAND : Hand.OFF_HAND;
+	}
+
+	public void setHuntingPartyLeader(AbstractCrossedEntity leader) {
+		if (!java.util.Objects.equals(this.huntingPartyLeaderUuid, leader == null ? null : leader.getUuid())) { this.traversalEvidenceRevision++; }
+		this.huntingPartyLeaderUuid = leader == null ? null : leader.getUuid();
+	}
+
+	public UUID getHuntingPartyLeaderUuid() {
+		return this.huntingPartyLeaderUuid;
+	}
+
+	public AbstractCrossedEntity getHuntingPartyLeader() {
+		if (this.huntingPartyLeaderUuid == null || !(this.getWorld() instanceof ServerWorld serverWorld)) {
+			return null;
+		}
+
+		Entity entity = serverWorld.getEntity(this.huntingPartyLeaderUuid);
+		return entity instanceof AbstractCrossedEntity crossed
+				&& crossed.isAlive() && !crossed.isRemoved() && crossed.getWorld() == this.getWorld()
+				&& sharesCurrentOperationWith(crossed) && crossed.isHuntLeader()
+				&& crossed.getUuid().equals(crossed.huntingPartyLeaderUuid) ? crossed : null;
+	}
+
+	private boolean sharesCurrentOperationWith(AbstractCrossedEntity other) {
+		if (other == null || other.getWorld() != this.getWorld()) {
+			return false;
+		}
+		if (this.activeRaidId != null) {
+			return this.activeRaidId.equals(other.activeRaidId);
+		}
+		return this.huntingPartyId != null && this.huntingPartyId.equals(other.huntingPartyId);
+	}
+
+	public void setHuntingPartyInvestigationTarget(BlockPos target, long durationTicks) {
+		validateCoordinateObjectiveDimension();
+		if (!target.equals(this.huntingPartyInvestigationTarget)) { this.traversalEvidenceRevision++; }
+		this.huntingPartyInvestigationTarget = target.toImmutable();
+		this.huntingPartyInvestigationUntil = this.getWorld().getTime() + durationTicks;
+		this.huntingPartyInvestigationCopiedExpiryCap = -1L;
+		this.huntingPartyInvestigationReached = false;
+		if (this.recoveryCreditOwner == this.huntingObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.huntingObjectiveWatchdog.reset(
+				this.getWorld().getTime(),
+				this.huntingPartyInvestigationUntil,
+				this.getX(),
+				this.getY(),
+				this.getZ());
+	}
+
+	public BlockPos getHuntingPartyInvestigationTarget() {
+		validateCoordinateObjectiveDimension();
+		return this.huntingPartyInvestigationTarget;
+	}
+
+	public long getHuntingPartyInvestigationUntil() {
+		return this.huntingPartyInvestigationUntil;
+	}
+
+	public boolean hasActiveHuntingPartyInvestigation() {
+		validateCoordinateObjectiveDimension();
+		if (this.huntingPartyInvestigationTarget == null) {
+			return false;
+		}
+		if (this.huntingPartyInvestigationCopiedExpiryCap >= 0L
+				&& this.getWorld().getTime() > this.huntingPartyInvestigationCopiedExpiryCap) {
+			if (this.activeRaidId == null) {
+				this.finishHuntingAssignment();
+			} else {
+				this.clearHuntingPartyInvestigation();
+			}
+			return false;
+		}
+
+		TerrainObjectiveWatchdog.Decision deadline = updateTerrainObjectiveDeadline(
+				this.huntingObjectiveWatchdog,
+				this.huntingPartyInvestigationUntil,
+				true);
+		if (deadline.expired()) {
+			if (this.activeRaidId == null) {
+				this.finishHuntingAssignment();
+			} else {
+				this.clearHuntingPartyInvestigation();
+			}
+			return false;
+		}
+
+		return true;
+	}
+
+	public boolean hasReachedHuntingPartyInvestigation() {
+		if (!this.hasActiveHuntingPartyInvestigation()) {
+			return false;
+		}
+
+		// Traversal marks arrival only after a body-clear approach.
+		return this.huntingPartyInvestigationReached;
+	}
+
+	public boolean hasMarkedHuntingPartyInvestigationReached() {
+		return this.huntingPartyInvestigationReached;
+	}
+
+	public boolean isTravelingToHuntingGoal() {
+		return this.hasActiveHuntingPartyInvestigation() && !this.hasReachedHuntingPartyInvestigation();
+	}
+
+	public void markHuntingPartyInvestigationReached() {
+		if (this.hasActiveHuntingPartyInvestigation() && !this.huntingPartyInvestigationReached) {
+			this.huntingPartyInvestigationReached = true;
+			CrewCohesionManager.reportObjectiveReached(this);
+		}
+	}
+
+	public void clearHuntingPartyInvestigation() {
+		if (this.huntingPartyInvestigationTarget != null) { this.traversalEvidenceRevision++; }
+		this.huntingPartyInvestigationTarget = null;
+		this.huntingPartyInvestigationUntil = -1L;
+		this.huntingPartyInvestigationCopiedExpiryCap = -1L;
+		this.huntingPartyInvestigationReached = false;
+		if (this.recoveryCreditOwner == this.huntingObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.huntingObjectiveWatchdog.clear();
+	}
+
+	public void finishHuntingAssignment() {
+		clearHuntingPartyInvestigation();
+		this.huntingPartyId = null;
+		setHuntingPartyPlayerTargetUuid(null);
+		this.huntingPartyLeaderUuid = null;
+
+		if (this.crossedRole == CrossedRole.HUNT_LEADER) {
+			this.crossedRole = CrossedRole.NORMAL;
+		}
+	}
+
+	public void finishRaidAssignment() {
+		this.activeRaidId = null;
+		finishHuntingAssignment();
+	}
+
+	public void abandonHuntingObjective() {
+		if (this.activeRaidId == null) {
+			finishHuntingAssignment();
+		} else {
+			clearHuntingPartyInvestigation();
+		}
+	}
+
+	public void collapseOrganizedCohesion() {
+		this.crewId = null;
+		this.crewLeaderUuid = null;
+		this.crewRole = CrewRole.NORMAL;
+		this.huntingPartyLeaderUuid = null;
+		this.huntingPartyId = null;
+		this.activeRaidId = null;
+		this.crossedRole = CrossedRole.NORMAL;
+		this.persistedCohesionValue = CrewCohesionData.MIN_COHESION;
+		setHuntingPartyPlayerTargetUuid(null);
+		this.rememberedPlayerTargetUuid = null;
+		clearHuntingPartyInvestigation();
+		clearLastKnownTargetSearch();
+		clearVillageWarningInvestigation();
+		clearPriorityCivilianTarget();
+	}
+
+	public void setVillageWarningInvestigationTarget(BlockPos target, long durationTicks) {
+		validateCoordinateObjectiveDimension();
+		if (target == null) {
+			return;
+		}
+
+		this.villageWarningInvestigationRevision++;
+		// A warning generation is traversal evidence even when it renews the same block.
+		// Guidance search/lease state belongs to the generation, not only the coordinate.
+		this.traversalEvidenceRevision++;
+		this.villageWarningInvestigationTarget = target.toImmutable();
+		this.villageWarningInvestigationUntil = this.getWorld().getTime() + durationTicks;
+		this.villageWarningInvestigationCopiedExpiryCap = -1L;
+		this.villageWarningInvestigationGeneration = UUID.randomUUID();
+		if (this.recoveryCreditOwner == this.villageWarningObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.villageWarningObjectiveWatchdog.reset(
+				this.getWorld().getTime(),
+				this.villageWarningInvestigationUntil,
+				this.getX(),
+				this.getY(),
+				this.getZ());
+	}
+
+	public BlockPos getVillageWarningInvestigationTarget() {
+		validateCoordinateObjectiveDimension();
+		return this.villageWarningInvestigationTarget;
+	}
+
+	public boolean hasActiveVillageWarningInvestigation() {
+		validateCoordinateObjectiveDimension();
+		if (this.villageWarningInvestigationTarget == null) {
+			return false;
+		}
+		if (this.villageWarningInvestigationCopiedExpiryCap >= 0L
+				&& this.getWorld().getTime() > this.villageWarningInvestigationCopiedExpiryCap) {
+			this.clearVillageWarningInvestigation();
+			return false;
+		}
+
+		TerrainObjectiveWatchdog.Decision deadline = updateTerrainObjectiveDeadline(
+				this.villageWarningObjectiveWatchdog,
+				this.villageWarningInvestigationUntil,
+				false);
+		if (deadline.expired()) {
+			this.clearVillageWarningInvestigation();
+			return false;
+		}
+
+		return true;
+	}
+
+	public void clearVillageWarningInvestigation() {
+		if (this.villageWarningInvestigationTarget != null) {
+			this.villageWarningInvestigationRevision++;
+			this.traversalEvidenceRevision++;
+		}
+		this.villageWarningInvestigationTarget = null;
+		this.villageWarningInvestigationUntil = -1L;
+		this.villageWarningInvestigationCopiedExpiryCap = -1L;
+		this.villageWarningInvestigationGeneration = null;
+		if (this.recoveryCreditOwner == this.villageWarningObjectiveWatchdog) { this.recoveryCreditOwner = null; }
+		this.villageWarningObjectiveWatchdog.clear();
+	}
+
+	private long objectiveDeadline(TerrainObjectiveWatchdog watchdog) {
+		return watchdog == this.huntingObjectiveWatchdog ? this.huntingPartyInvestigationUntil
+				: watchdog == this.lastKnownObjectiveWatchdog ? this.lastKnownTargetSearchUntil
+				: this.villageWarningInvestigationUntil;
+	}
+
+	private boolean terrainWorkBelongsTo(TerrainObjectiveWatchdog watchdog) {
+		TraversalObjective work = this.traversalGoal == null ? null : this.traversalGoal.getTerrainWorkObjective();
+		if (work == null || !work.dimension().equals(this.getWorld().getRegistryKey())) { return false; }
+		if (watchdog == this.huntingObjectiveWatchdog) {
+			return work.kind() == (this.activeRaidId == null ? TraversalObjective.Kind.HUNT : TraversalObjective.Kind.RAID)
+					&& java.util.Objects.equals(work.token(), this.activeRaidId == null ? this.huntingPartyId : this.activeRaidId)
+					&& work.position().equals(this.huntingPartyInvestigationTarget);
+		}
+		return watchdog == this.lastKnownObjectiveWatchdog
+				? work.kind() == TraversalObjective.Kind.SEARCH && work.position().equals(this.lastKnownTargetPos)
+				: work.kind() == TraversalObjective.Kind.INVESTIGATION && work.position().equals(this.villageWarningInvestigationTarget);
+	}
+
+	private TerrainObjectiveWatchdog.Decision updateTerrainObjectiveDeadline(
+			TerrainObjectiveWatchdog watchdog,
+			long deadline,
+			boolean constructionObjective) {
+		long now = this.getWorld().getTime();
+		long continuation = getTerrainObjectiveContinuationTicks();
+		long maximumNoProgress = getTerrainObjectiveMaximumNoProgressTicks(continuation);
+		long totalTerrainLimit = getTerrainObjectiveHardLimitTicks(
+				constructionObjective,
+				continuation,
+				maximumNoProgress);
+		return watchdog.update(
+				now,
+				deadline,
+				terrainWorkBelongsTo(watchdog) || this.recoveryCreditOwner == watchdog
+						&& this.recoveryCreditDeadline == deadline && this.isTerrainBreakRecoveryActive(),
+				this.getX(),
+				this.getY(),
+				this.getZ(),
+				maximumNoProgress,
+				continuation,
+				totalTerrainLimit);
+	}
+
+	private long getTerrainObjectiveContinuationTicks() {
+		long maximumRecovery = Math.max(
+				TERRAIN_CLAIM_WAIT_ALLOWANCE_TICKS,
+				Math.max(
+						PressureSettings.getTerrainBuildBudgetRecoveryTicks(),
+						PressureSettings.getBreachRecoveryTicks()));
+		return maximumRecovery
+				+ PressureSettings.getTerrainPlanTimeoutTicks()
+				+ (long) PressureSettings.getTerrainReplanCooldownTicks() * 2L
+				+ TERRAIN_OBJECTIVE_TRANSITION_ALLOWANCE_TICKS;
+	}
+
+	private static long getTerrainObjectiveMaximumNoProgressTicks(long continuation) {
+		return Math.max(
+				continuation + PressureSettings.getTerrainPlanTimeoutTicks(),
+				TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS);
+	}
+
+	private long getTerrainObjectiveHardLimitTicks(
+			boolean constructionObjective,
+			long continuation,
+			long maximumNoProgress) {
+		return constructionObjective
+				? Math.min(
+						TERRAIN_CONSTRUCTION_HARD_CAP_TICKS,
+						Math.max(
+								maximumNoProgress,
+								Math.max(
+										continuation,
+										(long) PressureSettings.getTerrainBuildBudgetRecoveryTicks()
+												* Math.max(1, this.getMaxBuildBlocks())
+												+ PressureSettings.getTerrainPlanTimeoutTicks() * 2L)))
+				: Math.min(
+						TERRAIN_NONCONSTRUCTION_HARD_CAP_TICKS,
+						Math.max(continuation, maximumNoProgress * 2L));
+	}
+
+	private void restoreTerrainObjectiveWatchdog(
+			TerrainObjectiveWatchdog watchdog,
+			NbtCompound nbt,
+			String key,
+			long naturalDeadline,
+			boolean constructionObjective) {
+		long continuation = getTerrainObjectiveContinuationTicks();
+		long maximumNoProgress = getTerrainObjectiveMaximumNoProgressTicks(continuation);
+		watchdog.readNbt(
+				nbt,
+				key,
+				this.getWorld().getTime(),
+				naturalDeadline,
+				this.getX(),
+				this.getY(),
+				this.getZ(),
+				getTerrainObjectiveHardLimitTicks(
+						constructionObjective,
+						continuation,
+						maximumNoProgress));
+	}
+
+	@Override
+	public void writeCustomDataToNbt(NbtCompound nbt) {
+		validateCoordinateObjectiveDimension();
+		super.writeCustomDataToNbt(nbt);
+		nbt.putString("CoordinateObjectiveDimension", this.coordinateObjectiveDimension);
+		if (this.recoveryCreditOwner != null && this.recoveryCreditDeadline == objectiveDeadline(this.recoveryCreditOwner)
+				&& this.isTerrainBreakRecoveryActive()) {
+			nbt.putString("TerrainRecoveryObjective", this.recoveryCreditOwner == this.huntingObjectiveWatchdog ? "HUNT"
+					: this.recoveryCreditOwner == this.lastKnownObjectiveWatchdog ? "SEARCH" : "INVESTIGATION");
+			nbt.putLong("TerrainRecoveryObjectiveDeadline", this.recoveryCreditDeadline);
+		} else {
+			nbt.remove("TerrainRecoveryObjective"); nbt.remove("TerrainRecoveryObjectiveDeadline");
+		}
+		decayTerrainBreakChain();
+		nbt.putString("CrossedRole", this.crossedRole.name());
+		nbt.putBoolean("HuntLeaderStatsApplied", this.huntLeaderStatsApplied);
+		nbt.putInt("CohesionValue", this.persistedCohesionValue);
+
+		if (this.huntingPartyId != null) {
+			nbt.putUuid("HuntingPartyId", this.huntingPartyId);
+		}
+
+		if (this.activeRaidId != null) {
+			nbt.putUuid("ActiveRaidId", this.activeRaidId);
+		}
+
+		if (this.huntingPartyPlayerTargetUuid != null) {
+			nbt.putUuid("HuntingPartyPlayerTarget", this.huntingPartyPlayerTargetUuid);
+		}
+
+		if (this.huntingPartyLeaderUuid != null) {
+			nbt.putUuid("HuntingPartyLeader", this.huntingPartyLeaderUuid);
+		}
+
+		if (this.crewId != null) {
+			nbt.putUuid("CrewId", this.crewId);
+		}
+
+		if (this.crewLeaderUuid != null) {
+			nbt.putUuid("CrewLeader", this.crewLeaderUuid);
+		}
+
+		nbt.putString("CrewRole", this.crewRole.name());
+		nbt.putInt("BuildBlocksAvailable", this.buildBlocksAvailable);
+		if (this.nextBuildBlockRecoveryTick >= 0L) {
+			nbt.putLong("NextBuildBlockRecoveryTick", this.nextBuildBlockRecoveryTick);
+		}
+		decayTerrainBreakChain();
+		if (this.terrainConsecutiveBreaks > 0) {
+			nbt.putInt("TerrainConsecutiveBreaks", this.terrainConsecutiveBreaks);
+			if (this.terrainBreakRecoveryUntil >= 0L) {
+				nbt.putLong("TerrainBreakRecoveryUntil", this.terrainBreakRecoveryUntil);
+			}
+			if (this.terrainBreakChainExpiresAt >= 0L) {
+				nbt.putLong("TerrainBreakChainExpiresAt", this.terrainBreakChainExpiresAt);
+			}
+		}
+		nbt.putInt("RangedShotsRemaining", this.rangedShotsRemaining);
+
+		if (this.huntingPartyInvestigationTarget != null) {
+			nbt.putInt("HuntingPartyTargetX", this.huntingPartyInvestigationTarget.getX());
+			nbt.putInt("HuntingPartyTargetY", this.huntingPartyInvestigationTarget.getY());
+			nbt.putInt("HuntingPartyTargetZ", this.huntingPartyInvestigationTarget.getZ());
+			nbt.putLong("HuntingPartyInvestigationUntil", this.huntingPartyInvestigationUntil);
+			if (this.huntingPartyInvestigationCopiedExpiryCap >= 0L) {
+				nbt.putLong("HuntingPartyInvestigationCopiedExpiryCap", this.huntingPartyInvestigationCopiedExpiryCap);
+			} else {
+				nbt.remove("HuntingPartyInvestigationCopiedExpiryCap");
+			}
+			nbt.putBoolean("HuntingPartyInvestigationReached", this.huntingPartyInvestigationReached);
+			this.huntingObjectiveWatchdog.writeNbt(nbt, HUNTING_TERRAIN_WATCHDOG_NBT);
+		}
+
+		if (this.lastKnownTargetPos != null) {
+			nbt.putInt("LastKnownTargetX", this.lastKnownTargetPos.getX());
+			nbt.putInt("LastKnownTargetY", this.lastKnownTargetPos.getY());
+			nbt.putInt("LastKnownTargetZ", this.lastKnownTargetPos.getZ());
+				nbt.putLong("LastKnownTargetSeenAt", this.lastKnownTargetSeenAt);
+				nbt.putLong("LastKnownTargetSearchUntil", this.lastKnownTargetSearchUntil);
+				if (this.lastKnownTargetSearchCopiedExpiryCap >= 0L) {
+					nbt.putLong("LastKnownTargetSearchCopiedExpiryCap", this.lastKnownTargetSearchCopiedExpiryCap);
+				}
+				if (this.lastKnownTargetPlayerUuid != null && this.lastKnownTargetPlayerRevision >= 0L) {
+				nbt.putUuid("LastKnownTargetPlayer", this.lastKnownTargetPlayerUuid);
+				nbt.putLong("LastKnownTargetPlayerRevision", this.lastKnownTargetPlayerRevision);
+			}
+			if (this.lastKnownTargetSearchUntil >= 0L) {
+				this.lastKnownObjectiveWatchdog.writeNbt(nbt, LAST_KNOWN_TERRAIN_WATCHDOG_NBT);
+			}
+		}
+
+			if (this.villageWarningInvestigationTarget != null) {
+				nbt.putInt("VillageWarningTargetX", this.villageWarningInvestigationTarget.getX());
+				nbt.putInt("VillageWarningTargetY", this.villageWarningInvestigationTarget.getY());
+				nbt.putInt("VillageWarningTargetZ", this.villageWarningInvestigationTarget.getZ());
+				nbt.putLong("VillageWarningInvestigationUntil", this.villageWarningInvestigationUntil);
+				if (this.villageWarningInvestigationGeneration != null) {
+					nbt.putUuid("VillageWarningInvestigationGeneration", this.villageWarningInvestigationGeneration);
+				} else {
+					nbt.remove("VillageWarningInvestigationGeneration");
+				}
+				if (this.villageWarningInvestigationCopiedExpiryCap >= 0L) {
+					nbt.putLong("VillageWarningInvestigationCopiedExpiryCap", this.villageWarningInvestigationCopiedExpiryCap);
+			} else {
+				nbt.remove("VillageWarningInvestigationCopiedExpiryCap");
+			}
+			this.villageWarningObjectiveWatchdog.writeNbt(nbt, VILLAGE_WARNING_TERRAIN_WATCHDOG_NBT);
+		}
+	}
+
+	@Override
+	public void readCustomDataFromNbt(NbtCompound nbt) {
+		super.readCustomDataFromNbt(nbt);
+		this.coordinateObjectiveDimension = this.getWorld().getRegistryKey().getValue().toString();
+		this.recoveryCreditOwner = null; // Persisted watchdog grace remains; reload grants no new work credit.
+		this.rememberedPlayerTargetUuid = null;
+		boolean validCoordinateDimension = !nbt.contains("CoordinateObjectiveDimension")
+				|| this.coordinateObjectiveDimension.equals(nbt.getString("CoordinateObjectiveDimension"));
+		clearPriorityCivilianTarget();
+		this.crossedRole = readRole(nbt.getString("CrossedRole"));
+		this.huntLeaderStatsApplied = nbt.getBoolean("HuntLeaderStatsApplied");
+		this.persistedCohesionValue = nbt.contains("CohesionValue")
+				? Math.max(CrewCohesionData.MIN_COHESION, Math.min(CrewCohesionData.MAX_COHESION, nbt.getInt("CohesionValue")))
+				: CrewCohesionData.MAX_COHESION;
+		this.huntingPartyId = nbt.containsUuid("HuntingPartyId") ? nbt.getUuid("HuntingPartyId") : null;
+		this.activeRaidId = nbt.containsUuid("ActiveRaidId") ? nbt.getUuid("ActiveRaidId") : null;
+		setHuntingPartyPlayerTargetUuid(this.activeRaidId == null && nbt.containsUuid("HuntingPartyPlayerTarget")
+				? nbt.getUuid("HuntingPartyPlayerTarget")
+				: null);
+		this.huntingPartyLeaderUuid = nbt.containsUuid("HuntingPartyLeader") ? nbt.getUuid("HuntingPartyLeader") : null;
+		this.crewId = nbt.containsUuid("CrewId") ? nbt.getUuid("CrewId") : null;
+		this.crewLeaderUuid = nbt.containsUuid("CrewLeader") ? nbt.getUuid("CrewLeader") : null;
+		this.crewRole = readCrewRole(nbt.getString("CrewRole"));
+		this.buildBlocksAvailable = nbt.contains("BuildBlocksAvailable")
+				? Math.max(0, Math.min(getMaxBuildBlocks(), nbt.getInt("BuildBlocksAvailable")))
+				: getMaxBuildBlocks();
+		this.nextBuildBlockRecoveryTick = this.buildBlocksAvailable < getMaxBuildBlocks()
+				? (nbt.contains("NextBuildBlockRecoveryTick")
+						? Math.max(
+								this.getWorld().getTime(),
+								Math.min(
+									nbt.getLong("NextBuildBlockRecoveryTick"),
+									this.getWorld().getTime() + PressureSettings.getTerrainBuildBudgetRecoveryTicks()))
+						: this.getWorld().getTime() + PressureSettings.getTerrainBuildBudgetRecoveryTicks())
+				: -1L;
+		this.terrainConsecutiveBreaks = nbt.contains("TerrainConsecutiveBreaks")
+				? Math.max(
+						0,
+						Math.min(
+								PressureSettings.getMaxConsecutiveBreachBlocks(),
+								nbt.getInt("TerrainConsecutiveBreaks")))
+				: 0;
+		long terrainBreakReadNow = this.getWorld().getTime();
+		int terrainBreakMaximum = PressureSettings.getMaxConsecutiveBreachBlocks();
+		if (this.terrainConsecutiveBreaks <= 0) {
+			this.terrainBreakRecoveryUntil = -1L;
+			this.terrainBreakChainExpiresAt = -1L;
+		} else if (this.terrainConsecutiveBreaks >= terrainBreakMaximum) {
+			this.terrainBreakRecoveryUntil = nbt.contains("TerrainBreakRecoveryUntil")
+					? Math.max(
+							terrainBreakReadNow,
+							Math.min(
+								nbt.getLong("TerrainBreakRecoveryUntil"),
+								TerrainBreakChainState.boundedFuture(
+										terrainBreakReadNow,
+										PressureSettings.getBreachRecoveryTicks())))
+					: TerrainBreakChainState.boundedFuture(
+							terrainBreakReadNow,
+							PressureSettings.getBreachRecoveryTicks());
+			this.terrainBreakChainExpiresAt = this.terrainBreakRecoveryUntil;
+		} else {
+			this.terrainBreakRecoveryUntil = -1L;
+			long savedChainExpiry = nbt.contains("TerrainBreakChainExpiresAt")
+					? nbt.getLong("TerrainBreakChainExpiresAt")
+					: TerrainBreakChainState.boundedFuture(
+									terrainBreakReadNow,
+									TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS);
+			this.terrainBreakChainExpiresAt = Math.max(
+					terrainBreakReadNow,
+					Math.min(
+							savedChainExpiry,
+							TerrainBreakChainState.boundedFuture(
+									terrainBreakReadNow,
+									TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS)));
+		}
+		this.rangedShotsRemaining = nbt.contains("RangedShotsRemaining") ? Math.max(0, nbt.getInt("RangedShotsRemaining")) : 0;
+
+		if (this.isHuntLeader()) {
+			hideHuntLeaderName();
+		}
+
+		if (validCoordinateDimension && nbt.contains("HuntingPartyTargetX") && nbt.contains("HuntingPartyTargetY") && nbt.contains("HuntingPartyTargetZ")) {
+			this.huntingPartyInvestigationTarget = new BlockPos(
+					nbt.getInt("HuntingPartyTargetX"),
+					nbt.getInt("HuntingPartyTargetY"),
+					nbt.getInt("HuntingPartyTargetZ"));
+			this.huntingPartyInvestigationUntil = nbt.getLong("HuntingPartyInvestigationUntil");
+			this.huntingPartyInvestigationCopiedExpiryCap = nbt.contains("HuntingPartyInvestigationCopiedExpiryCap", NbtElement.LONG_TYPE)
+					? Math.min(this.huntingPartyInvestigationUntil, nbt.getLong("HuntingPartyInvestigationCopiedExpiryCap"))
+					: -1L;
+			this.huntingPartyInvestigationReached = nbt.getBoolean("HuntingPartyInvestigationReached");
+		} else {
+			// Missing target coordinates in older/partial NBT cannot describe a
+			// functioning party or raid assignment. Clear the entire orphan identity
+			// so it cannot leak into group route coordination forever.
+			if (this.activeRaidId == null) {
+				this.finishHuntingAssignment();
+			} else {
+				this.finishRaidAssignment();
+			}
+		}
+
+		if (validCoordinateDimension && nbt.contains("LastKnownTargetX") && nbt.contains("LastKnownTargetY") && nbt.contains("LastKnownTargetZ")) {
+			this.lastKnownTargetPos = new BlockPos(
+					nbt.getInt("LastKnownTargetX"),
+					nbt.getInt("LastKnownTargetY"),
+					nbt.getInt("LastKnownTargetZ"));
+			this.lastKnownTargetPlayerUuid = nbt.containsUuid("LastKnownTargetPlayer")
+					? nbt.getUuid("LastKnownTargetPlayer") : null;
+			this.lastKnownTargetPlayerRevision = this.lastKnownTargetPlayerUuid != null
+					&& nbt.contains("LastKnownTargetPlayerRevision", NbtElement.LONG_TYPE)
+					? nbt.getLong("LastKnownTargetPlayerRevision") : -1L;
+			if (this.lastKnownTargetPlayerRevision >= 0L) {
+				// A restored coordinate belongs to an older live-target generation. Any
+				// subsequently acquired player advances beyond it and must refresh first.
+				this.rememberedPlayerTargetRevision = Math.max(
+						this.rememberedPlayerTargetRevision,
+						this.lastKnownTargetPlayerRevision);
+			}
+				this.lastKnownTargetSeenAt = nbt.getLong("LastKnownTargetSeenAt");
+				this.lastKnownTargetSearchUntil = nbt.getLong("LastKnownTargetSearchUntil");
+				this.lastKnownTargetSearchCopiedExpiryCap = nbt.contains("LastKnownTargetSearchCopiedExpiryCap", NbtElement.LONG_TYPE)
+						? Math.min(this.lastKnownTargetSearchUntil, nbt.getLong("LastKnownTargetSearchCopiedExpiryCap"))
+						: -1L;
+			} else {
+				this.lastKnownTargetPos = null;
+			this.lastKnownTargetPlayerUuid = null;
+			this.lastKnownTargetPlayerRevision = -1L;
+				this.lastKnownTargetSeenAt = -1L;
+				this.lastKnownTargetSearchUntil = -1L;
+				this.lastKnownTargetSearchCopiedExpiryCap = -1L;
+			}
+
+			if (validCoordinateDimension && nbt.contains("VillageWarningTargetX") && nbt.contains("VillageWarningTargetY") && nbt.contains("VillageWarningTargetZ")) {
+				BlockPos loadedWarningTarget = new BlockPos(
+						nbt.getInt("VillageWarningTargetX"),
+						nbt.getInt("VillageWarningTargetY"),
+						nbt.getInt("VillageWarningTargetZ"));
+				UUID loadedWarningGeneration = nbt.containsUuid("VillageWarningInvestigationGeneration")
+						? nbt.getUuid("VillageWarningInvestigationGeneration")
+						: UUID.randomUUID();
+				if (!loadedWarningTarget.equals(this.villageWarningInvestigationTarget)
+						|| !java.util.Objects.equals(loadedWarningGeneration, this.villageWarningInvestigationGeneration)) {
+					this.villageWarningInvestigationRevision++;
+					this.traversalEvidenceRevision++;
+				}
+				this.villageWarningInvestigationTarget = loadedWarningTarget;
+					this.villageWarningInvestigationUntil = nbt.getLong("VillageWarningInvestigationUntil");
+					this.villageWarningInvestigationGeneration = loadedWarningGeneration;
+				this.villageWarningInvestigationCopiedExpiryCap = nbt.contains("VillageWarningInvestigationCopiedExpiryCap", NbtElement.LONG_TYPE)
+						? Math.min(this.villageWarningInvestigationUntil, nbt.getLong("VillageWarningInvestigationCopiedExpiryCap"))
+					: -1L;
+		} else {
+			this.clearVillageWarningInvestigation();
+		}
+
+		if (this.huntingPartyInvestigationTarget != null && this.huntingPartyInvestigationUntil >= 0L) {
+			restoreTerrainObjectiveWatchdog(
+					this.huntingObjectiveWatchdog,
+					nbt,
+					HUNTING_TERRAIN_WATCHDOG_NBT,
+					this.huntingPartyInvestigationUntil,
+					true);
+		} else {
+			this.huntingObjectiveWatchdog.clear();
+		}
+
+		if (this.lastKnownTargetPos != null && this.lastKnownTargetSearchUntil >= 0L) {
+			restoreTerrainObjectiveWatchdog(
+					this.lastKnownObjectiveWatchdog,
+					nbt,
+					LAST_KNOWN_TERRAIN_WATCHDOG_NBT,
+					this.lastKnownTargetSearchUntil,
+					false);
+		} else {
+			this.lastKnownObjectiveWatchdog.clear();
+		}
+
+		if (this.villageWarningInvestigationTarget != null && this.villageWarningInvestigationUntil >= 0L) {
+			restoreTerrainObjectiveWatchdog(
+					this.villageWarningObjectiveWatchdog,
+					nbt,
+					VILLAGE_WARNING_TERRAIN_WATCHDOG_NBT,
+					this.villageWarningInvestigationUntil,
+					false);
+		} else {
+			this.villageWarningObjectiveWatchdog.clear();
+		}
+		// Legacy saves have no owner stamp: retain their saved watchdog grace without inventing ownership.
+		TerrainObjectiveWatchdog recoveryOwner = switch (nbt.getString("TerrainRecoveryObjective")) {
+			case "HUNT" -> this.huntingObjectiveWatchdog;
+			case "SEARCH" -> this.lastKnownObjectiveWatchdog;
+			case "INVESTIGATION" -> this.villageWarningObjectiveWatchdog;
+			default -> null;
+		};
+		if (validCoordinateDimension && recoveryOwner != null && this.isTerrainBreakRecoveryActive()
+				&& nbt.contains("TerrainRecoveryObjectiveDeadline", NbtElement.LONG_TYPE)
+				&& objectiveDeadline(recoveryOwner) >= 0L
+				&& nbt.getLong("TerrainRecoveryObjectiveDeadline") == objectiveDeadline(recoveryOwner)) {
+			this.recoveryCreditOwner = recoveryOwner;
+			this.recoveryCreditDeadline = objectiveDeadline(recoveryOwner);
+		}
+
+	}
+
+	private void hideHuntLeaderName() {
+		this.setCustomName(null);
+		this.setCustomNameVisible(false);
+	}
+
+	private void tickPlayerTargetMemory() {
+		LivingEntity target = this.getTarget();
+
+		if (target instanceof PlayerEntity player) {
+			if (player.isSpectator() || player.isCreative()) {
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+				clearLastKnownTargetSearch();
+				return;
+			}
+
+			if (!player.isAlive() || player.isRemoved() || player.getWorld() != this.getWorld()) {
+				startSearchFromRememberedPlayer();
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+				return;
+			}
+
+			if (!canTargetPlayerDuringRaidApproach(player)) {
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+				clearLastKnownTargetSearch();
+				return;
+			}
+
+			if (!isValidDirectPlayerTarget(player)) {
+				startSearchFromRememberedPlayer();
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+				return;
+			}
+
+			rememberPlayerTargetIdentity(player);
+			this.deactivateLastKnownTargetSearch();
+
+				boolean observed = requiresFreshAssignedPlayerObservation(player)
+						? canObserveAssignedPlayer(player)
+						: this.getVisibilityCache().canSee(player);
+				if (observed && shouldRefreshRememberedEvidenceFor(player)) {
+					rememberLastKnownTarget(player);
+				}
+
+			if (!player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
+					&& isTooFarFromDirectPlayerTarget(player)
+					&& (this.traversalGoal == null || !this.traversalGoal.isCertifiedConfinedBreachFor(player))) {
+				startSearchFromRememberedPlayer();
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+			}
+			return;
+		}
+
+		if (target == null && this.rememberedPlayerTargetUuid != null) {
+			startSearchFromRememberedPlayer();
+			this.rememberedPlayerTargetUuid = null;
+		}
+
+		if (target == null && !this.hasActiveLastKnownTargetSearch()) {
+			copyLeaderLastKnownSearch();
+		}
+	}
+
+	private void tickPriorityTargeting() {
+		if (Math.floorMod(this.age + this.getId(), PRIORITY_TARGET_RECHECK_TICKS) != 0) {
+			return;
+		}
+
+		PlayerEntity assignedHuntPlayer = findAssignedHuntingPlayer();
+
+		if (assignedHuntPlayer != null && canObserveAssignedPlayer(assignedHuntPlayer)) {
+			clearPriorityCivilianTarget();
+			if (this.getTarget() != assignedHuntPlayer) {
+				this.setTarget(assignedHuntPlayer);
+			}
+			return;
+		}
+
+		PlayerEntity player = findVisiblePriorityPlayer();
+
+		if (player != null) {
+			clearPriorityCivilianTarget();
+			if (this.getTarget() != player) {
+				this.setTarget(player);
+			}
+			return;
+		}
+
+		LivingEntity currentTarget = this.getTarget();
+
+		if (currentTarget instanceof PlayerEntity) {
+			return;
+		}
+
+		if (currentTarget instanceof GolemEntity && currentTarget.isAlive() && canTargetGolemRetaliation(currentTarget)) {
+			return;
+		}
+
+		if (isPriorityCivilian(currentTarget)) {
+			if (currentTarget.isAlive() && this.canTargetInvestigationPriority(currentTarget)) {
+				commitPriorityCivilianTarget(currentTarget);
+				return;
+			}
+		}
+
+		LivingEntity committedCivilian = findCommittedPriorityCivilian();
+
+		if (committedCivilian != null && this.canTargetInvestigationPriority(committedCivilian)) {
+			if (this.getTarget() != committedCivilian) {
+				this.setTarget(committedCivilian);
+			}
+			commitPriorityCivilianTarget(committedCivilian);
+			return;
+		}
+
+		LivingEntity civilian = findClosestPriorityCivilian();
+
+		if (civilian != null) {
+			this.setTarget(civilian);
+			commitPriorityCivilianTarget(civilian);
+			return;
+		}
+
+		LivingEntity hostileGolem = findClosestHostileGolem();
+
+		if (hostileGolem != null) {
+			this.setTarget(hostileGolem);
+		}
+	}
+
+	private PlayerEntity findVisiblePriorityPlayer() {
+		double noticeRange = getPlayerNoticeRange();
+		PlayerEntity closestVisible = null;
+		double closestVisibleDistance = noticeRange * noticeRange;
+		List<PlayerEntity> hiddenPathCandidates = new ArrayList<>();
+
+		for (PlayerEntity player : this.getWorld().getPlayers()) {
+			if (!canTrackLiveTarget(player) || !canTargetPlayerDuringRaidApproach(player)) {
+				continue;
+			}
+
+			double adjustedNoticeRange = player.isSneaking() ? noticeRange * SNEAKING_NOTICE_MULTIPLIER : noticeRange;
+			double distance = this.squaredDistanceTo(player);
+
+			if (distance > adjustedNoticeRange * adjustedNoticeRange) {
+				continue;
+			}
+
+			if (this.getVisibilityCache().canSee(player)) {
+				if (distance <= closestVisibleDistance) {
+					closestVisible = player;
+					closestVisibleDistance = distance;
+				}
+				continue;
+			}
+
+			hiddenPathCandidates.add(player);
+		}
+
+		if (closestVisible != null) {
+			return closestVisible;
+		}
+
+		long worldTime = this.getWorld().getTime();
+
+		if (!hiddenPathCandidates.isEmpty() && worldTime >= this.nextPriorityPlayerPathCheckTick) {
+			this.nextPriorityPlayerPathCheckTick = worldTime + PRIORITY_PLAYER_PATH_RECHECK_TICKS + Math.floorMod(this.getId(), 20);
+			// Start with the nearest candidate, then rotate by stable identity so
+			// distance changes cannot repeatedly select the same unreachable player.
+			PlayerEntity candidate;
+			if (this.lastHiddenPlayerPathCandidateUuid == null) {
+				candidate = hiddenPathCandidates.stream()
+						.min(Comparator.comparingDouble((PlayerEntity player) -> this.squaredDistanceTo(player))
+								.thenComparing(PlayerEntity::getUuid))
+						.orElseThrow();
+			} else {
+				hiddenPathCandidates.sort(Comparator.comparing(PlayerEntity::getUuid));
+				candidate = hiddenPathCandidates.get(0);
+				for (PlayerEntity player : hiddenPathCandidates) {
+					if (player.getUuid().compareTo(this.lastHiddenPlayerPathCandidateUuid) > 0) {
+						candidate = player;
+						break;
+					}
+				}
+			}
+			this.lastHiddenPlayerPathCandidateUuid = candidate.getUuid();
+			return canPathTo(candidate) ? candidate : null;
+		}
+
+		return null;
+	}
+
+	private LivingEntity findClosestPriorityCivilian() {
+		double range = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
+		LivingEntity villager = findClosestPriorityTarget(VillagerEntity.class, range, this::canTargetInvestigationPriority);
+
+		if (villager != null) {
+			return villager;
+		}
+
+		return findClosestPriorityTarget(WanderingTraderEntity.class, range, this::canTargetInvestigationPriority);
+	}
+
+	private LivingEntity findClosestHostileGolem() {
+		double range = Math.min(this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE), GOLEM_RETALIATION_RADIUS);
+		return findClosestPriorityTarget(GolemEntity.class, range, this::canTargetGolemRetaliation);
+	}
+
+	private <T extends LivingEntity> T findClosestPriorityTarget(Class<T> targetClass, double range, Predicate<T> predicate) {
+		Box box = this.getBoundingBox().expand(range, 6.0D, range);
+		T closest = null;
+		double closestDistance = range * range;
+
+		for (T candidate : this.getWorld().getEntitiesByClass(targetClass, box, predicate::test)) {
+			if (!candidate.isAlive() || candidate instanceof AbstractCrossedEntity) {
+				continue;
+			}
+
+			double distance = this.squaredDistanceTo(candidate);
+
+			if (distance <= closestDistance && (this.getVisibilityCache().canSee(candidate) || distance <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED)) {
+				closest = candidate;
+				closestDistance = distance;
+			}
+		}
+
+		return closest;
+	}
+
+	private double getPlayerNoticeRange() {
+		double noticeRange = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
+
+		if (this.isTravelingToHuntingGoal()) {
+			double huntingTravelRange = this.isHuntLeader() ? HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE : HUNTING_TRAVEL_PLAYER_NOTICE_RANGE;
+			noticeRange = Math.min(noticeRange, huntingTravelRange);
+		}
+
+		return noticeRange;
+	}
+
+	private boolean canPathTo(LivingEntity target) {
+		var path = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(this, target, 1);
+		return CrossedNavigationHelper.isPathUsableForMelee(this, path, target);
+	}
+
+	private void rememberPlayerTargetIdentity(PlayerEntity player) {
+		UUID uuid = player.getUuid();
+		if (!uuid.equals(this.rememberedPlayerTargetUuid)) {
+			this.rememberedPlayerTargetRevision++;
+			this.rememberedPlayerTargetUuid = uuid;
+		}
+	}
+
+	private boolean hasRememberedEvidenceFor(PlayerEntity player) {
+		return evidenceMatchesPlayerGeneration(player.getUuid(), this.rememberedPlayerTargetRevision,
+				this.lastKnownTargetPos, this.lastKnownTargetPlayerUuid, this.lastKnownTargetPlayerRevision);
+	}
+
+	private boolean shouldRefreshRememberedEvidenceFor(PlayerEntity player) {
+		return shouldRefreshPlayerEvidence(this.age, player.getUuid(), this.rememberedPlayerTargetRevision,
+				this.lastKnownTargetPos, this.lastKnownTargetPlayerUuid, this.lastKnownTargetPlayerRevision);
+	}
+
+	static boolean shouldRefreshPlayerEvidence(int age, UUID playerUuid, long playerRevision,
+			BlockPos evidencePos, UUID evidencePlayerUuid, long evidencePlayerRevision) {
+		return !evidenceMatchesPlayerGeneration(playerUuid, playerRevision, evidencePos,
+				evidencePlayerUuid, evidencePlayerRevision)
+				|| Math.floorMod(age, LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS) == 0;
+	}
+
+	private static boolean evidenceMatchesPlayerGeneration(UUID playerUuid, long playerRevision,
+			BlockPos evidencePos, UUID evidencePlayerUuid, long evidencePlayerRevision) {
+		return evidencePos != null && playerUuid != null && playerUuid.equals(evidencePlayerUuid)
+				&& evidencePlayerRevision == playerRevision;
+	}
+
+	private void rememberLastKnownTarget(PlayerEntity player) {
+		validateCoordinateObjectiveDimension();
+		this.lastKnownTargetPos = player.getBlockPos().toImmutable();
+		this.lastKnownTargetPlayerUuid = player.getUuid();
+		this.lastKnownTargetPlayerRevision = this.rememberedPlayerTargetRevision;
+		this.lastKnownTargetSeenAt = this.getWorld().getTime();
+	}
+
+	private void tickAssignedHuntingPlayer() {
+		PlayerEntity assigned = findAssignedHuntingPlayer();
+
+		if (assigned == null) {
+			return;
+		}
+		if (!canObserveAssignedPlayer(assigned)) {
+			if (this.getTarget() == assigned
+					&& (this.traversalGoal == null || !this.traversalGoal.isCertifiedConfinedBreachFor(assigned))) {
+				this.setTarget(null);
+				startSearchFromRememberedPlayer();
+			}
+			return;
+		}
+
+		if (this.getTarget() != assigned) {
+			this.setTarget(assigned);
+		}
+
+		rememberPlayerTargetIdentity(assigned);
+
+		if (shouldRefreshRememberedEvidenceFor(assigned)) {
+			rememberLastKnownTarget(assigned);
+		}
+	}
+
+	private PlayerEntity findAssignedHuntingPlayer() {
+		if (this.huntingPartyPlayerTargetUuid == null
+				|| this.activeRaidId != null
+				|| !this.hasActiveHuntingPartyInvestigation()
+				|| !(this.getWorld() instanceof ServerWorld serverWorld)) {
+			return null;
+		}
+
+		Entity entity = serverWorld.getEntity(this.huntingPartyPlayerTargetUuid);
+		return entity instanceof PlayerEntity player && isValidDirectPlayerTarget(player) ? player : null;
+	}
+
+	private boolean canObserveAssignedPlayer(PlayerEntity player) {
+		UUID assignment = this.huntingPartyPlayerTargetUuid;
+		if (this.activeRaidId != null
+				|| assignment == null
+				|| player == null
+				|| !assignment.equals(player.getUuid())
+				|| !isValidLiveTarget(player)) {
+			invalidateAssignedPlayerObservation();
+			return false;
+		}
+
+		World world = this.getWorld();
+		long now = world.getTime();
+		double mobX = this.getX();
+		double mobY = this.getY();
+		double mobZ = this.getZ();
+		double mobEyeY = this.getEyeY();
+		double playerX = player.getX();
+		double playerY = player.getY();
+		double playerZ = player.getZ();
+		double playerEyeY = player.getEyeY();
+		if (this.assignedPlayerObservationPlayer == player
+				&& assignment.equals(this.assignedPlayerObservationUuid)
+				&& this.assignedPlayerObservationWorld == world
+				&& this.assignedPlayerObservationTick == now
+				&& this.assignedPlayerObservationRevision == this.huntingPartyPlayerTargetRevision
+				&& sameObservationCoordinate(this.assignedPlayerObservationMobX, mobX)
+				&& sameObservationCoordinate(this.assignedPlayerObservationMobY, mobY)
+				&& sameObservationCoordinate(this.assignedPlayerObservationMobZ, mobZ)
+				&& sameObservationCoordinate(this.assignedPlayerObservationMobEyeY, mobEyeY)
+				&& sameObservationCoordinate(this.assignedPlayerObservationPlayerX, playerX)
+				&& sameObservationCoordinate(this.assignedPlayerObservationPlayerY, playerY)
+				&& sameObservationCoordinate(this.assignedPlayerObservationPlayerZ, playerZ)
+				&& sameObservationCoordinate(this.assignedPlayerObservationPlayerEyeY, playerEyeY)) {
+			return this.assignedPlayerObservationResult;
+		}
+
+		boolean observed = this.squaredDistanceTo(player) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED
+				&& this.canSee(player);
+		this.assignedPlayerObservationPlayer = player;
+		this.assignedPlayerObservationUuid = assignment;
+		this.assignedPlayerObservationWorld = world;
+		this.assignedPlayerObservationTick = now;
+		this.assignedPlayerObservationRevision = this.huntingPartyPlayerTargetRevision;
+		this.assignedPlayerObservationMobX = mobX;
+		this.assignedPlayerObservationMobY = mobY;
+		this.assignedPlayerObservationMobZ = mobZ;
+		this.assignedPlayerObservationMobEyeY = mobEyeY;
+		this.assignedPlayerObservationPlayerX = playerX;
+		this.assignedPlayerObservationPlayerY = playerY;
+		this.assignedPlayerObservationPlayerZ = playerZ;
+		this.assignedPlayerObservationPlayerEyeY = playerEyeY;
+		this.assignedPlayerObservationResult = observed;
+		return observed;
+	}
+
+	private void setHuntingPartyPlayerTargetUuid(UUID playerUuid) {
+		if (java.util.Objects.equals(this.huntingPartyPlayerTargetUuid, playerUuid)) {
+			return;
+		}
+		this.huntingPartyPlayerTargetUuid = playerUuid;
+		this.huntingPartyPlayerTargetRevision++;
+		invalidateAssignedPlayerObservation();
+	}
+
+	private void invalidateAssignedPlayerObservation() {
+		this.assignedPlayerObservationPlayer = null;
+		this.assignedPlayerObservationUuid = null;
+		this.assignedPlayerObservationWorld = null;
+		this.assignedPlayerObservationTick = Long.MIN_VALUE;
+		this.assignedPlayerObservationRevision = Long.MIN_VALUE;
+		this.assignedPlayerObservationResult = false;
+	}
+
+	private static boolean sameObservationCoordinate(double cached, double current) {
+		return Double.doubleToLongBits(cached) == Double.doubleToLongBits(current);
+	}
+
+	private void startSearchFromRememberedPlayer() {
+		if (this.lastKnownTargetPos != null && this.lastKnownTargetSeenAt >= 0L
+				&& this.rememberedPlayerTargetUuid != null
+				&& this.rememberedPlayerTargetUuid.equals(this.lastKnownTargetPlayerUuid)
+				&& this.rememberedPlayerTargetRevision == this.lastKnownTargetPlayerRevision) {
+			startLastKnownTargetSearch(this.lastKnownTargetPos, true);
+		}
+	}
+
+	private void copyLeaderLastKnownSearch() {
+		AbstractCrossedEntity leader = this.getHuntingPartyLeader();
+
+		if (leader != null && leader.hasActiveLastKnownTargetSearch() && leader.getLastKnownTargetPos() != null) {
+			copyLastKnownTargetSearchFrom(leader);
+		}
+	}
+
+	private boolean isValidDirectPlayerTarget(PlayerEntity player) {
+		return isValidLiveTarget(player);
+	}
+
+	private boolean isTooFarFromDirectPlayerTarget(PlayerEntity player) {
+		double followRange = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
+		double maxDistance = Math.max(followRange + 16.0D, followRange * LOST_TARGET_FORGET_DISTANCE_MULTIPLIER);
+		return this.squaredDistanceTo(player) > maxDistance * maxDistance;
+	}
+
+	private int getLastKnownSearchDurationTicks() {
+		if (this.isHuntLeader()) {
+			return this.getRandom().nextBetween(1200, 2400);
+		}
+
+		int min = getMinLastKnownSearchTicks();
+		int max = Math.max(min, getMaxLastKnownSearchTicks());
+		return this.getRandom().nextBetween(min, max);
+	}
+
+	private void applyHuntLeaderStats(boolean extremePressure) {
+		if (this.huntLeaderStatsApplied) {
+			return;
+		}
+
+		addAttributeBase(EntityAttributes.GENERIC_MAX_HEALTH, extremePressure ? 12.0D : 8.0D);
+		addAttributeBase(EntityAttributes.GENERIC_ARMOR, extremePressure ? 3.0D : 2.0D);
+		addAttributeBase(EntityAttributes.GENERIC_ARMOR_TOUGHNESS, extremePressure ? 1.5D : 1.0D);
+		addAttributeBase(EntityAttributes.GENERIC_FOLLOW_RANGE, 8.0D);
+		addAttributeBase(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE, extremePressure ? 0.12D : 0.08D);
+		this.setHealth((float) this.getAttributeValue(EntityAttributes.GENERIC_MAX_HEALTH));
+		this.huntLeaderStatsApplied = true;
+	}
+
+	private void addAttributeBase(net.minecraft.registry.entry.RegistryEntry<net.minecraft.entity.attribute.EntityAttribute> attribute, double amount) {
+		EntityAttributeInstance instance = this.getAttributeInstance(attribute);
+
+		if (instance != null) {
+			instance.setBaseValue(instance.getBaseValue() + amount);
+		}
+	}
+
+	private void setAttributeBaseAtMost(net.minecraft.registry.entry.RegistryEntry<net.minecraft.entity.attribute.EntityAttribute> attribute, double value) {
+		EntityAttributeInstance instance = this.getAttributeInstance(attribute);
+
+		if (instance != null && instance.getBaseValue() > value) {
+			instance.setBaseValue(value);
+		}
+	}
+
+	private void equipHuntLeaderGear(Random random, boolean extremePressure) {
+		if (extremePressure) {
+			equipMainHand(
+					random,
+					0.012F,
+					gear(Items.IRON_SWORD, 0.24F),
+					gear(Items.IRON_AXE, 0.52F),
+					gear(Items.DIAMOND_SWORD, 0.72F),
+					gear(Items.DIAMOND_AXE, 0.92F));
+			equipIronArmor(random, 0.78F, 0.72F, 0.62F, 0.66F, 0.008F);
+			equipDiamondArmor(random, 0.10F, 0.08F, 0.06F, 0.07F, 0.005F);
+		} else {
+			equipMainHand(
+					random,
+					0.014F,
+					gear(Items.IRON_SWORD, 0.36F),
+					gear(Items.IRON_AXE, 0.90F));
+			equipIronArmor(random, 0.64F, 0.56F, 0.46F, 0.50F, 0.010F);
+			equipChainArmor(random, 0.20F, 0.16F, 0.14F, 0.16F, 0.012F);
+		}
+
+		equipHuntLeaderMarker(random);
+	}
+
+	private void equipHuntLeaderMarker(Random random) {
+		this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.GOLDEN_HELMET, random));
+		this.setEquipmentDropChance(EquipmentSlot.HEAD, 0.004F);
+
+		ItemStack banner = new ItemStack(Items.RED_BANNER);
+		this.equipStack(EquipmentSlot.OFFHAND, banner);
+		this.setEquipmentDropChance(EquipmentSlot.OFFHAND, 0.0F);
+		// TODO: Add a dedicated leader texture or decorated shield when the renderer gets more variants.
+	}
+
+	private static CrossedRole readRole(String value) {
+		try {
+			return value == null || value.isBlank() ? CrossedRole.NORMAL : CrossedRole.valueOf(value);
+		} catch (IllegalArgumentException ignored) {
+			return CrossedRole.NORMAL;
+		}
+	}
+
+	private static CrewRole readCrewRole(String value) {
+		try {
+			return value == null || value.isBlank() ? CrewRole.NORMAL : CrewRole.valueOf(value);
+		} catch (IllegalArgumentException ignored) {
+			return CrewRole.NORMAL;
+		}
+	}
+
+	private void configureNavigation() {
+		EntityNavigation navigation = this.getNavigation();
+
+		if (navigation instanceof MobNavigation mobNavigation) {
+			mobNavigation.setCanPathThroughDoors(canOpenCrossedDoors() && PressureSettings.canOpenWoodDoors());
+			mobNavigation.setCanEnterOpenDoors(true);
+			mobNavigation.setCanSwim(true);
+		}
+
+		this.setPathfindingPenalty(PathNodeType.DOOR_OPEN, 0.0F);
+		this.setPathfindingPenalty(PathNodeType.WALKABLE_DOOR, 0.0F);
+		this.setPathfindingPenalty(
+				PathNodeType.DOOR_WOOD_CLOSED,
+				canOpenCrossedDoors() && PressureSettings.canOpenWoodDoors() ? 0.0F : -1.0F);
+		this.setPathfindingPenalty(PathNodeType.WATER, 4.0F);
+		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, 6.0F);
+		this.setPathfindingPenalty(PathNodeType.DANGER_FIRE, 12.0F);
+		this.setPathfindingPenalty(PathNodeType.DAMAGE_FIRE, 16.0F);
+		this.setPathfindingPenalty(PathNodeType.DANGER_OTHER, 10.0F);
+		this.setPathfindingPenalty(PathNodeType.DAMAGE_OTHER, 16.0F);
+		this.setPathfindingPenalty(PathNodeType.DANGER_POWDER_SNOW, 10.0F);
+		this.setPathfindingPenalty(PathNodeType.POWDER_SNOW, 12.0F);
+		this.setPathfindingPenalty(PathNodeType.DANGER_TRAPDOOR, 8.0F);
+	}
+
+	private void commitPriorityCivilianTarget(LivingEntity target) {
+		if (!isPriorityCivilian(target)) {
+			return;
+		}
+
+		this.priorityCivilianTargetUuid = target.getUuid();
+		this.priorityCivilianTargetPos = target.getBlockPos().toImmutable();
+		this.priorityCivilianTargetUntil = this.getWorld().getTime() + PRIORITY_CIVILIAN_COMMITMENT_TICKS;
+	}
+
+	private LivingEntity findCommittedPriorityCivilian() {
+		if (!hasActivePriorityCivilianCommitment() || !(this.getWorld() instanceof ServerWorld serverWorld)) {
+			return null;
+		}
+
+		Entity entity = serverWorld.getEntity(this.priorityCivilianTargetUuid);
+
+		if (entity instanceof LivingEntity livingEntity && isPriorityCivilian(livingEntity)) {
+			if (!livingEntity.isAlive() || livingEntity.isRemoved()) {
+				clearPriorityCivilianTarget();
+				return null;
+			}
+
+			this.priorityCivilianTargetPos = livingEntity.getBlockPos().toImmutable();
+			return livingEntity;
+		}
+
+		return null;
+	}
+
+	private boolean hasActivePriorityCivilianCommitment() {
+		if (this.priorityCivilianTargetUuid == null || this.priorityCivilianTargetPos == null) {
+			return false;
+		}
+
+		if (this.getWorld().getTime() > this.priorityCivilianTargetUntil
+				|| this.squaredDistanceTo(
+						this.priorityCivilianTargetPos.getX() + 0.5D,
+						this.priorityCivilianTargetPos.getY(),
+						this.priorityCivilianTargetPos.getZ() + 0.5D) > getPriorityCivilianCommitmentDistanceSquared()) {
+			clearPriorityCivilianTarget();
+			return false;
+		}
+
+		return true;
+	}
+
+	private double getPriorityCivilianCommitmentDistanceSquared() {
+		double followRange = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
+		double maxDistance = Math.max(followRange + 16.0D, followRange * 2.0D);
+		return maxDistance * maxDistance;
+	}
+
+	private void clearPriorityCivilianTarget() {
+		this.priorityCivilianTargetUuid = null;
+		this.priorityCivilianTargetPos = null;
+		this.priorityCivilianTargetUntil = -1L;
+	}
+
+	private static boolean isPriorityCivilian(LivingEntity target) {
+		return target instanceof VillagerEntity || target instanceof WanderingTraderEntity;
+	}
+
+	private boolean canTargetInvestigationPriority(LivingEntity target) {
+		if (target instanceof AbstractCrossedEntity) {
+			return false;
+		}
+
+		if (this.hasActiveLastKnownTargetSearch()) {
+			double distractedDistance = this.hasChaoticOrBrokenCohesion() ? 196.0D : HUNTING_DIRECT_THREAT_DISTANCE_SQUARED;
+			return this.squaredDistanceTo(target) <= distractedDistance;
+		}
+
+		if (!this.isTravelingToHuntingGoal()) {
+			return true;
+		}
+
+		return this.isNearHuntingPartyInvestigationTarget(target, HUNTING_GOAL_ENTITY_RADIUS_SQUARED)
+				|| this.isDirectHuntingPathBlocker(target)
+				|| this.squaredDistanceTo(target) <= (this.hasChaoticOrBrokenCohesion() ? 196.0D : HUNTING_DIRECT_THREAT_DISTANCE_SQUARED);
+	}
+
+	private boolean canTargetGolem(LivingEntity target) {
+		if (target instanceof AbstractCrossedEntity) {
+			return false;
+		}
+
+		if (canTargetGolemRetaliation(target)) {
+			return true;
+		}
+
+		if (this.hasActiveLastKnownTargetSearch()) {
+			return false;
+		}
+
+		if (this.isTravelingToHuntingGoal()) {
+			return this.isNearHuntingPartyInvestigationTarget(target, HUNTING_GOAL_ENTITY_RADIUS_SQUARED)
+					|| this.isDirectHuntingPathBlocker(target);
+		}
+
+		return this.squaredDistanceTo(target) <= 144.0D;
+	}
+
+	private boolean canTargetGolemRetaliation(LivingEntity target) {
+		return this.squaredDistanceTo(target) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED
+				|| this.getAttacker() == target
+				|| target instanceof MobEntity mobTarget && mobTarget.getTarget() instanceof AbstractCrossedEntity
+				|| isGolemThreateningNearbyCrossedThrottled(target);
+	}
+
+	private boolean isGolemThreateningNearbyCrossedThrottled(LivingEntity target) {
+		long worldTime = this.getWorld().getTime();
+		UUID targetUuid = target.getUuid();
+
+		if (targetUuid.equals(this.cachedThreateningGolemUuid) && worldTime < this.nextGolemThreatScanTick) {
+			return this.cachedThreateningGolemResult;
+		}
+
+		if (worldTime < this.nextGolemThreatScanTick) {
+			return false;
+		}
+
+		this.nextGolemThreatScanTick = worldTime + GOLEM_THREAT_SCAN_RECHECK_TICKS + Math.floorMod(this.getId(), 20);
+		this.cachedThreateningGolemUuid = targetUuid;
+		this.cachedThreateningGolemResult = isGolemThreateningNearbyCrossed(target);
+		return this.cachedThreateningGolemResult;
+	}
+
+	private boolean isGolemThreateningNearbyCrossed(LivingEntity target) {
+		Box box = target.getBoundingBox().expand(GOLEM_RETALIATION_RADIUS, 6.0D, GOLEM_RETALIATION_RADIUS);
+
+		for (AbstractCrossedEntity crossed : this.getWorld().getEntitiesByClass(AbstractCrossedEntity.class, box, AbstractCrossedEntity::isAlive)) {
+			if (crossed == this) {
+				continue;
+			}
+
+			if (crossed.squaredDistanceTo(target) <= GOLEM_RETALIATION_RADIUS_SQUARED
+					&& (crossed.getAttacker() == target || target instanceof MobEntity mobTarget && mobTarget.getTarget() == crossed)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private boolean canTargetPassive(LivingEntity target) {
+		LivingEntity currentTarget = this.getTarget();
+
+		if (currentTarget instanceof PlayerEntity
+				|| currentTarget instanceof GolemEntity
+				|| isPriorityCivilian(currentTarget)
+				|| hasActivePriorityCivilianCommitment()
+				|| target instanceof AbstractCrossedEntity) {
+			return false;
+		}
+
+		if (this.hasActiveLastKnownTargetSearch() && !this.hasChaoticOrBrokenCohesion()) {
+			return false;
+		}
+
+		if (!this.isTravelingToHuntingGoal()) {
+			return true;
+		}
+
+		if (this.hasChaoticOrBrokenCohesion()) {
+			return this.squaredDistanceTo(target) <= 196.0D;
+		}
+
+		return this.isDirectHuntingPathBlocker(target);
+	}
+
+	private boolean isNearHuntingPartyInvestigationTarget(LivingEntity entity, double distanceSquared) {
+		if (this.huntingPartyInvestigationTarget == null) {
+			return false;
+		}
+
+		double dx = entity.getX() - (this.huntingPartyInvestigationTarget.getX() + 0.5D);
+		double dy = entity.getY() - this.huntingPartyInvestigationTarget.getY();
+		double dz = entity.getZ() - (this.huntingPartyInvestigationTarget.getZ() + 0.5D);
+		return dx * dx + dy * dy + dz * dz <= distanceSquared;
+	}
+
+	private boolean isDirectHuntingPathBlocker(LivingEntity target) {
+		if (this.huntingPartyInvestigationTarget == null || this.squaredDistanceTo(target) > HUNTING_PATH_BLOCK_DISTANCE_SQUARED) {
+			return false;
+		}
+
+		double goalDx = this.huntingPartyInvestigationTarget.getX() + 0.5D - this.getX();
+		double goalDz = this.huntingPartyInvestigationTarget.getZ() + 0.5D - this.getZ();
+		double goalLengthSquared = goalDx * goalDx + goalDz * goalDz;
+
+		if (goalLengthSquared < 1.0D) {
+			return true;
+		}
+
+		double targetDx = target.getX() - this.getX();
+		double targetDz = target.getZ() - this.getZ();
+		double projection = (targetDx * goalDx + targetDz * goalDz) / goalLengthSquared;
+
+		if (projection < 0.0D || projection > 0.20D) {
+			return false;
+		}
+
+		double closestX = goalDx * projection;
+		double closestZ = goalDz * projection;
+		double lateralDx = targetDx - closestX;
+		double lateralDz = targetDz - closestZ;
+		return lateralDx * lateralDx + lateralDz * lateralDz <= HUNTING_PATH_BLOCK_WIDTH_SQUARED;
+	}
+
+	protected void equipMainHand(Random random, WeightedGear... gear) {
+		equipMainHand(random, 0.04F, gear);
+	}
+
+	protected void equipMainHand(Random random, float dropChance, WeightedGear... gear) {
+		Item item = chooseGear(random, gear);
+
+		if (item != null) {
+			this.equipStack(EquipmentSlot.MAINHAND, damagedStack(item, random));
+			this.setEquipmentDropChance(EquipmentSlot.MAINHAND, dropChance);
+		}
+	}
+
+	protected void equipOffHand(Random random, Item item, float chance, float dropChance) {
+		if (random.nextFloat() < chance) {
+			this.equipStack(EquipmentSlot.OFFHAND, damagedStack(item, random));
+			this.setEquipmentDropChance(EquipmentSlot.OFFHAND, dropChance);
+		}
+	}
+
+	protected void equipArmorPiece(Random random, EquipmentSlot slot, Item item, float chance, float dropChance) {
+		if (random.nextFloat() < chance) {
+			this.equipStack(slot, damagedStack(item, random));
+			this.setEquipmentDropChance(slot, dropChance);
+		}
+	}
+
+	protected void equipRandomLeatherArmor(Random random, float chance) {
+		equipRandomArmor(random, chance, Items.LEATHER_HELMET, Items.LEATHER_CHESTPLATE, Items.LEATHER_LEGGINGS, Items.LEATHER_BOOTS, 0.04F);
+	}
+
+	protected void equipRandomChainArmor(Random random, float chance) {
+		equipRandomArmor(random, chance, Items.CHAINMAIL_HELMET, Items.CHAINMAIL_CHESTPLATE, Items.CHAINMAIL_LEGGINGS, Items.CHAINMAIL_BOOTS, 0.04F);
+	}
+
+	protected void equipRandomIronArmor(Random random, float chance) {
+		equipRandomArmor(random, chance, Items.IRON_HELMET, Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_BOOTS, 0.035F);
+	}
+
+	protected void equipLeatherArmor(Random random, float helmetChance, float chestChance, float leggingsChance, float bootsChance, float dropChance) {
+		equipArmorSet(random, helmetChance, chestChance, leggingsChance, bootsChance, dropChance,
+				Items.LEATHER_HELMET,
+				Items.LEATHER_CHESTPLATE,
+				Items.LEATHER_LEGGINGS,
+				Items.LEATHER_BOOTS);
+	}
+
+	protected void equipChainArmor(Random random, float helmetChance, float chestChance, float leggingsChance, float bootsChance, float dropChance) {
+		equipArmorSet(random, helmetChance, chestChance, leggingsChance, bootsChance, dropChance,
+				Items.CHAINMAIL_HELMET,
+				Items.CHAINMAIL_CHESTPLATE,
+				Items.CHAINMAIL_LEGGINGS,
+				Items.CHAINMAIL_BOOTS);
+	}
+
+	protected void equipIronArmor(Random random, float helmetChance, float chestChance, float leggingsChance, float bootsChance, float dropChance) {
+		equipArmorSet(random, helmetChance, chestChance, leggingsChance, bootsChance, dropChance,
+				Items.IRON_HELMET,
+				Items.IRON_CHESTPLATE,
+				Items.IRON_LEGGINGS,
+				Items.IRON_BOOTS);
+	}
+
+	protected void equipDiamondArmor(Random random, float helmetChance, float chestChance, float leggingsChance, float bootsChance, float dropChance) {
+		equipArmorSet(random, helmetChance, chestChance, leggingsChance, bootsChance, dropChance,
+				Items.DIAMOND_HELMET,
+				Items.DIAMOND_CHESTPLATE,
+				Items.DIAMOND_LEGGINGS,
+				Items.DIAMOND_BOOTS);
+	}
+
+	private void equipRandomArmor(Random random, float chance, Item helmet, Item chestplate, Item leggings, Item boots, float dropChance) {
+		if (random.nextFloat() >= chance) {
+			return;
+		}
+
+		EquipmentSlot slot = switch (random.nextInt(4)) {
+			case 0 -> EquipmentSlot.HEAD;
+			case 1 -> EquipmentSlot.CHEST;
+			case 2 -> EquipmentSlot.LEGS;
+			default -> EquipmentSlot.FEET;
+		};
+		Item item = switch (slot) {
+			case HEAD -> helmet;
+			case CHEST -> chestplate;
+			case LEGS -> leggings;
+			case FEET -> boots;
+			default -> helmet;
+		};
+
+		this.equipStack(slot, damagedStack(item, random));
+		this.setEquipmentDropChance(slot, dropChance);
+	}
+
+	private void equipArmorSet(
+			Random random,
+			float helmetChance,
+			float chestChance,
+			float leggingsChance,
+			float bootsChance,
+			float dropChance,
+			Item helmet,
+			Item chestplate,
+			Item leggings,
+			Item boots) {
+		equipArmorPiece(random, EquipmentSlot.HEAD, helmet, helmetChance, dropChance);
+		equipArmorPiece(random, EquipmentSlot.CHEST, chestplate, chestChance, dropChance);
+		equipArmorPiece(random, EquipmentSlot.LEGS, leggings, leggingsChance, dropChance);
+		equipArmorPiece(random, EquipmentSlot.FEET, boots, bootsChance, dropChance);
+	}
+
+	protected static WeightedGear gear(Item item, float cumulativeChance) {
+		return new WeightedGear(item, cumulativeChance);
+	}
+
+	protected static ItemStack damagedStack(Item item, Random random) {
+		ItemStack stack = new ItemStack(item);
+
+		if (stack.isDamageable()) {
+			int maxDamage = stack.getMaxDamage();
+			int minDamage = Math.max(1, maxDamage / 3);
+			stack.setDamage(random.nextBetween(minDamage, maxDamage - 1));
+		}
+
+		return stack;
+	}
+
+	private static Item chooseGear(Random random, WeightedGear... gear) {
+		float roll = random.nextFloat();
+
+		for (WeightedGear weightedGear : gear) {
+			if (roll < weightedGear.cumulativeChance()) {
+				return weightedGear.item();
+			}
+		}
+
+		return null;
+	}
+
+	private static boolean isRangedWeapon(ItemStack stack) {
+		return stack.isOf(Items.BOW) || stack.isOf(Items.CROSSBOW);
+	}
+
+	/**
+	 * Vanilla's short unseen-target timeout can expire while a legitimate terrain
+	 * access plan is still opening, mining, or building its first few actions.
+	 * Civilians remain a live target for the same bounded ten-second memory used
+	 * by player pursuit, preventing target/terrain goals from replacing each other
+	 * mid-action without granting permanent awareness through walls.
+	 */
+	private static final class RememberingTargetGoal<T extends LivingEntity> extends ActiveTargetGoal<T> {
+		private final AbstractCrossedEntity crossed;
+		private LivingEntity startedTarget;
+
+		private RememberingTargetGoal(
+				AbstractCrossedEntity mob,
+				Class<T> targetClass,
+				int reciprocalChance,
+				Predicate<LivingEntity> predicate,
+				int unseenTicks) {
+			super(mob, targetClass, reciprocalChance, true, false, predicate);
+			this.crossed = mob;
+			this.setMaxTimeWithoutVisibility(Math.max(1, unseenTicks));
+		}
+
+		@Override
+		public void start() {
+			super.start();
+			this.startedTarget = this.crossed.getTarget();
+		}
+
+		@Override
+		public boolean shouldContinue() {
+			return (this.startedTarget != null
+					&& this.crossed.getTarget() == this.startedTarget
+					&& this.crossed.isTerrainAccessActiveFor(this.startedTarget))
+					|| super.shouldContinue();
+		}
+
+		@Override
+		public void stop() {
+			this.startedTarget = null;
+			super.stop();
+		}
+	}
+
+	protected record WeightedGear(Item item, float cumulativeChance) {
+	}
+
+	public enum CrossedRole {
+		NORMAL,
+		HUNT_LEADER
+	}
+}

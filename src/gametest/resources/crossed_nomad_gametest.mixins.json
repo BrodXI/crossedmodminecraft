@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "com.branrod.crossednomad.gametest.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+	"NavigationProbeCounterMixin",
+    "AbstractCrossedEntityGameTestMixin",
+    "GameTestStateFailureCleanupMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

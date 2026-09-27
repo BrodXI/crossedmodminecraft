@@ -1,0 +1,1201 @@
+package com.branrod.crossednomad.util;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Set;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.Test;
+
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+
+final class CrossedTerrainCoordinatorIndexTest {
+	@Test
+	void onlyActualWorldMutationsElectAGroupRouteOwner() {
+		for (String action : List.of(
+				"OPEN",
+				"OPEN_AND_DROP",
+				"BREAK",
+				"PLACE_BRIDGE",
+				"PLACE_STEP",
+				"PILLAR_UP")) {
+			assertTrue(CrossedTerrainCoordinator.isRouteModification(action), action);
+		}
+
+		for (String action : List.of("MOVE", "DROP_DOWN", "WATER_EXIT", "COMPLETED", "unknown")) {
+			assertFalse(CrossedTerrainCoordinator.isRouteModification(action), action);
+		}
+		assertFalse(CrossedTerrainCoordinator.isRouteModification(null));
+	}
+
+	@Test
+	void cellIndexKeepsExactImmutableMembershipAndRemovesEmptyCells() {
+		CrossedTerrainCoordinator.CellOwnerIndex index = new CrossedTerrainCoordinator.CellOwnerIndex();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		BlockPos original = new BlockPos(4, 70, -3);
+		BlockPos.Mutable mutable = new BlockPos.Mutable(original.getX(), original.getY(), original.getZ());
+
+		index.add(mutable, first);
+		index.add(original, second);
+		mutable.set(90, 80, 90);
+
+		assertEquals(Set.of(first, second), index.ownersAt(original));
+		assertTrue(index.ownersAt(mutable).isEmpty());
+
+		index.remove(original, first);
+		assertEquals(Set.of(second), index.ownersAt(original));
+		index.remove(original, second);
+		assertTrue(index.ownersAt(original).isEmpty());
+	}
+
+	@Test
+	void routeIndexFindsNeighborsAcrossPositiveAndNegativeBucketBoundaries() {
+		CrossedTerrainCoordinator.RouteOwnerIndex index = new CrossedTerrainCoordinator.RouteOwnerIndex();
+		UUID positiveNeighbor = UUID.randomUUID();
+		UUID negativeNeighbor = UUID.randomUUID();
+		UUID distant = UUID.randomUUID();
+
+		index.add(positiveNeighbor, new BlockPos(15, 64, 0), new BlockPos(15, 64, 1));
+		index.add(negativeNeighbor, new BlockPos(-1, 120, 0), new BlockPos(-1, 120, 1));
+		index.add(distant, new BlockPos(64, 64, 0), new BlockPos(64, 64, 1));
+
+		Set<UUID> positive = index.nearbyOwners(
+				new BlockPos(16, 64, 0),
+				new BlockPos(16, 64, 1),
+				1);
+		assertTrue(positive.contains(positiveNeighbor));
+		assertFalse(positive.contains(distant));
+
+		Set<UUID> negative = index.nearbyOwners(
+				new BlockPos(0, 64, 0),
+				new BlockPos(0, 64, 1),
+				1);
+		assertTrue(negative.contains(negativeNeighbor));
+		assertFalse(negative.contains(distant));
+	}
+
+	@Test
+	void routeIndexDeduplicatesActionAndStandHitsAndCleansRemoval() {
+		CrossedTerrainCoordinator.RouteOwnerIndex index = new CrossedTerrainCoordinator.RouteOwnerIndex();
+		UUID owner = UUID.randomUUID();
+		BlockPos action = new BlockPos(7, 64, 7);
+		BlockPos stand = new BlockPos(8, 64, 7);
+
+		index.add(owner, action, stand);
+		assertEquals(Set.of(owner), index.nearbyOwners(action, stand, 6));
+		assertFalse(index.isEmpty());
+
+		index.remove(owner, action, stand);
+		assertTrue(index.nearbyOwners(action, stand, 6).isEmpty());
+		assertTrue(index.isEmpty());
+	}
+
+	@Test
+	void routeIndexRetainsOwnerUntilEveryCellInTheSameBucketIsRemoved() {
+		CrossedTerrainCoordinator.RouteOwnerIndex index = new CrossedTerrainCoordinator.RouteOwnerIndex();
+		UUID owner = UUID.randomUUID();
+		List<BlockPos> cells = List.of(
+				new BlockPos(1, 64, 0),
+				new BlockPos(2, 64, 0),
+				new BlockPos(3, 64, 0));
+
+		index.add(owner, cells);
+		index.remove(owner, List.of(cells.get(0)));
+
+		assertEquals(Set.of(owner), index.nearbyOwners(cells.get(1), cells.get(2), 1));
+		index.remove(owner, cells.subList(1, cells.size()));
+		assertTrue(index.isEmpty());
+	}
+
+	@Test
+	void routeMetadataRefreshAvoidsReindexingButObjectiveChangesInvalidateProofEpoch() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos action = new BlockPos(5, 64, 0);
+		CrossedTerrainCoordinator.RouteLease first = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				new BlockPos(20, 64, 0),
+				null,
+				action,
+				action.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				state.nextRouteSequence());
+		state.putRoute(first);
+		long afterInitialPut = state.routeGeneration();
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				first.objective(),
+				null,
+				action,
+				action.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				200L,
+				first.sequence()));
+		assertEquals(afterInitialPut, state.routeGeneration());
+
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				new BlockPos(21, 64, 0),
+				null,
+				action,
+				action.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				220L,
+				first.sequence()));
+		assertTrue(state.routeGeneration() > afterInitialPut);
+	}
+
+	@Test
+	void modificationClaimAddAndRemovalInvalidateCachedArbitrationEpoch() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos action = new BlockPos(5, 64, 0);
+		long before = state.routeGeneration();
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD,
+				action,
+				action.add(-1, 0, 0),
+				new BlockPos(20, 64, 0),
+				null,
+				"BREAK",
+				group,
+				owner,
+				100L,
+				0L));
+		long afterAdd = state.routeGeneration();
+		assertTrue(afterAdd > before);
+
+		state.removeClaim(owner);
+		assertTrue(state.routeGeneration() > afterAdd);
+	}
+
+	@Test
+	void completedLongRouteSuppressesParallelWorkNearItsFarAndNearEnds() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID completedOwner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos objective = new BlockPos(60, 64, 0);
+		List<BlockPos> bridge = IntStream.rangeClosed(0, 32)
+				.mapToObj(x -> new BlockPos(x, 63, 0))
+				.toList();
+
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				completedOwner,
+				objective,
+				null,
+				bridge.get(bridge.size() - 1),
+				bridge.get(0),
+				"COMPLETED",
+				6.0D,
+				bridge,
+				bridge,
+				100L,
+				state.nextRouteSequence()));
+
+		assertFalse(acquireNearCompletedRoute(state, group, objective, 1));
+		assertFalse(acquireNearCompletedRoute(state, group, objective, 31));
+	}
+
+	@Test
+	void retainedRouteCellsAreImmutableDeduplicatedAndBounded() {
+		List<BlockPos> manyCells = IntStream.range(0, 200)
+				.mapToObj(x -> new BlockPos(x, 64, 0))
+				.toList();
+		CrossedTerrainCoordinator.RouteLease route = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				new CrossedTerrainCoordinator.GroupIdentity(
+						CrossedTerrainCoordinator.GroupKind.CREW,
+						UUID.randomUUID()),
+				UUID.randomUUID(),
+				new BlockPos(220, 64, 0),
+				null,
+				manyCells.get(199),
+				manyCells.get(0),
+				"COMPLETED",
+				6.0D,
+				manyCells,
+				manyCells,
+				100L,
+				0L);
+
+		assertEquals(128, route.corridorCells().size());
+		assertEquals(128, route.committedCells().size());
+		assertThrows(UnsupportedOperationException.class,
+				() -> route.corridorCells().add(new BlockPos(999, 64, 0)));
+	}
+
+	@Test
+	void newerExactBreakFinisherKeepsTheOlderHelpersCommittedPrefix() {
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		List<BlockPos> olderPrefix = IntStream.rangeClosed(0, 10)
+				.mapToObj(x -> new BlockPos(x, 63, 0))
+				.toList();
+		BlockPos sharedBreak = new BlockPos(11, 64, 0);
+		CrossedTerrainCoordinator.RouteLease olderHelper = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				UUID.randomUUID(),
+				new BlockPos(30, 64, 0),
+				null,
+				sharedBreak,
+				sharedBreak.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				olderPrefix,
+				olderPrefix,
+				100L,
+				0L);
+
+		List<BlockPos> merged = CrossedTerrainCoordinator.mergeCompletedCells(
+				List.of(sharedBreak),
+				List.of(olderHelper));
+
+		assertTrue(merged.containsAll(olderPrefix));
+		assertTrue(merged.contains(sharedBreak));
+		assertEquals(olderPrefix.size() + 1, merged.size());
+	}
+
+	@Test
+	void helperPrefixCannotTruncateAMaximumLengthFinishingRoute() {
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		List<BlockPos> ownerRoute = IntStream.range(0, 128)
+				.mapToObj(x -> new BlockPos(100 + x, 63, 0))
+				.toList();
+		List<BlockPos> helperPrefix = IntStream.range(0, 32)
+				.mapToObj(x -> new BlockPos(x, 63, 0))
+				.toList();
+		CrossedTerrainCoordinator.RouteLease olderHelper = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				UUID.randomUUID(),
+				new BlockPos(240, 64, 0),
+				null,
+				ownerRoute.get(ownerRoute.size() - 1),
+				ownerRoute.get(ownerRoute.size() - 1).up(),
+				"BREAK",
+				6.0D,
+				helperPrefix,
+				helperPrefix,
+				100L,
+				0L);
+
+		List<BlockPos> merged = CrossedTerrainCoordinator.mergeCompletedCells(
+				ownerRoute,
+				List.of(olderHelper));
+
+		assertEquals(128, merged.size());
+		assertEquals(ownerRoute, merged);
+		assertTrue(merged.contains(ownerRoute.get(0)));
+		assertTrue(merged.contains(ownerRoute.get(ownerRoute.size() - 1)));
+	}
+
+	@Test
+	void moveRefreshDoesNotExtendOrRetargetACompletedCorridor() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		UUID originalTarget = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos originalObjective = new BlockPos(30, 64, 0);
+		List<BlockPos> cells = List.of(new BlockPos(1, 63, 0), new BlockPos(2, 63, 0));
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				originalObjective,
+				originalTarget,
+				cells.get(1),
+				cells.get(0),
+				"COMPLETED",
+				6.0D,
+				cells,
+				cells,
+				100L,
+				state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.refreshRouteLease(
+				state,
+				owner,
+				group,
+				new BlockPos(200, 64, 0),
+				UUID.randomUUID(),
+				false,
+				1000L));
+		assertEquals(100L, state.route(owner).expiresAt());
+		assertEquals(originalObjective, state.route(owner).objective());
+		assertEquals(originalTarget, state.route(owner).objectiveToken());
+	}
+
+	@Test
+	void committedCellsStayProtectedWhileTheOwnerAdvancesToItsNextAction() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		UUID target = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos objective = new BlockPos(80, 64, 0);
+		BlockPos earlyCommittedCell = new BlockPos(0, 63, 0);
+		BlockPos currentAction = new BlockPos(30, 63, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				objective,
+				target,
+				currentAction,
+				currentAction.up(),
+				"PLACE_BRIDGE",
+				6.0D,
+				List.of(earlyCommittedCell, currentAction, currentAction.up()),
+				List.of(earlyCommittedCell),
+				100L,
+				state.nextRouteSequence()));
+
+		BlockPos nextAction = new BlockPos(31, 63, 0);
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(
+				state,
+				World.OVERWORLD,
+				group,
+				owner,
+				nextAction,
+				nextAction.up(),
+				objective,
+				target,
+				"PLACE_BRIDGE",
+				6.0D,
+				36.0D,
+				false,
+				20L));
+		assertTrue(state.route(owner).committedCells().contains(earlyCommittedCell));
+		assertTrue(state.route(owner).corridorCells().contains(earlyCommittedCell));
+		assertFalse(acquireNearCompletedRoute(state, group, objective, 1));
+	}
+
+	@Test
+	void replacingACompletedLeaseStartsANewRouteSequence() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos objective = new BlockPos(100, 64, 0);
+		List<BlockPos> completedCells = List.of(new BlockPos(0, 63, 0), new BlockPos(1, 63, 0));
+		long completedSequence = state.nextRouteSequence();
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				objective,
+				null,
+				completedCells.get(1),
+				completedCells.get(0),
+				"COMPLETED",
+				6.0D,
+				completedCells,
+				completedCells,
+				100L,
+				completedSequence));
+
+		BlockPos newAction = new BlockPos(50, 63, 0);
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(
+				state,
+				World.OVERWORLD,
+				group,
+				owner,
+				newAction,
+				newAction.up(),
+				objective,
+				null,
+				"PLACE_BRIDGE",
+				6.0D,
+				36.0D,
+				false,
+				20L));
+		assertTrue(state.route(owner).sequence() > completedSequence);
+		assertTrue(state.route(owner).committedCells().isEmpty());
+	}
+
+	@Test
+	void committedClaimLifecycleKeepsOnlyTheCurrentCompatibleRoute() {
+		CrossedTerrainCoordinator.ServerState state = new CrossedTerrainCoordinator.ServerState();
+		CrossedTerrainCoordinator.DimensionState overworld = state.dimension(World.OVERWORLD);
+		CrossedTerrainCoordinator.DimensionState nether = state.dimension(World.NETHER);
+		UUID owner = UUID.randomUUID();
+		UUID crewId = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity crew = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				crewId);
+
+		overworld.putRoute(route(overworld, World.OVERWORLD, crew, owner, 0));
+		nether.putRoute(route(nether, World.NETHER, crew, owner, 100));
+		state.reconcileRoutes(owner, World.NETHER, crew);
+
+		assertNull(overworld.route(owner));
+		assertNotNull(nether.route(owner));
+
+		CrossedTerrainCoordinator.GroupIdentity ungrouped = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.OWNER,
+				owner);
+		state.reconcileRoutes(owner, World.NETHER, ungrouped);
+		assertNull(nether.route(owner));
+
+		nether.putRoute(route(nether, World.NETHER, ungrouped, owner, 120));
+		state.reconcileRoutes(owner, World.NETHER, ungrouped);
+		assertNotNull(nether.route(owner));
+	}
+
+	@Test
+	void committedRefreshPreservesTheCapturedGroupAndRouteSequence() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		UUID objectiveToken = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity capturedGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos action = new BlockPos(12, 64, 4);
+		BlockPos stand = action.west();
+		BlockPos objective = new BlockPos(40, 64, 4);
+		long claimSequence = state.nextClaimSequence();
+		long routeSequence = state.nextRouteSequence();
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD,
+				action,
+				stand,
+				objective,
+				objectiveToken,
+				"BREAK",
+				capturedGroup,
+				owner,
+				60L,
+				claimSequence));
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				capturedGroup,
+				owner,
+				objective,
+				objectiveToken,
+				action,
+				stand,
+				"BREAK",
+				6.0D,
+				100L,
+				routeSequence));
+
+		assertTrue(CrossedTerrainCoordinator.refreshExactCommittedLease(
+				state, owner, action, stand, "BREAK", 220L, 260L));
+		assertEquals(capturedGroup, state.claim(owner).group());
+		assertEquals(claimSequence, state.claim(owner).sequence());
+		assertEquals(220L, state.claim(owner).expiresAt());
+		assertEquals(capturedGroup, state.route(owner).group());
+		assertEquals(routeSequence, state.route(owner).sequence());
+		assertEquals(260L, state.route(owner).expiresAt());
+		assertTrue(CrossedTerrainCoordinator.ownsExactCommittedLease(
+				state, owner, action, stand, "BREAK", 219L));
+		assertFalse(CrossedTerrainCoordinator.ownsExactCommittedLease(
+				state, owner, action, stand, "BREAK", 220L));
+
+		state.removeRoute(owner);
+		assertFalse(CrossedTerrainCoordinator.ownsExactCommittedLease(
+				state, owner, action, stand, "BREAK", 100L),
+				"a committed mutation needs both its exact claim and captured route");
+	}
+
+	@Test
+	void committedRefreshRequiresTheExactCapturedActionButNeedsNoRouteForADrop() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity capturedGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY,
+				UUID.randomUUID());
+		BlockPos entry = new BlockPos(7, 70, 2);
+		BlockPos landing = new BlockPos(7, 67, 2);
+		CrossedTerrainCoordinator.TerrainClaim original = new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD,
+				entry,
+				landing,
+				new BlockPos(30, 67, 2),
+				null,
+				"DROP_DOWN",
+				capturedGroup,
+				owner,
+				60L,
+				state.nextClaimSequence());
+		state.putClaim(original);
+
+		assertFalse(CrossedTerrainCoordinator.refreshExactCommittedLease(
+				state, owner, entry.east(), landing, "DROP_DOWN", 200L, 220L));
+		assertFalse(CrossedTerrainCoordinator.refreshExactCommittedLease(
+				state, owner, entry, landing, "MOVE", 200L, 220L));
+		assertEquals(original, state.claim(owner));
+		assertTrue(CrossedTerrainCoordinator.refreshExactCommittedLease(
+				state, owner, entry, landing, "DROP_DOWN", 200L, 220L));
+		assertEquals(200L, state.claim(owner).expiresAt());
+		assertEquals(capturedGroup, state.claim(owner).group());
+		assertNull(state.route(owner));
+		assertTrue(CrossedTerrainCoordinator.ownsExactCommittedLease(
+				state, owner, entry, landing, "DROP_DOWN", 199L));
+		assertFalse(CrossedTerrainCoordinator.ownsExactCommittedLease(
+				state, owner, entry, landing, "DROP_DOWN", 200L));
+		assertFalse(CrossedTerrainCoordinator.ownsExactCommittedLease(
+				state, owner, entry, landing.up(), "DROP_DOWN", 199L));
+	}
+
+	@Test
+	void activeRouteCleanupScansDimensionsButPreservesCompletedLeases() {
+		CrossedTerrainCoordinator.ServerState state = new CrossedTerrainCoordinator.ServerState();
+		CrossedTerrainCoordinator.DimensionState overworld = state.dimension(World.OVERWORLD);
+		CrossedTerrainCoordinator.DimensionState nether = state.dimension(World.NETHER);
+		UUID owner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos active = new BlockPos(4, 64, 0);
+		overworld.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				owner,
+				active.add(20, 0, 0),
+				null,
+				active,
+				active.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				overworld.nextRouteSequence()));
+		List<BlockPos> completedCells = List.of(new BlockPos(10, 63, 0), new BlockPos(11, 63, 0));
+		nether.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.NETHER,
+				group,
+				owner,
+				new BlockPos(30, 64, 0),
+				null,
+				completedCells.get(1),
+				completedCells.get(0),
+				"COMPLETED",
+				6.0D,
+				completedCells,
+				completedCells,
+				100L,
+				nether.nextRouteSequence()));
+
+		state.removeActiveRoutes(owner);
+
+		assertNull(overworld.route(owner));
+		assertNotNull(nether.route(owner));
+	}
+
+	@Test
+	void reconciliationPreservesCompletedRoutesAcrossDimensionAndGroupChanges() {
+		CrossedTerrainCoordinator.ServerState state = new CrossedTerrainCoordinator.ServerState();
+		CrossedTerrainCoordinator.DimensionState overworld = state.dimension(World.OVERWORLD);
+		CrossedTerrainCoordinator.DimensionState nether = state.dimension(World.NETHER);
+		UUID owner = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity oldCrew = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.GroupIdentity newRaid = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.RAID,
+				UUID.randomUUID());
+		List<BlockPos> completedCells = List.of(new BlockPos(0, 63, 0), new BlockPos(1, 63, 0));
+		overworld.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				oldCrew,
+				owner,
+				new BlockPos(20, 64, 0),
+				null,
+				completedCells.get(1),
+				completedCells.get(0),
+				"COMPLETED",
+				6.0D,
+				completedCells,
+				completedCells,
+				100L,
+				overworld.nextRouteSequence()));
+		BlockPos active = new BlockPos(40, 64, 0);
+		nether.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.NETHER,
+				newRaid,
+				owner,
+				active.add(20, 0, 0),
+				null,
+				active,
+				active.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				nether.nextRouteSequence()));
+
+		state.reconcileRoutes(owner, World.NETHER, newRaid);
+
+		assertNotNull(overworld.route(owner));
+		assertNotNull(nether.route(owner));
+	}
+
+	@Test
+	void dimensionWideRouteIndexFindsDifferentGroupsAndUngroupedOwners() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		UUID far = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity crew = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.GroupIdentity owner = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.OWNER,
+				second);
+
+		state.putRoute(route(state, World.OVERWORLD, crew, first, 0));
+		state.putRoute(route(state, World.OVERWORLD, owner, second, 3));
+		state.putRoute(route(
+				state,
+				World.OVERWORLD,
+				new CrossedTerrainCoordinator.GroupIdentity(
+						CrossedTerrainCoordinator.GroupKind.OWNER,
+						far),
+				far,
+				80));
+
+		Set<UUID> nearby = state.routesNearAny(
+				UUID.randomUUID(),
+				new BlockPos(1, 64, 0),
+				new BlockPos(0, 64, 0),
+				8).stream().map(CrossedTerrainCoordinator.RouteLease::owner).collect(java.util.stream.Collectors.toSet());
+		assertEquals(Set.of(first, second), nearby);
+	}
+
+	@Test
+	void sameOrganizedScopeSuppressesPushWhileEitherMemberIsDoingTerrainWork() {
+		UUID crew = UUID.randomUUID();
+
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				null, null, crew, true,
+				null, null, crew, false));
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				null, null, crew, false,
+				null, null, crew, true));
+	}
+
+	@Test
+	void ordinaryMovementAndUnrelatedGroupsKeepVanillaPushes() {
+		UUID crew = UUID.randomUUID();
+
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				null, null, crew, false,
+				null, null, crew, false));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				null, null, crew, true,
+				null, null, UUID.randomUUID(), true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				null, null, null, true,
+				null, null, null, true));
+	}
+
+	@Test
+	void independentPartiesProtectTheBuilderForTheSameLiveObjectiveOnlyDuringModification() {
+		UUID target = UUID.randomUUID();
+
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+				target, true, target, false));
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+				target, false, target, true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+				target, false, target, false));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+				target, true, UUID.randomUUID(), true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+				null, true, null, true));
+	}
+
+	@Test
+	void broaderRaidOrPartyScopeTakesPrecedenceOverCrewIdentity() {
+		UUID crew = UUID.randomUUID();
+		UUID raid = UUID.randomUUID();
+		UUID party = UUID.randomUUID();
+
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				raid, null, crew, true,
+				null, null, crew, true));
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				raid, null, UUID.randomUUID(), true,
+				raid, UUID.randomUUID(), crew, false));
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+				null, party, UUID.randomUUID(), false,
+				null, party, crew, true));
+	}
+
+	@Test
+	void existingOwnerRouteDoesNotBypassANewerSameGroupConflict() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		UUID other = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+
+		state.putRoute(route(state, World.OVERWORLD, group, owner, 0));
+		state.putRoute(route(state, World.OVERWORLD, group, other, 12));
+
+		assertFalse(CrossedTerrainCoordinator.acquireRouteLease(
+				state,
+				World.OVERWORLD,
+				group,
+				owner,
+				new BlockPos(13, 64, 0),
+				new BlockPos(14, 64, 0),
+				new BlockPos(30, 64, 0),
+				null,
+				"PLACE_STEP",
+				6.0D,
+				36.0D,
+				false,
+				20L));
+		assertEquals(new BlockPos(0, 64, 0), state.route(owner).actionBlock());
+	}
+
+	@Test
+	void followersYieldAcrossACompletedConstructionStageButTheOwnerDoesNot() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID routeOwner = UUID.randomUUID();
+		UUID follower = UUID.randomUUID();
+		UUID target = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY,
+				UUID.randomUUID());
+		BlockPos action = new BlockPos(8, 64, 0);
+		BlockPos originalObjective = new BlockPos(20, 64, 0);
+
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				routeOwner,
+				originalObjective,
+				target,
+				action,
+				action.add(-1, 0, 0),
+				"COMPLETED",
+				6.0D,
+				List.of(action.add(-2, 0, 0), action.add(-1, 0, 0), action),
+				List.of(action.add(-2, 0, 0), action.add(-1, 0, 0), action),
+				100L,
+				state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state,
+				follower,
+				new BlockPos(5, 64, 0),
+				new BlockPos(80, 64, 0),
+				target));
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state,
+				routeOwner,
+				action,
+				new BlockPos(80, 64, 0),
+				target));
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state,
+				UUID.randomUUID(),
+				new BlockPos(5, 64, 0),
+				new BlockPos(80, 64, 0),
+				target),
+				"a different party pursuing the same target must not enter the owned corridor");
+	}
+
+	@Test
+	void cooperativeBreakHelperReceivesARefreshableIndependentLease() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID original = UUID.randomUUID();
+		UUID helper = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos action = new BlockPos(10, 64, 0);
+
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				original,
+				action.add(10, 0, 0),
+				null,
+				action,
+				action.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(
+				state,
+				World.OVERWORLD,
+				group,
+				helper,
+				action,
+				action.add(1, 0, 0),
+				action.add(10, 0, 0),
+				null,
+				"BREAK",
+				6.0D,
+				36.0D,
+				true,
+				20L));
+		assertNotNull(state.route(helper));
+
+		state.removeRoute(original);
+		assertEquals(
+				Set.of(helper),
+				state.routesNearAny(UUID.randomUUID(), action, action.add(1, 0, 0), 6)
+						.stream()
+						.map(CrossedTerrainCoordinator.RouteLease::owner)
+						.collect(java.util.stream.Collectors.toSet()));
+	}
+
+	@Test
+	void routeRadiusConflictIsSymmetricAcrossAcquisitionOrder() {
+		CrossedTerrainCoordinator.GroupIdentity firstGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.GroupIdentity secondGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos objective = new BlockPos(40, 64, 0);
+
+		assertFalse(canAcquireSecondRoute(firstGroup, secondGroup, objective, 6.0D, 22.0D));
+		assertFalse(canAcquireSecondRoute(firstGroup, secondGroup, objective, 22.0D, 6.0D));
+	}
+
+	@Test
+	void crowdYieldSuppressesOnlySameObjectivePushesAtUnsafeConstrictedEdges() {
+		UUID target = UUID.randomUUID();
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+				target, true, true, true, target, true, false, false));
+		assertTrue(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+				target, true, false, false, target, true, true, true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+				target, true, false, true, target, true, false, true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+				target, true, true, true, target, false, false, true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+				target, true, true, true, UUID.randomUUID(), true, false, true));
+		assertFalse(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+				target, true, true, false, target, true, false, false));
+	}
+
+	@Test
+	void unfinishedRouteOwnerPreemptsOnlyStaleMoveClaimsForTheSameObjective() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID();
+		UUID follower = UUID.randomUUID();
+		UUID target = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity ownerGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.GroupIdentity followerGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos objective = new BlockPos(30, 64, 0);
+		BlockPos action = new BlockPos(8, 63, 0);
+		CrossedTerrainCoordinator.RouteLease route = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				ownerGroup,
+				owner,
+				objective,
+				target,
+				action,
+				action.up(),
+				"PLACE_BRIDGE",
+				6.0D,
+				100L,
+				state.nextRouteSequence());
+		CrossedTerrainCoordinator.TerrainClaim staleMove = new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD,
+				action.up(),
+				action.up(),
+				objective,
+				target,
+				"MOVE",
+				followerGroup,
+				follower,
+				100L,
+				0L);
+
+		assertTrue(CrossedTerrainCoordinator.shouldActiveRoutePreemptMoveClaim(
+				route, owner, objective, target, staleMove));
+		assertFalse(CrossedTerrainCoordinator.shouldActiveRoutePreemptMoveClaim(
+				route,
+				owner,
+				objective,
+				target,
+				new CrossedTerrainCoordinator.TerrainClaim(
+						World.OVERWORLD,
+						action.up(),
+						action.up(),
+						objective.add(1, 0, 0),
+						UUID.randomUUID(),
+						"MOVE",
+						followerGroup,
+						follower,
+						100L,
+						1L)));
+		assertFalse(CrossedTerrainCoordinator.shouldActiveRoutePreemptMoveClaim(
+				route,
+				owner,
+				objective,
+				target,
+				new CrossedTerrainCoordinator.TerrainClaim(
+						World.OVERWORLD,
+						action,
+						action.up(),
+						objective,
+						target,
+						"PLACE_BRIDGE",
+						followerGroup,
+						follower,
+						100L,
+						1L)));
+		assertFalse(CrossedTerrainCoordinator.shouldActiveRoutePreemptMoveClaim(
+				route, owner, new BlockPos(300, 64, 0), UUID.randomUUID(), staleMove));
+	}
+
+	@Test
+	void stableObjectiveTokenSerializesAMovingObjectiveBeyondPositionFallback() {
+		UUID token = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity firstGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.RouteLease route = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				firstGroup,
+				UUID.randomUUID(),
+				new BlockPos(0, 64, 0),
+				token,
+				new BlockPos(10, 64, 0),
+				new BlockPos(9, 64, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				0L);
+
+		assertTrue(CrossedTerrainCoordinator.routesShareObjective(
+				route,
+				new BlockPos(100, 64, 0),
+				token));
+		assertFalse(CrossedTerrainCoordinator.routesShareObjective(
+				route,
+				new BlockPos(100, 64, 0),
+				UUID.randomUUID()));
+	}
+
+	@Test
+	void tokenedObjectivesNeverFallBackToNearbyPositionMatching() {
+		UUID routeToken = UUID.randomUUID();
+		UUID differentTarget = UUID.randomUUID();
+		BlockPos objective = new BlockPos(0, 64, 0);
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.RouteLease tokenedRoute = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				UUID.randomUUID(),
+				objective,
+				routeToken,
+				new BlockPos(10, 64, 0),
+				new BlockPos(9, 64, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				0L);
+		CrossedTerrainCoordinator.RouteLease tokenlessRoute = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				group,
+				UUID.randomUUID(),
+				objective,
+				new BlockPos(10, 64, 0),
+				new BlockPos(9, 64, 0),
+				"BREAK",
+				100L,
+				1L);
+
+		BlockPos nearby = objective.add(1, 0, 0);
+		assertFalse(CrossedTerrainCoordinator.routesShareObjective(tokenedRoute, nearby, differentTarget));
+		assertFalse(CrossedTerrainCoordinator.routesShareObjective(tokenedRoute, nearby, null));
+		assertFalse(CrossedTerrainCoordinator.routesShareObjective(tokenlessRoute, nearby, differentTarget));
+		assertTrue(CrossedTerrainCoordinator.routesShareObjective(tokenlessRoute, nearby, null));
+	}
+
+	@Test
+	void refreshReleasesARouteWhenDifferentGroupTokenlessObjectivesConverge() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity firstGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		CrossedTerrainCoordinator.GroupIdentity secondGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW,
+				UUID.randomUUID());
+		BlockPos firstObjective = new BlockPos(0, 64, 0);
+		BlockPos secondObjective = new BlockPos(100, 64, 0);
+		BlockPos firstAction = new BlockPos(20, 64, 0);
+		BlockPos secondAction = new BlockPos(22, 64, 0);
+
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+					firstGroup,
+					first,
+					firstObjective,
+					null,
+				firstAction,
+				firstAction.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				state.nextRouteSequence()));
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+					secondGroup,
+					second,
+					secondObjective,
+					null,
+				secondAction,
+				secondAction.add(-1, 0, 0),
+				"BREAK",
+				6.0D,
+				100L,
+				state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.refreshRouteLease(
+				state,
+					first,
+					firstGroup,
+					firstObjective,
+					null,
+				true,
+				140L));
+		assertFalse(CrossedTerrainCoordinator.refreshRouteLease(
+				state,
+					first,
+					firstGroup,
+					secondObjective,
+					null,
+				true,
+				160L));
+		assertNull(state.route(first));
+		assertNotNull(state.route(second));
+	}
+
+	private static boolean acquireNearCompletedRoute(
+			CrossedTerrainCoordinator.DimensionState state,
+			CrossedTerrainCoordinator.GroupIdentity group,
+			BlockPos objective,
+			int x) {
+		BlockPos action = new BlockPos(x, 63, 1);
+		return CrossedTerrainCoordinator.acquireRouteLease(
+				state,
+				World.OVERWORLD,
+				group,
+				UUID.randomUUID(),
+				action,
+				action.up(),
+				objective,
+				null,
+				"PLACE_BRIDGE",
+				6.0D,
+				36.0D,
+				false,
+				20L);
+	}
+
+	private static boolean canAcquireSecondRoute(
+			CrossedTerrainCoordinator.GroupIdentity firstGroup,
+			CrossedTerrainCoordinator.GroupIdentity secondGroup,
+			BlockPos objective,
+			double firstRadius,
+			double secondRadius) {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		BlockPos firstAction = new BlockPos(0, 64, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD,
+				firstGroup,
+				first,
+				objective,
+				null,
+				firstAction,
+				firstAction.add(-1, 0, 0),
+				"BREAK",
+				firstRadius,
+				100L,
+				state.nextRouteSequence()));
+		BlockPos secondAction = new BlockPos(10, 64, 0);
+		return CrossedTerrainCoordinator.acquireRouteLease(
+				state,
+				World.OVERWORLD,
+				secondGroup,
+				second,
+				secondAction,
+				secondAction.add(-1, 0, 0),
+				objective,
+				null,
+				"PLACE_STEP",
+				secondRadius,
+				36.0D,
+				false,
+				20L);
+	}
+
+	private static CrossedTerrainCoordinator.RouteLease route(
+			CrossedTerrainCoordinator.DimensionState dimensionState,
+			RegistryKey<World> dimension,
+			CrossedTerrainCoordinator.GroupIdentity group,
+			UUID owner,
+			int x) {
+		BlockPos action = new BlockPos(x, 64, 0);
+		return new CrossedTerrainCoordinator.RouteLease(
+				dimension,
+				group,
+				owner,
+				action.add(10, 0, 0),
+				action,
+				action.add(-1, 0, 0),
+				"BREAK",
+				100,
+				dimensionState.nextRouteSequence());
+	}
+}

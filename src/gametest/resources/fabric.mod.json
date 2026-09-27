@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "id": "crossed_nomad_gametest",
+  "version": "1.0.0",
+  "name": "Crossed Nomad Game Tests",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": [
+			"com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
+			"com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
+			"com.branrod.crossednomad.gametest.VillagePressureGameTests",
+			"com.branrod.crossednomad.gametest.VillagerConversionGameTests",
+	      "com.branrod.crossednomad.gametest.CrossedTraversalGameTests",
+      "com.branrod.crossednomad.gametest.CrossedTraversalParityGameTests",
+		"com.branrod.crossednomad.gametest.RangedV2IntegrationGameTests",
+		"com.branrod.crossednomad.gametest.PrePhase6LifecycleGameTests",
+		      "com.branrod.crossednomad.entity.ai.Phase4RepairGameTests",
+		      "com.branrod.crossednomad.entity.ai.ActivityProviderGameTests",
+		      "com.branrod.crossednomad.entity.ai.VillageDisruptionGameTests",
+      "com.branrod.crossednomad.entity.ai.Phase5GameTests",
+      "com.branrod.crossednomad.entity.ai.Phase5TargetingGameTests",
+      "com.branrod.crossednomad.entity.ai.NamedSectorLeadershipGameTests",
+      "com.branrod.crossednomad.gametest.CrossedWorldModificationPolicyGameTests",
+      "com.branrod.crossednomad.entity.ai.OperationIdentityPrecedenceGameTests",
+      "com.branrod.crossednomad.raid.RaidLeaderDeathOrganizationGameTests",
+      "com.branrod.crossednomad.entity.NamedCrewNaturalRoleGameTests",
+      "com.branrod.crossednomad.entity.ai.TraversalIssues789GameTests",
+      "com.branrod.crossednomad.gametest.HiddenPlayerPriorityGameTests"
+    ]
+  },
+  "mixins": [
+    "crossed_nomad_gametest.mixins.json"
+  ],
+  "depends": {
+    "crossed_nomad": "*",
+    "fabric-gametest-api-v1": "*"
+  }
+}

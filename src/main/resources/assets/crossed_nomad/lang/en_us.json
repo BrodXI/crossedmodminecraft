@@ -1,0 +1,12 @@
+{
+	"entity.crossed_nomad.scattered_crossed": "Scattered Crossed",
+	"entity.crossed_nomad.pack_crossed": "Pack Crossed",
+	"entity.crossed_nomad.hunter_crossed": "Hunter Crossed",
+	"entity.crossed_nomad.named_crew_crossed": "Named Crew Crossed",
+	"item.crossed_nomad.scattered_crossed_spawn_egg": "Scattered Crossed Spawn Egg",
+	"item.crossed_nomad.pack_crossed_spawn_egg": "Pack Crossed Spawn Egg",
+	"item.crossed_nomad.hunter_crossed_spawn_egg": "Hunter Crossed Spawn Egg",
+	"item.crossed_nomad.named_crew_crossed_spawn_egg": "Named Crew Crossed Spawn Egg",
+	"modmenu.nameTranslation.crossed_nomad": "Crossed Nomad",
+	"modmenu.descriptionTranslation.crossed_nomad": "Stay mobile, stay quiet, and avoid leaving signs of life."
+}

@@ -1,0 +1,2332 @@
+package com.branrod.crossednomad.gametest;
+
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.List;
+import java.util.UUID;
+
+import com.branrod.crossednomad.entity.HunterCrossedEntity;
+import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
+import com.branrod.crossednomad.entity.ai.CrossedTraversalMeleeGoal;
+import com.branrod.crossednomad.entity.ai.TraversalObjective;
+import com.branrod.crossednomad.entity.ai.TraversalEscalation;
+import com.branrod.crossednomad.pressure.PressureSettings;
+import com.branrod.crossednomad.registry.ModEntities;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
+
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.ai.goal.Goal;
+import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.passive.VillagerEntity;
+import net.minecraft.world.GameMode;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
+
+/** Ordinary fixtures use 8x8x8; confined-breach range tests use the existing 32x16x16 template. */
+public final class CrossedTraversalGameTests implements FabricGameTest {
+	private static final String LARGE_EMPTY_STRUCTURE = "crossed_nomad_gametest:large_empty";
+	private static final float DISTANT_BREACH_NAV_MULTIPLIER = 0.25F;
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create(
+			"crossed_v2_test", Comparator.comparingLong(ChunkPos::toLong), 600);
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_exclusivity")
+	public void defaultTraversalIsTheSolePurposefulMoveOwner(TestContext context) {
+		arena(context);
+		for (EntityType<? extends AbstractCrossedEntity> type : List.of(ModEntities.HUNTER_CROSSED,
+				ModEntities.NAMED_CREW_CROSSED, ModEntities.PACK_CROSSED, ModEntities.SCATTERED_CROSSED)) {
+			AbstractCrossedEntity mob = context.spawnMob(type, new BlockPos(2, 2, 3));
+			GameTestEntityAccess.restoreDefaultGoals(mob);
+			assertTraversalOwnership(context, mob);
+		}
+		context.complete();
+	}
+
+	private static void assertTraversalOwnership(TestContext context, AbstractCrossedEntity mob) {
+		List<Goal> configured = GameTestEntityAccess.configuredGoals(mob);
+		context.assertTrue(configured.stream().anyMatch(CrossedTraversalGoal.class::isInstance),
+				"production registration must install traversal for " + mob.getType());
+		context.assertEquals(configured.stream().filter(goal -> goal.getControls().contains(Goal.Control.MOVE)
+				&& !(goal instanceof net.minecraft.entity.ai.goal.WanderAroundFarGoal)
+				&& !(goal instanceof net.minecraft.entity.ai.goal.LookAroundGoal)).count(), 1L,
+				"traversal must be the sole purposeful MOVE owner for " + mob.getType());
+		context.assertTrue(configured.stream().noneMatch(goal -> goal.getClass().getName().contains("NavigationEngine")
+					|| goal.getClass().getName().contains("TerrainAccessGoal")),
+				"removed migration authorities must not be registered for " + mob.getType());
+		mob.discard();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_provider_fallback")
+	public void invalidProvidersFallThroughWithoutChangingPriority(TestContext context) {
+		arena(context);
+		HunterCrossedEntity hunter = hunter(context, null);
+		hunter.setAiDisabled(true);
+		BlockPos valid = context.getAbsolutePos(new BlockPos(5, 2, 3));
+		TraversalObjective lower = new TraversalObjective(TraversalObjective.Kind.INVESTIGATION,
+				null, context.getWorld().getRegistryKey(), valid, null, 1.0D, 4.0D, false);
+		TraversalObjective[] higher = {lower};
+		CrossedTraversalGoal traversal = new CrossedTraversalGoal(hunter, List.of(mob -> higher[0], mob -> lower));
+		List<TraversalObjective> invalid = List.of(
+				new TraversalObjective(TraversalObjective.Kind.SEARCH, null, World.NETHER, valid, null, 1.0D, 4.0D, false),
+				new TraversalObjective(TraversalObjective.Kind.SEARCH, null, lower.dimension(), valid.withY(context.getWorld().getTopY()), null, 1.0D, 4.0D, false),
+				new TraversalObjective(TraversalObjective.Kind.SEARCH, null, lower.dimension(), new BlockPos(30_000_000, valid.getY(), 0), null, 1.0D, 4.0D, false),
+				new TraversalObjective(TraversalObjective.Kind.SEARCH, null, lower.dimension(), new BlockPos(1_000_000, valid.getY(), 0), null, 1.0D, 4.0D, false));
+		context.assertTrue(!context.getWorld().isChunkLoaded(new ChunkPos(invalid.getLast().position()).toLong()),
+				"unloaded candidate must really be unloaded");
+		try {
+			for (TraversalObjective candidate : invalid) {
+				higher[0] = candidate;
+				context.assertTrue(traversal.canStart(), "invalid higher provider must not prevent starting");
+				traversal.start(); traversal.tick();
+				context.assertTrue(traversal.getObjective() == lower, "invalid higher provider must fall through: " + candidate);
+				traversal.stop();
+			}
+			higher[0] = new TraversalObjective(TraversalObjective.Kind.SEARCH, null, lower.dimension(),
+					valid, null, 1.0D, 4.0D, false);
+			traversal.start(); traversal.tick();
+			context.assertTrue(traversal.getObjective() == higher[0], "usable higher provider must retain priority");
+		} finally {
+			traversal.stop(); hunter.discard();
+		}
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_diagonal_arrival")
+	public void diagonalCoordinateArrivalIgnoresCornersButRejectsObstructions(TestContext context) {
+		arena(context);
+		HunterCrossedEntity hunter = hunter(context, null);
+		hunter.setAiDisabled(true);
+		TraversalObjective destination = new TraversalObjective(TraversalObjective.Kind.INVESTIGATION,
+				null, context.getWorld().getRegistryKey(), context.getAbsolutePos(new BlockPos(4, 2, 5)),
+				null, 1.0D, 16.0D, false);
+		CrossedTraversalGoal traversal = new CrossedTraversalGoal(hunter, List.of(mob -> destination));
+		context.setBlockState(new BlockPos(2, 2, 5), Blocks.STONE);
+		try {
+			context.assertTrue(context.getWorld().getBlockCollisions(hunter, hunter.getBoundingBox()
+					.stretch(Vec3d.ofBottomCenter(destination.position()).subtract(hunter.getPos()))
+					.contract(0.01D)).iterator().hasNext(), "fixture must intersect the old enclosing prism");
+			traversal.start(); traversal.tick();
+			context.assertTrue(traversal.hasArrived(), "unrelated diagonal corner must not block coordinate arrival");
+			context.setBlockState(new BlockPos(3, 2, 4), Blocks.STONE);
+			traversal.tick();
+			context.assertTrue(!traversal.hasArrived(), "real body obstruction must immediately revoke arrival");
+			context.setBlockState(new BlockPos(3, 2, 4), Blocks.AIR);
+			traversal.stop(); traversal.start(); traversal.tick();
+			context.assertTrue(traversal.hasArrived(), "cleared corridor must allow arrival again");
+		} finally {
+			traversal.stop(); hunter.discard();
+		}
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_hunt_arrival", required = true)
+	public void huntArrivalRetiresUnfinishedCompletePath(TestContext context) {
+		arena(context);
+		HunterCrossedEntity hunter = hunter(context, null);
+		hunter.setAiDisabled(true);
+		BlockPos destination = context.getAbsolutePos(new BlockPos(5, 2, 3));
+		hunter.setHuntingPartyInvestigationTarget(destination, 200L);
+		context.assertTrue(hunter.isTravelingToHuntingGoal(),
+				"V2 must not inherit legacy's wider ten-block hunt-arrival radius");
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		Map<BlockPos, BlockState> terrain = snapshot(context);
+		int budget = hunter.getBuildBlocksAvailable();
+		long[] retiredProbes = {-1L};
+		traversal.start(); traversal.tick();
+		TraversalObjective objective = traversal.getObjective();
+		context.assertTrue(objective.kind() == TraversalObjective.Kind.HUNT && objective.target() == null,
+				"fixture must use the real coordinate HUNT provider");
+		context.assertEquals(objective.arrivalDistanceSquared(), 4.0D, "hunt has a two-block arrival radius");
+		context.assertTrue(!traversal.hasArrived(), "initial position must be outside the arrival radius");
+		Path live = hunter.getNavigation().getCurrentPath();
+		context.assertTrue(live != null && live.reachesTarget() && !live.isFinished()
+				&& live.getEnd().getBlockPos().equals(destination), "traversal must install a complete unfinished route");
+		long probes = traversal.getFreshProbeCount();
+		context.runAtTick(10L, () -> {
+			// Stage entry between probes while retaining the exact live vanilla path.
+			Vec3d inside = Vec3d.ofBottomCenter(destination).add(-1.75D, 0.0D, 0.0D);
+			hunter.refreshPositionAndAngles(inside.x, inside.y, inside.z, 0.0F, 0.0F);
+			hunter.setOnGround(true);
+			// Reset the same assignment so only this traversal arrival tick can set the observed flag.
+			hunter.setHuntingPartyInvestigationTarget(destination, 200L);
+			context.assertTrue(hunter.getNavigation().getCurrentPath() == live && !live.isFinished()
+					&& CrossedNavigationHelper.isEntireTerrainSafePath(hunter, live, 3),
+					"arrival must compete with a still-safe unfinished complete route");
+			NbtCompound before = new NbtCompound();
+			hunter.writeCustomDataToNbt(before);
+			context.assertTrue(!before.getBoolean("HuntingPartyInvestigationReached"), "fixture must not mark arrival itself");
+			traversal.tick();
+			context.assertEquals(traversal.getFreshProbeCount(), probes + 1L, "arrival must follow a fresh probe");
+			context.assertTrue(traversal.hasArrived(), "clear approach within the radius must count as arrival");
+			// Do not use hasReachedHuntingPartyInvestigation(): it mutates the flag under test.
+			NbtCompound after = new NbtCompound();
+			hunter.writeCustomDataToNbt(after);
+			context.assertTrue(after.getBoolean("HuntingPartyInvestigationReached"), "traversal must mark HUNT reached immediately");
+			context.assertTrue(hunter.hasActiveHuntingPartyInvestigation(),
+					"arrival must preserve the active hunt assignment for post-arrival behavior");
+			context.assertTrue(traversal.canStop() && !traversal.shouldContinue() && !traversal.canStart(),
+					"reached HUNT must retire V2 MOVE ownership on the next selector pass");
+			context.assertTrue(!hunter.isTravelingToHuntingGoal(), "reached HUNT must no longer report travel in progress");
+			context.assertTrue(hunter.getNavigation().isIdle() && !live.isFinished(),
+					"arrival must stop owned travel before reaching the exact coordinate");
+			retiredProbes[0] = traversal.getFreshProbeCount();
+			traversal.tick();
+			context.assertTrue(traversal.getObjective() == null && hunter.getNavigation().isIdle(),
+					"retired HUNT cannot remain the traversal objective");
+			context.assertEquals(traversal.getFreshProbeCount(), retiredProbes[0],
+					"retired HUNT cannot consume another fresh path probe");
+			context.assertTrue(!traversal.hasPendingConstruction() && traversal.getConstructionStarts() == 0
+					&& !traversal.hasPendingBreach() && traversal.getBreachStarts() == 0,
+					"arrival must leave no construction work");
+			assertTerrain(context, terrain, hunter, budget);
+		});
+		context.runAtTick(22L, () -> {
+			try {
+				context.assertTrue(hunter.hasActiveHuntingPartyInvestigation(),
+						"completed HUNT assignment remains active during post-arrival retirement observation");
+				context.assertTrue(!traversal.canStart(), "reached HUNT must not reacquire MOVE after twelve ticks");
+				traversal.tick();
+				context.assertEquals(traversal.getFreshProbeCount(), retiredProbes[0],
+						"reached HUNT must not re-probe after twelve ticks");
+				context.assertTrue(hunter.getNavigation().isIdle(), "reached HUNT must stay navigation-idle");
+			} finally {
+				traversal.stop(); hunter.discard();
+			}
+			context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_detour", tickLimit = 240)
+	public void naturalDetourChasesWithoutBreakingOrBuilding(TestContext context) {
+		arena(context);
+		wall(context, 4);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		Map<BlockPos, BlockState> terrain = snapshot(context);
+		int budget = hunter.getBuildBlocksAvailable();
+		boolean[] usedOpening = {false};
+		context.runAtEveryTick(() -> {
+			assertTerrain(context, terrain, hunter, budget);
+			context.assertTrue(!hunter.getTraversalGoal().isEscalationConfirmed(), "a complete detour must suppress terrain escalation");
+			Vec3d local = context.getRelative(hunter.getPos());
+			usedOpening[0] |= local.z >= 5.0D;
+			if (usedOpening[0] && CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+				context.assertTrue(hunter.getTraversalGoal().getFreshProbeCount() > 0L, "chase must start with a fresh vanilla search");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v2_open_quartz_trough_detour", tickLimit = 140)
+	public void openEndedQuartzTroughUsesCompleteVanillaDetourForMovingSurvivalPlayer(TestContext context) {
+		// Three quartz walls make the direct route look obstructed. The open east end
+		// remains body-clear, flat and connected to both positions of the live player.
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 16; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+			}
+		}
+		Map<BlockPos, BlockState> quartz = new HashMap<>();
+		for (int x = 4; x <= 11; x++) {
+			for (int y = 2; y <= 5; y++) {
+				for (int z : List.of(5, 9)) {
+					BlockPos wall = new BlockPos(x, y, z);
+					context.setBlockState(wall, Blocks.QUARTZ_BLOCK);
+					quartz.put(wall, Blocks.QUARTZ_BLOCK.getDefaultState());
+				}
+			}
+		}
+		for (int z = 6; z <= 8; z++) {
+			for (int y = 2; y <= 5; y++) {
+				BlockPos wall = new BlockPos(4, y, z);
+				context.setBlockState(wall, Blocks.QUARTZ_BLOCK);
+				quartz.put(wall, Blocks.QUARTZ_BLOCK.getDefaultState());
+			}
+		}
+		for (int x : List.of(0, 15, 31)) {
+			for (int z : List.of(0, 15)) {
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+			}
+		}
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(7, 2, 11))), 0, 0);
+		player.setInvulnerable(true);
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(7, 2, 7));
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		named.setPersistent();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		named.setTarget(player);
+		CrossedTraversalGoal traversal = named.getTraversalGoal();
+		int budget = named.getBuildBlocksAvailable();
+		context.assertTrue(named.isValidLiveTarget(player) && named.getTarget() == player
+				&& !named.canSee(player), "fixture requires a valid survival target hidden behind breakable quartz");
+		BlockPos directWall = context.getAbsolutePos(new BlockPos(7, 2, 9));
+		context.assertTrue(com.branrod.crossednomad.util.CrossedWorldModificationPolicy.canBreak(
+				context.getWorld(), directWall, named), "the direct quartz wall must be legally breakable");
+		Path initial = CrossedNaturalPathProbe.findFreshPathTo(named, player, 1);
+		context.assertTrue(initial != null && initial.reachesTarget()
+				&& CrossedNavigationHelper.isEntireTerrainSafePath(named, initial, 3)
+				&& passesQuartzTroughMouth(context, initial),
+				"fresh vanilla must prove a safe complete exterior route around the open end before any movement");
+		boolean[] installedCompleteDetour = {false};
+		boolean[] physicallyUsedMouth = {false};
+		int[] playerMoves = {0};
+		context.runAtEveryTick(() -> {
+			// Two genuine survival-player position changes exercise pursuit drift without
+			// teleporting every tick and repeatedly restarting the normal navigator.
+			if (context.getTick() == 12L || context.getTick() == 24L) {
+				BlockPos destination = new BlockPos(playerMoves[0]++ == 0 ? 8 : 7, 2, 11);
+				player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(destination)), 0, 0);
+				Path moved = CrossedNaturalPathProbe.findFreshPathTo(named, player, 1);
+				context.assertTrue(moved != null && moved.reachesTarget()
+						&& CrossedNavigationHelper.isEntireTerrainSafePath(named, moved, 3)
+						&& passesQuartzTroughMouth(context, moved),
+						"the moving player's new position must still admit a safe complete vanilla exterior detour");
+			}
+			context.assertTrue(named.isValidLiveTarget(player), "moving survival player stays a valid live target");
+			context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive()
+					&& traversal.getBreachStarts() == 0 && !traversal.hasPendingConstruction()
+					&& !traversal.isConstructionActive() && traversal.getConstructionStarts() == 0,
+					"safe complete quartz-trough detour must never queue or start any world mutation: "
+							+ traversal.getDebugSummary());
+			context.assertEquals(named.getBuildBlocksAvailable(), budget,
+					"using the open end must preserve the construction budget");
+			quartz.forEach((pos, expected) -> context.assertEquals(context.getBlockState(pos), expected,
+					"vanilla detour must leave every quartz obstruction untouched: " + pos));
+			Path installed = named.getNavigation().getCurrentPath();
+			installedCompleteDetour[0] |= installed != null && installed.reachesTarget()
+					&& passesQuartzTroughMouth(context, installed)
+					&& CrossedNavigationHelper.isEntireTerrainSafePath(named, installed, 3);
+			BlockPos actor = named.getBlockPos();
+			physicallyUsedMouth[0] |= actor.getX() >= context.getAbsolutePos(new BlockPos(12, 2, 7)).getX()
+					&& actor.getZ() >= context.getAbsolutePos(new BlockPos(12, 2, 6)).getZ()
+					&& actor.getZ() <= context.getAbsolutePos(new BlockPos(12, 2, 10)).getZ();
+			if (context.getTick() == 90L) {
+				context.assertTrue(playerMoves[0] == 2 && installedCompleteDetour[0] && physicallyUsedMouth[0]
+						&& traversal.getFreshProbeCount() > 0L,
+						"natural scheduling must install a complete vanilla route and physically traverse the open mouth "
+								+ "while the survival player moves: " + traversal.getDebugSummary()
+								+ " position=" + named.getBlockPos());
+				named.discard(); player.discard(); context.complete();
+			}
+		});
+	}
+
+	private static boolean passesQuartzTroughMouth(TestContext context, Path path) {
+		if (path == null) { return false; }
+		BlockPos opening = context.getAbsolutePos(new BlockPos(12, 2, 7));
+		for (int i = 0; i < path.getLength(); i++) {
+			BlockPos node = path.getNode(i).getBlockPos();
+			if (node.getX() >= opening.getX() && node.getZ() >= opening.getZ() - 1
+					&& node.getZ() <= opening.getZ() + 3 && node.getY() == opening.getY()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_reopen", tickLimit = 200)
+	public void confirmedObstructionRetiresWhenAnOpeningAppears(TestContext context) {
+		arena(context);
+		wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		boolean[] confirmed = {false};
+		boolean[] retired = {false};
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (context.getTick() < 50L) {
+				confirmed[0] |= traversal.isEscalationConfirmed();
+				context.assertTrue(!traversal.hasArrived(), "close solid wall must not count as arrival");
+			}
+			if (context.getTick() == 50L) {
+				context.assertTrue(confirmed[0], "sealed obstruction must produce confirmed need");
+				context.setBlockState(new BlockPos(4, 2, 3), Blocks.AIR);
+				context.setBlockState(new BlockPos(4, 3, 3), Blocks.AIR);
+			}
+			if (context.getTick() > 60L) {
+				context.assertTrue(!traversal.isEscalationConfirmed(), "fresh natural path must retire pending terrain need");
+				if (CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+					context.assertTrue(retired[0], "retirement must leave natural navigation running");
+					hunter.discard(); target.discard(); context.complete();
+				}
+			}
+			if (context.getTick() > 50L) {
+				retired[0] |= !hunter.getNavigation().isIdle();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_transient", tickLimit = 100)
+	public void temporaryFailureDoesNotConfirmTerrainNeed(TestContext context) {
+		arena(context);
+		wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		hunter.setAiDisabled(true);
+		traversal.start(); traversal.tick();
+		context.assertEquals(traversal.getFreshProbeCount(), 1L, "first failure must be an actual fresh probe");
+		context.assertTrue(!traversal.isEscalationConfirmed(), "one failure never authorizes escalation");
+		context.assertTrue(!traversal.hasPendingConstruction() && traversal.getConstructionStarts() == 0
+				&& !traversal.hasPendingBreach() && traversal.getBreachStarts() == 0,
+				"one failure must not plan or start construction");
+		context.setBlockState(new BlockPos(4, 2, 3), Blocks.AIR);
+		context.setBlockState(new BlockPos(4, 3, 3), Blocks.AIR);
+		context.runAtEveryTick(() -> {
+			traversal.tick();
+			context.assertTrue(!traversal.isEscalationConfirmed(), "temporary closure must never confirm terrain need: " + traversal.getDebugSummary()
+					+ " ground=" + hunter.isOnGround() + " pos=" + hunter.getPos());
+			context.assertTrue(!traversal.hasPendingConstruction() && traversal.getConstructionStarts() == 0
+				&& !traversal.hasPendingBreach() && traversal.getBreachStarts() == 0,
+					"temporary failures must never start construction");
+			if (traversal.getFreshProbeCount() >= 2L) {
+				context.assertTrue(!hunter.getNavigation().isIdle(), "freshly open route must start immediately");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v4_exact", tickLimit = 240)
+	public void sealedObstructionReceivesOnlyBodySizedBreach(TestContext context) {
+		arena(context);
+		wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		Map<BlockPos, BlockState> before = snapshot(context);
+		int budget = hunter.getBuildBlocksAvailable();
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (traversal.hasPendingBreach()) {
+				context.assertTrue(hunter.isTerrainAccessActive(), "queued V2 breach must report active terrain access");
+				context.assertTrue(hunter.isTerrainAccessActiveFor(target), "queued V2 breach must retain its live target");
+			}
+			if (traversal.isBreachActive()) {
+				context.assertTrue(hunter.isTerrainModificationActive(), "active V2 breach must report active terrain modification");
+			}
+			int removed = 0;
+			for (var entry : before.entrySet()) {
+				BlockState current = context.getBlockState(entry.getKey());
+				if (!current.equals(entry.getValue())) {
+					BlockPos pos = entry.getKey();
+					context.assertTrue(pos.getX() == 4 && pos.getZ() == 3
+							&& (pos.getY() == 2 || pos.getY() == 3) && current.isAir(),
+							"breach must remove only the exact two-cell aperture: " + pos);
+					removed++;
+				}
+			}
+			context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "breach cannot spend placement budget");
+			if (CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+				context.assertEquals(removed, 2, "sealed wall needs both body cells removed");
+				context.assertTrue(traversal.getBreachStarts() >= 2, "each block requires a new exact task");
+				context.assertTrue(!traversal.hasPendingBreach(), "natural route retires exact work");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v4_future", tickLimit = 100)
+	public void futureBreakRetiresWithoutTakingApproachOwnership(TestContext context) {
+		arena(context); wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+			HunterCrossedEntity hunter = hunter(context, target);
+			hunter.setAiDisabled(true);
+			hunter.getNavigation().setRangeMultiplier(0.0F);
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		traversal.start();
+		boolean[] opened = {false};
+		context.runAtEveryTick(() -> {
+			traversal.tick();
+				if (!opened[0] && traversal.hasPendingBreach()) {
+					context.assertTrue(!traversal.isBreachActive() && traversal.getBreachStarts() == 0,
+							"future break cannot own movement or begin away from its exact source");
+					hunter.getNavigation().setRangeMultiplier(1.0F);
+				context.setBlockState(new BlockPos(4, 2, 5), Blocks.AIR);
+				context.setBlockState(new BlockPos(4, 3, 5), Blocks.AIR);
+				opened[0] = true;
+			} else if (opened[0] && !traversal.hasPendingBreach()) {
+				context.assertTrue(!hunter.getNavigation().isIdle(), "retirement must install the fresh natural detour");
+				context.assertEquals(traversal.getBreachStarts(), 0, "queued break never starts");
+				context.assertTrue(context.getBlockState(new BlockPos(4, 2, 3)).isOf(Blocks.DIRT)
+						&& context.getBlockState(new BlockPos(4, 3, 3)).isOf(Blocks.DIRT), "queued obstruction remains intact");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v4_cancel", tickLimit = 240)
+	public void lostClaimAndIllegalStateCancelBreachBeforeMutation(TestContext context) {
+		arena(context); wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int[] stage = {0};
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (activeExactClaim(traversal, hunter, true) == null) { return; }
+			if (stage[0] == 0) {
+				com.branrod.crossednomad.util.CrossedTerrainCoordinator.release(hunter);
+			} else {
+				context.setBlockState(new BlockPos(4, 2, 3), Blocks.BEDROCK);
+				context.setBlockState(new BlockPos(4, 3, 3), Blocks.BEDROCK);
+			}
+			hunter.setOnGround(false);
+			traversal.tick();
+			context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive(), "stale work cancels before probe admission");
+			context.assertTrue(!context.getBlockState(new BlockPos(4, 2, 3)).isAir()
+					&& !context.getBlockState(new BlockPos(4, 3, 3)).isAir(), "cancelled windup cannot remove either aperture cell");
+			hunter.setOnGround(true);
+			if (++stage[0] == 2) { hunter.discard(); target.discard(); context.complete(); }
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v4_resume", tickLimit = 150)
+	public void activeBreachRetiresOnFreshNaturalDetour(TestContext context) {
+		arena(context); wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		boolean[] opened = {false};
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (!opened[0] && traversal.isBreachActive()) {
+				context.setBlockState(new BlockPos(4, 2, 5), Blocks.AIR);
+				context.setBlockState(new BlockPos(4, 3, 5), Blocks.AIR);
+				opened[0] = true;
+			} else if (opened[0] && !traversal.hasPendingBreach()) {
+				context.assertTrue(!hunter.getNavigation().isIdle(), "fresh detour must remain active after windup cancellation");
+				context.assertTrue(context.getBlockState(new BlockPos(4, 2, 3)).isOf(Blocks.DIRT)
+						&& context.getBlockState(new BlockPos(4, 3, 3)).isOf(Blocks.DIRT), "interrupted break never commits");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v4_breach_continuity", tickLimit = 240)
+	public void nearbyEditAndSameTargetMotionPreserveBreachUntilExitOpens(TestContext context) {
+		arena(context); wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		BlockPos originalFeet = new BlockPos(4, 2, 3);
+		BlockPos originalHead = originalFeet.up();
+		BlockPos decoration = new BlockPos(3, 4, 4);
+		context.assertTrue(context.getBlockState(decoration).isAir(), "nearby test cell must start empty");
+		int[] stage = {0};
+		long[] activeSince = {-1L};
+		int[] starts = {-1};
+		int[] windup = {-1};
+		BlockPos[] claimedBlock = {null};
+		context.runAtEveryTick(() -> {
+			if (stage[0] == 0) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				if (claim == null) { return; }
+				context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(originalFeet))
+						|| claim.actionBlock().equals(context.getAbsolutePos(originalHead)),
+						"continuity fixture requires the exact obstruction to be one of the two sealed aperture cells");
+				if (activeSince[0] < 0L) { activeSince[0] = context.getTick(); return; }
+				if (context.getTick() - activeSince[0] < 8L) { return; }
+				starts[0] = traversal.getBreachStarts();
+				claimedBlock[0] = claim.actionBlock();
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				context.assertTrue(windup[0] > 0, "continuity requires a real break windup before disturbances");
+				hunter.setAiDisabled(true);
+				target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(5, 2, 4))), 0, 0);
+				traversal.tick();
+				context.assertTrue(traversal.isBreachActive() && traversal.hasPendingBreach(),
+						"a one-cell move on the same blocked side must not restart the active exact break");
+				context.assertEquals(traversal.getBreachStarts(), starts[0], "target motion must not restart the executor");
+				ExactClaim movedClaim = activeExactClaim(traversal, hunter, true);
+				context.assertTrue(movedClaim != null, "original exact claim must survive bounded target motion");
+				context.assertEquals(movedClaim.actionBlock(), claimedBlock[0],
+						"target motion must retain the original exact obstruction");
+				context.assertTrue(traversal.getActiveBreakWindupTicks() >= windup[0],
+						"target motion must not reset accumulated break windup");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				stage[0] = 1;
+				return;
+			}
+			traversal.tick();
+			if (stage[0] == 1) {
+				context.setBlockState(decoration, Blocks.DIRT);
+				traversal.tick();
+				context.assertTrue(traversal.isBreachActive() && traversal.hasPendingBreach(),
+						"irrelevant nearby placement must preserve active break progress");
+				context.assertEquals(traversal.getBreachStarts(), starts[0], "nearby placement must not restart executor");
+				ExactClaim editedClaim = activeExactClaim(traversal, hunter, true);
+				context.assertTrue(editedClaim != null, "original exact claim must survive irrelevant nearby placement");
+				context.assertEquals(editedClaim.actionBlock(), claimedBlock[0],
+						"nearby placement must retain the original exact obstruction");
+				context.assertTrue(traversal.getActiveBreakWindupTicks() >= windup[0],
+						"nearby placement must not reset accumulated break windup");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalHead).isOf(Blocks.DIRT), "no premature wall mutation");
+				stage[0] = 2;
+				return;
+			}
+			if (stage[0] == 2) {
+				context.setBlockState(new BlockPos(4, 2, 5), Blocks.AIR);
+				context.setBlockState(new BlockPos(4, 3, 5), Blocks.AIR);
+				stage[0] = 3;
+				traversal.tick();
+			}
+			if (stage[0] == 3 && !traversal.hasPendingBreach()) {
+				context.assertTrue(!traversal.isBreachActive(), "the newly opened exit must retire break windup");
+				context.assertEquals(traversal.getBreachStarts(), starts[0], "opening an exit must not restart the obsolete break");
+				context.assertTrue(!hunter.getNavigation().isIdle(), "fresh vanilla navigation must take the open exit");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalHead).isOf(Blocks.DIRT), "open exit must prevent obsolete wall damage");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_distant_breach_continuity", tickLimit = 280)
+	public void trappedBreacherKeepsStartedEntranceAcrossDistantMotionButUsesOpenedExit(TestContext context) {
+		verifyDistantBreachContinuity(context, false);
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_open_roof_distant_breach", tickLimit = 280)
+	public void openRoofTrappedBreacherKeepsBreakingWhenTargetMovesAway(TestContext context) {
+		verifyDistantBreachContinuity(context, true);
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_open_roof_new_climb_exit", tickLimit = 280)
+	public void aNewClimbableExitMustRetireAnOpenRoofBreach(TestContext context) {
+		prepareDistantBreachArena(context, true);
+		for (int x = 3; x <= 7; x++) {
+			for (int z = 5; z <= 9; z++) {
+				context.setBlockState(new BlockPos(x, 5, z), Blocks.AIR);
+			}
+		}
+		VillagerEntity target = target(context, new BlockPos(12, 2, 7));
+		HunterCrossedEntity hunter = distantBreachHunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		BlockPos entrance = new BlockPos(8, 2, 7);
+		BlockPos farTarget = new BlockPos(30, 2, 7);
+		BlockPos exterior = new BlockPos(9, 2, 7);
+		long[] admittedAt = {-1L};
+		long[] stepPlacedAt = {-1L};
+		int[] starts = {-1};
+		int[] windup = {-1};
+		BlockPos[] originalClaim = {null};
+		context.runAtEveryTick(() -> {
+			if (admittedAt[0] < 0L) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				if (claim == null || traversal.getActiveBreakWindupTicks() <= 0) { return; }
+				context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(entrance))
+						|| claim.actionBlock().equals(context.getAbsolutePos(entrance.up())),
+						"climb fixture must start an exact break of the intended entrance");
+				admittedAt[0] = context.getTick();
+				starts[0] = traversal.getBreachStarts();
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				originalClaim[0] = claim.actionBlock();
+				return;
+			}
+			if (stepPlacedAt[0] < 0L) {
+				if (context.getTick() - admittedAt[0] < 8L) {
+					assertSameDistantBreach(context, traversal, hunter, target, originalClaim[0], starts[0], windup[0],
+							"baseline before a climbing exit exists");
+					windup[0] = traversal.getActiveBreakWindupTicks();
+					return;
+				}
+				assertBeyondDistantBreachRange(context, hunter, farTarget);
+				hunter.setAiDisabled(true);
+				target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(farTarget)), 0, 0);
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target, originalClaim[0], starts[0], windup[0],
+						"far movement before constructing a climbable exit");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				// Three one-block ascents reach the unchanged four-high shell. An
+				// outside landing makes the descent safe (three blocks, not four).
+				// No original wall or claimed obstruction cell is modified.
+				context.setBlockState(new BlockPos(5, 2, 9), Blocks.BEDROCK);
+				for (int y = 2; y <= 3; y++) {
+					context.setBlockState(new BlockPos(6, y, 9), Blocks.BEDROCK);
+				}
+				for (int y = 2; y <= 4; y++) {
+					context.setBlockState(new BlockPos(7, y, 9), Blocks.BEDROCK);
+				}
+				context.setBlockState(new BlockPos(9, 2, 9), Blocks.BEDROCK);
+				// Vanilla may descend diagonally from the z=9 wall top toward z=8;
+				// that neighbor needs the same landing to avoid a four-block fall.
+				context.setBlockState(new BlockPos(9, 2, 8), Blocks.BEDROCK);
+				Path available = CrossedNaturalPathProbe.findFreshPathTo(hunter, context.getAbsolutePos(exterior), 0);
+				boolean safe = available != null && CrossedNavigationHelper.isEntireTerrainSafePath(
+						hunter, available, PressureSettings.getTerrainMaxSafeDrop());
+				context.assertTrue(available != null && available.reachesTarget()
+						&& safe,
+						"constructed climb must provide a genuinely safe vanilla route to the original exterior stand; path="
+								+ (available == null ? "null" : "end=" + available.getEnd().getBlockPos()
+										+ ", reached=" + available.reachesTarget() + ", safe=" + safe
+										+ ", nodes=" + java.util.stream.IntStream.range(0, available.getLength())
+												.mapToObj(i -> available.getNode(i).getBlockPos().toString()).toList()));
+				stepPlacedAt[0] = context.getTick();
+				return;
+			}
+			long beforeProbe = traversal.getFreshProbeCount();
+			traversal.tick();
+			if (traversal.hasPendingBreach()) {
+				assertSameDistantBreach(context, traversal, hunter, target, originalClaim[0], starts[0], windup[0],
+						"climbing exit awaiting budgeted fresh probe");
+				context.assertTrue(traversal.getFreshProbeCount() == beforeProbe
+						&& context.getTick() - stepPlacedAt[0] < 8L,
+						"a newly walkable climb cannot preserve an obsolete break after an admitted probe");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				return;
+			}
+			context.assertTrue(!traversal.isBreachActive() && traversal.getBreachStarts() == starts[0]
+						&& !com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+							hunter, originalClaim[0], context.getAbsolutePos(new BlockPos(7, 2, 7)))
+						&& context.getWorld().getBlockState(originalClaim[0]).isOf(Blocks.DIRT)
+						&& !hunter.getNavigation().isIdle(),
+						"new safe climb releases old claim and uses vanilla without damaging the original entrance");
+			hunter.discard(); target.discard(); context.complete();
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_low_lip_roof_break_continuity", tickLimit = 240, required = true)
+	public void lowLipWithTakeoffRoofKeepsExactBreakOnlyWhileVanillaActuallyFails(TestContext context) {
+		// The filmed cage has one interior stand, a one-high front lip and an
+		// overhead block directly above takeoff. The front head/roof cells are air.
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 16; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+			}
+		}
+		for (int y = 2; y <= 3; y++) {
+			for (int z = 6; z <= 8; z++) {
+				context.setBlockState(new BlockPos(4, y, z), Blocks.BEDROCK);
+			}
+			context.setBlockState(new BlockPos(5, y, 6), Blocks.BEDROCK);
+			context.setBlockState(new BlockPos(5, y, 8), Blocks.BEDROCK);
+		}
+		BlockPos source = new BlockPos(5, 2, 7);
+		BlockPos lip = new BlockPos(6, 2, 7);
+		BlockPos sideExit = new BlockPos(5, 2, 6);
+		context.setBlockState(source, Blocks.AIR);
+		context.setBlockState(source.up(), Blocks.AIR);
+		context.setBlockState(source.up(2), Blocks.BEDROCK);
+		context.setBlockState(lip, Blocks.DIRT);
+		context.setBlockState(lip.up(), Blocks.AIR);
+		context.setBlockState(lip.up(2), Blocks.AIR);
+		for (int x : List.of(0, 15, 31)) {
+			for (int z : List.of(0, 15)) {
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+			}
+		}
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(10, 2, 7))), 0, 0);
+		player.setInvulnerable(true);
+		HunterCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, source);
+		GameTestEntityAccess.restoreDefaultGoals(hunter);
+		hunter.setPersistent();
+		hunter.setOnGround(true);
+		hunter.refreshBuildBlockBudget();
+		hunter.setTarget(player);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		BlockPos absoluteSource = context.getAbsolutePos(source);
+		BlockPos absoluteLip = context.getAbsolutePos(lip);
+		context.assertTrue(hunter.getTarget() == player && hunter.isValidLiveTarget(player)
+				&& !player.isCreative() && !player.isSpectator(),
+				"the original pursuit must have a valid live survival player");
+		context.assertTrue(context.getBlockState(lip).isOf(Blocks.DIRT)
+				&& context.getBlockState(lip.up()).isAir() && context.getBlockState(lip.up(2)).isAir()
+				&& context.getBlockState(source.up(2)).isOf(Blocks.BEDROCK),
+				"fixture must preserve the exact one-high lip and actor takeoff roof");
+		Path initial = CrossedNaturalPathProbe.findFreshPathTo(hunter, player, 1);
+		boolean initialUsable = initial != null && initial.reachesTarget()
+				&& CrossedNavigationHelper.isEntireTerrainSafePath(hunter, initial, PressureSettings.getTerrainMaxSafeDrop())
+				&& CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(hunter, initial, player);
+		context.assertTrue(!initialUsable,
+				"baseline MUST have a genuinely FAILED fresh vanilla route before expecting any lip break; path="
+						+ (initial == null ? "null" : "reached=" + initial.reachesTarget()
+								+ " end=" + (initial.getEnd() == null ? "null" : initial.getEnd().getBlockPos())));
+		int[] stage = {0};
+		long[] activeSince = {-1L};
+		long[] admittedAfterMove = {-1L};
+		long[] admittedAfterExit = {-1L};
+		long[] observedProbeCount = {traversal.getFreshProbeCount()};
+		int[] starts = {-1};
+		int[] previousWindup = {-1};
+		context.runAtEveryTick(() -> {
+			long freshCount = traversal.getFreshProbeCount();
+			if (freshCount > observedProbeCount[0] && !traversal.isBreachActive() && stage[0] == 0) {
+				context.assertTrue(traversal.getDebugSummary().contains("probe=FAILED"),
+						"admitted goal probe must actually FAIL before terrain work: " + traversal.getDebugSummary());
+			}
+			observedProbeCount[0] = freshCount;
+			if (stage[0] == 0) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				if (activeSince[0] < 0L
+						&& (claim == null || traversal.getActiveBreakWindupTicks() <= 0)) { return; }
+				context.assertTrue(claim != null && claim.actionBlock().equals(absoluteLip)
+						&& claim.reservationCell().equals(absoluteSource)
+						&& hunter.getBlockPos().equals(absoluteSource)
+						&& Math.pow(hunter.getX() - absoluteSource.getX() - 0.5D, 2)
+								+ Math.pow(hunter.getZ() - absoluteSource.getZ() - 0.5D, 2) <= 0.25D,
+						"natural traversal must own the exact lip from its actual centered source");
+				context.assertTrue(hunter.getTarget() == player && hunter.isValidLiveTarget(player)
+						&& traversal.getFreshProbeCount() >= 2L && traversal.isEscalationConfirmed(),
+						"exact BREAK requires the same live pursuit and confirmed fresh FAILED probes");
+				if (activeSince[0] < 0L) {
+					activeSince[0] = context.getTick();
+					starts[0] = traversal.getBreachStarts();
+					previousWindup[0] = traversal.getActiveBreakWindupTicks();
+					context.assertTrue(starts[0] == 1 && previousWindup[0] > 0,
+							"first genuine exact break must begin once and accumulate windup");
+					return;
+				}
+				context.assertTrue(traversal.getBreachStarts() == starts[0]
+						&& traversal.getActiveBreakWindupTicks() >= previousWindup[0],
+						"eight baseline ticks must retain original breaker and increasing windup");
+				previousWindup[0] = traversal.getActiveBreakWindupTicks();
+				if (context.getTick() - activeSince[0] < 8L) { return; }
+				player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(30, 2, 7))), 0, 0);
+				context.assertTrue(hunter.getTarget() == player && hunter.isValidLiveTarget(player),
+						"far movement must retain the identical valid live player identity");
+				Path moved = CrossedNaturalPathProbe.findFreshPathTo(hunter, player, 1);
+				boolean movedUsable = moved != null && moved.reachesTarget()
+						&& CrossedNavigationHelper.isEntireTerrainSafePath(hunter, moved, PressureSettings.getTerrainMaxSafeDrop())
+						&& CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(hunter, moved, player);
+				context.assertTrue(!movedUsable,
+						"far target must ALSO produce a genuine fresh FAILED route before claiming illegal reset");
+				admittedAfterMove[0] = freshCount;
+				stage[0] = 1;
+				return;
+			}
+			if (stage[0] == 1) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				context.assertTrue(hunter.getTarget() == player && hunter.isValidLiveTarget(player)
+						&& claim != null && claim.actionBlock().equals(absoluteLip)
+						&& claim.reservationCell().equals(absoluteSource)
+						&& traversal.getBreachStarts() == starts[0]
+						&& traversal.getActiveBreakWindupTicks() >= previousWindup[0],
+						"same-target far drift with FAILED vanilla path must preserve exact lip claim and windup: "
+								+ traversal.getDebugSummary());
+				previousWindup[0] = traversal.getActiveBreakWindupTicks();
+				if (freshCount <= admittedAfterMove[0]) { return; }
+				// Opening a separate two-high side exit leaves the original cracked lip intact.
+				context.setBlockState(sideExit, Blocks.AIR);
+				context.setBlockState(sideExit.up(), Blocks.AIR);
+				Path exit = CrossedNaturalPathProbe.findFreshPathTo(hunter, player, 1);
+				context.assertTrue(exit != null && exit.reachesTarget()
+						&& CrossedNavigationHelper.isEntireTerrainSafePath(hunter, exit, PressureSettings.getTerrainMaxSafeDrop())
+						&& CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(hunter, exit, player),
+						"opened two-high side exit must prove a genuinely safe complete vanilla route");
+				admittedAfterExit[0] = freshCount;
+				stage[0] = 2;
+				return;
+			}
+			if (stage[0] == 2 && freshCount > admittedAfterExit[0]) {
+				context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive()
+						&& traversal.getBreachStarts() == starts[0]
+						&& !com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+								hunter, absoluteLip, absoluteSource)
+						&& context.getBlockState(lip).isOf(Blocks.DIRT)
+						&& !hunter.getNavigation().isIdle(),
+						"first admitted usable side-exit probe must retire obsolete lip break and preserve natural navigation");
+				hunter.discard(); player.discard(); context.complete();
+			}
+		});
+		context.runAtTick(190L, () -> context.assertTrue(stage[0] == 2,
+				"natural Hunter never established and sustained legitimate cage lip breach: "
+						+ traversal.getDebugSummary() + " stage=" + stage[0]));
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_open_roof_real_player", tickLimit = 280)
+	public void openRoofNamedCrewKeepsActualPlayerPursuitBreakAcrossMovement(TestContext context) {
+		prepareDistantBreachArena(context, true);
+		for (int x = 3; x <= 7; x++) {
+			for (int z = 5; z <= 9; z++) {
+				context.setBlockState(new BlockPos(x, 5, z), Blocks.AIR);
+			}
+		}
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(12, 2, 7))), 0, 0);
+		player.setInvulnerable(true);
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(4, 2, 7));
+		named.setPersistent();
+		named.setTarget(player);
+		CrossedTraversalGoal traversal = named.getTraversalGoal();
+		BlockPos originalFeet = new BlockPos(8, 2, 7);
+		BlockPos alternateFeet = new BlockPos(8, 2, 9);
+		BlockPos farTarget = new BlockPos(30, 2, 7);
+		int[] stage = {0};
+		int[] starts = {-1};
+		int[] windup = {-1};
+		BlockPos[] claimed = {null};
+		long[] since = {-1L};
+		long[] exitOpened = {-1L};
+		context.runAtEveryTick(() -> {
+			if (stage[0] == 0) {
+				ExactClaim claim = activeExactClaim(traversal, named, true);
+				if (claim == null || traversal.getActiveBreakWindupTicks() <= 0) { return; }
+				context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(originalFeet))
+						|| claim.actionBlock().equals(context.getAbsolutePos(originalFeet.up())),
+						"real Named Crew must claim the intended wall entrance");
+				if (since[0] < 0L) {
+					since[0] = context.getTick();
+					starts[0] = traversal.getBreachStarts();
+					claimed[0] = claim.actionBlock();
+					windup[0] = traversal.getActiveBreakWindupTicks();
+					return;
+				}
+				context.assertTrue(named.getTarget() == player && traversal.isBreachActive()
+						&& traversal.getBreachStarts() == starts[0]
+						&& claimed[0].equals(claim.actionBlock())
+						&& traversal.getActiveBreakWindupTicks() >= windup[0],
+						"real AI must preserve the original break throughout baseline windup");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				if (context.getTick() - since[0] < 8L) { return; }
+				player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(14, 2, 9))), 0, 0);
+				stage[0] = 1;
+				return;
+			}
+			if (stage[0] == 1 || stage[0] == 2) {
+				ExactClaim claim = activeExactClaim(traversal, named, true);
+				context.assertTrue(named.getTarget() == player && claim != null
+						&& claimed[0].equals(claim.actionBlock())
+						&& traversal.getBreachStarts() == starts[0]
+						&& traversal.getActiveBreakWindupTicks() >= windup[0],
+						"moving around and away must not reset a live Named Crew's exact breaking progress");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				if (stage[0] == 1) {
+					player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(farTarget)), 0, 0);
+					stage[0] = 2;
+					return;
+				}
+				context.setBlockState(alternateFeet, Blocks.AIR);
+				context.setBlockState(alternateFeet.up(), Blocks.AIR);
+				exitOpened[0] = context.getTick();
+				stage[0] = 3;
+				return;
+			}
+			if (stage[0] == 3) {
+				if (traversal.hasPendingBreach()) {
+					context.assertTrue(traversal.getBreachStarts() == starts[0]
+							&& traversal.getActiveBreakWindupTicks() >= windup[0]
+							&& context.getTick() - exitOpened[0] < 8L,
+							"until probe admission, opening an exit cannot restart or damage the old breach");
+					windup[0] = traversal.getActiveBreakWindupTicks();
+					return;
+				}
+				context.assertTrue(!traversal.isBreachActive() && traversal.getBreachStarts() == starts[0]
+						&& context.getWorld().getBlockState(claimed[0]).isOf(Blocks.DIRT)
+						&& !named.getNavigation().isIdle(),
+						"real opened exit retires obsolete break without old wall damage and enables vanilla navigation");
+				named.discard(); player.discard(); context.complete();
+			}
+		});
+	}
+
+	private static void verifyDistantBreachContinuity(TestContext context, boolean openRoof) {
+		prepareDistantBreachArena(context, true);
+		if (openRoof) {
+			// The reported spruce trap has walls too tall to walk through but an open
+			// roof. Empty sky is not a body-sized vanilla path out of the enclosure.
+			for (int x = 3; x <= 7; x++) {
+				for (int z = 5; z <= 9; z++) {
+					context.setBlockState(new BlockPos(x, 5, z), Blocks.AIR);
+				}
+			}
+		}
+		VillagerEntity target = target(context, new BlockPos(12, 2, 7));
+		HunterCrossedEntity hunter = distantBreachHunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		BlockPos farSide = new BlockPos(30, 2, 7);
+		BlockPos originalFeet = new BlockPos(8, 2, 7);
+		BlockPos openedFeet = new BlockPos(8, 2, 9);
+		BlockPos irrelevantEdit = new BlockPos(6, 4, 8);
+		context.assertTrue(context.getBlockState(irrelevantEdit).isAir(), "irrelevant nearby cell starts empty inside the sealed chamber");
+		context.assertTrue(context.getBlockState(openedFeet).isOf(Blocks.BEDROCK)
+				&& context.getBlockState(openedFeet.up()).isOf(Blocks.BEDROCK), "alternate exit starts sealed at both body cells");
+		int[] stage = {0};
+		long[] activeSince = {-1L};
+		int[] starts = {-1};
+		int[] windup = {-1};
+		int[] continuedTicks = {0};
+		BlockPos[] claimedBlock = {null};
+		long[] exitOpenedAt = {-1L};
+		context.runAtEveryTick(() -> {
+			if (stage[0] == 0) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				context.assertTrue(activeSince[0] < 0 || claim != null && traversal.getActiveBreakWindupTicks() > 0,
+						"once observed, exact claim and initialized windup must survive all eight baseline ticks");
+				if (claim == null || traversal.getActiveBreakWindupTicks() <= 0) { return; }
+				context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(originalFeet))
+						|| claim.actionBlock().equals(context.getAbsolutePos(originalFeet.up())),
+						"sealed chamber offers exactly one legal two-high entrance");
+				if (activeSince[0] < 0) {
+					activeSince[0] = context.getTick();
+					claimedBlock[0] = claim.actionBlock();
+					starts[0] = traversal.getBreachStarts();
+					windup[0] = traversal.getActiveBreakWindupTicks();
+					return;
+				}
+				assertSameDistantBreach(context, traversal, hunter, target, claimedBlock[0], starts[0], windup[0],
+						"eight-tick baseline windup");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				if (context.getTick() - activeSince[0] < 8) { return; }
+				assertBeyondDistantBreachRange(context, hunter, farSide);
+				hunter.setAiDisabled(true);
+				target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(farSide)), 0, 0);
+				traversal.tick();
+				context.assertTrue(traversal.isBreachActive() && traversal.hasPendingBreach(),
+						"same live target beyond vanilla navigation range must not reset a confined escape breach");
+				context.assertEquals(traversal.getBreachStarts(), starts[0], "distant motion must not restart the exact service");
+				ExactClaim retained = activeExactClaim(traversal, hunter, true);
+				context.assertTrue(retained != null, "distant movement must preserve the original claim");
+				context.assertEquals(retained.actionBlock(), claimedBlock[0], "distant movement must preserve the exact obstruction");
+				context.assertTrue(traversal.getActiveBreakWindupTicks() >= windup[0],
+						"distant movement must preserve accumulated break progress");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT), "far movement cannot prematurely damage the entrance");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				stage[0] = 1;
+				return;
+			}
+			if (stage[0] == 1) {
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target, claimedBlock[0], starts[0], windup[0],
+						"continuing beyond vanilla range");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				if (++continuedTicks[0] >= 3) { stage[0] = 2; }
+				return;
+			}
+			if (stage[0] == 2) {
+				context.setBlockState(irrelevantEdit, Blocks.DIRT);
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target, claimedBlock[0], starts[0], windup[0],
+						"irrelevant chamber edit");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT), "irrelevant edit cannot damage the entrance");
+				stage[0] = 3;
+				return;
+			}
+			if (stage[0] == 3) {
+					// The target is far beyond the original drift limit. A complete fresh
+					// vanilla route to it outranks a local exit probe; otherwise the local
+					// probe must find the now-opened escape. Either route must use that exit.
+				assertBeyondDistantBreachRange(context, hunter, farSide);
+					context.setBlockState(openedFeet, Blocks.AIR);
+					context.setBlockState(openedFeet.up(), Blocks.AIR);
+					exitOpenedAt[0] = context.getTick();
+					stage[0] = 4;
+			}
+			if (stage[0] == 4) {
+					long probes = traversal.getFreshProbeCount();
+					traversal.tick();
+					if (traversal.getFreshProbeCount() == probes) {
+						assertSameDistantBreach(context, traversal, hunter, target, claimedBlock[0], starts[0], windup[0],
+								"opened exit awaiting shared vanilla probe admission");
+						context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+								&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT),
+								"denied probe cannot damage the old entrance");
+						context.assertTrue(context.getTick() - exitOpenedAt[0] < 8L,
+								"opened exit must receive a fresh probe after bounded budget retry");
+						windup[0] = traversal.getActiveBreakWindupTicks();
+						return;
+					}
+					context.assertTrue(traversal.getFreshProbeCount() > probes,
+						"opened exit must retire obsolete work on its first admitted fresh probe");
+				context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive(),
+						"a real opened exit must retire the old break despite retained distant target motion");
+				context.assertEquals(traversal.getBreachStarts(), starts[0], "obsolete breach must not restart");
+				context.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+						hunter, claimedBlock[0], context.getAbsolutePos(new BlockPos(7, 2, 7))),
+						"new safe exit releases the obsolete exact claim");
+					Path exitPath = hunter.getNavigation().getCurrentPath();
+					boolean crossesNewExit = false;
+					if (exitPath != null) {
+						for (int i = 0; i < exitPath.getLength(); i++) {
+							crossesNewExit |= exitPath.getNode(i).getBlockPos().equals(context.getAbsolutePos(openedFeet));
+						}
+					}
+					context.assertTrue(exitPath != null && !hunter.getNavigation().isIdle()
+						&& exitPath.reachesTarget() && exitPath.getEnd() != null
+						&& (exitPath.getEnd().getBlockPos().equals(context.getAbsolutePos(new BlockPos(9, 2, 9)))
+								|| exitPath.getEnd().getBlockPos().isWithinDistance(target.getBlockPos(), 1.5D))
+						&& crossesNewExit,
+						"vanilla must immediately take the new exit, prioritizing a complete live-target route if one exists; actual end="
+								+ (exitPath == null || exitPath.getEnd() == null ? "none" : exitPath.getEnd().getBlockPos()));
+				context.assertTrue(context.getWorld().getBlockState(claimedBlock[0]).isOf(Blocks.DIRT),
+						"opened natural exit prevents damage to the obsolete obstruction");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT), "both original aperture cells remain intact");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_cavity_is_not_exit", tickLimit = 280)
+	public void openingASealedOuterWallPocketCannotRetireTheUsefulEntrance(TestContext context) {
+		prepareDistantBreachArena(context, true);
+		// At x=8,z=9 the inner wall has a one-block-deep two-high cavity behind it.
+		// Its exterior side is separately sealed, while x=9,z=7 remains connected
+		// to the target outside. Opening the inner wall is NOT a usable escape.
+		for (int y = 2; y <= 4; y++) {
+			context.setBlockState(new BlockPos(9, y, 8), Blocks.BEDROCK);
+			context.setBlockState(new BlockPos(9, y, 10), Blocks.BEDROCK);
+			context.setBlockState(new BlockPos(10, y, 9), Blocks.BEDROCK);
+		}
+		context.setBlockState(new BlockPos(9, 4, 9), Blocks.BEDROCK);
+		VillagerEntity target = target(context, new BlockPos(12, 2, 7));
+		HunterCrossedEntity hunter = distantBreachHunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		BlockPos original = new BlockPos(8, 2, 7);
+		BlockPos pocket = new BlockPos(8, 2, 9);
+		BlockPos usableExit = new BlockPos(8, 2, 5);
+		BlockPos farSide = new BlockPos(30, 2, 7);
+		int[] stage = {0};
+		long[] activeSince = {-1L};
+		int[] starts = {-1};
+		int[] windup = {-1};
+		BlockPos[] claimed = {null};
+		long[] exitOpenedAt = {-1L};
+		context.runAtEveryTick(() -> {
+			if (stage[0] == 0) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				if (claim == null || traversal.getActiveBreakWindupTicks() <= 0) { return; }
+				context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(original))
+						|| claim.actionBlock().equals(context.getAbsolutePos(original.up())),
+						"double-wall fixture must first claim the real original entrance");
+				if (activeSince[0] < 0) { activeSince[0] = context.getTick(); return; }
+				if (context.getTick() - activeSince[0] < 8) { return; }
+				starts[0] = traversal.getBreachStarts();
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				claimed[0] = claim.actionBlock();
+				assertBeyondDistantBreachRange(context, hunter, farSide);
+				hunter.setAiDisabled(true);
+				target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(farSide)), 0, 0);
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target, claimed[0], starts[0], windup[0],
+						"far target with a separate sealed cavity");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				stage[0] = 1;
+				return;
+			}
+			if (stage[0] == 1) {
+				context.setBlockState(pocket, Blocks.AIR);
+				context.setBlockState(pocket.up(), Blocks.AIR);
+				context.assertTrue(context.getBlockState(new BlockPos(10, 2, 9)).isOf(Blocks.BEDROCK)
+						&& context.getBlockState(new BlockPos(10, 3, 9)).isOf(Blocks.BEDROCK),
+						"the opened cavity is still sealed away from exterior space");
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target, claimed[0], starts[0], windup[0],
+						"body-sized opening into a dead-end cavity");
+				context.assertTrue(context.getBlockState(original).isOf(Blocks.DIRT)
+						&& context.getBlockState(original.up()).isOf(Blocks.DIRT),
+						"dead-end pocket cannot prematurely damage the true entrance");
+				stage[0] = 2;
+				return;
+			}
+			if (stage[0] == 2) {
+				context.setBlockState(usableExit, Blocks.AIR);
+				context.setBlockState(usableExit.up(), Blocks.AIR);
+				exitOpenedAt[0] = context.getTick();
+				stage[0] = 3;
+			}
+			if (stage[0] == 3) {
+				long probes = traversal.getFreshProbeCount();
+				traversal.tick();
+				if (traversal.getFreshProbeCount() == probes) {
+					// A denied shared probe must retain the exact claim and leave blocks intact.
+					assertSameDistantBreach(context, traversal, hunter, target, claimed[0], starts[0], windup[0],
+							"opened exit awaiting vanilla probe budget");
+					context.assertTrue(context.getBlockState(original).isOf(Blocks.DIRT)
+							&& context.getBlockState(original.up()).isOf(Blocks.DIRT),
+							"denied probe cannot damage the obsolete entrance");
+					context.assertTrue(context.getTick() - exitOpenedAt[0] < 8L,
+							"opened exterior exit must receive a fresh probe after bounded budget retry");
+					windup[0] = traversal.getActiveBreakWindupTicks();
+					return;
+				}
+				context.assertTrue(traversal.getFreshProbeCount() > probes,
+						"a genuinely opened exterior exit retires the break on its first admitted fresh probe");
+				context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive(),
+						"a safe exterior exit immediately retires the original exact break");
+				context.assertEquals(traversal.getBreachStarts(), starts[0], "no restarted break after finding exterior exit");
+				context.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+						hunter, claimed[0], context.getAbsolutePos(new BlockPos(7, 2, 7))),
+						"genuinely opened exterior releases the stale claim");
+				Path route = hunter.getNavigation().getCurrentPath();
+				boolean throughExit = false;
+				if (route != null) {
+					for (int i = 0; i < route.getLength(); i++) {
+						throughExit |= route.getNode(i).getBlockPos().equals(context.getAbsolutePos(usableExit));
+					}
+				}
+				context.assertTrue(route != null && route.reachesTarget() && throughExit,
+						"vanilla must leave through the actual exterior exit, never the sealed pocket");
+				context.assertTrue(context.getWorld().getBlockState(claimed[0]).isOf(Blocks.DIRT)
+						&& context.getBlockState(original).isOf(Blocks.DIRT)
+						&& context.getBlockState(original.up()).isOf(Blocks.DIRT),
+						"both original entrance cells remain untouched after using exterior exit");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_dead_end_pocket_not_exit", tickLimit = 280)
+	public void twoLayerWallPocketCannotRetireConfinedBreachUntilRealExitOpens(TestContext context) {
+		prepareDistantBreachArena(context, true);
+		BlockPos originalFeet = new BlockPos(8, 2, 7);
+		BlockPos pocketOpening = new BlockPos(8, 2, 5);
+		BlockPos pocket = new BlockPos(9, 2, 5);
+		BlockPos realExit = new BlockPos(8, 2, 9);
+		BlockPos farTarget = new BlockPos(30, 2, 7);
+		// x=8 is the original chamber shell, x=9 is exactly one empty pocket cell,
+		// and x=10 plus z=4/6 and the roof form the second, unbreakable wall.
+		// The certified original exterior at x=9,z=7 still reaches the initial target.
+		for (int y = 2; y <= 5; y++) {
+			context.setBlockState(new BlockPos(10, y, 5), Blocks.BEDROCK);
+			context.setBlockState(new BlockPos(9, y, 4), Blocks.BEDROCK);
+			context.setBlockState(new BlockPos(9, y, 6), Blocks.BEDROCK);
+		}
+		context.setBlockState(pocket.up(3), Blocks.BEDROCK);
+		context.assertTrue(context.getBlockState(pocket).isAir() && context.getBlockState(pocket.up()).isAir()
+				&& context.getBlockState(pocketOpening).isOf(Blocks.BEDROCK)
+				&& context.getBlockState(pocketOpening.up()).isOf(Blocks.BEDROCK)
+				&& context.getBlockState(new BlockPos(10, 2, 5)).isOf(Blocks.BEDROCK),
+				"the shell hole initially leads only into a one-cell-deep, roofed, two-layer dead-end pocket");
+		VillagerEntity target = target(context, new BlockPos(12, 2, 7));
+		HunterCrossedEntity hunter = distantBreachHunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		long[] activeSince = {-1L};
+		int[] starts = {-1};
+		int[] windup = {-1};
+		int[] pocketTicks = {0};
+		long[] pocketProbe = {-1L};
+		long[] realExitOpenedAt = {-1L};
+		BlockPos[] originalClaim = {null};
+		int[] stage = {0};
+		context.runAtEveryTick(() -> {
+			if (stage[0] == 0) {
+				ExactClaim claim = activeExactClaim(traversal, hunter, true);
+				context.assertTrue(activeSince[0] < 0L || claim != null && traversal.getActiveBreakWindupTicks() > 0,
+						"the eight-tick baseline must keep its actual claimed break alive");
+				if (claim == null || traversal.getActiveBreakWindupTicks() <= 0) { return; }
+				context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(originalFeet))
+						|| claim.actionBlock().equals(context.getAbsolutePos(originalFeet.up())),
+						"dead-end fixture must start breaking the one legitimate entrance, not the pocket");
+				if (activeSince[0] < 0L) {
+					activeSince[0] = context.getTick();
+					originalClaim[0] = claim.actionBlock();
+					starts[0] = traversal.getBreachStarts();
+					windup[0] = traversal.getActiveBreakWindupTicks();
+					return;
+				}
+				assertSameDistantBreach(context, traversal, hunter, target,
+						originalClaim[0], starts[0], windup[0], "sealed pocket baseline");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				if (context.getTick() - activeSince[0] < 8L) { return; }
+				assertBeyondDistantBreachRange(context, hunter, farTarget);
+				hunter.setAiDisabled(true);
+				target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(farTarget)), 0, 0);
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target,
+						originalClaim[0], starts[0], windup[0], "far target before false opening");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				stage[0] = 1;
+				return;
+			}
+			if (stage[0] == 1) {
+				pocketProbe[0] = traversal.getFreshProbeCount();
+				context.setBlockState(pocketOpening, Blocks.AIR);
+				context.setBlockState(pocketOpening.up(), Blocks.AIR);
+				context.assertTrue(context.getBlockState(pocket).isAir()
+						&& context.getBlockState(new BlockPos(10, 2, 5)).isOf(Blocks.BEDROCK)
+						&& context.getBlockState(new BlockPos(9, 2, 6)).isOf(Blocks.BEDROCK),
+						"two-high opening reaches an isolated pocket, never the certified original exterior");
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target,
+						originalClaim[0], starts[0], windup[0], "two-high dead-end pocket opening");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT),
+						"a false exit must not prematurely mutate the original entrance");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				stage[0] = 2;
+				return;
+			}
+			if (stage[0] == 2) {
+				traversal.tick();
+				assertSameDistantBreach(context, traversal, hunter, target,
+						originalClaim[0], starts[0], windup[0], "dead-end pocket after repeated fresh probes");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				if (++pocketTicks[0] < 3 || traversal.getFreshProbeCount() <= pocketProbe[0]) {
+					context.assertTrue(pocketTicks[0] < 8,
+							"false pocket must receive a fresh objective probe after bounded shared-budget retry");
+					return;
+				}
+				context.assertTrue(traversal.getFreshProbeCount() > pocketProbe[0],
+						"false exit must be rejected after a real fresh objective probe, not hidden by denied probing");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT),
+						"false exit cannot spend the original breach during the observation window");
+				stage[0] = 3;
+				return;
+			}
+			if (stage[0] == 3) {
+				// The useful opening reaches x=9,z=9 and then the *original* exterior root
+				// at x=9,z=7. Keep the far target and reduced navigation range unchanged.
+				assertBeyondDistantBreachRange(context, hunter, farTarget);
+				context.assertTrue(context.getBlockState(realExit).isOf(Blocks.BEDROCK)
+						&& context.getBlockState(realExit.up()).isOf(Blocks.BEDROCK),
+						"the genuine exit must remain sealed until this final stage");
+				context.setBlockState(realExit, Blocks.AIR);
+				context.setBlockState(realExit.up(), Blocks.AIR);
+			realExitOpenedAt[0] = context.getTick();
+			stage[0] = 4;
+			}
+			if (stage[0] == 4) {
+			long probes = traversal.getFreshProbeCount();
+			traversal.tick();
+			if (traversal.getFreshProbeCount() == probes) {
+				assertSameDistantBreach(context, traversal, hunter, target,
+						originalClaim[0], starts[0], windup[0], "real exit awaiting shared vanilla probe admission");
+				context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+						&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT),
+						"denied probe cannot damage the original entrance");
+				context.assertTrue(context.getTick() - realExitOpenedAt[0] < 8L,
+						"connected exit must receive a fresh probe after bounded budget retry");
+				windup[0] = traversal.getActiveBreakWindupTicks();
+				return;
+			}
+			context.assertTrue(traversal.getFreshProbeCount() > probes,
+						"genuine exit must retire old work on its first admitted fresh probe");
+			context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive(),
+					"only the connected two-high opening may retire the claimed breach");
+			context.assertEquals(traversal.getBreachStarts(), starts[0], "opening the real exit cannot restart the old break");
+			context.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+						hunter, originalClaim[0], context.getAbsolutePos(new BlockPos(7, 2, 7))),
+					"the actual exact claim must release after a usable exit opens");
+			Path path = hunter.getNavigation().getCurrentPath();
+			boolean crossesRealExit = false;
+			if (path != null) {
+				for (int i = 0; i < path.getLength(); i++) {
+					crossesRealExit |= path.getNode(i).getBlockPos().equals(context.getAbsolutePos(realExit));
+				}
+			}
+			context.assertTrue(path != null && !hunter.getNavigation().isIdle() && path.reachesTarget()
+					&& path.getEnd() != null && crossesRealExit
+					&& (path.getEnd().getBlockPos().equals(context.getAbsolutePos(new BlockPos(9, 2, 7)))
+							|| path.getEnd().getBlockPos().isWithinDistance(target.getBlockPos(), 1.5D)),
+					"fresh vanilla route must cross the genuinely connected exit, never the false pocket");
+			context.assertTrue(context.getBlockState(originalFeet).isOf(Blocks.DIRT)
+					&& context.getBlockState(originalFeet.up()).isOf(Blocks.DIRT),
+					"usable exit prevents damage to both obsolete entrance blocks");
+			hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_unconfined_far_breach_cancel", tickLimit = 280)
+	public void unconfinedWallMustCancelExactBreachAfterSameTargetMovesFar(TestContext context) {
+		assertDistantBreachInvalidation(context, false);
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v4_target_enters_chamber_cancel", tickLimit = 280)
+	public void targetEnteringSealedChamberMustCancelObsoleteEntrance(TestContext context) {
+		assertDistantBreachInvalidation(context, true);
+	}
+
+	private static void assertDistantBreachInvalidation(TestContext context, boolean targetEntersChamber) {
+		prepareDistantBreachArena(context, targetEntersChamber);
+		VillagerEntity target = target(context, new BlockPos(12, 2, 7));
+		HunterCrossedEntity hunter = distantBreachHunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		BlockPos entrance = new BlockPos(8, 2, 7);
+		BlockPos destination = targetEntersChamber ? new BlockPos(5, 2, 8) : new BlockPos(30, 2, 7);
+		long[] activeSince = {-1L};
+		context.runAtEveryTick(() -> {
+			ExactClaim claim = activeExactClaim(traversal, hunter, true);
+			if (claim == null || traversal.getActiveBreakWindupTicks() <= 0) { return; }
+			context.assertTrue(claim.actionBlock().equals(context.getAbsolutePos(entrance))
+					|| claim.actionBlock().equals(context.getAbsolutePos(entrance.up())),
+					"negative fixture must first own the exact unmodified entrance");
+			if (activeSince[0] < 0L) { activeSince[0] = context.getTick(); return; }
+			if (context.getTick() - activeSince[0] < 8L) { return; }
+			if (!targetEntersChamber) { assertBeyondDistantBreachRange(context, hunter, destination); }
+			int starts = traversal.getBreachStarts();
+			int windup = traversal.getActiveBreakWindupTicks();
+			context.assertTrue(windup > 0, "negative fixture must interrupt genuine break windup");
+			hunter.setAiDisabled(true);
+			target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(destination)), 0, 0);
+			traversal.tick();
+			context.assertTrue(!traversal.hasPendingBreach() && !traversal.isBreachActive(),
+					targetEntersChamber ? "target inside the sealed room makes the entrance obsolete"
+							: "a non-confined obstruction must not retain distant same-target break windup");
+			context.assertEquals(traversal.getBreachStarts(), starts, "invalidation cannot restart the exact breaker");
+			context.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+					hunter, claim.actionBlock(), claim.reservationCell()), "invalidated break releases its exact claim");
+			context.assertTrue(context.getBlockState(entrance).isOf(Blocks.DIRT)
+					&& context.getBlockState(entrance.up()).isOf(Blocks.DIRT), "invalidated windup must not damage either entrance cell");
+			if (targetEntersChamber) {
+				context.assertTrue(!hunter.getNavigation().isIdle(), "a safe in-room route takes precedence over the obsolete entrance");
+			}
+			hunter.discard(); target.discard(); context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v4_unloaded", tickLimit = 100)
+	public void unloadedBreachContextCancelsWithoutLoadingChunks(TestContext context) {
+		arena(context); wall(context, 6);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+			HunterCrossedEntity hunter = hunter(context, target);
+			hunter.setAiDisabled(true);
+			hunter.getNavigation().setRangeMultiplier(0.0F);
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal(); traversal.start();
+		BlockPos unloaded = new BlockPos(20000000, 64, 20000000);
+		context.assertTrue(!context.getWorld().isChunkLoaded(new ChunkPos(unloaded).toLong()), "fixture chunk starts unloaded");
+		context.runAtEveryTick(() -> {
+			traversal.tick();
+			if (!traversal.hasPendingBreach()) { return; }
+			// Simulate a captured route cell crossing the loaded boundary. No world read is allowed there.
+			try {
+				java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField("taskTerrain");
+				field.setAccessible(true);
+				Object terrain = field.get(traversal);
+				java.util.Map.class.getMethod("put", Object.class, Object.class).invoke(terrain, unloaded, Blocks.DIRT.getDefaultState());
+			} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+			hunter.setOnGround(false); traversal.tick();
+			context.assertTrue(!traversal.hasPendingBreach(), "unloaded work cancels even when probing is denied");
+			context.assertEquals(traversal.getBreachStarts(), 0, "unloaded work never reaches executor");
+			context.assertTrue(!context.getWorld().isChunkLoaded(new ChunkPos(unloaded).toLong()), "validation never loads the missing chunk");
+			context.assertTrue(context.getBlockState(new BlockPos(4, 2, 3)).isOf(Blocks.DIRT)
+					&& context.getBlockState(new BlockPos(4, 3, 3)).isOf(Blocks.DIRT), "unloaded work cannot mutate");
+			hunter.discard(); target.discard(); context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_invalidation", tickLimit = 60)
+	public void objectiveReplacementLossExpiryAndForeignDimensionCancelOldWork(TestContext context) {
+		arena(context);
+		VillagerEntity first = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, first);
+		hunter.setAiDisabled(true);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		traversal.start(); traversal.tick();
+		context.assertTrue(!hunter.getNavigation().isIdle(), "initial target receives a route");
+		VillagerEntity second = target(context, new BlockPos(5, 2, 5));
+		long replacementProbes = traversal.getFreshProbeCount();
+		hunter.setTarget(second); traversal.tick();
+		context.assertEquals(traversal.getFreshProbeCount(), replacementProbes + 1L, "same-tick replacement receives exactly one fresh probe");
+			context.assertTrue(hunter.getNavigation().getCurrentPath() != null
+					&& hunter.getNavigation().getCurrentPath().getEnd().getBlockPos().isWithinDistance(second.getBlockPos(), 1.5D),
+					"replacement probe installs a route to the new target");
+			context.assertTrue(traversal.getObjective().target() == second, "replacement invalidates exact target identity immediately");
+			Path replacementRoute = hunter.getNavigation().getCurrentPath();
+			first.discard();
+			second.discard(); traversal.tick();
+			TraversalObjective afterTargetLoss = traversal.getObjective();
+			context.assertTrue(hunter.getTarget() == null
+					&& (afterTargetLoss == null || afterTargetLoss.kind() != TraversalObjective.Kind.PURSUIT),
+					"target loss retires the old pursuit even if another provider takes over");
+			if (afterTargetLoss == null) {
+				context.assertTrue(hunter.getNavigation().isIdle(), "no replacement objective means the old pursuit route must stop");
+			} else {
+				context.assertTrue(hunter.getNavigation().getCurrentPath() != replacementRoute,
+						"a replacement objective cannot retain the lost target's owned route");
+			}
+			VillagerEntity foreign = EntityType.VILLAGER.create(context.getWorld().getServer().getWorld(World.NETHER));
+			hunter.setTarget(foreign); traversal.tick();
+			TraversalObjective afterForeignTarget = traversal.getObjective();
+			context.assertTrue(hunter.getTarget() == null
+					&& (afterForeignTarget == null || afterForeignTarget.kind() != TraversalObjective.Kind.PURSUIT),
+					"foreign-dimension reference cannot create a pursuit objective");
+			hunter.setHuntingPartyInvestigationTarget(context.getAbsolutePos(new BlockPos(5, 2, 3)), 1L);
+			traversal.tick();
+			context.assertTrue(traversal.getObjective() != null && traversal.getObjective().kind() == TraversalObjective.Kind.HUNT,
+					"live coordinate assignment is offered as the active hunt");
+			Path huntRoute = hunter.getNavigation().getCurrentPath();
+			context.runAtTick(5L, () -> {
+				traversal.tick();
+				TraversalObjective afterExpiry = traversal.getObjective();
+				context.assertTrue(afterExpiry == null || afterExpiry.kind() != TraversalObjective.Kind.HUNT,
+						"expired assignment retires its hunt objective: " + traversal.getDebugSummary() + " target=" + hunter.getTarget());
+				if (afterExpiry == null) {
+					context.assertTrue(hunter.getNavigation().isIdle(), "no replacement objective means the expired hunt route must stop");
+				} else {
+					context.assertTrue(hunter.getNavigation().getCurrentPath() != huntRoute,
+							"a replacement objective cannot retain the expired hunt-owned route");
+				}
+				hunter.discard(); first.discard(); foreign.discard(); context.complete();
+			});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_close_wall")
+	public void closeSolidWallCannotProduceCombatReadinessOrAttack(TestContext context) {
+		arena(context);
+		wall(context, 6);
+			VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+			target.setInvulnerable(false);
+			ArrivalCountingHunter hunter = arrivalCountingHunter(context, target);
+		hunter.setAiDisabled(true);
+		// Exercise the former distance <= BODY_APPROACH_STEP fast path with an embedded near-column target.
+		Vec3d mobPos = context.getAbsolute(new Vec3d(3.9D, 2.0D, 3.5D));
+		Vec3d targetPos = context.getAbsolute(new Vec3d(4.3D, 2.0D, 3.5D));
+		hunter.refreshPositionAndAngles(mobPos.x, mobPos.y, mobPos.z, 0.0F, 0.0F);
+		target.refreshPositionAndAngles(targetPos.x, targetPos.y, targetPos.z, 0.0F, 0.0F);
+		context.assertTrue(!CrossedNavigationHelper.hasBodySizedApproach(hunter, target), "near-column shortcut must still check collision");
+		CrossedTraversalMeleeGoal melee = new CrossedTraversalMeleeGoal(hunter);
+		float health = target.getHealth();
+		melee.tick();
+		context.assertEquals(target.getHealth(), health, "attack-only melee must not attack through solid terrain");
+		context.setBlockState(new BlockPos(4, 2, 3), Blocks.AIR);
+		context.setBlockState(new BlockPos(4, 3, 3), Blocks.AIR);
+		context.setBlockState(new BlockPos(4, 4, 3), Blocks.AIR);
+		context.assertTrue(CrossedNavigationHelper.isReadyForMelee(hunter, target), "same close geometry is ready when opened");
+		melee.tick();
+		context.assertTrue(target.getHealth() < health, "attack-only melee retains actual damage");
+		hunter.discard(); target.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_short_wall")
+	public void oneBlockWallRequiresPhysicalClearanceBeforeMelee(TestContext context) {
+		arena(context);
+		for (int z = 1; z <= 3; z++) {
+			context.setBlockState(new BlockPos(4, 2, z), Blocks.STONE);
+		}
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		target.setInvulnerable(false);
+		ArrivalCountingHunter hunter = arrivalCountingHunter(context, target);
+		hunter.setAiDisabled(true);
+		// Close around the wall's end: neither body intersects it, but the direct sweep cuts its corner.
+		Vec3d pos = context.getAbsolute(new Vec3d(3.65D, 2.0D, 3.5D));
+		hunter.refreshPositionAndAngles(pos.x, pos.y, pos.z, 0.0F, 0.0F);
+		Vec3d targetPos = context.getAbsolute(new Vec3d(4.5D, 2.0D, 4.35D));
+		target.refreshPositionAndAngles(targetPos.x, targetPos.y, targetPos.z, 0.0F, 0.0F);
+		context.assertTrue(hunter.isInAttackRange(target), "fixture must be within ordinary attack range");
+		context.assertTrue(hunter.canSee(target), "eye visibility must not be what rejects the short wall");
+		context.assertTrue(CrossedNavigationHelper.hasBodySizedApproach(hunter, target),
+				"navigation must retain hypothetical one-block step feasibility");
+		context.assertTrue(!CrossedNavigationHelper.isReadyForMelee(hunter, target),
+				"an unperformed step over a full block cannot certify immediate melee");
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		hunter.resetArrivalLosChecks();
+		traversal.start(); traversal.tick();
+		context.assertEquals(hunter.arrivalLosChecks, 1,
+				"one traversal tick must reuse one close-pursuit LOS/body-readiness evaluation");
+		context.assertTrue(traversal.getFreshProbeCount() > 0, "arrival assertion must follow an actual probe");
+		context.assertTrue(!traversal.hasArrived(), "short wall must not produce traversal arrival");
+		CrossedTraversalMeleeGoal melee = new CrossedTraversalMeleeGoal(hunter);
+		float health = target.getHealth();
+		for (int attempt = 0; attempt < 3; attempt++) { melee.tick(); }
+		context.assertEquals(target.getHealth(), health, "no damage may pass through the short wall");
+		context.setBlockState(new BlockPos(4, 2, 3), Blocks.AIR);
+		context.assertTrue(CrossedNavigationHelper.isReadyForMelee(hunter, target), "opening restores melee readiness");
+		melee.tick();
+		context.assertTrue(target.getHealth() < health, "opening restores actual melee damage");
+		hunter.discard(); target.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_melee_elevation")
+	public void physicalSlabStairAndBlockElevationRetainsMelee(TestContext context) {
+		arena(context);
+		BlockState[] supports = {Blocks.STONE_SLAB.getDefaultState(),
+				Blocks.STONE_STAIRS.getDefaultState(), Blocks.STONE.getDefaultState()};
+		double[] heights = {2.5D, 3.0D, 3.0D};
+		for (int i = 0; i < supports.length; i++) {
+			context.setBlockState(new BlockPos(3, 2, 3), supports[i]);
+			VillagerEntity target = target(context, new BlockPos(4, 2, 3));
+			target.setInvulnerable(false);
+			HunterCrossedEntity hunter = hunter(context, target);
+			hunter.setAiDisabled(true);
+			Vec3d pos = context.getAbsolute(new Vec3d(3.5D, heights[i], 3.65D));
+			hunter.refreshPositionAndAngles(pos.x, pos.y, pos.z, 0.0F, 0.0F);
+			context.assertTrue(CrossedNavigationHelper.isReadyForMelee(hunter, target),
+					"actual supported elevation must retain melee: " + supports[i]);
+			float health = target.getHealth();
+			new CrossedTraversalMeleeGoal(hunter).tick();
+			context.assertTrue(target.getHealth() < health, "elevated melee must deal damage: " + supports[i]);
+			hunter.discard(); target.discard();
+		}
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_fresh_probe")
+	public void freshProbeAndRetirementPreserveNewNavigation(TestContext context) {
+		arena(context);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		hunter.setAiDisabled(true);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		traversal.start(); traversal.tick();
+		Path live = hunter.getNavigation().getCurrentPath();
+		context.assertTrue(live != null, "initial fresh route installed");
+		Path fresh = CrossedNaturalPathProbe.findFreshPathTo(hunter, target, 1);
+		context.assertTrue(fresh != null && fresh != live, "probe must recompute instead of returning cached live path");
+		context.assertTrue(hunter.getNavigation().getCurrentPath() == live, "probe must preserve active navigator");
+		Path replacement = CrossedNaturalPathProbe.findFreshPathTo(hunter, context.getAbsolutePos(new BlockPos(2, 2, 5)), 0);
+		context.assertTrue(replacement != null && hunter.getNavigation().startMovingAlong(replacement, 1.0D), "independent replacement route installed");
+		Path installed = hunter.getNavigation().getCurrentPath();
+		traversal.stop();
+		context.assertTrue(hunter.getNavigation().getCurrentPath() == installed, "retirement must not stop another owner's new path");
+		hunter.discard(); target.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_elevated", tickLimit = 80)
+	public void groundBelowTreeTargetIsNotACompletedChase(TestContext context) {
+		arena(context);
+		for (int y = 2; y <= 4; y++) { context.setBlockState(new BlockPos(5, y, 3), Blocks.OAK_LOG); }
+		VillagerEntity target = target(context, new BlockPos(5, 5, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		Map<BlockPos, BlockState> terrain = snapshot(context);
+		int budget = hunter.getBuildBlocksAvailable();
+		context.runAtEveryTick(() -> {
+			int placed = assertOnlyConstruction(context, terrain);
+			context.assertEquals(hunter.getBuildBlocksAvailable(), budget - placed, "tree access pays for every support");
+			context.assertTrue(!hunter.getTraversalGoal().hasArrived() || CrossedNavigationHelper.isReadyForMelee(hunter, target),
+					"ground near trunk cannot satisfy elevated objective");
+			for (int y = 2; y <= 4; y++) {
+				context.assertTrue(context.getBlockState(new BlockPos(5, y, 3)).isOf(Blocks.OAK_LOG), "construction must not breach the tree");
+			}
+			if (context.getTick() == 60L) {
+				context.assertTrue(hunter.getTraversalGoal().getObjective().position().equals(target.getBlockPos()), "exact elevated objective must survive partial approach");
+				context.assertTrue(placed > 0 && hunter.getTraversalGoal().getConstructionStarts() > 0, "confirmed height obstruction must produce bounded construction");
+				context.assertTrue(context.getRelative(hunter.getPos()).y > 2.5D, "construction must provide actual vertical progress: " + hunter.getTerrainDebugSummary());
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_air_and_unloaded")
+	public void airAndUnloadedDestinationsNeverCountAsFailedProbes(TestContext context) {
+		arena(context);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		hunter.setAiDisabled(true);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		hunter.setOnGround(false);
+		traversal.start(); traversal.tick();
+		context.assertEquals(traversal.getFreshProbeCount(), 0L, "airborne vanilla unavailability must be UNKNOWN");
+		context.assertTrue(!traversal.isEscalationConfirmed(), "airborne state must not authorize terrain");
+		hunter.setOnGround(true);
+		BlockPos unloaded = context.getAbsolutePos(new BlockPos(1000000, 2, 1000000));
+		context.assertTrue(!context.getWorld().isChunkLoaded(new ChunkPos(unloaded).toLong()), "fixture destination must already be unloaded");
+		TraversalObjective[] offered = {new TraversalObjective(TraversalObjective.Kind.STRUCTURE_SEARCH, null,
+				context.getWorld().getRegistryKey(), context.getAbsolutePos(new BlockPos(5, 2, 3)), null, 1.0D, 0.0D, false)};
+		CrossedTraversalGoal providerDriven = new CrossedTraversalGoal(hunter, List.of(mob -> offered[0]));
+		providerDriven.start(); providerDriven.tick();
+		context.assertTrue(!hunter.getNavigation().isIdle(), "loaded provider destination must receive a natural route");
+		offered[0] = new TraversalObjective(TraversalObjective.Kind.STRUCTURE_SEARCH, null,
+				context.getWorld().getRegistryKey(), unloaded, null, 1.0D, 0.0D, false);
+		long probes = providerDriven.getFreshProbeCount();
+		providerDriven.tick();
+		context.assertTrue(providerDriven.getObjective() == null && hunter.getNavigation().isIdle(), "unloading invalidates previous travel immediately");
+		context.assertEquals(providerDriven.getFreshProbeCount(), probes, "unloaded objective must never reach the pathfinder");
+		context.assertTrue(!context.getWorld().isChunkLoaded(new ChunkPos(unloaded).toLong()), "traversal must not load destination chunks");
+		hunter.discard(); target.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_swimming", tickLimit = 180)
+	public void vanillaShallowWaterChaseDoesNotRequestTerrainWork(TestContext context) {
+		arena(context);
+		for (int x = 1; x <= 6; x++) {
+			for (int z = 1; z <= 6; z++) { context.setBlockState(new BlockPos(x, 2, z), Blocks.WATER); }
+		}
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int budget = hunter.getBuildBlocksAvailable();
+		context.runAtEveryTick(() -> {
+			context.assertTrue(!hunter.getTraversalGoal().isEscalationConfirmed(), "usable water chase must not request mining/building: " + hunter.getTraversalGoal().getDebugSummary());
+			context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "swimming preserves the build budget");
+			if (CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+				context.assertTrue(hunter.getTraversalGoal().getFreshProbeCount() > 0L, "water chase must use fresh vanilla navigation");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_bridge", tickLimit = 300)
+	public void v2BuildsExactBridgeAndReturnsToVanilla(TestContext context) {
+		arena(context);
+		gap(context);
+		VillagerEntity target = target(context, new BlockPos(6, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int budget = hunter.getBuildBlocksAvailable();
+		Map<BlockPos, BlockState> before = snapshot(context);
+		int[] previousPlaced = {0};
+		context.runAtEveryTick(() -> {
+			int placed = assertOnlyConstruction(context, before);
+			if (placed > previousPlaced[0]) {
+				context.assertTrue(hunter.handSwinging, "every V2 support commit publishes a server hand swing");
+			}
+			previousPlaced[0] = placed;
+			context.assertEquals(hunter.getBuildBlocksAvailable(), budget - placed, "each bridge support consumes exactly one block");
+			if (CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+				context.assertTrue(placed >= 1 && placed <= 2, "bounded bridge must actually be constructed");
+				context.assertTrue(hunter.getTraversalGoal().getConstructionStarts() >= placed, "exact tasks replan after placement");
+				context.assertTrue(!hunter.getTraversalGoal().hasPendingConstruction(), "usable natural route must retire construction");
+				hunter.discard(); target.discard(); context.complete();
+			}
+			if (context.getTick() == 290L) {
+				context.throwGameTestException("bridge stalled: " + hunter.getTerrainDebugSummary() + " pos=" + context.getRelative(hunter.getPos()));
+			}
+		});
+	}
+
+	// Live jungle trace 2026-09-25 (ticks 2491-2522, 2537-2568, 2704-2722, 2723-2744): after each
+	// completed support the next fresh probe adopted vanilla's partial path onto that same support,
+	// which discarded the confirmed escalation, so every further block waited for two new failed
+	// probes ten ticks apart while the actor stood still on its own bridge.
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_bridge_continuity", tickLimit = 300)
+	public void consecutiveBridgeSupportsDoNotReEscalateAfterStandingOnTheirOwnSupport(TestContext context) {
+		arena(context);
+		// Contain the lava inside the template: spreading lava would legitimately invalidate the
+		// planned supports' terrain snapshots and hide the escalation behaviour under test.
+		for (int x = 2; x <= 6; x++) {
+			for (int z = 0; z <= 7; z++) { context.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK); }
+		}
+		for (int x = 3; x <= 5; x++) {
+			for (int z = 1; z <= 6; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.AIR);
+				context.setBlockState(new BlockPos(x, 0, z), Blocks.LAVA);
+			}
+		}
+		VillagerEntity target = target(context, new BlockPos(6, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		Map<BlockPos, BlockState> lava = new HashMap<>();
+		BlockPos.iterate(2, 0, 0, 6, 0, 7).forEach(pos -> lava.put(pos.toImmutable(), context.getBlockState(pos)));
+		int budget = hunter.getBuildBlocksAvailable();
+		Map<BlockPos, BlockState> before = snapshot(context);
+		int[] previousPlaced = {0};
+		long[] placedAt = {-1L};
+		long[] probesAtPlacement = {-1L};
+		long[] placedWorldTime = {Long.MIN_VALUE};
+		context.runAtEveryTick(() -> {
+			lava.forEach((pos, state) -> context.assertTrue(context.getBlockState(pos).equals(state), "fixture lava must stay contained at " + pos));
+			int placed = assertOnlyConstruction(context, before);
+			context.assertEquals(hunter.getBuildBlocksAvailable(), budget - placed, "each bridge support consumes exactly one block");
+			if (placed > previousPlaced[0]) {
+				placedAt[0] = context.getTick();
+				placedWorldTime[0] = context.getWorld().getTime();
+				probesAtPlacement[0] = traversal.getFreshProbeCount();
+			}
+			previousPlaced[0] = placed;
+			if (placed >= 1 && placed < 3 && !traversal.hasPendingConstruction()) {
+				long idle = context.getTick() - placedAt[0];
+				long probes = traversal.getFreshProbeCount() - probesAtPlacement[0];
+				long failedAt = getTraversalLong(traversal, "lastFreshProbeAt");
+				// Only this actor's own supports changed since escalation was confirmed, so the first
+				// fresh failure after a completed support must plan the next one at once.
+				context.assertTrue(!(failedAt > placedWorldTime[0] && context.getWorld().getTime() > failedAt
+								&& getTraversalObject(traversal, "lastProbe") == TraversalEscalation.Probe.FAILED),
+						"FIRST WRONG TRANSITION: stepping onto its own support discarded confirmed escalation; the fresh FAILED probe "
+								+ (context.getWorld().getTime() - failedAt) + " ticks ago after support " + placed
+								+ " did not plan the next support: " + traversal.getDebugSummary());
+				// One probe adopts the walk onto the new support and one normal-cadence probe then
+				// fails from it; a third would be a second, confirming failure (re-escalation).
+				context.assertTrue(idle < 15L && probes <= 2L,
+						"FIRST WRONG TRANSITION: the partial path onto support " + placed + " discarded confirmed escalation; "
+								+ idle + " ticks and " + probes + " fresh probes later the next support is still unplanned: "
+								+ traversal.getDebugSummary());
+			}
+			if (CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+				context.assertTrue(placed == 3, "the three-block gap needs exactly three supports: " + placed);
+				context.assertTrue(!traversal.hasPendingConstruction(), "usable natural route must retire construction");
+				hunter.discard(); target.discard(); context.complete();
+			}
+			if (context.getTick() == 290L) {
+				context.throwGameTestException("bridge stalled: " + hunter.getTerrainDebugSummary() + " pos=" + context.getRelative(hunter.getPos()));
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_construction_reopen", tickLimit = 180)
+	public void naturalRouteRetiresConstructionBeforeFirstPlacement(TestContext context) {
+		arena(context);
+		gap(context);
+		VillagerEntity target = target(context, new BlockPos(6, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int budget = hunter.getBuildBlocksAvailable();
+		boolean[] opened = {false};
+		Map<BlockPos, BlockState> after = new HashMap<>(snapshot(context));
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (!opened[0] && traversal.isConstructionActive()) {
+				context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "fixture must intercept uncommitted construction");
+				for (int x = 3; x <= 4; x++) { context.setBlockState(new BlockPos(x, 1, 3), Blocks.STONE); }
+				after.clear(); after.putAll(snapshot(context));
+				opened[0] = true;
+				long probes = traversal.getFreshProbeCount();
+				traversal.tick();
+				context.assertTrue(traversal.getFreshProbeCount() > probes, "takeover must use an immediate fresh vanilla probe");
+				context.assertTrue(!traversal.hasPendingConstruction(), "immediate fresh path must retire the pending task");
+				context.assertTrue(!hunter.getNavigation().isIdle(), "retirement preserves the new vanilla route");
+			}
+			if (opened[0]) {
+				assertTerrain(context, after, hunter, budget);
+				if (CrossedNavigationHelper.isReadyForMelee(hunter, target)) {
+					hunter.discard(); target.discard(); context.complete();
+				}
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_construction_cancel", tickLimit = 100)
+	public void changedTerrainAndLostObjectiveCancelConstruction(TestContext context) {
+		arena(context);
+		gap(context);
+		VillagerEntity target = target(context, new BlockPos(6, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int budget = hunter.getBuildBlocksAvailable();
+		boolean[] changed = {false};
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (traversal.isConstructionActive()) {
+				context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "cancel before the placement commits");
+				if (!changed[0]) {
+					context.setBlockState(new BlockPos(3, 3, 3), Blocks.STONE);
+					traversal.tick();
+					context.assertTrue(!traversal.isConstructionActive(), "changed task envelope cancels windup immediately");
+					context.setBlockState(new BlockPos(3, 3, 3), Blocks.AIR);
+					changed[0] = true;
+				} else {
+					target.discard();
+					traversal.tick();
+					context.assertTrue(!traversal.hasPendingConstruction(), "objective loss cancels task and claim");
+					context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "cancelled work consumes no budget");
+					hunter.discard(); context.complete();
+				}
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_construction_lease", tickLimit = 220)
+	public void lostClaimTargetDriftAndTraversalRemovalCancelWindup(TestContext context) {
+		arena(context);
+		gap(context);
+		VillagerEntity target = target(context, new BlockPos(6, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int budget = hunter.getBuildBlocksAvailable();
+		int[] stage = {0};
+		context.runAtEveryTick(() -> {
+			context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "every interrupted windup must preserve budget");
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			if (activeExactClaim(traversal, hunter, false) != null) {
+				if (stage[0] == 0) {
+					com.branrod.crossednomad.util.CrossedTerrainCoordinator.release(hunter);
+					hunter.setOnGround(false);
+					traversal.tick();
+					context.assertTrue(!traversal.isConstructionActive(), "lost claim cancels even when a fresh probe is UNKNOWN");
+					hunter.setOnGround(true);
+				} else if (stage[0] == 1) {
+					target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(6, 2, 5))), 0.0F, 0.0F);
+					traversal.tick();
+					context.assertTrue(!traversal.hasPendingConstruction(), "objective drift cancels exact work immediately");
+					context.assertTrue(!traversal.isEscalationConfirmed(), "new destination must collect fresh evidence");
+				} else {
+					traversal.stop();
+					GameTestEntityAccess.removeGoal(hunter, traversal);
+					context.assertTrue(!traversal.hasPendingConstruction(), "traversal removal must stop service and release claims");
+					hunter.discard(); target.discard(); context.complete();
+				}
+				stage[0]++;
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v35_recalculation", tickLimit = 60)
+	public void ownedRecalculationRetiresButEquivalentExternalCommandSurvives(TestContext context) {
+		arena(context);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		hunter.setAiDisabled(true);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		traversal.start(); traversal.tick();
+		Path original = hunter.getNavigation().getCurrentPath();
+		context.assertTrue(original != null, "owned path installed");
+		context.runAtTick(25, () -> {
+			hunter.setOnGround(true);
+			hunter.getNavigation().recalculatePath();
+			Path recalculated = hunter.getNavigation().getCurrentPath();
+			context.assertTrue(recalculated != null && recalculated != original, "vanilla must replace the owned Path");
+			traversal.stop();
+			context.assertTrue(hunter.getNavigation().isIdle(), "cancellation stops recalculated owned request");
+			traversal.start(); traversal.tick();
+			Path owned = hunter.getNavigation().getCurrentPath();
+			context.assertTrue(owned != null && hunter.getNavigation().startMovingAlong(owned, 0.8D), "another command can reuse the identical Path");
+			traversal.stop();
+			context.assertTrue(hunter.getNavigation().getCurrentPath() == owned, "external command survives even with identical path identity");
+			hunter.discard(); target.discard(); context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v35_drift", tickLimit = 100)
+	public void adjacentLiveDriftRetainsRelevantConstructionAndClaim(TestContext context) {
+		arena(context); gap(context);
+		VillagerEntity target = target(context, new BlockPos(6, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		int budget = hunter.getBuildBlocksAvailable();
+		context.runAtEveryTick(() -> {
+			CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+			ExactClaim claim = activeExactClaim(traversal, hunter, false);
+			if (claim != null) {
+				int starts = traversal.getConstructionStarts();
+				BlockPos actionBlock = claim.actionBlock();
+				BlockPos standCell = claim.reservationCell();
+				context.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(hunter,
+						actionBlock, standCell), "windup owns an exact claim before drift");
+				var before = context.getWorld().getBlockState(actionBlock);
+				hunter.setAiDisabled(true);
+				long driftTick = context.getWorld().getTime();
+				long probes = traversal.getFreshProbeCount();
+				target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(6, 2, 4))), 0, 0);
+				// Stage denial through this world tick; let the guard expire naturally.
+				setTraversalLong(traversal, "probeDeniedUntil", driftTick + 1);
+				traversal.tick();
+				context.assertTrue(traversal.isConstructionActive() && traversal.hasPendingConstruction(),
+						"one block same-target drift must retain still-relevant exact construction");
+				context.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(hunter,
+						actionBlock, standCell), "adjacent drift must retain the exact construction claim");
+				context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "drift consumes no construction budget");
+				context.assertEquals(context.getWorld().getBlockState(actionBlock), before, "drift commits no placement");
+				context.assertEquals(traversal.getConstructionStarts(), starts, "one block drift must not restart construction");
+				context.assertEquals(traversal.getFreshProbeCount(), probes, "retained construction honors probe denial");
+				context.assertEquals(traversal.getObjective().position(), target.getBlockPos(),
+						"live objective must follow the moved target while the exact task stays committed");
+				hunter.discard(); target.discard(); context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v3_drift_pursuit", tickLimit = 60)
+	public void adjacentLiveDriftPreservesValidVanillaPursuit(TestContext context) {
+		arena(context);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		HunterCrossedEntity hunter = hunter(context, target);
+		hunter.setAiDisabled(true);
+		CrossedTraversalGoal traversal = hunter.getTraversalGoal();
+		traversal.start(); traversal.tick();
+		Path path = hunter.getNavigation().getCurrentPath();
+		context.assertTrue(path != null && path.reachesTarget() && !path.isFinished(), "complete pursuit path installed");
+		target.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(5, 2, 4))), 0, 0);
+		traversal.tick();
+		context.assertTrue(hunter.getNavigation().getCurrentPath() == path && !hunter.getNavigation().isIdle(), "adjacent drift retains usable vanilla pursuit");
+		context.assertTrue(!traversal.hasPendingConstruction() && !traversal.isEscalationConfirmed(), "moving pursuit has no stale terrain evidence");
+		hunter.discard(); target.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v35_dimensions")
+	public void coordinateObjectivesPersistOnlyInTheirOriginalDimension(TestContext context) {
+		arena(context);
+		HunterCrossedEntity hunter = hunter(context, null);
+		hunter.setAiDisabled(true);
+		BlockPos pos = context.getAbsolutePos(new BlockPos(6, 2, 3));
+		hunter.setHuntingPartyInvestigationTarget(pos, 1000);
+		hunter.startLastKnownTargetSearch(pos);
+		hunter.setVillageWarningInvestigationTarget(pos, 1000);
+		net.minecraft.nbt.NbtCompound saved = new net.minecraft.nbt.NbtCompound();
+		hunter.writeCustomDataToNbt(saved);
+		HunterCrossedEntity restored = hunter(context, null);
+		restored.setAiDisabled(true);
+		restored.readCustomDataFromNbt(saved);
+		context.assertTrue(pos.equals(restored.getHuntingPartyInvestigationTarget()) && pos.equals(restored.getLastKnownTargetPos())
+				&& pos.equals(restored.getVillageWarningInvestigationTarget()), "same-world persistence retains all objectives");
+		net.minecraft.server.world.ServerWorld foreign = context.getWorld().getServer().getWorld(net.minecraft.world.World.NETHER);
+		HunterCrossedEntity moved = new HunterCrossedEntity(ModEntities.HUNTER_CROSSED, foreign);
+		moved.readCustomDataFromNbt(saved);
+		assertNoCoordinates(context, moved);
+		// A live entity dimension change must invalidate before either an AI tick or a save.
+		setFixtureWorld(restored, foreign);
+		assertNoCoordinates(context, restored);
+		setFixtureWorld(restored, context.getWorld());
+		assertNoCoordinates(context, restored);
+		NbtCompound legacy = saved.copy();
+		legacy.remove("CoordinateObjectiveDimension");
+		hunter.readCustomDataFromNbt(legacy);
+		context.assertTrue(pos.equals(hunter.getHuntingPartyInvestigationTarget()) && pos.equals(hunter.getLastKnownTargetPos())
+				&& pos.equals(hunter.getVillageWarningInvestigationTarget()), "legacy NBT inherits the loaded dimension");
+		for (String stamp : List.of("", "invalid dimension!", "minecraft:the_end")) {
+			net.minecraft.nbt.NbtCompound old = saved.copy();
+			old.putString("CoordinateObjectiveDimension", stamp);
+			hunter.readCustomDataFromNbt(old);
+			assertNoCoordinates(context, hunter);
+		}
+		hunter.discard(); restored.discard(); moved.discard(); context.complete();
+	}
+
+	private static void assertNoCoordinates(TestContext context, HunterCrossedEntity hunter) {
+		context.assertTrue(hunter.getHuntingPartyInvestigationTarget() == null && hunter.getLastKnownTargetPos() == null
+				&& hunter.getVillageWarningInvestigationTarget() == null && hunter.getActiveBreachGoalPos() == null,
+				"foreign or unknown-dimension coordinates must be discarded");
+		context.assertTrue(!hunter.hasActiveHuntingPartyInvestigation() && !hunter.hasActiveLastKnownTargetSearch()
+				&& !hunter.hasActiveVillageWarningInvestigation(), "discarded objectives cannot reactivate");
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v35_targets")
+		public void bothEnginesRejectForeignLiveTargetsAndLeaderPropagation(TestContext context) {
+			arena(context);
+			HunterCrossedEntity leader = hunter(context, null);
+			HunterCrossedEntity follower = hunter(context, null);
+			leader.setAiDisabled(true); follower.setAiDisabled(true);
+			UUID partyId = UUID.randomUUID();
+			leader.setHuntingPartyId(partyId);
+			leader.makeHuntLeader(leader.getRandom(), false);
+			follower.setHuntingPartyId(partyId);
+			follower.setHuntingPartyLeader(leader);
+			net.minecraft.server.world.ServerWorld foreign = context.getWorld().getServer().getWorld(net.minecraft.world.World.NETHER);
+		List<net.minecraft.entity.LivingEntity> targets = List.of(
+				new VillagerEntity(EntityType.VILLAGER, context.getWorld()),
+				new net.minecraft.entity.passive.WanderingTraderEntity(EntityType.WANDERING_TRADER, context.getWorld()),
+				new net.minecraft.entity.passive.IronGolemEntity(EntityType.IRON_GOLEM, context.getWorld()),
+				context.createMockPlayer(net.minecraft.world.GameMode.SURVIVAL));
+		for (net.minecraft.entity.LivingEntity live : targets) {
+				setFixtureWorld(live, context.getWorld());
+				leader.setTarget(live); follower.setTarget(null);
+				follower.getTraversalGoal().tick();
+				context.assertTrue(leader.getTarget() == live && follower.getTarget() == live, "same-world live target propagates");
+				setFixtureWorld(live, foreign);
+				context.assertTrue(!leader.isValidLiveTarget(live) && leader.getTarget() == null && follower.getTarget() == null,
+						"traversal loses moved live targets immediately: " + live.getType());
+				context.assertTrue(leader.getActiveBreachGoalPos() == null, "traversal cannot retain foreign target coordinates");
+				follower.setTarget(live);
+				context.assertTrue(follower.getTarget() == null, "foreign references cannot be propagated");
+				follower.getTraversalGoal().tick();
+				context.assertTrue(follower.getTarget() == null, "leader support must not propagate moved targets");
+				setFixtureWorld(live, context.getWorld());
+		}
+		leader.discard(); follower.discard(); targets.forEach(net.minecraft.entity.Entity::discard); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v35_support")
+	public void survivalSemanticsProtectAttachmentsWithoutBlockingLegalBreach(TestContext context) {
+		arena(context);
+		HunterCrossedEntity hunter = hunter(context, null); hunter.setAiDisabled(true);
+		BlockPos support = new BlockPos(3, 3, 3);
+		BlockPos absolute = context.getAbsolutePos(support);
+		context.setBlockState(support, Blocks.DIRT);
+		List<BlockState> attachments = List.of(
+				Blocks.WALL_TORCH.getDefaultState().with(net.minecraft.state.property.Properties.HORIZONTAL_FACING, net.minecraft.util.math.Direction.EAST),
+				Blocks.LADDER.getDefaultState().with(net.minecraft.state.property.Properties.HORIZONTAL_FACING, net.minecraft.util.math.Direction.EAST),
+				Blocks.STONE_BUTTON.getDefaultState().with(net.minecraft.state.property.Properties.BLOCK_FACE, net.minecraft.block.enums.BlockFace.WALL)
+						.with(net.minecraft.state.property.Properties.HORIZONTAL_FACING, net.minecraft.util.math.Direction.EAST));
+		for (BlockState attachment : attachments) {
+			context.setBlockState(support.east(), attachment);
+			context.assertTrue(attachment.canPlaceAt(context.getWorld(), absolute.east()), "fixture attachment survives before removal");
+			context.assertTrue(!com.branrod.crossednomad.util.CrossedWorldModificationPolicy.canBreak(context.getWorld(), absolute, hunter),
+					"support must protect " + attachment);
+			context.setBlockState(support.east(), Blocks.AIR);
+		}
+		for (BlockState attachment : List.of(Blocks.TORCH.getDefaultState(), Blocks.RAIL.getDefaultState(), Blocks.REDSTONE_WIRE.getDefaultState())) {
+			context.setBlockState(support.up(), attachment);
+			context.assertTrue(!com.branrod.crossednomad.util.CrossedWorldModificationPolicy.canBreak(context.getWorld(), absolute, hunter),
+					"floor support must protect " + attachment);
+			context.setBlockState(support.up(), Blocks.AIR);
+		}
+		context.setBlockState(support.east(), Blocks.CHEST);
+		context.assertTrue(!com.branrod.crossednomad.util.CrossedWorldModificationPolicy.canBreak(context.getWorld(), absolute, hunter), "block entity neighbor remains protected");
+		context.setBlockState(support.east(), Blocks.BEDROCK);
+		context.assertTrue(com.branrod.crossednomad.util.CrossedWorldModificationPolicy.canBreak(context.getWorld(), absolute, hunter), "independent protected full cube permits legal dirt breach");
+		hunter.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_plan_backoff_natural_reset", tickLimit = 80)
+	public void usableNaturalRouteClearsStaleFailedPlanBackoff(TestContext context) {
+		arena(context);
+		HunterCrossedEntity hunter = hunter(context, null);
+		hunter.setAiDisabled(true);
+		BlockPos target = context.getAbsolutePos(new BlockPos(5, 2, 3));
+		TraversalObjective objective = new TraversalObjective(TraversalObjective.Kind.INVESTIGATION,
+				null, context.getWorld().getRegistryKey(), target, null, 1.0D, 1.0D, false);
+		CrossedTraversalGoal traversal = new CrossedTraversalGoal(hunter, List.of(mob -> objective));
+		traversal.start();
+		boolean[] injected = {false};
+		context.runAtEveryTick(() -> {
+			traversal.tick();
+			if (!injected[0] && traversal.getFreshProbeCount() > 0L
+					&& hunter.getNavigation().getCurrentPath() != null) {
+				long now = context.getWorld().getTime();
+				setTraversalInt(traversal, "failedTerrainPlanAttempts", 5);
+				setTraversalLong(traversal, "nextTerrainPlanAt", now + 600L);
+				injected[0] = true;
+				return;
+			}
+			if (injected[0] && getTraversalInt(traversal, "failedTerrainPlanAttempts") == 0
+					&& getTraversalLong(traversal, "nextTerrainPlanAt") <= context.getWorld().getTime()) {
+				hunter.discard();
+				context.complete();
+			} else if (context.getTick() == 70L) {
+				hunter.discard();
+				context.throwGameTestException("a usable vanilla route left stale hard terrain-plan backoff active");
+			}
+		});
+	}
+
+	private static void setFixtureWorld(net.minecraft.entity.Entity entity, net.minecraft.world.World world) {
+		try {
+			java.lang.reflect.Method method = net.minecraft.entity.Entity.class.getDeclaredMethod("setWorld", net.minecraft.world.World.class);
+			method.setAccessible(true); method.invoke(entity, world);
+		} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+	}
+
+	private static void setTraversalLong(CrossedTraversalGoal traversal, String name, long value) {
+		try {
+			java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField(name);
+			field.setAccessible(true); field.setLong(traversal, value);
+		} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+	}
+
+	private static long getTraversalLong(CrossedTraversalGoal traversal, String name) {
+		try {
+			java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField(name);
+			field.setAccessible(true); return field.getLong(traversal);
+		} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+	}
+
+	private static void setTraversalInt(CrossedTraversalGoal traversal, String name, int value) {
+		try {
+			java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField(name);
+			field.setAccessible(true); field.setInt(traversal, value);
+		} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+	}
+
+	private static Object getTraversalObject(CrossedTraversalGoal traversal, String name) {
+		try {
+			java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField(name);
+			field.setAccessible(true); return field.get(traversal);
+		} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+	}
+
+	private static int getTraversalInt(CrossedTraversalGoal traversal, String name) {
+		try {
+			java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField(name);
+			field.setAccessible(true); return field.getInt(traversal);
+		} catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+	}
+
+	private static void prepareDistantBreachArena(TestContext context, boolean sealed) {
+		// The existing large_empty template is 32x16x16. A full-height floor ensures
+		// the outside target and the alternate exit are genuinely reachable by vanilla.
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 16; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+			}
+		}
+		if (sealed) {
+			// A roofed, otherwise unbreakable room: no flank, climb, vertical escape,
+			// or pre-existing body-height opening. Only the exact x=8,z=7 entrance
+			// can be mined; a different x=8,z=9 aperture opens later in the test.
+			for (int x = 2; x <= 8; x++) {
+				for (int z = 4; z <= 10; z++) {
+					for (int y = 2; y <= 5; y++) {
+						if (x == 2 || x == 8 || z == 4 || z == 10 || y == 5) {
+							context.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+						}
+					}
+				}
+			}
+		} else {
+			// The same single breakable obstruction without side walls or a roof.
+			// The full template-width barrier blocks a natural detour inside the
+			// loaded arena, but the hunter is not trapped in a chamber.
+			for (int z = 0; z < 16; z++) {
+				for (int y = 2; y <= 5; y++) {
+					context.setBlockState(new BlockPos(8, y, z), Blocks.BEDROCK);
+				}
+			}
+		}
+		context.setBlockState(new BlockPos(8, 2, 7), Blocks.DIRT);
+		context.setBlockState(new BlockPos(8, 3, 7), Blocks.DIRT);
+		for (int x : List.of(0, 15, 31)) {
+			for (int z : List.of(0, 15)) {
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+			}
+		}
+	}
+
+	private static HunterCrossedEntity distantBreachHunter(TestContext context, VillagerEntity target) {
+		HunterCrossedEntity hunter = hunter(context, target);
+		hunter.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(4, 2, 7))), 0, 0);
+		hunter.setOnGround(true);
+		hunter.getNavigation().setRangeMultiplier(DISTANT_BREACH_NAV_MULTIPLIER);
+		return hunter;
+	}
+
+	private static void assertBeyondDistantBreachRange(TestContext context, HunterCrossedEntity hunter, BlockPos farSide) {
+		double vanillaRange = hunter.getAttributeValue(net.minecraft.entity.attribute.EntityAttributes.GENERIC_FOLLOW_RANGE)
+				* DISTANT_BREACH_NAV_MULTIPLIER;
+		double distanceSquared = hunter.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(context.getAbsolutePos(farSide)));
+		context.assertTrue(distanceSquared > vanillaRange * vanillaRange,
+				"far target must be outside the actual configured vanilla navigation search range");
+		context.assertTrue(distanceSquared < Math.pow(hunter.getAttributeValue(
+				net.minecraft.entity.attribute.EntityAttributes.GENERIC_FOLLOW_RANGE), 2),
+				"far target must remain inside Hunter target follow range, avoiding unrelated target-memory loss");
+		context.assertTrue(context.getAbsolutePos(new BlockPos(12, 2, 7)).getSquaredDistance(
+				context.getAbsolutePos(farSide)) > 16.0D, "same target must move farther than the old four-block drift threshold");
+	}
+
+	private static void assertSameDistantBreach(TestContext context, CrossedTraversalGoal traversal,
+			HunterCrossedEntity hunter, VillagerEntity target, BlockPos actionBlock, int starts, int priorWindup,
+			String circumstance) {
+		context.assertTrue(hunter.getTarget() == target, circumstance + " retains the same valid live target");
+		context.assertTrue(traversal.isBreachActive() && traversal.hasPendingBreach(),
+				circumstance + " preserves the active exact break");
+		context.assertEquals(traversal.getBreachStarts(), starts, circumstance + " does not restart breaking");
+		ExactClaim claim = activeExactClaim(traversal, hunter, true);
+		context.assertTrue(claim != null, circumstance + " retains the actual exact claim");
+		context.assertEquals(claim.actionBlock(), actionBlock, circumstance + " retains the original obstruction");
+		context.assertEquals(claim.reservationCell(), context.getAbsolutePos(new BlockPos(7, 2, 7)),
+				circumstance + " retains the original exact work source");
+		context.assertTrue(traversal.getActiveBreakWindupTicks() >= priorWindup,
+				circumstance + " must not reset accumulated break windup");
+	}
+
+	private static void gap(TestContext context) {
+		for (int x = 3; x <= 4; x++) {
+			for (int z = 1; z <= 6; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.AIR);
+				context.setBlockState(new BlockPos(x, 0, z), Blocks.LAVA);
+			}
+		}
+	}
+
+	private static int assertOnlyConstruction(TestContext context, Map<BlockPos, BlockState> before) {
+		int placed = 0;
+		for (Map.Entry<BlockPos, BlockState> entry : before.entrySet()) {
+			BlockState current = context.getBlockState(entry.getKey());
+			if (!current.equals(entry.getValue())) {
+				context.assertTrue(entry.getValue().isAir() && current.isOf(Blocks.COBBLESTONE),
+						"V2 construction may only place support; must never breach: " + entry.getKey());
+				placed++;
+			}
+		}
+		return placed;
+	}
+
+	private static void arena(TestContext context) {
+		for (int x = 0; x < 8; x++) {
+			for (int z = 0; z < 8; z++) {
+				for (int y = 1; y < 8; y++) {
+					context.setBlockState(new BlockPos(x, y, z), y == 1 || y == 7 || x == 0 || x == 7 || z == 0 || z == 7 ? Blocks.BEDROCK : Blocks.AIR);
+				}
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+			}
+		}
+	}
+
+	private static void wall(TestContext context, int maxZ) {
+		for (int z = 1; z <= maxZ; z++) {
+			for (int y = 2; y < 7; y++) { context.setBlockState(new BlockPos(4, y, z), Blocks.DIRT); }
+		}
+	}
+
+	private static VillagerEntity target(TestContext context, BlockPos pos) {
+		VillagerEntity target = context.spawnEntity(EntityType.VILLAGER, pos);
+		target.setAiDisabled(true); target.setInvulnerable(true); target.setPersistent();
+		return target;
+	}
+
+	private static HunterCrossedEntity hunter(TestContext context, VillagerEntity target) {
+		HunterCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 3));
+		GameTestEntityAccess.clearTargetGoals(hunter); hunter.setPersistent(); hunter.refreshBuildBlockBudget();
+		// These fixture spawns are exactly on the known flat floor. Immediate manual probes
+		// need the ground state vanilla normally establishes during the first physics tick.
+		hunter.setOnGround(true);
+		hunter.setTarget(target);
+		return hunter;
+	}
+
+	private static ExactClaim activeExactClaim(
+			CrossedTraversalGoal traversal,
+			AbstractCrossedEntity hunter,
+			boolean breach) {
+		if (breach ? !traversal.isBreachActive() : !traversal.isConstructionActive()) {
+			return null;
+		}
+		try {
+			java.lang.reflect.Field field = CrossedTraversalGoal.class.getDeclaredField("pendingAction");
+			field.setAccessible(true);
+			Object action = field.get(traversal);
+			if (action == null) { return null; }
+			var block = action.getClass().getDeclaredMethod("blockPos");
+			var stand = action.getClass().getDeclaredMethod("standPos");
+			var source = action.getClass().getDeclaredMethod("sourcePos");
+			block.setAccessible(true);
+			stand.setAccessible(true);
+			source.setAccessible(true);
+			BlockPos actionBlock = (BlockPos) block.invoke(action);
+			BlockPos standCell = (BlockPos) stand.invoke(action);
+			BlockPos sourceCell = (BlockPos) source.invoke(action);
+			BlockPos reservationCell = breach ? sourceCell : standCell;
+			return com.branrod.crossednomad.util.CrossedTerrainCoordinator.ownsClaim(
+					hunter, actionBlock, reservationCell)
+						? new ExactClaim(actionBlock, reservationCell)
+						: null;
+		} catch (ReflectiveOperationException e) {
+			throw new AssertionError(e);
+		}
+	}
+
+	private record ExactClaim(BlockPos actionBlock, BlockPos reservationCell) {}
+
+	private static ArrivalCountingHunter arrivalCountingHunter(TestContext context, VillagerEntity target) {
+		ArrivalCountingHunter hunter = new ArrivalCountingHunter(context.getWorld(), target.getUuid());
+		Vec3d spawn = context.getAbsolute(new Vec3d(2.5D, 2.0D, 3.5D));
+		hunter.refreshPositionAndAngles(spawn.x, spawn.y, spawn.z, 0.0F, 0.0F);
+		context.getWorld().spawnEntity(hunter);
+		GameTestEntityAccess.clearTargetGoals(hunter);
+		hunter.setPersistent();
+		hunter.refreshBuildBlockBudget();
+		hunter.setOnGround(true);
+		hunter.setTarget(target);
+		return hunter;
+	}
+
+	private static final class ArrivalCountingHunter extends HunterCrossedEntity {
+		private final UUID watchedTarget;
+		private int arrivalLosChecks;
+
+		private ArrivalCountingHunter(World world, UUID watchedTarget) {
+			super(ModEntities.HUNTER_CROSSED, world);
+			this.watchedTarget = watchedTarget;
+		}
+
+		@Override
+		public boolean canUseRangedAttack() {
+			return false;
+		}
+
+		@Override
+		public boolean canSee(Entity entity) {
+			if (this.watchedTarget.equals(entity.getUuid())) {
+				this.arrivalLosChecks++;
+			}
+			return super.canSee(entity);
+		}
+
+		private void resetArrivalLosChecks() {
+			this.arrivalLosChecks = 0;
+		}
+	}
+
+	private static Map<BlockPos, BlockState> snapshot(TestContext context) {
+		Map<BlockPos, BlockState> states = new HashMap<>();
+		BlockPos.iterate(0, 1, 0, 7, 7, 7).forEach(pos -> states.put(pos.toImmutable(), context.getBlockState(pos)));
+		return states;
+	}
+
+	private static void assertTerrain(TestContext context, Map<BlockPos, BlockState> states, HunterCrossedEntity hunter, int budget) {
+		states.forEach((pos, state) -> context.assertEquals(context.getBlockState(pos), state, "V2 foundation must not edit terrain at " + pos));
+		context.assertEquals(hunter.getBuildBlocksAvailable(), budget, "natural travel must preserve construction budget");
+	}
+}

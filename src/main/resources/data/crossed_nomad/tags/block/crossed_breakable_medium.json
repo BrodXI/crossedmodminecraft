@@ -1,0 +1,12 @@
+{
+	"replace": false,
+	"values": [
+		"#minecraft:planks",
+		"#minecraft:wooden_fences",
+		"#minecraft:logs",
+		"minecraft:cobblestone",
+		"minecraft:mossy_cobblestone",
+		"minecraft:bricks",
+		"#minecraft:terracotta"
+	]
+}
