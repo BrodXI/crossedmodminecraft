@@ -1316,8 +1316,15 @@ public final class CrossedTraversalGoal extends Goal {
 			this.parkourTrail.reset();
 			return;
 		}
-		this.parkourTrail.observe(
+		PlayerParkourTrail.Link link = this.parkourTrail.observe(
 				player.getUuid(), player.getBlockPos(), player.getPos(), player.isOnGround(), world.getTime());
+		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[ParkourTrailDebug] mob={} uuid={} player={} launch={} landing={} launchTick={} landingTick={} horizontalDistanceSq={} verticalDelta={}",
+					this.mob.getId(), this.mob.getUuid(), player.getGameProfile().getName(),
+					link.launch(), link.landing(), link.launchTick(), link.landingTick(),
+					link.horizontalDistanceSquared(), link.verticalDelta());
+		}
 	}
 
 				TraversalObjective rawObjective() {

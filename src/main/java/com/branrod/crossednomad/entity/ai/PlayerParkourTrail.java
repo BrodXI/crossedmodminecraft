@@ -34,10 +34,10 @@ final class PlayerParkourTrail {
 	private long launchTick = Long.MIN_VALUE;
 	private double airbornePeakY;
 
-	void observe(UUID playerUuid, BlockPos feet, Vec3d pos, boolean onGround, long tick) {
+	Link observe(UUID playerUuid, BlockPos feet, Vec3d pos, boolean onGround, long tick) {
 		if (playerUuid == null || feet == null || pos == null) {
 			reset();
-			return;
+			return null;
 		}
 		if (!playerUuid.equals(this.playerUuid)) {
 			reset();
@@ -45,8 +45,9 @@ final class PlayerParkourTrail {
 		}
 		prune(tick);
 		if (tick == this.previousTick) {
-			return;
+			return null;
 		}
+		Link recorded = null;
 
 		if (this.previousPos != null && this.previousTick != Long.MIN_VALUE) {
 			if (this.previousOnGround && !onGround) {
@@ -58,7 +59,7 @@ final class PlayerParkourTrail {
 			} else if (this.airborne) {
 				this.airbornePeakY = Math.max(this.airbornePeakY, pos.y);
 				if (onGround) {
-					recordLanding(feet, pos, tick);
+					recorded = recordLanding(feet, pos, tick);
 					clearAirborne();
 				} else if (tick - this.launchTick > MAX_AIRBORNE_TICKS) {
 					clearAirborne();
@@ -70,6 +71,7 @@ final class PlayerParkourTrail {
 		this.previousPos = pos;
 		this.previousOnGround = onGround;
 		this.previousTick = tick;
+		return recorded;
 	}
 
 	List<Link> links(long now) {
@@ -92,9 +94,9 @@ final class PlayerParkourTrail {
 		clearAirborne();
 	}
 
-	private void recordLanding(BlockPos landingFeet, Vec3d landingPos, long landingTick) {
+	private Link recordLanding(BlockPos landingFeet, Vec3d landingPos, long landingTick) {
 		if (this.launchFeet == null || this.launchPos == null || this.launchTick == Long.MIN_VALUE) {
-			return;
+			return null;
 		}
 		double dx = landingPos.x - this.launchPos.x;
 		double dz = landingPos.z - this.launchPos.z;
@@ -105,14 +107,16 @@ final class PlayerParkourTrail {
 				|| horizontalDistanceSquared < MIN_HORIZONTAL_DISTANCE_SQUARED
 				|| horizontalDistanceSquared > MAX_HORIZONTAL_DISTANCE_SQUARED
 				|| verticalDelta < MIN_VERTICAL_DELTA || verticalDelta > MAX_VERTICAL_DELTA) {
-			return;
+			return null;
 		}
 		if (this.links.size() >= MAX_LINKS) {
 			this.links.removeFirst();
 		}
-		this.links.addLast(new Link(
+		Link link = new Link(
 				this.launchFeet, landingFeet.toImmutable(), this.launchTick, landingTick,
-				horizontalDistanceSquared, verticalDelta));
+				horizontalDistanceSquared, verticalDelta);
+		this.links.addLast(link);
+		return link;
 	}
 
 	private void prune(long now) {

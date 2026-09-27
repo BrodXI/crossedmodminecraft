@@ -18,9 +18,11 @@ final class PlayerParkourTrailTest {
 
 		trail.observe(player, new BlockPos(0, 4, 0), new Vec3d(0.5D, 4.0D, 0.5D), true, 10L);
 		trail.observe(player, new BlockPos(1, 4, 0), new Vec3d(1.4D, 4.42D, 0.5D), false, 11L);
-		trail.observe(player, new BlockPos(2, 4, 0), new Vec3d(2.5D, 4.0D, 0.5D), true, 14L);
+		PlayerParkourTrail.Link recorded = trail.observe(
+				player, new BlockPos(2, 4, 0), new Vec3d(2.5D, 4.0D, 0.5D), true, 14L);
 
 		assertEquals(1, trail.links(14L).size());
+		assertEquals(trail.links(14L).getFirst(), recorded);
 		PlayerParkourTrail.Link link = trail.links(14L).getFirst();
 		assertEquals(new BlockPos(0, 4, 0), link.launch());
 		assertEquals(new BlockPos(2, 4, 0), link.landing());
