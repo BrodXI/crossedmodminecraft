@@ -616,7 +616,7 @@ Latest local source-bearing commit:
 GitHub verification:
 - repository: `BrodXI/crossedmodminecraft`
 - branch: `feature/parkour-pursuit`
-- before the current push, GitHub was at `d816af70f4a1f8e7b9ed0c1ccca49dfaaa45d911`; push the new source fix and this handoff together, then verify remote HEAD
+- GitHub branch HEAD was independently verified at `9eef9a20933117cdecd4139838a8a51f68f30dc9` after pushing the new source fix and handoff update
 
 Local preservation note:
 - the malformed untracked memsearch-created `C.../` directory remains local and was intentionally not staged or pushed
@@ -652,10 +652,10 @@ Branch:
 feature/parkour-pursuit
 
 Latest source-bearing commit:
-2e66ccc (local, before the handoff metadata commit/push)
+2e66ccc51fc506746b1796fc2b30bd0c69e175cd
 
 Autonomous changes:
-base autonomous work is pushed; the order-independence fix is committed locally and should be pushed with this handoff update
+the order-independence fix is committed and pushed to `origin/feature/parkour-pursuit`
 
 Latest canopy-continuity refinement:
 the prior canopy-continuity build is fully validated and deployed; the newer order-independence source fix has focused local unit validation only and is not deployed
@@ -679,6 +679,6 @@ Latest required GameTest runtime:
 1.759 min
 
 Current next goal:
-push and remote-verify the order-independence fix, then reproduce the next first wrong transition in real canopy terrain before changing the remaining review suspects
+reproduce the next first wrong transition in real canopy terrain before changing the remaining review suspects
 
 That is the state to continue from.
