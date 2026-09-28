@@ -1,0 +1,147 @@
+package com.branrod.crossednomad.entity.ai;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import net.minecraft.util.math.BlockPos;
+
+final class AutonomousParkourPlannerTest {
+	@Test
+	void choosesSafeForwardGapWithoutAnyRecordedPlayerJump() {
+		BlockPos launch = new BlockPos(0, 4, 0);
+		BlockPos landing = new BlockPos(3, 4, 0);
+		FakeView view = new FakeView(Set.of(launch, landing));
+
+		PlayerParkourTrail.Link link = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 4, 0), 200L, ignored -> false).orElseThrow();
+
+		assertEquals(launch, link.launch());
+		assertEquals(landing, link.landing());
+		assertEquals(200L, link.landingTick());
+	}
+
+	@Test
+	void continuousWalkableGroundIsNotInventedIntoParkour() {
+		BlockPos launch = new BlockPos(0, 4, 0);
+		FakeView view = new FakeView(Set.of(
+				launch,
+				new BlockPos(1, 4, 0),
+				new BlockPos(2, 4, 0),
+				new BlockPos(3, 4, 0)));
+
+		Optional<PlayerParkourTrail.Link> result = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 4, 0), 200L, ignored -> false);
+
+		assertTrue(result.isEmpty());
+	}
+
+	@Test
+	void twoJumpLookaheadMayTakeAStagingJumpAroundAWindingCanopy() {
+		BlockPos launch = new BlockPos(0, 4, 0);
+		BlockPos staging = new BlockPos(0, 4, 3);
+		BlockPos continuation = new BlockPos(3, 4, 3);
+		FakeView view = new FakeView(Set.of(launch, staging, continuation));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(6, 4, 0), 300L, ignored -> false).orElseThrow();
+
+		assertEquals(staging, first.landing(),
+				"FIRST WRONG TRANSITION: a safe staging jump may briefly move sideways if its next jump makes real pursuit progress");
+	}
+
+	@Test
+	void rejectedRecentJumpIsNotImmediatelyRetried() {
+		BlockPos launch = new BlockPos(0, 4, 0);
+		BlockPos landing = new BlockPos(3, 4, 0);
+		FakeView view = new FakeView(Set.of(launch, landing));
+
+		Optional<PlayerParkourTrail.Link> result = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 4, 0), 400L,
+				link -> link.launch().equals(launch) && link.landing().equals(landing));
+
+		assertTrue(result.isEmpty());
+	}
+
+	@Test
+	void physicallyBlockedLandingIsRejected() {
+		BlockPos launch = new BlockPos(0, 4, 0);
+		BlockPos landing = new BlockPos(3, 4, 0);
+		FakeView view = new FakeView(Set.of(launch, landing));
+		view.block(landing);
+
+		Optional<PlayerParkourTrail.Link> result = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 4, 0), 500L, ignored -> false);
+
+		assertTrue(result.isEmpty());
+	}
+
+	@Test
+	void sidewaysJumpWithoutUsefulContinuationIsRejected() {
+		BlockPos launch = new BlockPos(0, 4, 0);
+		BlockPos sideways = new BlockPos(0, 4, 3);
+		FakeView view = new FakeView(Set.of(launch, sideways));
+
+		Optional<PlayerParkourTrail.Link> result = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 4, 0), 600L, ignored -> false);
+
+		assertTrue(result.isEmpty());
+	}
+
+	@Test
+	void elevatedTargetPrefersSameHeightCanopyContinuationOverCloserDrop() {
+		BlockPos launch = new BlockPos(0, 10, 0);
+		BlockPos lower = new BlockPos(3, 8, 0);
+		BlockPos staging = new BlockPos(0, 10, 3);
+		BlockPos continuation = new BlockPos(3, 10, 3);
+		FakeView view = new FakeView(Set.of(launch, lower, staging, continuation));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 10, 0), 700L, ignored -> false).orElseThrow();
+
+		assertEquals(staging, first.landing(),
+				"FIRST WRONG TRANSITION: an elevated chase should preserve canopy height when a safe bounded continuation exists instead of taking a closer downward jump");
+	}
+
+	@Test
+	void isolatedSameHeightHopDoesNotAutomaticallyBeatBetterProgressingDrop() {
+		BlockPos launch = new BlockPos(0, 10, 0);
+		BlockPos lower = new BlockPos(3, 8, 0);
+		BlockPos isolated = new BlockPos(2, 10, 2);
+		FakeView view = new FakeView(Set.of(launch, lower, isolated));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(8, 10, 0), 800L, ignored -> false).orElseThrow();
+
+		assertEquals(lower, first.landing(),
+				"elevation preference must represent route continuity, not strand Named on an isolated high stand");
+	}
+
+	private static final class FakeView implements AutonomousParkourPlanner.View {
+		private final Set<BlockPos> safe;
+		private final Set<BlockPos> blockedLandings = new HashSet<>();
+
+		private FakeView(Set<BlockPos> safe) {
+			this.safe = safe;
+		}
+
+		private void block(BlockPos landing) {
+			this.blockedLandings.add(landing);
+		}
+
+		@Override
+		public boolean safeStand(BlockPos feet) {
+			return this.safe.contains(feet);
+		}
+
+		@Override
+		public boolean jumpClear(BlockPos source, BlockPos landing) {
+			return !this.blockedLandings.contains(landing);
+		}
+	}
+}

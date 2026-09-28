@@ -71,6 +71,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
 	private static final double PARKOUR_REPLAY_MIN_SPEED = 1.25D;
+	private static final long AUTONOMOUS_PARKOUR_RETRY_TICKS = 40L;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
 	private final AbstractCrossedEntity mob;
 	private final List<CrossedObjectiveProvider> providers;
@@ -78,6 +79,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private final TraversalEscalation escalation = new TraversalEscalation();
 	private final PlayerParkourTrail parkourTrail = new PlayerParkourTrail();
 	private final PlayerParkourReplay parkourReplay = new PlayerParkourReplay();
+	private boolean activeParkourAutonomous;
+	private BlockPos failedAutonomousParkourLaunch;
+	private BlockPos failedAutonomousParkourLanding;
+	private long failedAutonomousParkourUntil = Long.MIN_VALUE;
 	private TraversalObjective objective;
 	private Path ownedPath;
 	private long ownedRequest = -1L;
@@ -231,6 +236,8 @@ public final class CrossedTraversalGoal extends Goal {
 		cancelTerrainTask("goal-stopped");
 		this.villageDisruption.cancel();
 		this.parkourReplay.reset();
+		this.activeParkourAutonomous = false;
+		clearAutonomousParkourFailure();
 		stopOwnedPath();
 		this.objective = null;
 		this.objectiveAnchor = null;
@@ -1809,24 +1816,59 @@ public final class CrossedTraversalGoal extends Goal {
 			if (!parkourLinkAdvancesTowardObjective(link, next.position())) {
 				continue;
 			}
-			boolean valid = isParkourLinkPhysicallyValid(world, link);
-			PlayerParkourReplay.Decision decision = this.parkourReplay.start(
-					link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid);
-			if (decision != PlayerParkourReplay.Decision.TAKEOFF) {
-				continue;
+			if (commitParkourReplay(world, link, now, false)) {
+				return true;
+			}
+		}
+
+		return tryStartAutonomousParkour(world, next, now);
+	}
+
+	private boolean tryStartAutonomousParkour(ServerWorld world, TraversalObjective next, long now) {
+		BlockPos launch = this.mob.getBlockPos();
+		AutonomousParkourPlanner.View view = new AutonomousParkourPlanner.View() {
+			@Override
+			public boolean safeStand(BlockPos feet) {
+				return isSafeParkourStand(world, feet);
 			}
 
-			clearTerminalEdgeHold();
-			cancelTerrainTask("parkour-replay-start");
-			stopOwnedPath();
-			resetEscalationEvidence();
-			this.arrived = false;
-			this.nextProbeAt = 0L;
-			steerParkourReplay(link, true);
-			logParkourReplay("TAKEOFF", link, now);
-			return true;
+			@Override
+			public boolean jumpClear(BlockPos source, BlockPos landing) {
+				return isParkourLinkPhysicallyValid(world, syntheticParkourLink(source, landing, now));
+			}
+		};
+
+		return AutonomousParkourPlanner.plan(
+				view, launch, next.position(), now, link -> isRejectedAutonomousParkour(link, now))
+				.filter(link -> commitParkourReplay(world, link, now, true))
+				.isPresent();
+	}
+
+	private boolean commitParkourReplay(
+			ServerWorld world,
+			PlayerParkourTrail.Link link,
+			long now,
+			boolean autonomous) {
+		boolean valid = isParkourLinkPhysicallyValid(world, link);
+		PlayerParkourReplay.Decision decision = this.parkourReplay.start(
+				link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid);
+		if (decision != PlayerParkourReplay.Decision.TAKEOFF) {
+			return false;
 		}
-		return false;
+
+		this.activeParkourAutonomous = autonomous;
+		clearTerminalEdgeHold();
+		cancelTerrainTask(autonomous ? "autonomous-parkour-start" : "parkour-replay-start");
+		stopOwnedPath();
+		resetEscalationEvidence();
+		this.arrived = false;
+		this.nextProbeAt = 0L;
+		steerParkourReplay(link, true);
+		logParkourReplay("TAKEOFF", link, now);
+		if (autonomous) {
+			logAutonomousParkour("SELECTED", link, now);
+		}
+		return true;
 	}
 
 	private boolean tickActiveParkourReplay() {
@@ -1835,11 +1877,13 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !(this.mob.getTarget() instanceof PlayerEntity player)
 				|| !this.mob.isValidLiveTarget(player)) {
 			this.parkourReplay.reset();
+			this.activeParkourAutonomous = false;
 			return false;
 		}
 
 		observeParkourPlayer(player, world);
 		PlayerParkourTrail.Link link = this.parkourReplay.activeLink();
+		boolean autonomous = this.activeParkourAutonomous;
 		PlayerParkourReplay.Decision decision = this.parkourReplay.tick(
 				world.getTime(), this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(),
 				isParkourLinkPhysicallyValid(world, link));
@@ -1854,6 +1898,10 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 			case COMPLETE -> {
 				logParkourReplay("COMPLETE", link, world.getTime());
+				if (autonomous) {
+					logAutonomousParkour("COMPLETE", link, world.getTime());
+				}
+				this.activeParkourAutonomous = false;
 				this.progressPosition = this.mob.getPos();
 				this.nextProbeAt = 0L;
 				this.arrived = false;
@@ -1862,6 +1910,11 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 			case ABORT -> {
 				logParkourReplay("ABORT", link, world.getTime());
+				if (autonomous) {
+					noteAutonomousParkourFailure(link, world.getTime());
+					logAutonomousParkour("ABORT", link, world.getTime());
+				}
+				this.activeParkourAutonomous = false;
 				this.nextProbeAt = 0L;
 				return false;
 			}
@@ -1886,6 +1939,36 @@ public final class CrossedTraversalGoal extends Goal {
 			this.mob.setVelocity(takeoffVelocity);
 			this.mob.getJumpControl().setActive();
 		}
+	}
+
+	private static PlayerParkourTrail.Link syntheticParkourLink(BlockPos launch, BlockPos landing, long now) {
+		double dx = landing.getX() - launch.getX();
+		double dz = landing.getZ() - launch.getZ();
+		return new PlayerParkourTrail.Link(
+				launch.toImmutable(), landing.toImmutable(), now, now,
+				dx * dx + dz * dz, landing.getY() - launch.getY());
+	}
+
+	private boolean isRejectedAutonomousParkour(PlayerParkourTrail.Link link, long now) {
+		return link != null
+				&& now < this.failedAutonomousParkourUntil
+				&& link.launch().equals(this.failedAutonomousParkourLaunch)
+				&& link.landing().equals(this.failedAutonomousParkourLanding);
+	}
+
+	private void noteAutonomousParkourFailure(PlayerParkourTrail.Link link, long now) {
+		if (link == null) {
+			return;
+		}
+		this.failedAutonomousParkourLaunch = link.launch().toImmutable();
+		this.failedAutonomousParkourLanding = link.landing().toImmutable();
+		this.failedAutonomousParkourUntil = now + AUTONOMOUS_PARKOUR_RETRY_TICKS;
+	}
+
+	private void clearAutonomousParkourFailure() {
+		this.failedAutonomousParkourLaunch = null;
+		this.failedAutonomousParkourLanding = null;
+		this.failedAutonomousParkourUntil = Long.MIN_VALUE;
 	}
 
 	private boolean isParkourLinkPhysicallyValid(ServerWorld world, PlayerParkourTrail.Link link) {
@@ -1970,6 +2053,14 @@ public final class CrossedTraversalGoal extends Goal {
 		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
 			CrossedNomad.LOGGER.info(
 					"[ParkourReplayDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}",
+					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity());
+		}
+	}
+
+	private void logAutonomousParkour(String result, PlayerParkourTrail.Link link, long now) {
+		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[AutonomousParkourDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}",
 					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity());
 		}
 	}

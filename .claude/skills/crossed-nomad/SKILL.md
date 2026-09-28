@@ -1,0 +1,76 @@
+---
+name: crossed-nomad
+description: Use when working in the Crossed Nomad Fabric 1.21.1 mod repository - editing, debugging, testing, committing, or deploying anything, especially Named Crew Crossed traversal, pathfinding, parkour, pursuit, terrain building/breaching, GameTests, latest.log debug receipts, gameplay testing videos, or the Prism instance JAR.
+---
+
+# Crossed Nomad Playbook
+
+Operational rules for this repo. `HANDOFF.md` is the history/state reference; read it when project history, the current milestone, or deployed state matters. User messages override both.
+
+**Source of truth:** `HANDOFF.md` records known state, but it can go stale. When it conflicts with the working tree, git state, source, test results, or live deployment evidence, investigate the discrepancy. Once verified, current evidence is authoritative.
+
+## Before meaningful edits
+
+1. `git status --short --branch` and `git diff --stat`. Dirty and untracked files may be the user's in-progress work.
+2. Deployed state can be ahead of committed state. Never assume HEAD equals what runs in Prism; compare against the SHA256 recorded in `HANDOFF.md`.
+3. Never `git reset --hard`, `git clean`, `git checkout -- <path>`, `git stash`, or overwrite files you did not change. Leave unrelated dirty work exactly as found.
+
+## Traversal invariants (non-negotiable)
+
+- Complete safe vanilla navigation is the current authoritative default. Parkour and building are only for when no complete safe route exists. Never override this priority incidentally inside an unrelated fix. Changing it requires an explicit architectural decision or direct user instruction, plus focused regression coverage.
+- `CrossedTraversalGoal` is the sole purposeful MOVE owner. Planners (`AutonomousParkourPlanner`, `CrossedTerrainPlanner`, …) decide; traversal moves.
+- No teleport-based traversal. Movement is real velocity + `JumpControl`, executed through `PlayerParkourReplay`.
+- Revalidate against the live world immediately before executing a link or modifying terrain (`isParkourLinkPhysicallyValid`, safe-stand checks).
+- Prefer natural traversal (walk, jump, parkour) over placing or breaking blocks.
+- Never weaken geometry/safety rules or acceptance GameTests to get a demo passing.
+- Never tune planner constants to mask a bug. Find the owner of the wrong decision.
+
+## Traversal regression workflow
+
+1. Reproduce the problem.
+2. Identify the **first** wrong transition; later symptoms are consequences.
+3. Add the smallest focused regression and watch it fail (RED).
+4. Fix the owner-level logic that made that transition.
+5. Run the focused test.
+6. `git diff --check`
+7. Run the relevant JUnit tests, then the broader `:test`.
+8. When traversal behavior changes, run the required GameTests (`:runGameTest`).
+9. Read the full diff for unrelated or accidental changes (generated files, stray dirs, debug edits).
+10. Deploy only when the user explicitly asks.
+
+## Evidence workflow
+
+gameplay video + `latest.log` debug receipts → first wrong transition → focused regression → small fix.
+
+- Videos: `TESTING VIDS\`. Analyze with gemini-video and pass `gemini-3.8-flash` explicitly.
+- Log: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\logs\latest.log`
+- Enable debug: `/tag @e[type=crossed_nomad:named_crew_crossed,sort=nearest,limit=1] add crossed_nomad.terrain_debug`
+- Prefixes: `ParkourTrailDebug` (recorded player jumps), `ParkourReplayDebug` (TAKEOFF/STEER/COMPLETE/ABORT), `AutonomousParkourDebug` (SELECTED/COMPLETE/ABORT), `NamedFallTrace` (GameTest fall tracing).
+- Discard contaminated evidence: a player hitting Named (knockback), or stale Carpet fake-player state. Re-record cleanly instead.
+
+## Testing discipline
+
+- Use Gradle MCP: `gradle` with `:test --tests <FQN>` first, then query results with `query_build` (kind `TESTS` / `FAILURES`) rather than rerunning or reading console dumps.
+- Targeted tests before full `:test`; full `:test` before `:runGameTest`.
+- JUnit (`src/test`) proves planner logic. GameTests (`src/gametest`) prove in-world behavior. Say which one you ran.
+- Interrupted, timed-out, or partially read runs are **not** passes. Report the exact count seen (e.g. `N/M passed`) or say it did not finish.
+
+## Deployment (only on explicit request)
+
+1. Build the remapped JAR with `:remapJar`. The artifact is `build\libs\crossed-nomad-<version>.jar`, not `-sources`.
+2. Back up the active JAR from `...\instances\crossed\minecraft\mods\` to `...\instances\crossed\crossed-nomad-backups\<timestamp>-<name>.jar`.
+3. Record the old SHA256 (`Get-FileHash -Algorithm SHA256`).
+4. Install the new JAR.
+5. Verify the installed SHA256 equals the build artifact's.
+6. Verify exactly one `crossed-nomad*.jar` is active in `mods\`.
+7. Never delete backups. Never redeploy an identical JAR. Report the old/new hashes and the backup path.
+
+## HANDOFF.md maintenance
+
+After a substantial **validated** milestone, update the affected factual parts of `HANDOFF.md`: architecture changes, regression fixes that change documented behavior, test counts, new validated live evidence, commits, deployments, and deployed JAR hashes. Write only what has been verified. Planned or speculative behavior is never written as existing. Keep history there, not in this skill.
+
+## Tool routing
+
+- IntelliJ MCP (`mcp__idea__*`): symbols, `analyze_calls`, `rename_refactoring`, inspections, and `xdebug_*` on the Minecraft Client / Gametest run configs.
+- Gradle MCP: builds, tests, and vanilla/Yarn sources (`read_dependency_sources`).
+- Context7 `/websites/fabricmc_net_1_21_1` or `/fabricmc/fabric-api` for Fabric docs. Graphify for architecture and impact.

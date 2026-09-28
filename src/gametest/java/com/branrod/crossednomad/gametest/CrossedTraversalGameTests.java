@@ -1681,6 +1681,145 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "autonomous_parkour_gap", tickLimit = 140, required = true)
+	public void namedCrewSelfPlansAndPhysicallyJumpsGapWithoutPlayerDemonstration(TestContext context) {
+		arena(context);
+		gap(context);
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(
+				Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(6, 2, 3))), 0.0F, 0.0F);
+		player.setInvulnerable(true);
+
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.setPersistent();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		named.setTarget(player);
+		named.addCommandTag("crossed_nomad.terrain_debug");
+
+		CrossedTraversalGoal traversal = named.getTraversalGoal();
+		int budget = named.getBuildBlocksAvailable();
+		BlockPos absoluteLanding = context.getAbsolutePos(new BlockPos(5, 2, 3));
+		BlockState gapOne = context.getBlockState(new BlockPos(3, 1, 3));
+		BlockState gapTwo = context.getBlockState(new BlockPos(4, 1, 3));
+		BlockState lavaOne = context.getBlockState(new BlockPos(3, 0, 3));
+		BlockState lavaTwo = context.getBlockState(new BlockPos(4, 0, 3));
+		boolean[] airborne = {false};
+
+		context.assertTrue(named.isValidLiveTarget(player) && named.getTarget() == player,
+				"fixture requires a real Survival player pursuit target");
+		context.assertTrue(gapOne.isAir() && gapTwo.isAir() && lavaOne.isOf(Blocks.LAVA) && lavaTwo.isOf(Blocks.LAVA),
+				"fixture requires a real unsupported two-cell gap before the far platform");
+
+		context.runAtEveryTick(() -> {
+			airborne[0] |= !named.isOnGround() && named.getY() > context.getAbsolutePos(new BlockPos(2, 2, 3)).getY() + 0.15D;
+			context.assertEquals(context.getBlockState(new BlockPos(3, 1, 3)), gapOne,
+					"autonomous parkour must not bridge the first gap cell");
+			context.assertEquals(context.getBlockState(new BlockPos(4, 1, 3)), gapTwo,
+					"autonomous parkour must not bridge the second gap cell");
+			context.assertEquals(context.getBlockState(new BlockPos(3, 0, 3)), lavaOne,
+					"autonomous parkour must leave the first gap floor untouched");
+			context.assertEquals(context.getBlockState(new BlockPos(4, 0, 3)), lavaTwo,
+					"autonomous parkour must leave the second gap floor untouched");
+			context.assertEquals(named.getBuildBlocksAvailable(), budget,
+					"autonomous parkour must consume no construction budget");
+			context.assertEquals(traversal.getConstructionStarts(), 0,
+					"autonomous parkour must beat terrain construction at a jumpable gap");
+
+			boolean landedFarSide = named.isOnGround()
+					&& named.getBlockPos().getX() >= absoluteLanding.getX()
+					&& Math.abs(named.getY() - absoluteLanding.getY()) < 0.75D;
+			if (landedFarSide) {
+				context.assertTrue(airborne[0],
+						"Named must physically become airborne before landing; crossing may not be teleport recovery");
+				named.discard();
+				player.discard();
+				context.complete();
+				return;
+			}
+
+			if (context.getTick() == 130L) {
+				context.throwGameTestException("autonomous parkour never landed across the gap: "
+						+ traversal.getDebugSummary() + " pos=" + context.getRelative(named.getPos())
+						+ " airborne=" + airborne[0]);
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "autonomous_parkour_canopy_continuity", tickLimit = 220, required = true)
+	public void namedCrewKeepsCanopyHeightAcrossConsecutiveAutonomousJumps(TestContext context) {
+		arena(context);
+		for (int x = 1; x <= 6; x++) {
+			for (int z = 1; z <= 6; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.AIR);
+				context.setBlockState(new BlockPos(x, 0, z), Blocks.LAVA);
+			}
+		}
+
+		BlockPos launch = new BlockPos(2, 4, 2);
+		BlockPos staging = new BlockPos(2, 4, 5);
+		BlockPos continuation = new BlockPos(5, 4, 5);
+		BlockPos targetFeet = new BlockPos(6, 4, 2);
+		BlockPos lowerShortcut = new BlockPos(5, 2, 2);
+		for (BlockPos feet : List.of(launch, staging, continuation, targetFeet)) {
+			context.setBlockState(feet.down(), Blocks.OAK_LOG);
+		}
+		context.setBlockState(lowerShortcut.down(), Blocks.BEDROCK);
+
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(
+				Vec3d.ofBottomCenter(context.getAbsolutePos(targetFeet)), 0.0F, 0.0F);
+		player.setInvulnerable(true);
+
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, launch);
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.setPersistent();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		named.setTarget(player);
+		named.addCommandTag("crossed_nomad.terrain_debug");
+
+		CrossedTraversalGoal traversal = named.getTraversalGoal();
+		int budget = named.getBuildBlocksAvailable();
+		boolean[] wasAirborne = {false};
+		int[] landings = {0};
+
+		context.runAtEveryTick(() -> {
+			context.assertEquals(named.getBuildBlocksAvailable(), budget,
+					"canopy parkour must not spend construction budget");
+			context.assertEquals(traversal.getConstructionStarts(), 0,
+					"safe canopy continuation must beat construction");
+
+			boolean airborne = !named.isOnGround();
+			if (!airborne && wasAirborne[0]) {
+				landings[0]++;
+				Vec3d relative = context.getRelative(named.getPos());
+				BlockPos expected = landings[0] == 1 ? staging : continuation;
+				Vec3d expectedCenter = Vec3d.ofBottomCenter(expected);
+				context.assertTrue(relative.squaredDistanceTo(expectedCenter) <= 1.6D,
+						"FIRST WRONG TRANSITION: landing " + landings[0]
+								+ " must stay on the elevated canopy route, expected=" + expected
+								+ " actual=" + relative + " debug=" + traversal.getDebugSummary());
+				if (landings[0] >= 2) {
+					named.discard();
+					player.discard();
+					context.complete();
+					return;
+				}
+			}
+			wasAirborne[0] = airborne;
+
+			if (context.getTick() == 210L) {
+				context.throwGameTestException("Named did not complete two elevated autonomous jumps: "
+						+ traversal.getDebugSummary() + " pos=" + context.getRelative(named.getPos())
+						+ " landings=" + landings[0]);
+			}
+		});
+	}
+
 	// Live jungle trace 2026-09-25 (ticks 2491-2522, 2537-2568, 2704-2722, 2723-2744): after each
 	// completed support the next fresh probe adopted vanilla's partial path onto that same support,
 	// which discarded the confirmed escalation, so every further block waited for two new failed
