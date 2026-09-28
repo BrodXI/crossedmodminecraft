@@ -35,25 +35,26 @@ BrodXI/crossedmodminecraft
 Branch:
 feature/parkour-pursuit
 
-Current committed HEAD:
-4f389317fb580cb84b376338d2d40cac5599a023
+Latest source-bearing commit:
+475628e6875cdd0810399a788fb5fa4c2f8391ae
 
-Short HEAD:
-4f38931
+Short source commit:
+475628e
 
 Commit message:
-Add Named parkour replay
+Add autonomous Named parkour planning
 
-Important: the autonomous parkour work is currently uncommitted on top of that commit.
+The autonomous parkour source and tests are committed and pushed to `origin/feature/parkour-pursuit`.
 
-Current autonomous-work files in the working tree:
+Source files introduced or updated by that commit:
 
-- modified: src/gametest/java/com/branrod/crossednomad/gametest/CrossedTraversalGameTests.java
-- modified: src/main/java/com/branrod/crossednomad/entity/ai/CrossedTraversalGoal.java
-- untracked: src/main/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlanner.java
-- untracked: src/test/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlannerTest.java
+- .claude/skills/crossed-nomad/SKILL.md
+- src/gametest/java/com/branrod/crossednomad/gametest/CrossedTraversalGameTests.java
+- src/main/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlanner.java
+- src/main/java/com/branrod/crossednomad/entity/ai/CrossedTraversalGoal.java
+- src/test/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlannerTest.java
 
-Do not reset, clean, checkout over, or otherwise destroy these uncommitted changes.
+The malformed memsearch-created `C.../` directory is still local and untracked. Do not reset, clean, checkout over, or otherwise destroy unrelated local state.
 
 Environment:
 
@@ -221,7 +222,7 @@ This is intentionally local reasoning, not a forest-wide route solver.
 
 ## CrossedTraversalGoal autonomous integration
 
-Current uncommitted integration:
+Current committed integration:
 
 - demonstrated player links are still tried first
 - if no demonstrated replay starts, autonomous parkour is attempted
@@ -436,7 +437,7 @@ Do not treat stale Carpet bot state as proof of a mod regression.
 - when normal pathing cannot continue, Named can inspect nearby jump candidates itself
 - it can choose a safe direct gap jump
 - it can choose a sideways staging jump if limited lookahead finds a useful continuation
-- in the validated working tree, an elevated two-hop continuation can beat a tempting downward first hop when the target remains elevated
+- in the validated source commit, an elevated two-hop continuation can beat a tempting downward first hop when the target remains elevated
 - an isolated same-height stand receives no special priority merely for staying high
 - jumps remain physical
 - after landing, it replans
@@ -446,7 +447,7 @@ Do not treat stale Carpet bot state as proof of a mod regression.
 
 Deployment distinction:
 
-- the behavior above is validated in the current working tree and final local build
+- the behavior above is validated in the pushed source commit and final local build
 - Prism still runs the preceding autonomous build with SHA256 E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
 - do not claim the latest canopy-continuity scoring is live in Prism until an explicit deployment is completed and verified
 
