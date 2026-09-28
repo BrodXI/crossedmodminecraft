@@ -340,6 +340,21 @@ ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
 
 This final canopy-continuity build is now deployed to Prism and verified by SHA256.
 
+### Post-review source update (not yet deployed)
+
+Claude Opus 5.5 independently reviewed the pushed repository and found one confirmed autonomous-planner defect: route selection could depend on candidate iteration order because the elevated-continuation preference was only applied against the current running best.
+
+The review fix was cherry-picked onto `feature/parkour-pursuit` as local commit `2e66ccc` (`Make autonomous parkour elevation choice order-independent`). The planner now ranks routes by one consistent distance/hops order and, when the target is at or above launch height, suppresses first-hop descent whenever any bounded elevated continuation exists.
+
+Local focused validation after the cherry-pick, intentionally run with `--no-daemon --max-workers=2` to keep machine load low:
+
+- `AutonomousParkourPlannerTest`: 11/11 passed
+- `PlayerParkourTrailTest`: 4/4 passed
+- `PlayerParkourReplayTest`: 6/6 passed
+- `git diff --check`: clean
+
+The previous full-build/GameTest receipts below still describe the last fully validated deployed JAR. The new order-independence fix has not yet been through the full JUnit/GameTest gate and has not been deployed to Prism.
+
 ## Current Prism deployment
 
 Prism instance:
@@ -593,15 +608,15 @@ Do not redeploy an identical JAR simply to reconstruct history.
 
 ## Git preservation
 
-The latest canopy-continuity refinement is validated, committed, pushed to GitHub, and deployed to Prism.
+The latest fully validated/deployed canopy-continuity build is still the ED67DA56... artifact recorded above. A newer source-only order-independence fix is locally committed and focused-test validated but is not yet fully gated or deployed.
 
-Latest source-bearing commit:
-475628e6875cdd0810399a788fb5fa4c2f8391ae (`Add autonomous Named parkour planning`)
+Latest local source-bearing commit:
+2e66ccc (`Make autonomous parkour elevation choice order-independent`)
 
 GitHub verification:
 - repository: `BrodXI/crossedmodminecraft`
 - branch: `feature/parkour-pursuit`
-- the GitHub branch was independently verified at the source-bearing commit above before this handoff-only metadata update
+- before the current push, GitHub was at `d816af70f4a1f8e7b9ed0c1ccca49dfaaa45d911`; push the new source fix and this handoff together, then verify remote HEAD
 
 Local preservation note:
 - the malformed untracked memsearch-created `C.../` directory remains local and was intentionally not staged or pushed
@@ -637,13 +652,13 @@ Branch:
 feature/parkour-pursuit
 
 Latest source-bearing commit:
-475628e6875cdd0810399a788fb5fa4c2f8391ae
+2e66ccc (local, before the handoff metadata commit/push)
 
 Autonomous changes:
-committed and pushed to `origin/feature/parkour-pursuit`
+base autonomous work is pushed; the order-independence fix is committed locally and should be pushed with this handoff update
 
 Latest canopy-continuity refinement:
-validated locally, pushed to GitHub, and deployed to Prism
+the prior canopy-continuity build is fully validated and deployed; the newer order-independence source fix has focused local unit validation only and is not deployed
 
 Deployed autonomous JAR SHA256:
 ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
@@ -664,6 +679,6 @@ Latest required GameTest runtime:
 1.759 min
 
 Current next goal:
-clean real-canopy pursuit testing and the next first-wrong-transition fix
+push and remote-verify the order-independence fix, then reproduce the next first wrong transition in real canopy terrain before changing the remaining review suspects
 
 That is the state to continue from.
