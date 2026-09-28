@@ -122,6 +122,54 @@ final class AutonomousParkourPlannerTest {
 				"elevation preference must represent route continuity, not strand Named on an isolated high stand");
 	}
 
+	@Test
+	void elevatedContinuationBeatsDropEvenWhenTheDropIsScoredAfterItsOwnSameHeightHop() {
+		BlockPos launch = new BlockPos(0, 10, 0);
+		BlockPos canopy = new BlockPos(3, 10, 0);
+		BlockPos sidewaysContinuation = new BlockPos(3, 10, 3);
+		BlockPos drop = new BlockPos(3, 8, -1);
+		BlockPos dropContinuation = new BlockPos(5, 8, -3);
+		FakeView view = new FakeView(Set.of(launch, canopy, sidewaysContinuation, drop, dropContinuation));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(9, 10, 0), 900L, ignored -> false).orElseThrow();
+
+		assertEquals(canopy, first.landing(),
+				"FIRST WRONG TRANSITION: the canopy hop's own one-hop route outscored its elevated continuation,"
+						+ " hiding that continuation from the later drop comparison");
+	}
+
+	@Test
+	void elevatedContinuationBeatsDropWhenTheDropIsScoredFirst() {
+		BlockPos launch = new BlockPos(0, 10, 0);
+		BlockPos canopy = new BlockPos(3, 10, 1);
+		BlockPos sidewaysContinuation = new BlockPos(3, 10, 4);
+		BlockPos drop = new BlockPos(3, 8, 0);
+		BlockPos dropContinuation = new BlockPos(5, 8, -2);
+		FakeView view = new FakeView(Set.of(launch, canopy, sidewaysContinuation, drop, dropContinuation));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(9, 10, 0), 1000L, ignored -> false).orElseThrow();
+
+		assertEquals(canopy, first.landing(),
+				"the elevation choice must not depend on which candidate happens to be scored first");
+	}
+
+	@Test
+	void closerSameHeightLandingStillBeatsFartherElevatedStaging() {
+		BlockPos launch = new BlockPos(0, 10, 0);
+		BlockPos direct = new BlockPos(3, 10, 0);
+		BlockPos staging = new BlockPos(0, 10, 3);
+		BlockPos continuation = new BlockPos(3, 10, 3);
+		FakeView view = new FakeView(Set.of(launch, direct, staging, continuation));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view, launch, new BlockPos(4, 10, 0), 1100L, ignored -> false).orElseThrow();
+
+		assertEquals(direct, first.landing(),
+				"an elevated continuation only outranks descent; it must not override a closer non-descending hop");
+	}
+
 	private static final class FakeView implements AutonomousParkourPlanner.View {
 		private final Set<BlockPos> safe;
 		private final Set<BlockPos> blockedLandings = new HashSet<>();

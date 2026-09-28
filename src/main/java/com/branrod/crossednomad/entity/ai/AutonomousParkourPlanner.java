@@ -34,16 +34,25 @@ final class AutonomousParkourPlanner {
 			return Optional.empty();
 		}
 
-			Predicate<PlayerParkourTrail.Link> rejection = rejected == null ? ignored -> false : rejected;
-			double startDistance = squaredDistance(launch, target);
-			boolean preserveElevation = target.getY() >= launch.getY();
-			List<PlayerParkourTrail.Link> firstHops = candidates(view, launch, now, rejection, MAX_FIRST_HOP_CANDIDATES);
-			RouteChoice best = null;
+		Predicate<PlayerParkourTrail.Link> rejection = rejected == null ? ignored -> false : rejected;
+		double startDistance = squaredDistance(launch, target);
+		boolean preserveElevation = target.getY() >= launch.getY();
+		List<PlayerParkourTrail.Link> firstHops = candidates(view, launch, now, rejection, MAX_FIRST_HOP_CANDIDATES);
+		// One total order for all routes. Descent eligibility depends on whether ANY elevated
+		// continuation exists, never on which route was the running best when a drop was scored.
+		RouteChoice best = null;
+		RouteChoice bestWithoutDescent = null;
+		boolean elevatedContinuationExists = false;
 
 		for (PlayerParkourTrail.Link first : firstHops) {
+			boolean descends = first.verticalDelta() < 0;
 			double firstDistance = squaredDistance(first.landing(), target);
 			if (firstDistance + MIN_ROUTE_PROGRESS_SQUARED <= startDistance) {
-				best = better(best, new RouteChoice(first, firstDistance, 1, false), preserveElevation);
+				RouteChoice route = new RouteChoice(first, firstDistance, 1);
+				best = closer(best, route);
+				if (!descends) {
+					bestWithoutDescent = closer(bestWithoutDescent, route);
+				}
 			}
 
 			for (PlayerParkourTrail.Link second : candidates(
@@ -53,14 +62,20 @@ final class AutonomousParkourPlanner {
 				}
 				double finalDistance = squaredDistance(second.landing(), target);
 				if (finalDistance + MIN_ROUTE_PROGRESS_SQUARED <= startDistance) {
-					boolean elevatedContinuation = first.landing().getY() >= launch.getY()
+					RouteChoice route = new RouteChoice(first, finalDistance, 2);
+					best = closer(best, route);
+					if (!descends) {
+						bestWithoutDescent = closer(bestWithoutDescent, route);
+					}
+					elevatedContinuationExists |= first.landing().getY() >= launch.getY()
 							&& second.landing().getY() >= launch.getY();
-					best = better(best, new RouteChoice(first, finalDistance, 2, elevatedContinuation), preserveElevation);
 				}
 			}
-			}
+		}
 
-		return best == null ? Optional.empty() : Optional.of(best.first());
+		// An elevated chase descends only when no bounded elevated continuation exists.
+		RouteChoice chosen = preserveElevation && elevatedContinuationExists ? bestWithoutDescent : best;
+		return chosen == null ? Optional.empty() : Optional.of(chosen.first());
 	}
 
 	private static List<PlayerParkourTrail.Link> candidates(
@@ -115,19 +130,9 @@ final class AutonomousParkourPlanner {
 		return !first.equals(landing) && !view.safeStand(first);
 	}
 
-	private static RouteChoice better(RouteChoice current, RouteChoice candidate, boolean preserveElevation) {
+	private static RouteChoice closer(RouteChoice current, RouteChoice candidate) {
 		if (current == null) {
 			return candidate;
-		}
-		if (preserveElevation) {
-			boolean candidateDrops = candidate.first().verticalDelta() < 0;
-			boolean currentDrops = current.first().verticalDelta() < 0;
-			if (candidate.elevatedContinuation() && currentDrops) {
-				return candidate;
-			}
-			if (current.elevatedContinuation() && candidateDrops) {
-				return current;
-			}
 		}
 		int distance = Double.compare(candidate.finalDistanceSquared(), current.finalDistanceSquared());
 		if (distance < 0) {
@@ -158,7 +163,6 @@ final class AutonomousParkourPlanner {
 	private record RouteChoice(
 			PlayerParkourTrail.Link first,
 			double finalDistanceSquared,
-			int hops,
-			boolean elevatedContinuation) {
+			int hops) {
 	}
 }
