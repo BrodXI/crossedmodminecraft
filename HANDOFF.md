@@ -1,0 +1,667 @@
+# Crossed Nomad - Claude Handoff
+
+## Read this first
+
+This is the durable handoff for continuing the Crossed Nomad Minecraft Fabric 1.21.1 project.
+
+Immediate focus: Named Crew Crossed pursuit traversal, especially parkour during tree/canopy chases.
+
+Do not redesign the whole navigation stack on arrival. Read this file, inspect the current working tree and diff, preserve the current traversal invariants, then continue from actual evidence.
+
+## User intent
+
+The user wants Crossed to actively pursue a player through difficult terrain instead of repeatedly giving up, falling to the floor, and building back up.
+
+The original parkour system recorded player jumps and physically replayed them. It proved that real non-teleport parkour works, but the user correctly identified that exact replay alone is not enough for real tree chases.
+
+The desired tree chase is:
+
+- player runs and jumps across tree canopies
+- Named Crossed follows behind
+- Crossed should stay elevated when a safe canopy continuation exists
+- Crossed should make its own reasonable parkour decisions even when the exact player jump was not recorded
+- Crossed should not routinely drop to ground level and pillar/build back up if a viable canopy route exists
+
+The user explicitly chose the autonomous/thinking parkour direction rather than relying only on copied player motion.
+
+## Repository and environment
+
+Repository:
+C:\Users\Brandon\Documents\crossed mod
+
+GitHub:
+BrodXI/crossedmodminecraft
+
+Branch:
+feature/parkour-pursuit
+
+Current committed HEAD:
+4f389317fb580cb84b376338d2d40cac5599a023
+
+Short HEAD:
+4f38931
+
+Commit message:
+Add Named parkour replay
+
+Important: the autonomous parkour work is currently uncommitted on top of that commit.
+
+Current autonomous-work files in the working tree:
+
+- modified: src/gametest/java/com/branrod/crossednomad/gametest/CrossedTraversalGameTests.java
+- modified: src/main/java/com/branrod/crossednomad/entity/ai/CrossedTraversalGoal.java
+- untracked: src/main/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlanner.java
+- untracked: src/test/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlannerTest.java
+
+Do not reset, clean, checkout over, or otherwise destroy these uncommitted changes.
+
+Environment:
+
+- Minecraft 1.21.1
+- Fabric Loader 0.19.3
+- Fabric API 0.116.12+1.21.1
+- Java 21
+- Loom 1.17.11
+- Carpet used for live tests: fabric-carpet-1.21-1.4.147+v240613.jar
+
+## Core traversal invariants
+
+Preserve these unless the user explicitly changes direction.
+
+1. Complete safe vanilla navigation is authoritative.
+If vanilla has a valid complete safe route, do not replace it with parkour/building just because a flashier alternative exists.
+
+2. CrossedTraversalGoal remains the sole purposeful MOVE owner.
+Planner/helper classes may decide what to do, but traversal applies movement.
+
+3. No teleport parkour.
+Parkour must use real Minecraft movement. Existing replay uses horizontal velocity plus real JumpControl activation.
+
+4. Physical validation before commitment.
+Recorded or synthetic links must be revalidated against the live world before execution.
+
+5. Terrain modification is a fallback.
+Natural movement, safe pathing, and parkour should beat unnecessary construction.
+
+6. Do not speculative-tune unrelated planner constants.
+For regressions, find the first wrong transition and fix the owner of that decision.
+
+7. Do not hard-reset or discard unrelated dirty work.
+
+8. Debug live regressions RED-first:
+identify the first wrong transition, add a focused regression, make the smallest owner-level fix, then rerun broader validation.
+
+## Existing demonstrated parkour architecture
+
+### PlayerParkourTrail
+
+File:
+src/main/java/com/branrod/crossednomad/entity/ai/PlayerParkourTrail.java
+
+Purpose:
+Record short-lived semantic evidence of real player jumps.
+
+Important current constants:
+
+- LINK_TTL_TICKS = 100, about 5 seconds
+- MAX_LINKS = 8
+- MAX_AIRBORNE_TICKS = 30
+- minimum horizontal distance = 0.75 blocks
+- maximum horizontal distance = 5 blocks
+- minimum jump rise = 0.20
+- vertical delta = -2 through +1
+
+It records launch feet, landing feet, launch/landing ticks, horizontal distance, and vertical delta after a real ground -> airborne -> grounded sequence.
+
+### PlayerParkourReplay
+
+File:
+src/main/java/com/branrod/crossednomad/entity/ai/PlayerParkourReplay.java
+
+Purpose:
+Bounded state machine that physically executes one accepted parkour link while CrossedTraversalGoal keeps MOVE ownership.
+
+Important limits:
+
+- MAX_REPLAY_TICKS = 30
+- maximum horizontal replay distance = 3.5 blocks
+- launch radius = 0.85
+- landing radius = 1.25
+- maximum vertical error = 0.75
+- vertical delta = -2 through +1
+- takeoff speed = horizontal distance times 0.155, clamped to 0.20 through 0.48
+
+Replay decisions:
+NONE, TAKEOFF, STEER, COMPLETE, ABORT
+
+Important behavior:
+
+- no teleport
+- traversal applies velocity and JumpControl
+- once airborne, steering continues toward landing
+- success requires becoming airborne and then physically landing near the expected landing cell
+
+## Proven demonstrated replay
+
+A dedicated Carpet test already proved real demonstrated replay across an unsupported gap.
+
+Fixture:
+launch platform through x=100, unsupported air at x=101 and x=102, landing platform at x=103.
+
+Recorded link:
+launch (100,100,0)
+landing (103,100,0)
+horizontalDistanceSq 8.270394061997047
+verticalDelta 0
+
+The Named produced a real TAKEOFF, real airborne motion, real landing, COMPLETE, constructionStarts=0, breachStarts=0, and the gap remained air.
+
+The existing physical replay executor is therefore proven and should be reused rather than replaced.
+
+## Known weakness of demonstrated-only parkour
+
+Two concrete issues were already identified:
+
+1. PlayerParkourTrail only retains links for about 5 seconds.
+If Named falls behind, earlier parkour disappears before it reaches the launch.
+
+2. Demonstrated links are filtered by whether the landing advances toward the player's current position.
+That is poor for winding canopy routes because a correct tree jump may temporarily move sideways or slightly away from the target.
+
+Do not assume merely increasing the TTL is the complete fix.
+
+The project direction is now autonomous local parkour, while keeping demonstrated replay as useful evidence.
+
+## Current autonomous parkour implementation
+
+New file:
+src/main/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlanner.java
+
+Purpose:
+Choose one safe local parkour jump when no complete safe vanilla route is available.
+
+Execution is not duplicated. The planner creates a synthetic PlayerParkourTrail.Link and sends it through the existing PlayerParkourReplay and physical validation path.
+
+Current planner bounds:
+
+- minimum horizontal distance = 1.5 blocks
+- maximum horizontal distance = 3.5 blocks
+- vertical delta = -2 through +1
+- minimum route progress squared = 1.0
+- maximum first-hop candidates = 24
+- maximum second-hop candidates = 16
+- local dx range = -3 through 3
+- local dz range = -3 through 3
+- local dy range = -2 through +1
+
+Candidate requirements:
+
+- landing must be a safe stand
+- first horizontal step must actually cross a gap
+- jump corridor must pass world-backed physical validation
+- a recently rejected autonomous pair is excluded
+
+### Two-hop lookahead
+
+The planner can choose either:
+
+- a direct jump that improves pursuit distance, or
+- a first jump whose second possible jump creates meaningful progress
+
+This intentionally permits a sideways staging jump in a winding canopy route.
+
+The planner only returns the first hop.
+
+After that physical jump completes, normal traversal runs again and can choose another jump.
+
+Intended loop:
+look -> select one jump -> physically jump -> land -> think again
+
+This is intentionally local reasoning, not a forest-wide route solver.
+
+## CrossedTraversalGoal autonomous integration
+
+Current uncommitted integration:
+
+- demonstrated player links are still tried first
+- if no demonstrated replay starts, autonomous parkour is attempted
+- autonomous planning lives inside the existing parkour handoff path
+- complete vanilla priority therefore remains intact
+- synthetic links still go through isParkourLinkPhysicallyValid
+- physical execution still uses PlayerParkourReplay
+- an autonomous ABORT records its launch/landing pair
+- the same failed pair receives a 40-tick retry cooldown
+- autonomous debug log prefix is AutonomousParkourDebug
+
+Autonomous debug results:
+SELECTED, COMPLETE, ABORT
+
+Existing relevant log prefixes:
+ParkourTrailDebug
+ParkourReplayDebug
+NamedFallTrace
+
+## Autonomous planner unit tests
+
+File:
+src/test/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlannerTest.java
+
+Current cases:
+
+- choosesSafeForwardGapWithoutAnyRecordedPlayerJump
+- continuousWalkableGroundIsNotInventedIntoParkour
+- twoJumpLookaheadMayTakeAStagingJumpAroundAWindingCanopy
+- rejectedRecentJumpIsNotImmediatelyRetried
+- physicallyBlockedLandingIsRejected
+- sidewaysJumpWithoutUsefulContinuationIsRejected
+- elevatedTargetPrefersSameHeightCanopyContinuationOverCloserDrop
+- isolatedSameHeightHopDoesNotAutomaticallyBeatBetterProgressingDrop
+
+The winding-route test is important because it permits:
+launch -> sideways staging -> continuation
+
+The first hop can be sideways when the sampled second hop creates genuine pursuit progress.
+
+The elevation tests define the current canopy-continuity rule:
+
+- when the live target is at or above the launch height, a bounded two-hop route may outrank a closer downward first hop when both sampled landings stay at or above the launch height
+- merely being high is not enough; an isolated same-height hop does not automatically beat a better progressing drop
+
+This is a route-continuity preference, not a blanket rule that Named may never descend.
+
+## Required behavior-level GameTests
+
+Modified file:
+src/gametest/java/com/branrod/crossednomad/gametest/CrossedTraversalGameTests.java
+
+Required autonomous gap test:
+namedCrewSelfPlansAndPhysicallyJumpsGapWithoutPlayerDemonstration
+
+Fixture:
+
+- Survival mock player stands on the far side
+- the player never demonstrates a jump
+- Named Crew starts on the near side
+- there is a real unsupported gap
+- autonomous parkour must choose the jump itself
+
+Success requires:
+
+- Named physically becomes airborne
+- Named lands grounded on the far platform
+- no bridge block is placed
+- gap cells stay untouched
+- lava beneath stays untouched
+- build budget stays unchanged
+- constructionStarts remains zero
+
+Do not weaken this acceptance test just to make future behavior changes pass.
+
+Required canopy-continuity test:
+namedCrewKeepsCanopyHeightAcrossConsecutiveAutonomousJumps
+
+Fixture:
+
+- Survival mock player remains elevated on the target stand
+- Named starts on an elevated launch stand
+- a tempting lower supported shortcut exists
+- two separated same-height elevated landings form a bounded canopy continuation
+- surrounding low floor is removed over lava so accidental descent cannot masquerade as canopy pursuit
+
+Success requires:
+
+- Named physically jumps to the first elevated staging stand
+- after landing, traversal immediately selects the second elevated autonomous jump
+- both sampled parkour landings stay at the launch elevation
+- build budget remains unchanged
+- constructionStarts remains zero
+
+Final debug receipts show the first autonomous jump COMPLETE and the second autonomous jump SELECTED from that first landing on the same tick, at the same Y level.
+
+## Current validation state
+
+Latest validation after the canopy-continuity refinement, rerun immediately before the GitHub source sync:
+
+Full Gradle build: BUILD SUCCESSFUL
+JUnit: 387 tests, 0 failures, 0 skipped
+Required GameTests: 261/261 passed
+Required GameTest runtime: 1.759 min
+git diff --check: clean
+
+Final build artifact:
+build\libs\crossed-nomad-0.1.0.jar
+
+Final build artifact size:
+692714 bytes
+
+Final build artifact SHA256:
+ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
+
+Important: this final canopy-continuity build has NOT been deployed to Prism.
+
+## Current Prism deployment
+
+Prism instance:
+C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed
+
+Active JAR:
+C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar
+
+Current autonomous build:
+size = 692448 bytes
+SHA256 = E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
+
+Exactly one active Crossed JAR was verified at deployment.
+
+This Prism JAR predates the latest validated canopy-continuity scoring refinement.
+The newer undeployed build is 692714 bytes with SHA256
+ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F.
+
+Previous demonstrated-replay JAR backup:
+C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260927-214856854-crossed-nomad-0.1.0.jar
+
+Previous JAR SHA256:
+B5703E0A0A4A35C8B05E7212F28974220BE1D7CBC7F2232E47D8523773A02A42
+
+Do not delete deployment backups.
+
+## Manual live testing
+
+Named Crew entity id:
+crossed_nomad:named_crew_crossed
+
+Summon command:
+/summon crossed_nomad:named_crew_crossed ~ ~ ~
+
+Enable terrain/parkour debug on nearest Named:
+/tag @e[type=crossed_nomad:named_crew_crossed,sort=nearest,limit=1] add crossed_nomad.terrain_debug
+
+Relevant output is in the Prism instance latest.log.
+
+Search for:
+
+- ParkourTrailDebug
+- ParkourReplayDebug
+- AutonomousParkourDebug
+- NamedFallTrace
+
+For autonomous parkour, useful receipts are:
+AutonomousParkourDebug result=SELECTED
+AutonomousParkourDebug result=COMPLETE
+AutonomousParkourDebug result=ABORT
+
+## Testing videos
+
+Testing-video folder:
+C:\Users\Brandon\Documents\crossed mod\TESTING VIDS
+
+Previously inspected tree-chase clip:
+2026-09-27 11-27-28.mp4
+
+Important interpretation:
+
+The clearest canopy drop in that clip was not clean evidence of voluntary AI descent. The player hit Named several times, Named flashed red, and was knocked backward/off the canopy.
+
+Do not rewrite descent/build logic solely from that event.
+
+For clean evidence, avoid hitting Named, record player POV, enable terrain debug, pair the video with latest.log, and find the first wrong transition.
+
+## Carpet testing notes
+
+Prior dedicated Carpet harness:
+
+- world: crossed-carpet-parkour
+- port: 25566
+- Carpet: 1.4.147+v240613
+
+Under tick freeze, fake-player action-pack state could become confusing/stale.
+
+Reliable sequence:
+
+1. freeze/setup
+2. unfreeze
+3. use a fresh fake player for sprint/move/jump
+4. let real ticks run briefly
+5. stop fake-player movement
+6. freeze again for inspection
+
+Prefer fresh fake-player names for decisive evidence.
+
+Do not treat stale Carpet bot state as proof of a mod regression.
+
+## What the current autonomous build should do
+
+- complete safe vanilla path still wins
+- demonstrated jump replay still works
+- when normal pathing cannot continue, Named can inspect nearby jump candidates itself
+- it can choose a safe direct gap jump
+- it can choose a sideways staging jump if limited lookahead finds a useful continuation
+- in the validated working tree, an elevated two-hop continuation can beat a tempting downward first hop when the target remains elevated
+- an isolated same-height stand receives no special priority merely for staying high
+- jumps remain physical
+- after landing, it replans
+- this allows local parkour chaining across a canopy
+- failed identical autonomous pairs get a short cooldown
+- safe parkour should beat unnecessary bridge construction at a jumpable gap
+
+Deployment distinction:
+
+- the behavior above is validated in the current working tree and final local build
+- Prism still runs the preceding autonomous build with SHA256 E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
+- do not claim the latest canopy-continuity scoring is live in Prism until an explicit deployment is completed and verified
+
+Do not overpromise:
+
+- this is local autonomous reasoning
+- it is not a global multi-tree route solver
+- real jungle geometry can expose edge cases not covered by the clean acceptance fixture
+
+## Performance expectations
+
+The planner is intentionally bounded and does not scan an entire forest.
+
+Expected cost for ordinary numbers of Named Crossed should be modest, but correctness tests are not performance profiling.
+
+Potential stress case:
+
+- many Named Crossed stuck at complex edges simultaneously
+- repeated world-backed safety/corridor checks
+- two-hop lookahead multiplying those checks
+
+If real profiling shows a problem, prefer a short decision cache or per-mob replan cooldown before reducing parkour intelligence.
+
+Do not prematurely optimize without measured evidence.
+
+## Highest-value review targets
+
+### Candidate ordering and truncation
+
+AutonomousParkourPlanner.candidates sorts primarily by shorter horizontal distance before truncating to 24 first-hop and 16 second-hop candidates.
+
+Check whether dense canopy geometry can cause a useful longer jump to be removed before route scoring sees it.
+
+### startsAcrossGap geometry
+
+Current logic checks only the first horizontal step at source Y.
+
+Review diagonal, elevation, and irregular leaf geometry.
+
+Look for concrete cases where it:
+
+- labels a walkable diagonal as parkour
+- rejects a valid elevated jump because a nearby stand exists at a different Y
+- gets confused by leaf geometry
+
+Do not change it from theory alone. Reproduce a wrong case first.
+
+### Two-hop scoring
+
+Current two-hop selection still uses squared Euclidean distance to the live target for ordinary ranking, but it now has one explicit elevated-continuity preference.
+
+When the target is at or above launch height, a two-hop candidate whose sampled first and second landings both stay at or above launch height can beat a candidate whose first hop drops.
+
+The clean regression now covers the previous concrete failure:
+
+- a closer downward first hop no longer beats a verified same-height canopy continuation
+- an isolated same-height first hop does not win merely because it stays high
+
+Still review whether a locally safe route can be strategically bad:
+
+- isolated leaf with fragile continuation
+- landing that strands the actor
+- a three-or-more-hop route where two-hop lookahead chooses the wrong branch
+- dense geometry where candidate truncation hides the better continuation
+
+The user specifically cares about remaining on the trees.
+
+### Canopy continuity
+
+The clean deterministic two-jump case is now covered and passing.
+
+Validated behavior:
+
+- after the first elevated autonomous landing, another valid elevated jump gets a chance immediately
+- the second jump can be selected on the same traversal tick that the first jump reports COMPLETE
+- no construction is used in the clean fixture
+
+The next live-test target is irregular real tree geometry. Verify that:
+
+- dense leaves or candidate truncation do not hide a viable elevated continuation
+- demonstrated replay does not preempt a clearly better autonomous canopy route
+- the mob does not oscillate between parkour and terrain fallback
+- any voluntary descent is justified by the absence of a safe bounded elevated continuation
+
+### Demonstrated versus autonomous selection
+
+Demonstrated links are tried first.
+
+Check whether a stale-but-technically-valid demonstrated link can suppress a clearly better autonomous choice.
+
+Do not delete demonstrated replay. Improve evidence/selection policy if this becomes a concrete issue.
+
+### Retry behavior
+
+Autonomous abort suppression currently remembers one launch/landing pair for 40 ticks.
+
+Check whether adjacent equivalent bad pairs can be spammed and whether target/world changes should influence cooldown.
+
+## Likely next development milestone
+
+Do not start by making jump distances larger.
+
+The clean two-jump canopy-continuity milestone is complete.
+
+The next important milestone is:
+
+Use a clean real tree-canopy course to identify the first topology case not represented by the deterministic fixture, then encode that exact first wrong transition.
+
+Recommended live-test loop:
+
+1. build or find a reproducible tree-canopy course with several separated crowns
+2. place player and Named on the canopy
+3. player moves ahead without attacking Named
+4. enable terrain/parkour debug
+5. record video
+6. inspect the first point where Named chooses a bad jump, voluntarily descends, or starts unnecessary building
+7. add a focused RED regression for that first wrong transition
+8. make the smallest owning-logic fix
+
+Likely concrete suspects are candidate ordering/truncation, irregular startsAcrossGap geometry, or a stale demonstrated link preempting a better autonomous choice.
+
+Avoid a giant speculative parkour rewrite without live evidence.
+
+## Deployment discipline
+
+For code changes:
+
+1. add/adjust the focused regression first
+2. run relevant unit tests
+3. run git diff --check
+4. run broader JUnit
+5. run required GameTests
+6. deploy only when the user explicitly asks
+7. back up the active JAR before replacement
+8. verify final active JAR count and SHA256
+
+Do not claim interrupted tests completed.
+Do not redeploy an identical JAR simply to reconstruct history.
+
+## Git preservation
+
+The earlier autonomous baseline is deployed, while the latest canopy-continuity refinement is validated, committed, and pushed to GitHub but still not deployed to Prism.
+
+Latest source-bearing commit:
+475628e6875cdd0810399a788fb5fa4c2f8391ae (`Add autonomous Named parkour planning`)
+
+GitHub verification:
+- repository: `BrodXI/crossedmodminecraft`
+- branch: `feature/parkour-pursuit`
+- the GitHub branch was independently verified at the source-bearing commit above before this handoff-only metadata update
+
+Local preservation note:
+- the malformed untracked memsearch-created `C.../` directory remains local and was intentionally not staged or pushed
+- do not delete, clean, or commit it as part of unrelated work
+
+Therefore:
+
+- inspect git diff before touching anything
+- preserve the current autonomous-work files
+- do not git reset --hard
+- do not clean untracked files
+- do not checkout over the working tree
+- do not assume deployed state equals committed state
+
+Before future commits, verify the intended files, all tests, no accidental generated artifacts, and no unrelated dirty changes.
+
+## How Claude should continue
+
+1. Read HANDOFF.md completely.
+2. Run git status --short --branch.
+3. Inspect the actual current diff and parkour source before making changes.
+4. User messages override this handoff if the user changes direction.
+5. For bugs, identify the first wrong transition.
+6. Write the smallest regression that proves it.
+7. Fix the owning logic instead of masking symptoms.
+8. Preserve traversal invariants.
+9. Keep the user updated with concrete findings.
+10. Do not deploy unless the user explicitly asks.
+
+## Immediate status at handoff
+
+Branch:
+feature/parkour-pursuit
+
+Latest source-bearing commit:
+475628e6875cdd0810399a788fb5fa4c2f8391ae
+
+Autonomous changes:
+committed and pushed to `origin/feature/parkour-pursuit`
+
+Latest canopy-continuity refinement:
+validated locally and pushed to GitHub, NOT deployed
+
+Deployed autonomous JAR SHA256:
+E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
+
+Latest undeployed build SHA256:
+ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
+
+Active Crossed JAR count in Prism:
+1
+
+Latest full build:
+successful
+
+Latest JUnit:
+387/387 passed
+
+Latest required GameTests:
+261/261 passed
+
+Latest required GameTest runtime:
+1.759 min
+
+Current next goal:
+clean real-canopy pursuit testing and the next first-wrong-transition fix
+
+That is the state to continue from.
