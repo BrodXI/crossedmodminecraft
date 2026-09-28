@@ -338,7 +338,7 @@ Final build artifact size:
 Final build artifact SHA256:
 ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
 
-Important: this final canopy-continuity build has NOT been deployed to Prism.
+This final canopy-continuity build is now deployed to Prism and verified by SHA256.
 
 ## Current Prism deployment
 
@@ -349,14 +349,18 @@ Active JAR:
 C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar
 
 Current autonomous build:
-size = 692448 bytes
-SHA256 = E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
+size = 692714 bytes
+SHA256 = ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
 
 Exactly one active Crossed JAR was verified at deployment.
 
-This Prism JAR predates the latest validated canopy-continuity scoring refinement.
-The newer undeployed build is 692714 bytes with SHA256
-ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F.
+The current Prism JAR is the latest validated canopy-continuity build.
+
+Deployment backup created before replacement:
+C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260928-184543498-crossed-nomad-0.1.0.jar
+
+Backup SHA256:
+E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
 
 Previous demonstrated-replay JAR backup:
 C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260927-214856854-crossed-nomad-0.1.0.jar
@@ -448,8 +452,8 @@ Do not treat stale Carpet bot state as proof of a mod regression.
 Deployment distinction:
 
 - the behavior above is validated in the pushed source commit and final local build
-- Prism still runs the preceding autonomous build with SHA256 E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
-- do not claim the latest canopy-continuity scoring is live in Prism until an explicit deployment is completed and verified
+- Prism now runs the latest validated canopy-continuity build with SHA256 ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
+- the prior E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4 build is preserved in the timestamped backup recorded above
 
 Do not overpromise:
 
@@ -589,7 +593,7 @@ Do not redeploy an identical JAR simply to reconstruct history.
 
 ## Git preservation
 
-The earlier autonomous baseline is deployed, while the latest canopy-continuity refinement is validated, committed, and pushed to GitHub but still not deployed to Prism.
+The latest canopy-continuity refinement is validated, committed, pushed to GitHub, and deployed to Prism.
 
 Latest source-bearing commit:
 475628e6875cdd0810399a788fb5fa4c2f8391ae (`Add autonomous Named parkour planning`)
@@ -639,12 +643,9 @@ Autonomous changes:
 committed and pushed to `origin/feature/parkour-pursuit`
 
 Latest canopy-continuity refinement:
-validated locally and pushed to GitHub, NOT deployed
+validated locally, pushed to GitHub, and deployed to Prism
 
 Deployed autonomous JAR SHA256:
-E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4
-
-Latest undeployed build SHA256:
 ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
 
 Active Crossed JAR count in Prism:
