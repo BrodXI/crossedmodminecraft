@@ -45,7 +45,7 @@ gameplay video + `latest.log` debug receipts → first wrong transition → focu
 - Videos: `TESTING VIDS\`. Analyze with gemini-video and pass `gemini-3.8-flash` explicitly.
 - Log: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\logs\latest.log`
 - Enable debug: `/tag @e[type=crossed_nomad:named_crew_crossed,sort=nearest,limit=1] add crossed_nomad.terrain_debug`
-- Prefixes: `ParkourTrailDebug` (recorded player jumps), `ParkourReplayDebug` (TAKEOFF/STEER/COMPLETE/ABORT), `AutonomousParkourDebug` (SELECTED/COMPLETE/ABORT), `NamedFallTrace` (GameTest fall tracing).
+- Prefixes: `ParkourTrailDebug` (recorded player jumps), `ParkourReplayDebug` (APPROACH/TAKEOFF/STEER/COMPLETE/ABORT), `AutonomousParkourDebug` (SELECTED with `source=PLANNED|RETAINED`, route, value, predicted target and check counts; COMPLETE/ABORT; REPLAN with reason), `NamedFallTrace` (GameTest fall tracing).
 - Discard contaminated evidence: a player hitting Named (knockback), or stale Carpet fake-player state. Re-record cleanly instead.
 
 ## Testing discipline

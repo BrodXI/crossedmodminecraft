@@ -72,6 +72,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
 	private static final double PARKOUR_REPLAY_MIN_SPEED = 1.25D;
 	private static final long AUTONOMOUS_PARKOUR_RETRY_TICKS = 40L;
+	// Probes fire almost every tick while a player runs. A search that found nothing from this
+	// stand is not repeated until Named moves, the pursuit target shifts, or this window passes.
+	private static final long FAILED_PARKOUR_PLAN_RETRY_TICKS = 10L;
+	private static final double FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED = 4.0D;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
 	private final AbstractCrossedEntity mob;
 	private final List<CrossedObjectiveProvider> providers;
@@ -79,11 +83,20 @@ public final class CrossedTraversalGoal extends Goal {
 	private final TraversalEscalation escalation = new TraversalEscalation();
 	private final PlayerParkourTrail parkourTrail = new PlayerParkourTrail();
 	private final PlayerParkourReplay parkourReplay = new PlayerParkourReplay();
+	private final PursuitTargetPredictor parkourTargetMotion = new PursuitTargetPredictor();
+	private final ParkourRouteCommitment parkourRoute = new ParkourRouteCommitment();
 	private boolean activeParkourAutonomous;
 	private PlayerParkourTrail.Link lastCompletedAutonomousParkour;
 	private BlockPos failedAutonomousParkourLaunch;
 	private BlockPos failedAutonomousParkourLanding;
 	private long failedAutonomousParkourUntil = Long.MIN_VALUE;
+	private BlockPos failedParkourPlanLaunch;
+	private BlockPos failedParkourPlanTarget;
+	private long failedParkourPlanUntil = Long.MIN_VALUE;
+	private int autonomousParkourStarts;
+	private int autonomousParkourRoutePlans;
+	private int autonomousParkourRetainedHops;
+	private int autonomousParkourRunUps;
 	private TraversalObjective objective;
 	private Path ownedPath;
 	private long ownedRequest = -1L;
@@ -239,7 +252,9 @@ public final class CrossedTraversalGoal extends Goal {
 		this.parkourReplay.reset();
 		this.activeParkourAutonomous = false;
 		this.lastCompletedAutonomousParkour = null;
+		this.parkourRoute.clear();
 		clearAutonomousParkourFailure();
+		clearFailedParkourPlan();
 		stopOwnedPath();
 		this.objective = null;
 		this.objectiveAnchor = null;
@@ -1300,6 +1315,10 @@ public final class CrossedTraversalGoal extends Goal {
 	public int getActiveBreakWindupTicks() { return this.breach.activeBreakWindupTicks(); }
 	public boolean isConstructionActive() { return this.construction.isActive(); }
 	public int getConstructionStarts() { return this.constructionStarts; }
+	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
+	public int getAutonomousParkourRoutePlans() { return this.autonomousParkourRoutePlans; }
+	public int getAutonomousParkourRetainedHops() { return this.autonomousParkourRetainedHops; }
+	public int getAutonomousParkourRunUps() { return this.autonomousParkourRunUps; }
 	public boolean isOpeningActive() { return this.opening.isActive(); }
 	public int getOpeningStarts() { return this.openingStarts; }
 	public boolean isWaterExitActive() { return this.waterExit.isActive(); }
@@ -1344,12 +1363,14 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| !(snapshot.target() instanceof PlayerEntity player)) {
 			this.parkourTrail.reset();
+			this.parkourTargetMotion.reset();
 			return;
 		}
 		observeParkourPlayer(player, world);
 	}
 
 	private void observeParkourPlayer(PlayerEntity player, ServerWorld world) {
+		this.parkourTargetMotion.observe(player.getUuid(), player.getPos(), player.isOnGround(), world.getTime());
 		PlayerParkourTrail.Link link = this.parkourTrail.observe(
 				player.getUuid(), player.getBlockPos(), player.getPos(), player.isOnGround(), world.getTime());
 		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
@@ -1827,7 +1848,13 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean tryStartAutonomousParkour(ServerWorld world, TraversalObjective next, long now) {
-		BlockPos launch = this.mob.getBlockPos();
+		BlockPos launch = resolveParkourLaunch(this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+				Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D), feet -> isSafeParkourStand(world, feet));
+		if (launch == null) {
+			this.parkourRoute.clear();
+			return false;
+		}
+		BlockPos pursuitTarget = predictedPursuitTarget(next, now);
 		AutonomousParkourPlanner.View view = new AutonomousParkourPlanner.View() {
 			@Override
 			public boolean safeStand(BlockPos feet) {
@@ -1840,15 +1867,129 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		};
 
-		return AutonomousParkourPlanner.plan(
-				view,
-				launch,
-				next.position(),
-				now,
-				link -> isRejectedAutonomousParkour(link, now),
-				link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
-				.filter(link -> commitParkourReplay(world, link, now, true))
-				.isPresent();
+		// Continue the committed route without a new search while it still leads toward the
+		// player. The retained hop is rebuilt from Named's real stand and revalidated live.
+		ParkourRouteCommitment.Retention retention = this.parkourRoute.retain(launch, pursuitTarget, now);
+		if (retention.kind() == ParkourRouteCommitment.Kind.RETAIN) {
+			if (commitAutonomousHop(world, view, launch, retention.nextHop(), now,
+					"source=RETAINED remaining=" + this.parkourRoute.remainingHops()
+							+ " predicted=" + pursuitTarget.toShortString())) {
+				this.parkourRoute.onHopStarted(now);
+				this.autonomousParkourRetainedHops++;
+				return true;
+			}
+			retention = ParkourRouteCommitment.Retention.replan("retained-hop-invalid");
+		}
+		if (retention.kind() == ParkourRouteCommitment.Kind.REPLAN) {
+			logAutonomousRoute("REPLAN", launch, pursuitTarget, now, "reason=" + retention.reason());
+			this.parkourRoute.clear();
+		}
+
+		if (isRecentFailedParkourPlan(launch, pursuitTarget, now)) {
+			return false;
+		}
+		this.autonomousParkourRoutePlans++;
+		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRoute(view,
+				AutonomousParkourPlanner.Request.of(launch, pursuitTarget, now)
+						.withRejected(link -> isRejectedAutonomousParkour(link, now))
+						.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
+						.withDemonstratedStands(demonstratedParkourStands(now)))
+				.orElse(null);
+		if (route == null || !commitAutonomousHop(world, view, launch, route.first(), now, describeRoute(route, next))) {
+			noteFailedParkourPlan(launch, pursuitTarget, now);
+			return false;
+		}
+		this.parkourRoute.commit(route, now);
+		clearFailedParkourPlan();
+		return true;
+	}
+
+	/**
+	 * Starts one planned hop from Named's real stand: a jump straight from here when that is a valid
+	 * takeoff for the planned landing, otherwise a run-up to the planned takeoff edge first. Both the
+	 * run-up support and the jump corridor are revalidated against the live world.
+	 */
+	private boolean commitAutonomousHop(
+			ServerWorld world,
+			AutonomousParkourPlanner.View view,
+			BlockPos stand,
+			PlayerParkourTrail.Link planned,
+			long now,
+			String detail) {
+		if (planned == null) {
+			return false;
+		}
+		PlayerParkourTrail.Link direct = AutonomousParkourPlanner.hopFrom(view, stand, planned.landing(), now)
+				.filter(link -> !isRejectedAutonomousParkour(link, now))
+				.orElse(null);
+		if (direct != null) {
+			// Standing behind the takeoff center, Named first steps to the edge on its own cell.
+			return commitParkourReplay(world, direct, now, true, true, detail);
+		}
+		if (planned.launch().equals(stand)
+				|| !AutonomousParkourPlanner.runUpClear(view::safeStand, stand, planned.launch())) {
+			return false;
+		}
+		PlayerParkourTrail.Link runUp = AutonomousParkourPlanner.hopFrom(view, planned.launch(), planned.landing(), now)
+				.filter(link -> !isRejectedAutonomousParkour(link, now))
+				.orElse(null);
+		return runUp != null && commitParkourReplay(world, runUp, now, true, true, detail);
+	}
+
+	/** Named is still on the straight supported strip between its stand and the takeoff edge. */
+	private boolean isParkourRunUpClear(ServerWorld world, BlockPos takeoff) {
+		BlockPos stand = resolveParkourLaunch(this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+				Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D), feet -> isSafeParkourStand(world, feet));
+		return stand != null && AutonomousParkourPlanner.runUpClear(feet -> isSafeParkourStand(world, feet), stand, takeoff);
+	}
+
+	/** Where the pursuit is heading: the player's predicted intercept point, else the live objective. */
+	private BlockPos predictedPursuitTarget(TraversalObjective next, long now) {
+		BlockPos predicted = next.target() instanceof PlayerEntity
+				? this.parkourTargetMotion.predict(this.mob.getPos(), now)
+				: null;
+		return predicted != null ? predicted : next.position();
+	}
+
+	private Set<BlockPos> demonstratedParkourStands(long now) {
+		Set<BlockPos> stands = new HashSet<>();
+		for (PlayerParkourTrail.Link link : this.parkourTrail.links(now)) {
+			stands.add(link.launch());
+			stands.add(link.landing());
+		}
+		return stands;
+	}
+
+	private boolean isRecentFailedParkourPlan(BlockPos launch, BlockPos target, long now) {
+		return now < this.failedParkourPlanUntil
+				&& launch.equals(this.failedParkourPlanLaunch)
+				&& this.failedParkourPlanTarget != null
+				&& squaredBlockDistance(target, this.failedParkourPlanTarget) <= FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED;
+	}
+
+	private void noteFailedParkourPlan(BlockPos launch, BlockPos target, long now) {
+		this.failedParkourPlanLaunch = launch.toImmutable();
+		this.failedParkourPlanTarget = target.toImmutable();
+		this.failedParkourPlanUntil = now + FAILED_PARKOUR_PLAN_RETRY_TICKS;
+	}
+
+	private void clearFailedParkourPlan() {
+		this.failedParkourPlanLaunch = null;
+		this.failedParkourPlanTarget = null;
+		this.failedParkourPlanUntil = Long.MIN_VALUE;
+	}
+
+	private static String describeRoute(AutonomousParkourPlanner.Route route, TraversalObjective next) {
+		StringBuilder landings = new StringBuilder();
+		for (PlayerParkourTrail.Link hop : route.hops()) {
+			if (!landings.isEmpty()) {
+				landings.append(" > ");
+			}
+			landings.append(hop.landing().toShortString());
+		}
+		return "source=PLANNED route=[" + landings + "] value=" + String.format(java.util.Locale.ROOT, "%.2f", route.value())
+				+ " predicted=" + route.target().toShortString() + " live=" + next.position().toShortString()
+				+ " checks=" + route.standChecks() + "/" + route.jumpChecks();
 	}
 
 	private boolean commitParkourReplay(
@@ -1856,24 +1997,49 @@ public final class CrossedTraversalGoal extends Goal {
 			PlayerParkourTrail.Link link,
 			long now,
 			boolean autonomous) {
+		return commitParkourReplay(world, link, now, autonomous, false, null);
+	}
+
+	private boolean commitParkourReplay(
+			ServerWorld world,
+			PlayerParkourTrail.Link link,
+			long now,
+			boolean autonomous,
+			boolean runUp,
+			String autonomousDetail) {
 		boolean valid = isParkourLinkPhysicallyValid(world, link);
+		boolean runUpClear = runUp && isParkourRunUpClear(world, link.launch());
 		PlayerParkourReplay.Decision decision = this.parkourReplay.start(
-				link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid);
-		if (decision != PlayerParkourReplay.Decision.TAKEOFF) {
+				link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid, runUpClear);
+		if (decision != PlayerParkourReplay.Decision.TAKEOFF && decision != PlayerParkourReplay.Decision.APPROACH) {
 			return false;
 		}
 
 		this.activeParkourAutonomous = autonomous;
+		if (autonomous) {
+			this.autonomousParkourStarts++;
+			if (decision == PlayerParkourReplay.Decision.APPROACH) {
+				this.autonomousParkourRunUps++;
+			}
+		} else {
+			// Following the player's demonstrated jump replaces any autonomous route intent.
+			this.parkourRoute.clear();
+		}
 		clearTerminalEdgeHold();
 		cancelTerrainTask(autonomous ? "autonomous-parkour-start" : "parkour-replay-start");
 		stopOwnedPath();
 		resetEscalationEvidence();
 		this.arrived = false;
 		this.nextProbeAt = 0L;
-		steerParkourReplay(link, true);
-		logParkourReplay("TAKEOFF", link, now);
+		if (decision == PlayerParkourReplay.Decision.APPROACH) {
+			steerParkourRunUp(link);
+			logParkourReplay("APPROACH", link, now);
+		} else {
+			steerParkourReplay(link, true);
+			logParkourReplay("TAKEOFF", link, now);
+		}
 		if (autonomous) {
-			logAutonomousParkour("SELECTED", link, now);
+			logAutonomousParkour("SELECTED", link, now, autonomousDetail);
 		}
 		return true;
 	}
@@ -1885,18 +2051,27 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !this.mob.isValidLiveTarget(player)) {
 			this.parkourReplay.reset();
 			this.activeParkourAutonomous = false;
+			this.parkourRoute.clear();
 			return false;
 		}
 
 		observeParkourPlayer(player, world);
 		PlayerParkourTrail.Link link = this.parkourReplay.activeLink();
 		boolean autonomous = this.activeParkourAutonomous;
+		boolean runningUp = this.parkourReplay.isRunningUp();
 		PlayerParkourReplay.Decision decision = this.parkourReplay.tick(
 				world.getTime(), this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(),
-				isParkourLinkPhysicallyValid(world, link));
+				isParkourLinkPhysicallyValid(world, link), runningUp && isParkourRunUpClear(world, link.launch()));
 		switch (decision) {
+			case APPROACH -> {
+				steerParkourRunUp(link);
+				return true;
+			}
 			case TAKEOFF -> {
 				steerParkourReplay(link, true);
+				if (runningUp) {
+					logParkourReplay("TAKEOFF", link, world.getTime());
+				}
 				return true;
 			}
 			case STEER -> {
@@ -1907,6 +2082,7 @@ public final class CrossedTraversalGoal extends Goal {
 				logParkourReplay("COMPLETE", link, world.getTime());
 				if (autonomous) {
 					this.lastCompletedAutonomousParkour = link;
+					this.parkourRoute.onHopCompleted(link.landing(), world.getTime());
 					logAutonomousParkour("COMPLETE", link, world.getTime());
 				}
 				this.activeParkourAutonomous = false;
@@ -1920,6 +2096,7 @@ public final class CrossedTraversalGoal extends Goal {
 				logParkourReplay("ABORT", link, world.getTime());
 				if (autonomous) {
 					noteAutonomousParkourFailure(link, world.getTime());
+					this.parkourRoute.clear();
 					logAutonomousParkour("ABORT", link, world.getTime());
 				}
 				this.activeParkourAutonomous = false;
@@ -1943,10 +2120,23 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob.getLookControl().lookAt(landingX, link.landing().getY() + 0.8D, landingZ, 30.0F, 30.0F);
 		this.mob.getMoveControl().moveTo(landingX, link.landing().getY(), landingZ, speed);
 		if (takeoff) {
-			Vec3d takeoffVelocity = PlayerParkourReplay.takeoffVelocity(link, this.mob.getVelocity().y);
+			Vec3d takeoffVelocity = PlayerParkourReplay.takeoffVelocity(
+					link, this.mob.getX(), this.mob.getZ(), this.mob.getVelocity().y);
 			this.mob.setVelocity(takeoffVelocity);
 			this.mob.getJumpControl().setActive();
 		}
+	}
+
+	/** Runs across the crown top to the takeoff cell's forward edge while already facing the landing. */
+	private void steerParkourRunUp(PlayerParkourTrail.Link link) {
+		if (link == null) {
+			return;
+		}
+		double speed = Math.max(PARKOUR_REPLAY_MIN_SPEED, this.objective == null ? 0.0D : this.objective.speed());
+		Vec3d edge = PlayerParkourReplay.takeoffEdge(link);
+		this.mob.getLookControl().lookAt(
+				link.landing().getX() + 0.5D, link.landing().getY() + 0.8D, link.landing().getZ() + 0.5D, 30.0F, 30.0F);
+		this.mob.getMoveControl().moveTo(edge.x, edge.y, edge.z, speed);
 	}
 
 	private static PlayerParkourTrail.Link syntheticParkourLink(BlockPos launch, BlockPos landing, long now) {
@@ -2047,6 +2237,40 @@ public final class CrossedTraversalGoal extends Goal {
 				&& Double.isFinite(CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
 	}
 
+	/**
+	 * The stand Named actually occupies for parkour. After an imperfect landing its center can hang
+	 * over the unsupported cell while its footprint still rests on the neighbouring block.
+	 */
+	static BlockPos resolveParkourLaunch(
+			double x,
+			double y,
+			double z,
+			double halfWidth,
+			java.util.function.Predicate<BlockPos> safeStand) {
+		BlockPos feet = BlockPos.ofFloored(x, y, z);
+		if (safeStand.test(feet)) {
+			return feet;
+		}
+		BlockPos best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (int cellX : new int[] {(int) Math.floor(x - halfWidth), (int) Math.floor(x + halfWidth)}) {
+			for (int cellZ : new int[] {(int) Math.floor(z - halfWidth), (int) Math.floor(z + halfWidth)}) {
+				BlockPos cell = new BlockPos(cellX, feet.getY(), cellZ);
+				if (cell.equals(feet) || cell.equals(best) || !safeStand.test(cell)) {
+					continue;
+				}
+				double dx = cellX + 0.5D - x;
+				double dz = cellZ + 0.5D - z;
+				double distance = dx * dx + dz * dz;
+				if (distance < bestDistance) {
+					best = cell;
+					bestDistance = distance;
+				}
+			}
+		}
+		return best;
+	}
+
 	static boolean parkourLinkAdvancesTowardObjective(PlayerParkourTrail.Link link, BlockPos target) {
 		if (link == null || target == null) {
 			return false;
@@ -2079,10 +2303,23 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void logAutonomousParkour(String result, PlayerParkourTrail.Link link, long now) {
+		logAutonomousParkour(result, link, now, null);
+	}
+
+	private void logAutonomousParkour(String result, PlayerParkourTrail.Link link, long now, String detail) {
 		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
 			CrossedNomad.LOGGER.info(
-					"[AutonomousParkourDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}",
-					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity());
+					"[AutonomousParkourDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}{}",
+					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity(),
+					detail == null ? "" : " " + detail);
+		}
+	}
+
+	private void logAutonomousRoute(String result, BlockPos launch, BlockPos pursuitTarget, long now, String detail) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[AutonomousParkourDebug] mob={} uuid={} result={} launch={} predicted={} tick={} {}",
+					this.mob.getId(), this.mob.getUuid(), result, launch, pursuitTarget, now, detail);
 		}
 	}
 
@@ -2522,7 +2759,8 @@ public final class CrossedTraversalGoal extends Goal {
 						? " cancel=" + this.lastTerrainCancellation : "")
 				+ " probe=" + this.lastProbe + " count=" + this.freshProbeCount
 					+ " arrived=" + this.arrived + " escalation=" + this.escalation.isConfirmed()
-				+ " action=" + this.pendingAction + " constructionStarts=" + this.constructionStarts + " breachStarts=" + this.breachStarts;
+				+ " action=" + this.pendingAction + " constructionStarts=" + this.constructionStarts + " breachStarts=" + this.breachStarts
+				+ (this.parkourRoute.isActive() ? " parkourRoute=" + this.parkourRoute.remainingHops() : "");
 	}
 
 	static boolean shouldYieldPassage(

@@ -69,4 +69,8 @@ Preferences that could become over-broad should have guard tests. For example:
 - an isolated high stand must not win merely because it preserves height,
 - continuous walkable ground must not be invented into parkour,
 - physically blocked landings must be rejected,
-- a recently failed identical autonomous pair must not be retried immediately.
+- a recently failed identical autonomous pair must not be retried immediately,
+- a route that jumps away and lands back beside walkable ground already on the route is a loop, not progress,
+- progress thresholds are real blocks, never squared distance,
+- a run-up must stay on a continuously supported crown top,
+- route search must stay inside its corridor-validation and safe-stand budgets on dense canopies.

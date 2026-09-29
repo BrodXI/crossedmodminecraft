@@ -29,15 +29,22 @@ The exact current ordering must be verified in `CrossedTraversalGoal` before cha
 
 `PlayerParkourReplay` owns the bounded physical jump state machine. It uses real velocity and `JumpControl`; parkour is not teleportation.
 
-`AutonomousParkourPlanner` selects one bounded local jump and returns only the first hop. Execution still goes through `PlayerParkourReplay`, so autonomous selection does not duplicate movement execution.
+`PursuitTargetPredictor` keeps a short motion history of the pursued player and predicts a nearby intercept point (lead capped at a few blocks, last grounded height). It only informs parkour route scoring; vanilla navigation and arrival keep using the live target.
+
+`AutonomousParkourPlanner` runs a bounded beam search (up to 4 hops) over hops of the form *optional straight run-up across the current crown top to an edge, then one jump*. It scores routes by real (linear) pursuit progress toward the predicted target minus per-hop and heading-reversal costs, with a small bonus for stands the player demonstrably used. A route that lands back beside anywhere already walkable on the route is a loop and is never produced. When the target is at or above launch height, a first-hop descent is excluded whenever a bounded elevated continuation exists. Corridor validation and safe-stand probing have hard per-plan budgets.
+
+`ParkourRouteCommitment` retains the chosen route across landings. Each later hop is rebuilt from Named's actual stand and revalidated live; the route is replanned when exhausted, idle, stale, off-route, when the player turns away, when the remainder no longer closes the gap, or when it would descend under an elevated target.
+
+Execution still goes through `PlayerParkourReplay` (APPROACH run-up -> TAKEOFF at the takeoff cell's forward edge -> STEER -> COMPLETE/ABORT), so autonomous selection does not duplicate movement execution and `CrossedTraversalGoal` keeps MOVE ownership.
 
 The intended loop is:
 
 ```text
-observe geometry -> select one jump -> physically jump -> land -> replan
+player motion -> predicted target -> bounded route search -> route commitment
+  -> run-up + physical jump -> land -> continue retained route or replan
 ```
 
-Current autonomous reasoning is intentionally local, not a global forest-wide route solver.
+Autonomous reasoning is intentionally local (a few hops within a small radius), not a global forest-wide route solver.
 
 ## Terrain modification
 
@@ -53,9 +60,9 @@ For behavioral regressions, locate the first wrong transition rather than repair
 
 These are areas worth scrutiny, not automatic rewrite targets:
 
-- autonomous candidate ordering and truncation,
-- `startsAcrossGap(...)` geometry on irregular/diagonal leaf structures,
-- two-hop scoring on canopy routes longer than the bounded lookahead,
+- autonomous candidate ranking, beam pruning and budget truncation,
+- `startsAcrossGap(...)` and run-up support geometry on irregular/diagonal leaf structures,
+- route scoring on canopy routes longer than the bounded lookahead,
 - demonstrated-versus-autonomous parkour selection,
 - autonomous retry suppression around equivalent failed jumps.
 

@@ -362,6 +362,22 @@ final class CrossedTraversalGoalTest {
 				"ordinary sideways staging must remain available after a successful jump");
 	}
 
+	@Test
+	void imperfectLandingResolvesTheSupportingCellAsTheNextLaunch() {
+		BlockPos overhang = new BlockPos(337, 85, 28);
+		BlockPos support = new BlockPos(336, 85, 28);
+		java.util.Set<BlockPos> safe = java.util.Set.of(support);
+
+		assertEquals(support, CrossedTraversalGoal.resolveParkourLaunch(337.2D, 85.0D, 28.5D, 0.3D, safe::contains),
+				"FIRST WRONG TRANSITION: Named hanging over the landing edge must plan from the block it stands on,"
+						+ " not the unsupported air cell under its center");
+		assertEquals(overhang, CrossedTraversalGoal.resolveParkourLaunch(
+				337.2D, 85.0D, 28.5D, 0.3D, java.util.Set.of(overhang, support)::contains),
+				"a supported center cell stays the launch");
+		assertNull(CrossedTraversalGoal.resolveParkourLaunch(337.5D, 85.0D, 28.5D, 0.3D, safe::contains),
+				"a footprint that does not overlap any safe stand has no launch");
+	}
+
 	private static TerrainAction water(BlockPos source, BlockPos stand) {
 		return new TerrainAction(ActionType.WATER_EXIT, stand, source, stand, BreakTier.NONE);
 	}

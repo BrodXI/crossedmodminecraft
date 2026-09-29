@@ -1820,6 +1820,250 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		});
 	}
 
+	private record Crown(int minX, int maxX, int minZ, int maxZ, int topY) {
+		boolean contains(double x, double z) {
+			return x >= this.minX && x < this.maxX + 1 && z >= this.minZ && z < this.maxZ + 1;
+		}
+
+		int feetY() {
+			return this.topY + 1;
+		}
+	}
+
+	private static final List<Crown> CHASE_CANOPY = List.of(
+			new Crown(1, 3, 6, 8, 7),
+			new Crown(6, 7, 6, 8, 7),
+			new Crown(9, 10, 9, 11, 7),
+			new Crown(13, 14, 9, 10, 8),
+			new Crown(16, 17, 6, 8, 8),
+			new Crown(20, 21, 6, 8, 8),
+			new Crown(24, 26, 5, 8, 8));
+	private static final List<Vec3d> CHASE_PLAYER_ROUTE = List.of(
+			new Vec3d(10.0D, 8.0D, 10.5D),
+			new Vec3d(14.0D, 9.0D, 10.0D),
+			new Vec3d(17.0D, 9.0D, 7.5D),
+			new Vec3d(21.0D, 9.0D, 7.5D),
+			new Vec3d(25.5D, 9.0D, 7.0D));
+	private static final long CHASE_PLAYER_START_TICK = 30L;
+	private static final double CHASE_PLAYER_SPEED = 0.12D;
+
+	// A live player keeps running across separated crowns. Named must follow on the canopy with
+	// real jumps, never falling to the floor or building, and must carry route intent across at
+	// least one landing instead of searching from scratch at every stand.
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "autonomous_parkour_moving_canopy_pursuit",
+			tickLimit = 420, required = true)
+	public void namedCrewPursuesMovingPlayerAcrossCanopyWithRetainedRouteIntent(TestContext context) {
+		elevatedVoidArena(context);
+		for (Crown crown : CHASE_CANOPY) {
+			for (int x = crown.minX(); x <= crown.maxX(); x++) {
+				for (int z = crown.minZ(); z <= crown.maxZ(); z++) {
+					context.setBlockState(new BlockPos(x, crown.topY(), z), persistentLeaves());
+				}
+			}
+		}
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.setInvulnerable(true);
+		placeChasePlayer(context, player, 0L);
+
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 8, 7));
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.setPersistent();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		named.setTarget(player);
+		named.addCommandTag("crossed_nomad.terrain_debug");
+
+		CrossedTraversalGoal traversal = named.getTraversalGoal();
+		int budget = named.getBuildBlocksAvailable();
+		Map<BlockPos, BlockState> canopy = snapshotCanopy(context);
+		Vec3d[] previous = {null};
+		boolean[] wasAirborne = {false};
+		int[] crownLandings = {0};
+		int[] lastCrown = {0};
+
+		context.runAtEveryTick(() -> {
+			placeChasePlayer(context, player, context.getTick());
+			context.assertEquals(named.getBuildBlocksAvailable(), budget, "canopy pursuit must not spend construction budget");
+			context.assertTrue(traversal.getConstructionStarts() == 0 && traversal.getBreachStarts() == 0,
+					"a jumpable canopy route must beat terrain mutation: " + traversal.getDebugSummary());
+			canopy.forEach((pos, state) -> context.assertEquals(context.getBlockState(pos), state,
+					"canopy pursuit must not alter the canopy: " + pos));
+
+			Vec3d relative = context.getRelative(named.getPos());
+			if (previous[0] != null) {
+				double dx = relative.x - previous[0].x;
+				double dz = relative.z - previous[0].z;
+				context.assertTrue(dx * dx + dz * dz <= 1.0D,
+						"parkour must be physical movement, never a teleport: " + previous[0] + " -> " + relative);
+			}
+			previous[0] = relative;
+
+			boolean airborne = !named.isOnGround();
+			if (!airborne) {
+				context.assertTrue(relative.y >= 7.9D,
+						"FIRST WRONG TRANSITION: Named left the canopy while a jumpable crown route continued: "
+								+ relative + " debug=" + traversal.getDebugSummary());
+				int crown = chaseCrownIndex(relative);
+				if (wasAirborne[0] && crown > lastCrown[0]) {
+					crownLandings[0]++;
+					lastCrown[0] = crown;
+				}
+				if (crown >= 5) {
+					context.assertTrue(crownLandings[0] >= 5,
+							"Named must reach the far crowns by consecutive landings: " + crownLandings[0]);
+					String counts = " plans=" + traversal.getAutonomousParkourRoutePlans()
+							+ " starts=" + traversal.getAutonomousParkourStarts()
+							+ " retained=" + traversal.getAutonomousParkourRetainedHops()
+							+ " runUps=" + traversal.getAutonomousParkourRunUps();
+					context.assertTrue(traversal.getAutonomousParkourRetainedHops() > 0,
+							"route intent must survive at least one landing without a fresh search:" + counts);
+					context.assertTrue(traversal.getAutonomousParkourRunUps() > 0,
+							"crowns wider than a block need a run-up to their far edge:" + counts);
+					// Probes fire almost every tick while the player runs; searches must not.
+					context.assertTrue(traversal.getAutonomousParkourRoutePlans()
+									<= 2 * traversal.getAutonomousParkourStarts() + 4,
+							"route searches must stay bounded while the target moves:" + counts);
+					named.discard();
+					player.discard();
+					context.complete();
+					return;
+				}
+			}
+			wasAirborne[0] = airborne;
+
+			if (context.getTick() == 400L) {
+				context.throwGameTestException("Named did not follow the moving player across the canopy: pos=" + relative
+						+ " crown=" + lastCrown[0] + " landings=" + crownLandings[0]
+						+ " starts=" + traversal.getAutonomousParkourStarts()
+						+ " plans=" + traversal.getAutonomousParkourRoutePlans()
+						+ " debug=" + traversal.getDebugSummary());
+			}
+		});
+	}
+
+	// Live latest.log 2026-09-28 20:18 tick 2389, mirrored: the player escaped across a gap Named cannot
+	// jump. The only "routes" hop back to a lower stand and then return beside the launch. Those hops are
+	// not pursuit; Named must not oscillate and must leave the decision to the ordinary fallback path.
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "autonomous_parkour_no_fake_progress_loop",
+			tickLimit = 200, required = true)
+	public void namedCrewDoesNotFakeProgressWithLoopingHopsBeyondJumpRange(TestContext context) {
+		elevatedVoidArena(context);
+		BlockPos lowerBack = new BlockPos(3, 7, 7);
+		BlockPos launch = new BlockPos(5, 8, 7);
+		context.setBlockState(lowerBack.down(), persistentLeaves());
+		for (int x = 5; x <= 7; x++) {
+			context.setBlockState(new BlockPos(x, 7, 7), persistentLeaves());
+		}
+		for (int x = 11; x <= 13; x++) {
+			for (int z = 6; z <= 8; z++) {
+				context.setBlockState(new BlockPos(x, 7, z), persistentLeaves());
+			}
+		}
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(12, 8, 7))), 0.0F, 0.0F);
+		player.setInvulnerable(true);
+
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, launch);
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.setPersistent();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		named.setTarget(player);
+		named.addCommandTag("crossed_nomad.terrain_debug");
+		CrossedTraversalGoal traversal = named.getTraversalGoal();
+
+		context.runAtEveryTick(() -> {
+			context.assertEquals(traversal.getAutonomousParkourStarts(), 0,
+					"FIRST WRONG TRANSITION: Named hopped back toward " + lowerBack
+							+ " only to return beside its launch; that loop is not pursuit progress: "
+							+ traversal.getDebugSummary() + " pos=" + context.getRelative(named.getPos()));
+			if (traversal.isEscalationConfirmed() || traversal.hasPendingConstruction()
+					|| traversal.getConstructionStarts() > 0) {
+				named.discard();
+				player.discard();
+				context.complete();
+				return;
+			}
+			if (context.getTick() == 190L) {
+				context.throwGameTestException("without fake parkour, the ordinary fallback must still engage: "
+						+ traversal.getDebugSummary() + " pos=" + context.getRelative(named.getPos()));
+			}
+		});
+	}
+
+	/** Bedrock floor six blocks below the stands, so a drop off the canopy cannot pass as pursuit. */
+	private static void elevatedVoidArena(TestContext context) {
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 16; z++) {
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+				for (int y = 2; y < 16; y++) {
+					context.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+				}
+			}
+		}
+		for (int x : List.of(0, 15, 31)) {
+			for (int z : List.of(0, 15)) {
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+			}
+		}
+	}
+
+	private static BlockState persistentLeaves() {
+		return Blocks.OAK_LEAVES.getDefaultState().with(net.minecraft.block.LeavesBlock.PERSISTENT, true);
+	}
+
+	private static Map<BlockPos, BlockState> snapshotCanopy(TestContext context) {
+		Map<BlockPos, BlockState> canopy = new HashMap<>();
+		for (int x = 0; x < 32; x++) {
+			for (int z = 0; z < 16; z++) {
+				for (int y = 2; y < 12; y++) {
+					BlockPos pos = new BlockPos(x, y, z);
+					canopy.put(pos, context.getBlockState(pos));
+				}
+			}
+		}
+		return canopy;
+	}
+
+	private static int chaseCrownIndex(Vec3d relative) {
+		for (int i = 0; i < CHASE_CANOPY.size(); i++) {
+			Crown crown = CHASE_CANOPY.get(i);
+			if (crown.contains(relative.x, relative.z) && Math.abs(relative.y - crown.feetY()) < 0.6D) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/** Moves the mock player along the crown route at a steady running pace, airborne between crowns. */
+	private static void placeChasePlayer(TestContext context, net.minecraft.entity.player.PlayerEntity player, long tick) {
+		double travelled = Math.max(0L, tick - CHASE_PLAYER_START_TICK) * CHASE_PLAYER_SPEED;
+		Vec3d position = CHASE_PLAYER_ROUTE.get(CHASE_PLAYER_ROUTE.size() - 1);
+		for (int i = 1; i < CHASE_PLAYER_ROUTE.size(); i++) {
+			Vec3d from = CHASE_PLAYER_ROUTE.get(i - 1);
+			Vec3d to = CHASE_PLAYER_ROUTE.get(i);
+			double length = Math.sqrt(from.squaredDistanceTo(to.x, from.y, to.z));
+			if (travelled <= length) {
+				position = from.lerp(to, travelled / length);
+				break;
+			}
+			travelled -= length;
+		}
+		Crown under = null;
+		for (Crown crown : CHASE_CANOPY) {
+			if (crown.contains(position.x, position.z)) {
+				under = crown;
+			}
+		}
+		boolean grounded = under != null;
+		double y = grounded ? under.feetY() : position.y + 0.6D;
+		player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(position.x, y, position.z)), 0.0F, 0.0F);
+		player.setOnGround(grounded);
+	}
+
 	// Live jungle trace 2026-09-25 (ticks 2491-2522, 2537-2568, 2704-2722, 2723-2744): after each
 	// completed support the next fresh probe adopted vanilla's partial path onto that same support,
 	// which discarded the confirmed escalation, so every further block waited for two new failed
