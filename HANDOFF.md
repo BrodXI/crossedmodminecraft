@@ -656,7 +656,7 @@ c3a8272 (`Prevent autonomous parkour ping-pong`)
 GitHub verification:
 - repository: `BrodXI/crossedmodminecraft`
 - branch: `feature/parkour-pursuit`
-- immediately before the anti-ping-pong work, local and origin were synchronized at `0a8bb4fed917af642988c98f4b6be90bd23d209e`; verify the new remote HEAD after pushing the current source/docs
+- `origin/feature/parkour-pursuit` contains source fix commit `c3a8272` and the accompanying handoff history; verify the exact current remote HEAD from git rather than relying on an older recorded docs commit hash
 
 Local preservation note:
 - the malformed untracked memsearch-created `C.../` directory remains local and was intentionally not staged or pushed
@@ -695,7 +695,7 @@ Latest source-bearing commit:
 c3a82723361696e05337cf4e7128e17ed029f4df
 
 Autonomous changes:
-the order-independence fix remains in source, and the successful-hop anti-ping-pong fix is committed locally; the handoff/doc update still needs to be pushed with the source commit
+the order-independence fix remains in source, and the successful-hop anti-ping-pong fix plus its handoff history are committed and pushed to `origin/feature/parkour-pursuit`
 
 Latest canopy-continuity refinement:
 the prior canopy-continuity build is fully validated and deployed; the newer source has full JUnit validation but has not run the required GameTests and is not deployed
@@ -719,6 +719,6 @@ Latest required GameTest runtime:
 1.759 min
 
 Current next goal:
-push the anti-ping-pong source/docs, then live-test a newly built/deployed JAR only if the user explicitly asks for deployment; otherwise keep the current Prism JAR unchanged
+live-test this source only after the user explicitly asks for a new build/deployment; otherwise keep the current Prism JAR unchanged and continue from new evidence
 
 That is the state to continue from.
