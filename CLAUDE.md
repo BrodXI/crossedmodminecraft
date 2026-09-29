@@ -74,6 +74,7 @@ Portable project context belongs in GitHub. Machine-specific/private state does 
 
 Tracked AI/project context includes:
 
+- `AGENTS.md`
 - `CLAUDE.md`
 - `HANDOFF.md`
 - `.claude/skills/crossed-nomad/SKILL.md`

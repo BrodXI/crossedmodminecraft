@@ -1,0 +1,110 @@
+# Crossed Nomad - Agent Project Instructions
+
+This repository is the canonical source for Crossed Nomad code and portable project AI context.
+
+## Start here
+
+1. Read `HANDOFF.md` completely for the current milestone, validation receipts, deployment state, and known review targets.
+2. Read `.claude/skills/crossed-nomad/SKILL.md` and follow it for repo-specific workflow and safety rules.
+3. Read the relevant source and tests before changing behavior.
+4. Run `git status --short --branch` before meaningful work.
+
+Current source/tests/runtime evidence outrank stale documentation. User instructions outrank all repository guidance.
+
+## Core behavioral invariants
+
+- `CrossedTraversalGoal` is the sole purposeful MOVE owner unless an explicit architecture change says otherwise and is covered by regressions.
+- Complete safe vanilla navigation remains authoritative by default.
+- Parkour is physical. Do not implement teleport traversal.
+- Revalidate live geometry immediately before movement or terrain-changing commitment.
+- Prefer natural traversal and parkour over unnecessary building or breaking.
+- For bugs, identify the first wrong transition, add the smallest focused RED regression, then make the smallest owner-level fix.
+- Do not weaken safety rules or acceptance tests to make a change pass.
+- Preserve unrelated local/dirty work. Never use destructive cleanup to make the repository look tidy.
+
+## Validation
+
+Use the Gradle wrapper in this repo. For gameplay-affecting traversal changes, the expected broad gate is:
+
+```powershell
+.\gradlew.bat build --no-daemon --console=plain
+git diff --check
+```
+
+The build includes required GameTests. Keep focused unit/GameTest evidence for the specific behavior being changed.
+
+See `docs/TESTING.md` for the test model and `HANDOFF.md` for the latest verified counts and hashes.
+
+Avoid unnecessary repeated Java/Gradle/Minecraft runs. Batch validation where practical and use lighter source/log inspection first when it can answer the question.
+
+## Cloud versus local agents
+
+Cloud agents can see what is committed to this repository. They cannot assume access to the user's local Prism instance, Minecraft worlds, gameplay videos, local `latest.log`, IDE state, MCP connections, or uncommitted files.
+
+Use cloud work for source review, bounded code changes, architecture analysis, unit/GameTest work, and independent parallel review.
+
+Use local work when the task requires Prism deployment, local logs/videos, a live Minecraft client, local MCP tools, or other machine-only evidence.
+
+See `docs/AI_WORKFLOW.md`.
+
+## Completion reporting
+
+When work finishes but is **not deploy-ready**, report:
+
+- a short description of what changed
+- what steps the user should do next
+- what is still needed to proceed
+- recommendations, when useful
+- ideas discovered during coding, when useful
+
+When a **mod-changing system/update is deploy-ready**:
+
+- describe what the user should expect from the change
+- deploy it locally without asking for another confirmation
+- give concrete ideas or situations for testing the new behavior
+
+## Deployment
+
+For a mod-changing system/update that is genuinely deploy-ready, deploy it locally without asking for an additional confirmation.
+
+"Deploy-ready" means:
+
+- the required validation for that class of change has completed
+- there are no known blocking regressions
+- the intended diff has been reviewed
+- the remapped JAR is ready to install
+
+Do not auto-deploy exploratory, partial, source-only, documentation-only, or otherwise incomplete work.
+
+When deploying, follow `docs/DEPLOYMENT.md` and the project skill exactly:
+
+1. build the remapped JAR
+2. back up the active Prism JAR
+3. record the old SHA256
+4. install the new JAR
+5. verify the installed SHA256 equals the build artifact
+6. verify exactly one active Crossed JAR
+7. never delete backups or redeploy an identical JAR just to reconstruct history
+
+## Repository hygiene
+
+Portable project context belongs in GitHub. Machine-specific/private state does not.
+
+Tracked AI/project context includes:
+
+- `AGENTS.md`
+- `CLAUDE.md`
+- `HANDOFF.md`
+- `.claude/skills/crossed-nomad/SKILL.md`
+- durable docs under `docs/`
+
+Do not commit:
+
+- `.claude/settings.local.json`
+- `.agents/`
+- Gradle/build/IDE caches
+- runtime worlds or logs
+- Graphify generated output
+- gameplay videos
+- API keys, tokens, credentials, or personal memory stores
+
