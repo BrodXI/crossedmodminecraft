@@ -77,7 +77,7 @@ When finished work is not deploy-ready, tell the user:
 - recommendations, if any
 - useful ideas discovered during implementation, if any
 
-When a mod-changing update is deploy-ready, tell the user what to expect, deploy it without asking again, then provide useful gameplay situations to test.
+When a mod-changing update is deploy-ready, first give a descriptive explanation of what changed and what the player should expect in practice. Follow that explanation with clear bullet points covering the important new behaviors, visible differences, limitations, and anything the player should notice. Then deploy it without asking again and provide useful gameplay situations to test.
 
 ## HANDOFF.md maintenance
 

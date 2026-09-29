@@ -64,7 +64,8 @@ When work finishes but is **not deploy-ready**, report:
 
 When a **mod-changing system/update is deploy-ready**:
 
-- describe what the user should expect from the change
+- give a descriptive explanation of what changed and what the player should expect in practice; do not reduce this to a one-line summary
+- follow that explanation with clear bullet points covering the important new behaviors, visible differences, limitations, and anything the player should notice
 - deploy it locally without asking for another confirmation
 - give concrete ideas or situations for testing the new behavior
 

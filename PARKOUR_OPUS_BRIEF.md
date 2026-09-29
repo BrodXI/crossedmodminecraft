@@ -212,7 +212,8 @@ If your work is **not deploy-ready**, finish with:
 
 If the code is **deploy-ready**, clearly state:
 
-- what the player should expect from the new behavior
+- a descriptive explanation of what changed and what the player should expect from the new behavior in practice
+- clear bullet points covering the important new behaviors, visible differences, limitations, and anything the player should notice
 - exactly what validation passed
 - that the local agent should perform the repository's automatic deploy-ready deployment workflow
 - concrete gameplay situations that should be tested after deployment
@@ -222,4 +223,3 @@ If the code is **deploy-ready**, clearly state:
 The final system should create moments where a player reaches terrain they believe is safe, looks back, and realizes the Named Crossed has intelligently followed their route instead of falling off, oscillating, or giving up.
 
 It should feel frightening because it is competent.
-
