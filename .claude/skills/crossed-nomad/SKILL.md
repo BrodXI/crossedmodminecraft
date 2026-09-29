@@ -36,7 +36,7 @@ Operational rules for this repo. `HANDOFF.md` is the history/state reference; re
 7. Run the relevant JUnit tests, then the broader `:test`.
 8. When traversal behavior changes, run the required GameTests (`:runGameTest`).
 9. Read the full diff for unrelated or accidental changes (generated files, stray dirs, debug edits).
-10. Deploy only when the user explicitly asks.
+10. If the resulting mod-changing update is genuinely deploy-ready, deploy it automatically using the deployment procedure below. If it is not deploy-ready, do not install it.
 
 ## Evidence workflow
 
@@ -55,7 +55,9 @@ gameplay video + `latest.log` debug receipts → first wrong transition → focu
 - JUnit (`src/test`) proves planner logic. GameTests (`src/gametest`) prove in-world behavior. Say which one you ran.
 - Interrupted, timed-out, or partially read runs are **not** passes. Report the exact count seen (e.g. `N/M passed`) or say it did not finish.
 
-## Deployment (only on explicit request)
+## Deployment
+
+Auto-deploy a mod-changing system/update once it is genuinely deploy-ready: required validation for the change has completed, no known blocker remains, the intended diff has been reviewed, and a remapped JAR is ready. Do not auto-deploy exploratory, partial, source-only, docs-only, or otherwise incomplete work.
 
 1. Build the remapped JAR with `:remapJar`. The artifact is `build\libs\crossed-nomad-<version>.jar`, not `-sources`.
 2. Back up the active JAR from `...\instances\crossed\minecraft\mods\` to `...\instances\crossed\crossed-nomad-backups\<timestamp>-<name>.jar`.
@@ -64,6 +66,18 @@ gameplay video + `latest.log` debug receipts → first wrong transition → focu
 5. Verify the installed SHA256 equals the build artifact's.
 6. Verify exactly one `crossed-nomad*.jar` is active in `mods\`.
 7. Never delete backups. Never redeploy an identical JAR. Report the old/new hashes and the backup path.
+
+## Completion reporting
+
+When finished work is not deploy-ready, tell the user:
+
+- what changed, briefly
+- what they should do next
+- what is still needed to proceed
+- recommendations, if any
+- useful ideas discovered during implementation, if any
+
+When a mod-changing update is deploy-ready, tell the user what to expect, deploy it without asking again, then provide useful gameplay situations to test.
 
 ## HANDOFF.md maintenance
 

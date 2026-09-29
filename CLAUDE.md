@@ -46,9 +46,27 @@ See `docs/AI_WORKFLOW.md`.
 
 ## Deployment
 
-Do not deploy merely because code is ready. Deployment is a separate action and requires an explicit user request.
+For a mod-changing system/update that is genuinely deploy-ready, deploy it locally without asking for an additional confirmation. "Deploy-ready" means the required validation for that class of change has completed, there are no known blocking regressions, the intended diff has been reviewed, and the remapped JAR is ready to install.
 
-When deployment is authorized, follow `docs/DEPLOYMENT.md` and the project skill exactly: back up the active JAR, record hashes, install the new JAR, verify installed hash equality, and verify exactly one active Crossed JAR.
+Do not auto-deploy exploratory, partial, source-only, documentation-only, or otherwise not-yet-ready work. Report it using the completion format below instead.
+
+When deploying, follow `docs/DEPLOYMENT.md` and the project skill exactly: back up the active JAR, record hashes, install the new JAR, verify installed hash equality, and verify exactly one active Crossed JAR.
+
+## Completion reporting
+
+When work finishes but is **not deploy-ready**, report:
+
+- a short description of what changed
+- the next steps the user should do
+- what is still needed to proceed
+- recommendations, when useful
+- ideas discovered during coding, when useful
+
+When a **mod-changing system/update is deploy-ready**:
+
+- describe what the user should expect from the change
+- deploy it locally without asking for another confirmation
+- give concrete ideas or situations for testing the new behavior
 
 ## Repository hygiene
 

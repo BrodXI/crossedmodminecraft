@@ -639,7 +639,7 @@ For code changes:
 3. run git diff --check
 4. run broader JUnit
 5. run required GameTests
-6. deploy only when the user explicitly asks
+6. if the mod-changing update is genuinely deploy-ready after its required validation, deploy it automatically; otherwise report what remains before deployment
 7. back up the active JAR before replacement
 8. verify final active JAR count and SHA256
 
@@ -684,7 +684,7 @@ Before future commits, verify the intended files, all tests, no accidental gener
 7. Fix the owning logic instead of masking symptoms.
 8. Preserve traversal invariants.
 9. Keep the user updated with concrete findings.
-10. Do not deploy unless the user explicitly asks.
+10. Auto-deploy genuinely deploy-ready mod-changing updates; do not deploy partial/not-ready work.
 
 ## Immediate status at handoff
 

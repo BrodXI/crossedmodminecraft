@@ -4,7 +4,7 @@ Deployment is local-machine work. Cloud agents cannot assume access to the user'
 
 ## Authorization
 
-Deploy only when the user explicitly requests deployment.
+For a mod-changing system/update that is genuinely deploy-ready, deploy automatically without asking for an additional confirmation. Deploy-ready means the required validation for that change is complete, there are no known blocking regressions, the intended diff has been reviewed, and the remapped JAR is ready. Do not auto-deploy exploratory, partial, source-only, documentation-only, or otherwise incomplete work.
 
 ## Target
 
