@@ -36,13 +36,13 @@ Branch:
 feature/parkour-pursuit
 
 Latest source-bearing commit:
-475628e6875cdd0810399a788fb5fa4c2f8391ae
+c3a82723361696e05337cf4e7128e17ed029f4df
 
 Short source commit:
-475628e
+c3a8272
 
 Commit message:
-Add autonomous Named parkour planning
+Prevent autonomous parkour ping-pong
 
 The autonomous parkour source and tests are committed and pushed to `origin/feature/parkour-pursuit`.
 
@@ -232,6 +232,8 @@ Current committed integration:
 - physical execution still uses PlayerParkourReplay
 - an autonomous ABORT records its launch/landing pair
 - the same failed pair receives a 40-tick retry cooldown
+- a successful autonomous COMPLETE remembers the last hop; on the next local replans, an immediate return to that hop's launch is treated as a soft preference to avoid, not a hard ban
+- if avoiding that recent reverse leaves no viable route, the planner retries without the soft preference so a genuinely necessary reversal remains available
 - autonomous debug log prefix is AutonomousParkourDebug
 
 Autonomous debug results:
@@ -353,7 +355,44 @@ Local focused validation after the cherry-pick, intentionally run with `--no-dae
 - `PlayerParkourReplayTest`: 6/6 passed
 - `git diff --check`: clean
 
-The previous full-build/GameTest receipts below still describe the last fully validated deployed JAR. The new order-independence fix has not yet been through the full JUnit/GameTest gate and has not been deployed to Prism.
+The previous full-build/GameTest receipts below still describe the last fully validated deployed JAR. The newer source, now including both the order-independence and anti-ping-pong fixes, has passed the full JUnit suite but has not run the required GameTests and has not been deployed to Prism.
+
+### Live successful-hop ping-pong fix (source only; not yet deployed)
+
+Newest local gameplay evidence is still the Prism `latest.log` written `2026-09-28 19:59:10 -04:00`, size `149115` bytes. It comes from the deployed ED67DA56... JAR, not from the newer source commits.
+
+Named entity `1709`, UUID `a43400b1-9c9e-4ca4-a601-8abc038d50f5`, produced the first concrete successful-jump oscillation:
+
+- tick 1072: autonomous SELECTED `334,85,28 -> 337,85,28`; objective `339,86,29`
+- tick 1084: that hop COMPLETE, then the same tick SELECTED `336,85,28 -> 334,85,28`; objective had moved forward to `341,84,29`
+- tick 1096: the reverse hop COMPLETE, then SELECTED `334,85,28 -> 337,85,28`; objective had moved farther forward to `342,85,29`
+
+This is a real `334 -> 337 -> 334 -> 337` ping-pong while the player objective continues forward, not a failed-pair retry loop.
+
+A deterministic JUnit topology now proves that the `2e66ccc` order-independence source still chooses the previous launch as the unfiltered first hop when that backward hop has an attractive hypothetical second-hop continuation. Therefore the Opus ordering fix alone does not solve this live-style regression.
+
+Source fix commit:
+`c3a82723361696e05337cf4e7128e17ed029f4df` (`Prevent autonomous parkour ping-pong`)
+
+Fix behavior:
+
+- `CrossedTraversalGoal` retains the last successfully completed autonomous link
+- a candidate is recognized as the immediate reverse only when it lands exactly on that previous launch and its current launch cell is within one block on each axis of the previous nominal landing; this covers replay COMPLETE occurring one block before the nominal center, as in the live `337` landing / `336` next launch
+- `AutonomousParkourPlanner` now supports a soft discouraged predicate: it first plans while excluding discouraged links, then falls back to ordinary planning only if no preferred route exists
+- the existing winding-canopy sideways-staging behavior remains valid because non-progress first hops are not globally banned
+- a necessary reversal remains available when it is the only viable route
+
+Low-load validation after this fix, all with `--no-daemon --max-workers=2`:
+
+- focused `AutonomousParkourPlannerTest`: 13/13 passed
+- focused `CrossedTraversalGoalTest`: 22/22 passed
+- focused `PlayerParkourTrailTest`: 4/4 passed
+- focused `PlayerParkourReplayTest`: 6/6 passed
+- focused total: 45/45 passed
+- broader JUnit: 393/393 passed, 0 failures, 0 errors, 0 skipped
+- `git diff --check`: clean before commit
+
+No GameTest or Minecraft run was started for this source change because the user explicitly requested low CPU/GPU usage. This fix is not deployed to Prism.
 
 ## Current Prism deployment
 
@@ -462,6 +501,7 @@ Do not treat stale Carpet bot state as proof of a mod regression.
 - after landing, it replans
 - this allows local parkour chaining across a canopy
 - failed identical autonomous pairs get a short cooldown
+- after a successful autonomous hop, an immediate jump back to the previous launch is softly avoided when another viable route exists, while necessary reversal remains a fallback
 - safe parkour should beat unnecessary bridge construction at a jumpable gap
 
 Deployment distinction:
@@ -608,15 +648,15 @@ Do not redeploy an identical JAR simply to reconstruct history.
 
 ## Git preservation
 
-The latest fully validated/deployed canopy-continuity build is still the ED67DA56... artifact recorded above. A newer source-only order-independence fix is locally committed and focused-test validated but is not yet fully gated or deployed.
+The latest fully validated/deployed canopy-continuity build is still the ED67DA56... artifact recorded above. Newer source commits include the order-independence fix and the successful-hop anti-ping-pong fix; neither is deployed.
 
 Latest local source-bearing commit:
-2e66ccc (`Make autonomous parkour elevation choice order-independent`)
+c3a8272 (`Prevent autonomous parkour ping-pong`)
 
 GitHub verification:
 - repository: `BrodXI/crossedmodminecraft`
 - branch: `feature/parkour-pursuit`
-- GitHub branch HEAD was independently verified at `9eef9a20933117cdecd4139838a8a51f68f30dc9` after pushing the new source fix and handoff update
+- immediately before the anti-ping-pong work, local and origin were synchronized at `0a8bb4fed917af642988c98f4b6be90bd23d209e`; verify the new remote HEAD after pushing the current source/docs
 
 Local preservation note:
 - the malformed untracked memsearch-created `C.../` directory remains local and was intentionally not staged or pushed
@@ -652,13 +692,13 @@ Branch:
 feature/parkour-pursuit
 
 Latest source-bearing commit:
-2e66ccc51fc506746b1796fc2b30bd0c69e175cd
+c3a82723361696e05337cf4e7128e17ed029f4df
 
 Autonomous changes:
-the order-independence fix is committed and pushed to `origin/feature/parkour-pursuit`
+the order-independence fix remains in source, and the successful-hop anti-ping-pong fix is committed locally; the handoff/doc update still needs to be pushed with the source commit
 
 Latest canopy-continuity refinement:
-the prior canopy-continuity build is fully validated and deployed; the newer order-independence source fix has focused local unit validation only and is not deployed
+the prior canopy-continuity build is fully validated and deployed; the newer source has full JUnit validation but has not run the required GameTests and is not deployed
 
 Deployed autonomous JAR SHA256:
 ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
@@ -670,7 +710,7 @@ Latest full build:
 successful
 
 Latest JUnit:
-387/387 passed
+393/393 passed
 
 Latest required GameTests:
 261/261 passed
@@ -679,6 +719,6 @@ Latest required GameTest runtime:
 1.759 min
 
 Current next goal:
-reproduce the next first wrong transition in real canopy terrain before changing the remaining review suspects
+push the anti-ping-pong source/docs, then live-test a newly built/deployed JAR only if the user explicitly asks for deployment; otherwise keep the current Prism JAR unchanged
 
 That is the state to continue from.
