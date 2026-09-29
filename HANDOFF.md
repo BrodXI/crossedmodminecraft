@@ -35,7 +35,7 @@ BrodXI/crossedmodminecraft
 Branch:
 feature/parkour-pursuit
 
-Latest source-bearing commit:
+Latest committed source-bearing commit:
 c3a82723361696e05337cf4e7128e17ed029f4df
 
 Short source commit:
@@ -44,7 +44,9 @@ c3a8272
 Commit message:
 Prevent autonomous parkour ping-pong
 
-The autonomous parkour source and tests are committed and pushed to `origin/feature/parkour-pursuit`.
+The autonomous parkour source and tests up to `c3a8272` are committed and pushed to `origin/feature/parkour-pursuit`.
+
+IMPORTANT (2026-09-28 evening): the pursuit route milestone described in "Pursuit route milestone" below is implemented, validated and deployed to Prism, but its source is still UNCOMMITTED in the local working tree on top of `95bcdd4` (`Add Opus parkour architecture brief`). Commit it before any branch switch or cleanup.
 
 Source files introduced or updated by that commit:
 
@@ -173,7 +175,61 @@ Do not assume merely increasing the TTL is the complete fix.
 
 The project direction is now autonomous local parkour, while keeping demonstrated replay as useful evidence.
 
-## Current autonomous parkour implementation
+## Pursuit route milestone (2026-09-28, deployed, uncommitted)
+
+Implemented from `PARKOUR_OPUS_BRIEF.md`. This supersedes the single-hop/two-hop planner description in the next section wherever they differ; that section is kept as history.
+
+### Live evidence that drove it
+
+Prism `latest.log` written 2026-09-28 20:18:38 (180897 bytes), from the then-deployed ED67DA56 JAR, Named id 17, uuid a43400b1-9c9e-4ca4-a601-8abc038d50f5:
+
+- ticks 2365-2495: while the player escaped across a 5-block gap and ran east, Named oscillated on one crown for about 7 seconds, e.g. tick 2389 `347,87,24 -> 347,86,26` (backward), then `347,86,26 -> 347,87,23` (one block beside where it started); tick 2426 `350,88,21 -> 347,87,21` reversal; ended with ABORTs and a fall to y 82
+- ticks 2205 and 2019: the same pattern (`350,88,44 -> 352,88,43 -> 349,88,43`; `362,88,29 -> 361,89,27 -> 362,88,30`)
+- ticks 1561 and 1598: the identical hop `357,81,19 -> 359,80,17` twice, with vanilla walking Named back between them, under a player about 5 blocks higher
+
+First wrong transition (reproduced exactly by JUnit against the old planner): route progress was compared in squared distance with a threshold of 1.0, so two-hop routes that return beside the launch, or a drop gaining half a block, counted as progress. Every such hop also reset escalation evidence, delaying the legitimate fallback.
+
+Other evidence: with a moving player the traversal takes a fresh probe almost every tick, and the old planner ran a full search on each; the old planner validated a jump corridor for every candidate before truncation (640 corridor checks in a dense deterministic fixture).
+
+### Architecture now in source
+
+`player motion -> predicted target -> bounded route search -> route commitment -> run-up + physical jump -> land -> retained hop or replan`
+
+- `PursuitTargetPredictor` (new): 16-sample player history, 10-tick velocity window, intercept horizon = gap / 0.25 blocks per tick capped at 15 ticks, lead capped at 4 blocks, last grounded height, teleport reset. Only parkour route scoring uses it; vanilla probes and arrival use the live target.
+- `AutonomousParkourPlanner` (rewritten): beam search up to 4 hops. A hop is an optional straight run-up (same level, every cell of the spanned rectangle a safe stand, radius 3) to a crown edge, then one jump (existing geometry: 1.5-3.5 horizontal, -2..+1 vertical, first step must cross a gap). Value = real 3D distance gain toward the predicted target, minus 0.5 per extra hop, minus up to 1.0 for heading reversal between hops, plus 0.5 per hop landing on/beside a stand from the player's recorded trail (max 2). Eligible routes need value >= 1.0 real block. Landing beside any stand walkable from a node already on the route is a loop and is never generated. The elevated-continuation rule and the soft discouraged-first-hop fallback are preserved. Budgets per plan: at most 144 corridor validations and 2048 memoized safe-stand probes; 24 first-hop checks, 8 expanded first hops, beam 6, 6 checks per deeper node.
+- `ParkourRouteCommitment` (new): keeps the chosen route. After a hop completes, the next hop is continued without a search when Named is within one block of the previous landing; it replans when exhausted, idle > 20 ticks, older than 100 ticks, off-route, the predicted target swings more than 75 degrees, the remainder no longer closes the gap, or the next hop would descend under a level/higher target.
+- `PlayerParkourReplay`: new APPROACH state. A run-up (at most 24 ticks, 4.5 blocks) walks to the takeoff cell's forward edge and only takes off grounded and not more than 0.1 behind the launch center along the jump line; it aborts if Named drops 0.25 below the crown top or the run-up support disappears. Takeoff velocity now aims from Named's actual position to the landing center. Demonstrated replays keep their original standing-takeoff behaviour.
+- `CrossedTraversalGoal`: still the sole MOVE owner; parkour is still attempted only after a fresh probe without a complete safe vanilla path, and demonstrated replay is still tried first. New: imperfect-landing launch resolution (`resolveParkourLaunch`), route retention, a 10-tick negative cache for a fruitless search from the same stand/target, counters (`getAutonomousParkourStarts/RoutePlans/RetainedHops/RunUps`), and richer debug receipts.
+
+Debug receipts: `ParkourReplayDebug result=APPROACH|TAKEOFF|STEER|COMPLETE|ABORT`; `AutonomousParkourDebug result=SELECTED ... source=PLANNED route=[...] value=... predicted=... live=... checks=stand/jump` or `source=RETAINED remaining=N`; `result=REPLAN ... reason=...`.
+
+### Tests added or changed
+
+JUnit:
+
+- `AutonomousParkourPlannerTest`: live loop topologies (ticks 2389 and 2205) and the tick-1561 squared-progress drop now yield no parkour; `boundedMultiHopSearchAvoidsTwoHopDeadEndBranch`; `denseCanopySearchStaysWithinJumpValidationBudget`; `denseWideCrownCanopyStaysWithinValidationBudgets`; `wideCrownRouteRunsUpToTheFarEdgeBeforeEachJump`; `runUpMustStayOnAContinuouslySupportedCrownTop`; `jumpingBackOntoACrownAlreadyOnTheRouteIsALoop`; `demonstratedPlayerStandBreaksRouteTieTowardPlayersPath`. The two anti-ping-pong tests keep their contract (soft avoid when an alternative exists; fallback when the reverse is the only route) but use a topology with genuine progress, because their old topology is now rejected outright as a loop.
+- new `PursuitTargetPredictorTest` (9), new `ParkourRouteCommitmentTest` (11), `PlayerParkourReplayTest` (run-up, edge takeoff, flicker tolerance, actual-position aim), `CrossedTraversalGoalTest` (imperfect-landing launch).
+
+Required GameTests (new):
+
+- `namedCrewPursuesMovingPlayerAcrossCanopyWithRetainedRouteIntent`: a mock player moves along seven separated leaf crowns (one +1 step) 6 blocks above bedrock; Named must reach the far crowns by consecutive landings, never touch the floor, never teleport, never build/breach or alter the canopy, use at least one retained hop and one run-up, and keep route searches within `2 * starts + 4`.
+- `namedCrewDoesNotFakeProgressWithLoopingHopsBeyondJumpRange`: mirror of the tick-2389 geometry; Named must make zero autonomous hops and the ordinary fallback (escalation/construction) must still engage.
+
+GameTest evidence on the way: the first canopy run showed a run-up taking off up to 0.8 behind the edge, turning a 3.16-block rising jump into about 4 blocks that hit the 0.48 speed cap and fell to the floor; fixed by the forward-edge takeoff rule above.
+
+### Validation (final gate, 2026-09-28 21:30-21:33)
+
+- `.\gradlew.bat build --no-daemon --console=plain`: BUILD SUCCESSFUL in 2m 59s
+- JUnit: 432 tests, 0 failures, 0 errors, 0 skipped
+- Required GameTests: all 263 passed, 2.295 min
+- `git diff --check`: clean
+- artifact `build\libs\crossed-nomad-0.1.0.jar`, 721279 bytes, SHA256 42C14B17554F158B874D2AC8552E0B915D04748E1FF46F812250B4D3B90C9D5D
+
+### Deployment
+
+Deployed to Prism at 2026-09-28 21:33:56 (see "Current Prism deployment"). No live gameplay with this build has been observed yet.
+
+## Current autonomous parkour implementation (history: single-jump planner before the pursuit route milestone)
 
 New file:
 src/main/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlanner.java
@@ -402,15 +458,20 @@ C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed
 Active JAR:
 C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar
 
-Current autonomous build:
+Current build (pursuit route milestone, uncommitted source on top of 95bcdd4), deployed 2026-09-28 21:33:56:
+size = 721279 bytes
+SHA256 = 42C14B17554F158B874D2AC8552E0B915D04748E1FF46F812250B4D3B90C9D5D
+
+Installed hash was verified equal to the build artifact, and exactly one active Crossed JAR was verified after the copy. No Minecraft client was running during the swap.
+
+Backup of the replaced canopy-continuity JAR (ED67DA56..., 692714 bytes), hash-verified before replacement:
+C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260928-213356299-crossed-nomad-0.1.0.jar
+
+Previous canopy-continuity build (now backed up above):
 size = 692714 bytes
 SHA256 = ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
 
-Exactly one active Crossed JAR was verified at deployment.
-
-The current Prism JAR is the latest validated canopy-continuity build.
-
-Deployment backup created before replacement:
+Earlier deployment backup created before the canopy-continuity build replaced it:
 C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260928-184543498-crossed-nomad-0.1.0.jar
 
 Backup SHA256:
@@ -488,7 +549,17 @@ Prefer fresh fake-player names for decisive evidence.
 
 Do not treat stale Carpet bot state as proof of a mod regression.
 
-## What the current autonomous build should do
+## What the current (pursuit route) build should do
+
+Everything in the list below still holds, plus:
+
+- Named aims its parkour at where a running player is heading (short capped lead), not at the player's current block
+- it plans up to 4 hops, including short run-ups across a crown to its far edge, and keeps that route across landings instead of searching from scratch at every stand
+- it jumps from the forward edge of its takeoff block, aimed from where it actually stands
+- it no longer makes "fake progress" hops that jump away and back beside walkable ground; when no real parkour progress exists it leaves the decision to vanilla partial paths and the existing escalation/construction fallback
+- route searches are budgeted and a fruitless search from the same stand is not repeated for 10 ticks
+
+Unchanged by that milestone:
 
 - complete safe vanilla path still wins
 - demonstrated jump replay still works
@@ -506,9 +577,8 @@ Do not treat stale Carpet bot state as proof of a mod regression.
 
 Deployment distinction:
 
-- the behavior above is validated in the pushed source commit and final local build
-- Prism now runs the latest validated canopy-continuity build with SHA256 ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
-- the prior E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4 build is preserved in the timestamped backup recorded above
+- Prism now runs the pursuit route build with SHA256 42C14B17554F158B874D2AC8552E0B915D04748E1FF46F812250B4D3B90C9D5D (source uncommitted in the local working tree)
+- the canopy-continuity build ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F and the older E9AC89487285AB189072832AC6FF6C73A54413BDCCC8F389EE8A67F92A92C2A4 build are preserved in the timestamped backups recorded above
 
 Do not overpromise:
 
@@ -605,11 +675,22 @@ Autonomous abort suppression currently remembers one launch/landing pair for 40 
 
 Check whether adjacent equivalent bad pairs can be spammed and whether target/world changes should influence cooldown.
 
+### Pursuit route milestone review targets
+
+Deterministic coverage exists, but no live gameplay with the 42C14B17 build has been observed. Scrutinise these first against live receipts:
+
+- run-ups on irregular leaf tops: the run-up requires a fully supported rectangle, so diagonal crowns with notches fall back to vanilla walking; check that this does not leave Named idling at crown centers
+- the loop rule rejects landings beside anything walkable from the route; crowns that touch diagonally are treated as one walkable area
+- the predicted target leads a running player by up to 4 blocks; check that a zig-zagging player does not cause route churn (`REPLAN reason=target-turned` spam)
+- routes are mostly short while Named is close behind the player, because the best stop is near the player; retention matters most when Named is several crowns behind
+- `+1` rising jumps near 3.2 blocks are near the physical limit even from the edge
+- demonstrated replay still preempts the autonomous route (unchanged policy)
+
 ## Likely next development milestone
 
 Do not start by making jump distances larger.
 
-The clean two-jump canopy-continuity milestone is complete.
+The clean two-jump canopy-continuity milestone and the pursuit route milestone are complete in source and deployed (pursuit route source not yet committed).
 
 The next important milestone is:
 
@@ -648,15 +729,15 @@ Do not redeploy an identical JAR simply to reconstruct history.
 
 ## Git preservation
 
-The latest fully validated/deployed canopy-continuity build is still the ED67DA56... artifact recorded above. Newer source commits include the order-independence fix and the successful-hop anti-ping-pong fix; neither is deployed.
+The deployed build is the pursuit route artifact 42C14B17... recorded above. It contains the order-independence fix, the successful-hop anti-ping-pong fix and the pursuit route milestone. The pursuit route milestone source is committed locally as `c8d4c2f` (`Add predictive parkour pursuit routing`).
 
-Latest local source-bearing commit:
-c3a8272 (`Prevent autonomous parkour ping-pong`)
+Latest committed source-bearing commit:
+c8d4c2f (`Add predictive parkour pursuit routing`)
 
 GitHub verification:
 - repository: `BrodXI/crossedmodminecraft`
 - branch: `feature/parkour-pursuit`
-- `origin/feature/parkour-pursuit` contains source fix commit `c3a8272` and the accompanying handoff history; verify the exact current remote HEAD from git rather than relying on an older recorded docs commit hash
+- after the final handoff-sync push, `origin/feature/parkour-pursuit` should contain `c8d4c2f` and this deployment/history update; always verify the exact remote HEAD from git rather than relying on an older recorded hash
 
 Local preservation note:
 - the malformed untracked memsearch-created `C.../` directory remains local and was intentionally not staged or pushed
@@ -691,34 +772,31 @@ Before future commits, verify the intended files, all tests, no accidental gener
 Branch:
 feature/parkour-pursuit
 
-Latest source-bearing commit:
-c3a82723361696e05337cf4e7128e17ed029f4df
+Latest committed source-bearing commit:
+c8d4c2fbd7d7ba5a9bceada8904b11e79197c5ba
 
-Autonomous changes:
-the order-independence fix remains in source, and the successful-hop anti-ping-pong fix plus its handoff history are committed and pushed to `origin/feature/parkour-pursuit`
+Working tree:
+pursuit route milestone implemented, validated, deployed, and committed; only this handoff sync remains before the final push
 
-Latest canopy-continuity refinement:
-the prior canopy-continuity build is fully validated and deployed; the newer source has full JUnit validation but has not run the required GameTests and is not deployed
-
-Deployed autonomous JAR SHA256:
-ED67DA561AA23D331EBFBCFC7325C01170916DB94CB46A3383BAC3088A4CEB6F
+Deployed JAR SHA256:
+42C14B17554F158B874D2AC8552E0B915D04748E1FF46F812250B4D3B90C9D5D (721279 bytes, deployed 2026-09-28 21:33:56)
 
 Active Crossed JAR count in Prism:
 1
 
 Latest full build:
-successful
+successful (`gradlew build --no-daemon`, 2m 59s)
 
 Latest JUnit:
-393/393 passed
+432/432 passed
 
 Latest required GameTests:
-261/261 passed
+263/263 passed
 
 Latest required GameTest runtime:
-1.759 min
+2.295 min
 
 Current next goal:
-live-test this source only after the user explicitly asks for a new build/deployment; otherwise keep the current Prism JAR unchanged and continue from new evidence
+live-test the deployed pursuit route milestone on a real tree canopy with terrain debug enabled and pair the video with `latest.log` receipts; encode the first wrong live transition as a RED regression
 
 That is the state to continue from.
