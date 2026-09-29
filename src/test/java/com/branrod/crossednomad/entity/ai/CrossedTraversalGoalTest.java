@@ -347,6 +347,21 @@ final class CrossedTraversalGoalTest {
 				"a decoration beyond the active source/body cells must not reset the break");
 	}
 
+	@Test
+	void completedAutonomousHopRecognizesImmediateReverseFromLandingRadiusNeighbor() {
+		PlayerParkourTrail.Link completed = new PlayerParkourTrail.Link(
+				new BlockPos(0, 4, 0), new BlockPos(3, 4, 0), 100L, 112L, 9.0D, 0);
+		PlayerParkourTrail.Link reverse = new PlayerParkourTrail.Link(
+				new BlockPos(2, 4, 0), new BlockPos(0, 4, 0), 112L, 112L, 4.0D, 0);
+		PlayerParkourTrail.Link staging = new PlayerParkourTrail.Link(
+				new BlockPos(2, 4, 0), new BlockPos(2, 4, 3), 112L, 112L, 9.0D, 0);
+
+		assertTrue(CrossedTraversalGoal.isImmediateAutonomousParkourReverse(completed, reverse),
+				"COMPLETE may occur one block before the nominal landing center, so the reverse guard must still recognize the live 334->337->334 pattern");
+		assertFalse(CrossedTraversalGoal.isImmediateAutonomousParkourReverse(completed, staging),
+				"ordinary sideways staging must remain available after a successful jump");
+	}
+
 	private static TerrainAction water(BlockPos source, BlockPos stand) {
 		return new TerrainAction(ActionType.WATER_EXIT, stand, source, stand, BreakTier.NONE);
 	}

@@ -80,6 +80,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private final PlayerParkourTrail parkourTrail = new PlayerParkourTrail();
 	private final PlayerParkourReplay parkourReplay = new PlayerParkourReplay();
 	private boolean activeParkourAutonomous;
+	private PlayerParkourTrail.Link lastCompletedAutonomousParkour;
 	private BlockPos failedAutonomousParkourLaunch;
 	private BlockPos failedAutonomousParkourLanding;
 	private long failedAutonomousParkourUntil = Long.MIN_VALUE;
@@ -237,6 +238,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.villageDisruption.cancel();
 		this.parkourReplay.reset();
 		this.activeParkourAutonomous = false;
+		this.lastCompletedAutonomousParkour = null;
 		clearAutonomousParkourFailure();
 		stopOwnedPath();
 		this.objective = null;
@@ -1839,7 +1841,12 @@ public final class CrossedTraversalGoal extends Goal {
 		};
 
 		return AutonomousParkourPlanner.plan(
-				view, launch, next.position(), now, link -> isRejectedAutonomousParkour(link, now))
+				view,
+				launch,
+				next.position(),
+				now,
+				link -> isRejectedAutonomousParkour(link, now),
+				link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
 				.filter(link -> commitParkourReplay(world, link, now, true))
 				.isPresent();
 	}
@@ -1899,6 +1906,7 @@ public final class CrossedTraversalGoal extends Goal {
 			case COMPLETE -> {
 				logParkourReplay("COMPLETE", link, world.getTime());
 				if (autonomous) {
+					this.lastCompletedAutonomousParkour = link;
 					logAutonomousParkour("COMPLETE", link, world.getTime());
 				}
 				this.activeParkourAutonomous = false;
@@ -1969,6 +1977,19 @@ public final class CrossedTraversalGoal extends Goal {
 		this.failedAutonomousParkourLaunch = null;
 		this.failedAutonomousParkourLanding = null;
 		this.failedAutonomousParkourUntil = Long.MIN_VALUE;
+	}
+
+	static boolean isImmediateAutonomousParkourReverse(
+			PlayerParkourTrail.Link completed,
+			PlayerParkourTrail.Link candidate) {
+		if (completed == null || candidate == null || !candidate.landing().equals(completed.launch())) {
+			return false;
+		}
+		BlockPos current = candidate.launch();
+		BlockPos previousLanding = completed.landing();
+		return Math.abs(current.getX() - previousLanding.getX()) <= 1
+				&& Math.abs(current.getY() - previousLanding.getY()) <= 1
+				&& Math.abs(current.getZ() - previousLanding.getZ()) <= 1;
 	}
 
 	private boolean isParkourLinkPhysicallyValid(ServerWorld world, PlayerParkourTrail.Link link) {

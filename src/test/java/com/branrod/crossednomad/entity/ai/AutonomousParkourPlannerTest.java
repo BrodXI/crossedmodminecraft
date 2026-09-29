@@ -170,6 +170,52 @@ final class AutonomousParkourPlannerTest {
 				"an elevated continuation only outranks descent; it must not override a closer non-descending hop");
 	}
 
+	@Test
+	void recentSuccessfulReverseIsSoftAvoidedWhenAnotherRouteExists() {
+		BlockPos launch = new BlockPos(2, 4, 0);
+		BlockPos previousLaunch = new BlockPos(0, 4, 0);
+		BlockPos reverseContinuation = new BlockPos(3, 4, 1);
+		BlockPos alternative = new BlockPos(2, 4, 3);
+		BlockPos target = new BlockPos(7, 4, 2);
+		FakeView view = new FakeView(Set.of(launch, previousLaunch, reverseContinuation, alternative));
+
+		PlayerParkourTrail.Link unfiltered = AutonomousParkourPlanner.plan(
+				view, launch, target, 1200L, ignored -> false).orElseThrow();
+		assertEquals(previousLaunch, unfiltered.landing(),
+				"the order-independence fix alone still reproduces the live-style backward first hop");
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view,
+				launch,
+				target,
+				1200L,
+				ignored -> false,
+				link -> link.landing().equals(previousLaunch)).orElseThrow();
+
+		assertEquals(alternative, first.landing(),
+				"FIRST WRONG TRANSITION: a recent successful hop must not immediately reverse just because that backward first hop has an attractive hypothetical continuation");
+	}
+
+	@Test
+	void recentSuccessfulReverseRemainsFallbackWhenItIsTheOnlyRoute() {
+		BlockPos launch = new BlockPos(2, 4, 0);
+		BlockPos previousLaunch = new BlockPos(0, 4, 0);
+		BlockPos reverseContinuation = new BlockPos(3, 4, 1);
+		BlockPos target = new BlockPos(7, 4, 2);
+		FakeView view = new FakeView(Set.of(launch, previousLaunch, reverseContinuation));
+
+		PlayerParkourTrail.Link first = AutonomousParkourPlanner.plan(
+				view,
+				launch,
+				target,
+				1300L,
+				ignored -> false,
+				link -> link.landing().equals(previousLaunch)).orElseThrow();
+
+		assertEquals(previousLaunch, first.landing(),
+				"anti-ping-pong preference must not turn a necessary reversal into a dead end");
+	}
+
 	private static final class FakeView implements AutonomousParkourPlanner.View {
 		private final Set<BlockPos> safe;
 		private final Set<BlockPos> blockedLandings = new HashSet<>();

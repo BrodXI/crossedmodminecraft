@@ -30,6 +30,29 @@ final class AutonomousParkourPlanner {
 			BlockPos target,
 			long now,
 			Predicate<PlayerParkourTrail.Link> rejected) {
+		return planInternal(view, launch, target, now, rejected);
+	}
+
+	static Optional<PlayerParkourTrail.Link> plan(
+			View view,
+			BlockPos launch,
+			BlockPos target,
+			long now,
+			Predicate<PlayerParkourTrail.Link> rejected,
+			Predicate<PlayerParkourTrail.Link> discouraged) {
+		Predicate<PlayerParkourTrail.Link> rejection = rejected == null ? ignored -> false : rejected;
+		Predicate<PlayerParkourTrail.Link> preference = discouraged == null ? ignored -> false : discouraged;
+		Optional<PlayerParkourTrail.Link> preferred = planInternal(
+				view, launch, target, now, link -> rejection.test(link) || preference.test(link));
+		return preferred.isPresent() ? preferred : planInternal(view, launch, target, now, rejection);
+	}
+
+	private static Optional<PlayerParkourTrail.Link> planInternal(
+			View view,
+			BlockPos launch,
+			BlockPos target,
+			long now,
+			Predicate<PlayerParkourTrail.Link> rejected) {
 		if (view == null || launch == null || target == null || !view.safeStand(launch)) {
 			return Optional.empty();
 		}
