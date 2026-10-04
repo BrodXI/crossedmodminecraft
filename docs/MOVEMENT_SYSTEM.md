@@ -1,6 +1,6 @@
 # Crossed Movement System — Beyond Vanilla (Proposal)
 
-Status: **P1 base migration implemented and runtime-green; live acceptance still required before deployment** (2026-10-03). The user reversed D5 and requires Crossed to leave `ZombieEntity` entirely before the motion-model/move-set work. D4 remains removed. A parallel RED-first ground-pursuit quality track is also part of the program. P2 and later movement phases remain held until P1 live acceptance.
+Status: **P1 base migration is deployed and live-accepted** (2026-10-04). Crossed now runs on its own `HostileEntity` base in Prism, and an old-`ZombieEntity` save was migrated through two real save/load cycles with stable entity identity/state and no zombie-only NBT re-emission. D4 remains removed. A parallel RED-first ground-pursuit quality track is also part of the program. P2 is now the next movement phase.
 
 ## 1. Why
 
@@ -88,7 +88,7 @@ P0 verified against the local Minecraft 1.21.1 Yarn build.3 mapped jar: default 
 
 - **Fidelity GameTests** per move: predicted vs real position and tick, same pattern as the six jump fidelity tests.
 - **Behavior GameTests:** miss then climb back up (no construction); short jump then mantle; sprint-jump reach; climb aborts when the trunk is broken mid-climb; no wall-sticking in walking mode; no clipping into blocks; vanilla path still wins when complete.
-- **Regression:** all existing required GameTests (285 at time of writing) and JUnit (502) stay green.
+- **Regression:** all existing required GameTests (293 at the P1 deployment gate) and JUnit (502) stay green.
 - **Terrain fallback preservation:** every phase keeps all existing construction/breach GameTests green and includes a required guard proving terrain construction still engages when no valid natural movement option exists. Natural-movement work must never turn CPU/admission failure into a false `NO_ROUTE` or permanently starve the build/breach fallback.
 - **Metric:** construction starts and falls per canopy chase must go down versus the pre-movement baseline, measured on the same fixtures.
 - **Live:** CoS acceptance in the Prism instance with debug receipts and video.
@@ -98,7 +98,7 @@ P0 verified against the local Minecraft 1.21.1 Yarn build.3 mapped jar: default 
 | Phase | Content | Exit gate |
 |---|---|---|
 | P0 | Decisions D1-D3 and D5-D6, design review, pre-mortem | Signed-off plan including the inherited-behavior keep/replace matrix |
-| P1 | **Base migration:** `Crossed extends HostileEntity`, Crossed-owned renderer/model, legacy-save tolerance, no active zombie subsystem | Old-format saved Crossed NBT loads; renderer has no zombie type/model dependency; all required JUnit/GameTests and terrain fallbacks green; live same-world/client acceptance complete |
+| P1 | **COMPLETE / DEPLOYED:** `Crossed extends HostileEntity`, Crossed-owned renderer/model, legacy-save tolerance, no active zombie subsystem | Old-format saved Crossed NBT loads; renderer has no zombie type/model dependency; all required JUnit/GameTests and terrain fallbacks green; live same-world/client acceptance complete |
 | P2 | Refactor simulator into `CrossedMotionModel` (no behavior change) | All tests green; fidelity tests unchanged |
 | P3 | M1 sprint jump | Fidelity + reach GameTests; no regressions |
 | P4 | M2 climb (recovery first, then route step) | Miss-recovery GameTest builds nothing; abort/safety tests |
