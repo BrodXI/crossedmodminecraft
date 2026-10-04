@@ -78,6 +78,7 @@ This repository also carries the portable project knowledge used by local and cl
 - `CLAUDE.md` - repository entrypoint and project-wide AI instructions
 - `HANDOFF.md` - current milestone, validation, deployment state, and active review targets
 - `.claude/skills/crossed-nomad/SKILL.md` - Crossed-specific workflow and safety rules
+- `docs/AGENT_SKILLS.md` - external agent skill packs useful for Crossed and how they fit the repository-native workflow
 - `docs/` - durable architecture, testing, deployment, and AI-workflow documentation
 
 Machine-specific agent settings, caches, runtime worlds/logs, Graphify output, gameplay videos, credentials, and personal memory remain local and are intentionally not committed.

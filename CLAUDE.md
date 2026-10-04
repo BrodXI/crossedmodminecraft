@@ -6,8 +6,9 @@ This repository is the canonical source for Crossed Nomad code and portable proj
 
 1. Read `HANDOFF.md` completely for the current milestone, validation receipts, deployment state, and known review targets.
 2. Read `.claude/skills/crossed-nomad/SKILL.md` and follow it for repo-specific workflow and safety rules.
-3. Read the relevant source and tests before changing behavior.
-4. Run `git status --short --branch` before meaningful work.
+3. Read `docs/AGENT_SKILLS.md` when external skill packs are relevant. Do not assume a CoS skill is also installed in Claude Code; verify discovery before depending on it.
+4. Read the relevant source and tests before changing behavior.
+5. Run `git status --short --branch` before meaningful work.
 
 Current source/tests/runtime evidence outrank stale documentation. User instructions outrank all repository guidance.
 
