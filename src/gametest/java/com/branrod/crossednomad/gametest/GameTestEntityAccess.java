@@ -5,7 +5,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.goal.GoalSelector;
@@ -14,11 +14,11 @@ import net.minecraft.entity.mob.MobEntity;
 
 /** Test-source-only access to internals that must not become production APIs. */
 public final class GameTestEntityAccess {
-	private static final Method INIT_GOALS = method(AbstractCrossedEntity.class, "initGoals");
+	private static final Method INIT_GOALS = method(Crossed.class, "initGoals");
 	private static final Method CLEAR_PRIORITY_CIVILIAN_TARGET = method(
-			AbstractCrossedEntity.class,
+			Crossed.class,
 			"clearPriorityCivilianTarget");
-	private static final Field TRAVERSAL_GOAL = field(AbstractCrossedEntity.class, "traversalGoal");
+	private static final Field TRAVERSAL_GOAL = field(Crossed.class, "traversalGoal");
 	private static final Field GOAL_SELECTOR = field(MobEntity.class, "goalSelector");
 	private static final Field TARGET_SELECTOR = field(MobEntity.class, "targetSelector");
 
@@ -26,7 +26,7 @@ public final class GameTestEntityAccess {
 	}
 
 	/** Restores clean production registration after TestContext#spawnMob cleared only the goal selector. */
-	public static void restoreDefaultGoals(AbstractCrossedEntity mob) {
+	public static void restoreDefaultGoals(Crossed mob) {
 		try {
 			goalSelector(mob).clear(goal -> true);
 			((GoalSelector) TARGET_SELECTOR.get(mob)).clear(goal -> true);
@@ -36,11 +36,11 @@ public final class GameTestEntityAccess {
 		}
 	}
 
-	public static List<Goal> configuredGoals(AbstractCrossedEntity mob) {
+	public static List<Goal> configuredGoals(Crossed mob) {
 		return goalSelector(mob).getGoals().stream().map(PrioritizedGoal::getGoal).toList();
 	}
 
-	public static List<Goal> runningMoveGoals(AbstractCrossedEntity mob) {
+	public static List<Goal> runningMoveGoals(Crossed mob) {
 		return goalSelector(mob).getGoals().stream()
 				.filter(PrioritizedGoal::isRunning)
 				.map(PrioritizedGoal::getGoal)
@@ -48,21 +48,21 @@ public final class GameTestEntityAccess {
 				.toList();
 	}
 
-	public static void replaceGoals(AbstractCrossedEntity mob, int priority, Goal goal) {
+	public static void replaceGoals(Crossed mob, int priority, Goal goal) {
 		GoalSelector selector = goalSelector(mob);
 		selector.clear(existing -> true);
 		selector.add(priority, goal);
 	}
 
-	public static void tickGoalSelector(AbstractCrossedEntity mob) {
+	public static void tickGoalSelector(Crossed mob) {
 		goalSelector(mob).tick();
 	}
 
-	public static void removeGoal(AbstractCrossedEntity mob, Goal goal) {
+	public static void removeGoal(Crossed mob, Goal goal) {
 		goalSelector(mob).clear(existing -> existing == goal);
 	}
 
-	public static void replaceTraversalGoal(AbstractCrossedEntity mob, Goal goal) {
+	public static void replaceTraversalGoal(Crossed mob, Goal goal) {
 		try {
 			TRAVERSAL_GOAL.set(mob, goal);
 		} catch (IllegalAccessException exception) {
@@ -70,7 +70,7 @@ public final class GameTestEntityAccess {
 		}
 	}
 
-	public static void clearTargetGoals(AbstractCrossedEntity mob) {
+	public static void clearTargetGoals(Crossed mob) {
 		try {
 			((GoalSelector) TARGET_SELECTOR.get(mob)).clear(goal -> true);
 			((GameTestTargetIsolation) mob).crossedNomad$setTargetIsolation(true);
@@ -81,7 +81,7 @@ public final class GameTestEntityAccess {
 		}
 	}
 
-	private static GoalSelector goalSelector(AbstractCrossedEntity mob) {
+	private static GoalSelector goalSelector(Crossed mob) {
 		try {
 			return (GoalSelector) GOAL_SELECTOR.get(mob);
 		} catch (IllegalAccessException exception) {

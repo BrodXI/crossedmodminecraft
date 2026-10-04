@@ -14,14 +14,13 @@ import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributes;
-import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.ServerWorldAccess;
 import net.minecraft.world.World;
 
-public class NamedCrewCrossedEntity extends AbstractCrossedEntity {
+public class NamedCrewCrossedEntity extends Crossed {
 	private static final CrewRole[] GROUP_ROLE_SEQUENCE = {
 			CrewRole.SCOUT,
 			CrewRole.BREACHER,
@@ -33,7 +32,7 @@ public class NamedCrewCrossedEntity extends AbstractCrossedEntity {
 
 	private boolean crewRoleLoadoutApplied;
 
-	public NamedCrewCrossedEntity(EntityType<? extends ZombieEntity> entityType, World world) {
+	public NamedCrewCrossedEntity(EntityType<? extends Crossed> entityType, World world) {
 		super(entityType, world, 16);
 	}
 
@@ -83,6 +82,13 @@ public class NamedCrewCrossedEntity extends AbstractCrossedEntity {
 	@Override
 	protected double getMeleeSpeed() {
 		return this.getCrewRole() == CrewRole.RANGED ? 1.02D : 1.16D;
+	}
+
+	@Override
+	protected double getOpenGroundSprintPursuitSpeed() {
+		// Both Named roles can pace a sustained sprint, while RANGED stays slightly
+		// more measured than the other crew roles.
+		return this.getCrewRole() == CrewRole.RANGED ? 1.25D : 1.27D;
 	}
 
 	@Override
@@ -248,14 +254,14 @@ public class NamedCrewCrossedEntity extends AbstractCrossedEntity {
 		return this.isHoldingRangedWeapon();
 	}
 
-	public static void assignHuntingPartyCrewRoles(List<AbstractCrossedEntity> spawned, AbstractCrossedEntity partyLeader, Random random) {
+	public static void assignHuntingPartyCrewRoles(List<Crossed> spawned, Crossed partyLeader, Random random) {
 		if (!PressureSettings.areCrewRolesEnabled()) {
 			return;
 		}
 
 		List<NamedCrewCrossedEntity> namedCrew = new ArrayList<>();
 
-		for (AbstractCrossedEntity member : spawned) {
+		for (Crossed member : spawned) {
 			if (member instanceof NamedCrewCrossedEntity named) {
 				namedCrew.add(named);
 			}
@@ -278,7 +284,7 @@ public class NamedCrewCrossedEntity extends AbstractCrossedEntity {
 		}
 
 		NamedCrewCrossedEntity crewLeader = namedCrew.stream()
-				.filter(AbstractCrossedEntity::isHuntLeader)
+				.filter(Crossed::isHuntLeader)
 				.findFirst()
 				.orElse(namedCrew.size() > 1 || partyLeader == null ? namedCrew.get(0) : null);
 

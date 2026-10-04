@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.minecraft.block.BlockState;
@@ -541,7 +541,7 @@ public final class CrossedNavigationHelper {
 			return true;
 		}
 
-		return mob instanceof AbstractCrossedEntity crossed
+		return mob instanceof Crossed crossed
 				&& CrossedWorldModificationPolicy.canOpen(world, pos, state, mob)
 				&& CrossedBlockBreakHelper.canCrossedOpen(
 						state,
@@ -901,7 +901,7 @@ public final class CrossedNavigationHelper {
 	}
 
 	private static int maximumPlannedDrop(MobEntity mob) {
-		return mob instanceof AbstractCrossedEntity crossed
+		return mob instanceof Crossed crossed
 				? crossed.getMaximumPlannedDrop()
 				: PressureSettings.getTerrainMaxSafeDrop();
 	}

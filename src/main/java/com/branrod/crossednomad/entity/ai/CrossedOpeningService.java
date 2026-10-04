@@ -3,7 +3,7 @@ package com.branrod.crossednomad.entity.ai;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
@@ -16,10 +16,10 @@ import net.minecraft.block.DoorBlock;
  * work and atomic trapdoor OPEN_AND_DROP only.
  */
 final class CrossedOpeningService implements CrossedExactTerrainService {
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private final CrossedTerrainActionExecutor executor;
 
-	CrossedOpeningService(AbstractCrossedEntity mob) {
+	CrossedOpeningService(Crossed mob) {
 		this.mob = mob;
 		this.executor = CrossedTerrainActionExecutor.opening(mob);
 	}

@@ -2,7 +2,7 @@ package com.branrod.crossednomad.util;
 
 import java.util.Optional;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.minecraft.block.BlockState;
@@ -106,23 +106,23 @@ public final class CrossedSpawnHelper {
 		return isValidHuntingSpawn(world, origin) ? Optional.of(origin) : Optional.empty();
 	}
 
-	public static AbstractCrossedEntity spawnCrossed(
+	public static Crossed spawnCrossed(
 			ServerWorld world,
-			EntityType<? extends AbstractCrossedEntity> entityType,
+			EntityType<? extends Crossed> entityType,
 			BlockPos pos,
 			BlockPos investigationTarget,
 			Random random) {
 		return spawnCrossed(world, entityType, pos, investigationTarget, random, 3600L + random.nextInt(2400));
 	}
 
-	public static AbstractCrossedEntity spawnCrossed(
+	public static Crossed spawnCrossed(
 			ServerWorld world,
-			EntityType<? extends AbstractCrossedEntity> entityType,
+			EntityType<? extends Crossed> entityType,
 			BlockPos pos,
 			BlockPos investigationTarget,
 			Random random,
 			long investigationDurationTicks) {
-		AbstractCrossedEntity entity = entityType.create(world);
+		Crossed entity = entityType.create(world);
 
 		if (entity == null) {
 			return null;

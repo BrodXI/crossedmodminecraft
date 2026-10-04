@@ -8,7 +8,6 @@ import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
-import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.Items;
 import net.minecraft.server.world.ServerWorld;
@@ -16,8 +15,8 @@ import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.World;
 
-public class HunterCrossedEntity extends AbstractCrossedEntity {
-	public HunterCrossedEntity(EntityType<? extends ZombieEntity> entityType, World world) {
+public class HunterCrossedEntity extends Crossed {
+	public HunterCrossedEntity(EntityType<? extends Crossed> entityType, World world) {
 		super(entityType, world, 10);
 	}
 
@@ -78,6 +77,13 @@ public class HunterCrossedEntity extends AbstractCrossedEntity {
 	@Override
 	protected double getMeleeSpeed() {
 		return 1.12D;
+	}
+
+	@Override
+	protected double getOpenGroundSprintPursuitSpeed() {
+		// Hunters share the Named open-ground sprint-pacing requirement. Their lower
+		// base movement attribute needs a slightly higher navigation multiplier.
+		return 1.30D;
 	}
 
 	@Override

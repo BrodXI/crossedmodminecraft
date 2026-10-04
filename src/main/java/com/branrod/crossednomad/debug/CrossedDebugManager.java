@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.network.DebugOverlayPayload;
 import com.branrod.crossednomad.pressure.DisturbanceManager;
 import com.branrod.crossednomad.pressure.HeatManager;
@@ -153,7 +153,7 @@ public final class CrossedDebugManager {
 				+ " | Heat " + format(HeatManager.getHeat(player)) + " " + HeatManager.getHeatLevel(player).getLabel()
 				+ " | Dist " + format(DisturbanceManager.getDisturbance(player)) + " " + DisturbanceManager.getDisturbanceLevel(player).getLabel());
 		lines.add("Cooldowns: hunt " + HuntingPartyManager.getCooldownText(player) + " | raid " + CrossedRaidManager.getCooldownText(player));
-		List<AbstractCrossedEntity> nearbyCrossed = getNearbyCrossed(player);
+		List<Crossed> nearbyCrossed = getNearbyCrossed(player);
 		lines.add(buildNearbyCrossedLine(nearbyCrossed));
 		lines.addAll(buildNearestTerrainLines(player, nearbyCrossed));
 		lines.addAll(CrossedRaidManager.getNearestOverlayLines(player, RAID_DEBUG_RANGE));
@@ -167,16 +167,16 @@ public final class CrossedDebugManager {
 		return lines;
 	}
 
-	private static String buildNearbyCrossedLine(List<AbstractCrossedEntity> crossed) {
+	private static String buildNearbyCrossedLine(List<Crossed> crossed) {
 		int withTarget = 0;
 		int traveling = 0;
 		int organized = 0;
 		int broken = 0;
 
-		for (AbstractCrossedEntity entity : crossed) {
+		for (Crossed entity : crossed) {
 			LivingEntity target = entity.getTarget();
 
-			if (target != null && target.isAlive() && !(target instanceof AbstractCrossedEntity)) {
+			if (target != null && target.isAlive() && !(target instanceof Crossed)) {
 				withTarget++;
 			}
 
@@ -198,7 +198,7 @@ public final class CrossedDebugManager {
 
 	private static List<String> buildNearestTerrainLines(
 			ServerPlayerEntity player,
-			List<AbstractCrossedEntity> crossed) {
+			List<Crossed> crossed) {
 		return crossed.stream()
 				.sorted((left, right) -> Double.compare(left.squaredDistanceTo(player), right.squaredDistanceTo(player)))
 				.limit(3)
@@ -208,7 +208,7 @@ public final class CrossedDebugManager {
 				.toList();
 	}
 
-	private static List<AbstractCrossedEntity> getNearbyCrossed(ServerPlayerEntity player) {
+	private static List<Crossed> getNearbyCrossed(ServerPlayerEntity player) {
 		ServerWorld world = player.getServerWorld();
 		BlockPos pos = player.getBlockPos();
 		double range = NEARBY_CROSSED_RANGE;
@@ -220,7 +220,7 @@ public final class CrossedDebugManager {
 				pos.getX() + range,
 				pos.getY() + vertical,
 				pos.getZ() + range);
-		return world.getEntitiesByClass(AbstractCrossedEntity.class, box, AbstractCrossedEntity::isAlive);
+		return world.getEntitiesByClass(Crossed.class, box, Crossed::isAlive);
 	}
 
 	private static List<String> recentEvents() {

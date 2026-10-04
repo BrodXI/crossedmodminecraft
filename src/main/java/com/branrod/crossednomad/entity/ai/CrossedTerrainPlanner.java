@@ -17,7 +17,7 @@ import java.util.PriorityQueue;
 import java.util.Set;
 
 import com.branrod.crossednomad.CrossedNomad;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
@@ -100,7 +100,7 @@ final class CrossedTerrainPlanner {
 	private CrossedTerrainPlanner() {
 	}
 
-	static Optional<TerrainPlan> findPlan(AbstractCrossedEntity mob, LivingEntity target) {
+	static Optional<TerrainPlan> findPlan(Crossed mob, LivingEntity target) {
 		if (target == null || !target.isAlive() || target.isRemoved() || target.getWorld() != mob.getWorld()) {
 			return Optional.empty();
 		}
@@ -108,12 +108,12 @@ final class CrossedTerrainPlanner {
 		return findPlan(mob, target.getBlockPos());
 	}
 
-	static Optional<TerrainPlan> findPlan(AbstractCrossedEntity mob, BlockPos objective) {
+	static Optional<TerrainPlan> findPlan(Crossed mob, BlockPos objective) {
 		return findPlan(mob, objective, true, true, true, Set.of());
 	}
 
 	static Optional<TerrainPlan> findPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowDestruction) {
@@ -121,7 +121,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	static Optional<TerrainPlan> findPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowDestruction,
@@ -136,7 +136,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	static Optional<TerrainPlan> findPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowBreaking,
@@ -154,7 +154,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	static Optional<TerrainPlan> findPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowBreaking,
@@ -173,7 +173,7 @@ final class CrossedTerrainPlanner {
 	 * staging prepass while preserving the ordinary planner API for its existing callers.
 	 */
 	static Optional<TerrainPlan> findExactMutationPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowBreaking,
@@ -194,7 +194,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	static Optional<TerrainPlan> findExactMutationPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowBreaking,
@@ -208,7 +208,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	private static Optional<TerrainPlan> findPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowBreaking,
@@ -231,7 +231,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	private static Optional<TerrainPlan> findPlan(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			boolean allowConstruction,
 			boolean allowBreaking,
@@ -1311,7 +1311,7 @@ final class CrossedTerrainPlanner {
 					prependDebugArguments(worldTerrain.mob, args));
 	}
 
-	private static Object[] prependDebugArguments(AbstractCrossedEntity mob, Object[] args) {
+	private static Object[] prependDebugArguments(Crossed mob, Object[] args) {
 		Object[] result = new Object[4 + args.length];
 		result[0] = mob.getType().getUntranslatedName();
 		result[1] = mob.getId();
@@ -5014,7 +5014,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	private static final class WorldTerrainView implements TerrainView {
-		private final AbstractCrossedEntity mob;
+		private final Crossed mob;
 		private final World world;
 		private final Capabilities capabilities;
 		// Target admission can perform an assigned-player LOS raycast. Planner work is
@@ -5038,12 +5038,12 @@ final class CrossedTerrainPlanner {
 				new EnumMap<>(BreakTier.class);
 		private final Long2ObjectOpenHashMap<Boolean> verificationOpenableCache = new Long2ObjectOpenHashMap<>();
 
-		private WorldTerrainView(AbstractCrossedEntity mob, Capabilities capabilities) {
+		private WorldTerrainView(Crossed mob, Capabilities capabilities) {
 			this(mob, capabilities, mob.getTarget());
 		}
 
 		private WorldTerrainView(
-				AbstractCrossedEntity mob,
+				Crossed mob,
 				Capabilities capabilities,
 				LivingEntity targetSnapshot) {
 			this.mob = mob;
@@ -5334,7 +5334,7 @@ final class CrossedTerrainPlanner {
 					body,
 					entity -> CrossedTerrainGeometry.isHardTransientTerrainObstacle(entity)
 							&& !isLiveTargetSnapshot(entity)
-							&& !(entity instanceof AbstractCrossedEntity)).isEmpty();
+							&& !(entity instanceof Crossed)).isEmpty();
 		}
 
 		private boolean computeOccupied(BlockPos feetPos) {
@@ -5356,7 +5356,7 @@ final class CrossedTerrainPlanner {
 					this.mob,
 					body,
 					entity -> CrossedTerrainGeometry.isHardTransientTerrainObstacle(entity)
-							&& !(entity instanceof AbstractCrossedEntity)).isEmpty();
+							&& !(entity instanceof Crossed)).isEmpty();
 		}
 
 		private boolean isHardDropPlanningObstacle(Entity entity) {
@@ -5364,7 +5364,7 @@ final class CrossedTerrainPlanner {
 					|| isLiveTargetSnapshot(entity)) {
 				return false;
 			}
-			if (!(entity instanceof AbstractCrossedEntity other)) {
+			if (!(entity instanceof Crossed other)) {
 				return true;
 			}
 

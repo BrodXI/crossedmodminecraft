@@ -241,7 +241,7 @@ final class CrossedJungleReplayPlannerTest {
 		return results;
 	}
 
-	/** CrossedTerrainPlanner.findPlan(AbstractCrossedEntity...) with default config and a Named Crew actor. */
+	/** CrossedTerrainPlanner.findPlan(Crossed...) with default config and a Named Crew actor. */
 	private static Capabilities namedCrew(boolean breaking) {
 		return new Capabilities(true, true, true, breaking, BreakTier.STRONG, false,
 				64, 64, 3, 20, 16, 768, 64, 0.25D, 1);

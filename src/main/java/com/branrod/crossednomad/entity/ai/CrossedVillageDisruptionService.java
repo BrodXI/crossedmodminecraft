@@ -5,7 +5,7 @@ import java.util.Comparator;
 import java.util.Optional;
 import java.util.WeakHashMap;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.DisturbanceManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
@@ -30,15 +30,15 @@ final class CrossedVillageDisruptionService {
 	private static final int BASE_BREAK_TICKS = 95;
 	private static final int MEDIUM_BREAK_EXTRA_TICKS = 75;
 	private static final double MAX_BREAK_DISTANCE_SQUARED = 12.0D;
-	private static final Map<AbstractCrossedEntity, SuccessfulCompletion> SUCCESSFUL_COMPLETIONS = new WeakHashMap<>();
+	private static final Map<Crossed, SuccessfulCompletion> SUCCESSFUL_COMPLETIONS = new WeakHashMap<>();
 
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private BlockPos target;
 	private int breakTicks;
 	private int requiredTicks;
 	private int lastProgress = -1;
 
-	CrossedVillageDisruptionService(AbstractCrossedEntity mob) {
+	CrossedVillageDisruptionService(Crossed mob) {
 		this.mob = mob;
 	}
 
@@ -100,13 +100,13 @@ final class CrossedVillageDisruptionService {
 		cancel();
 	}
 
-	static SuccessfulCompletion consumeSuccessfulCompletion(AbstractCrossedEntity mob) {
+	static SuccessfulCompletion consumeSuccessfulCompletion(Crossed mob) {
 		synchronized (SUCCESSFUL_COMPLETIONS) {
 			return SUCCESSFUL_COMPLETIONS.remove(mob);
 		}
 	}
 
-	private static void recordSuccessfulCompletion(AbstractCrossedEntity mob, BlockPos target, long completedAt) {
+	private static void recordSuccessfulCompletion(Crossed mob, BlockPos target, long completedAt) {
 		synchronized (SUCCESSFUL_COMPLETIONS) {
 			SUCCESSFUL_COMPLETIONS.put(mob, new SuccessfulCompletion(target.toImmutable(), completedAt));
 		}
@@ -145,7 +145,7 @@ final class CrossedVillageDisruptionService {
 
 	record SuccessfulCompletion(BlockPos target, long completedAt) {
 	}
-	static Optional<DisruptionTarget> findBestTarget(AbstractCrossedEntity mob, ServerWorld world) {
+	static Optional<DisruptionTarget> findBestTarget(Crossed mob, ServerWorld world) {
 		BlockPos origin = mob.getBlockPos();
 		return BlockPos.stream(
 							origin.add(-SEARCH_RADIUS, -SEARCH_VERTICAL_RADIUS, -SEARCH_RADIUS),
@@ -156,7 +156,7 @@ final class CrossedVillageDisruptionService {
 				.min(Comparator.comparingInt(DisruptionTarget::score));
 	}
 
-	private static Optional<DisruptionTarget> scoreTarget(AbstractCrossedEntity mob, ServerWorld world, BlockPos pos) {
+	private static Optional<DisruptionTarget> scoreTarget(Crossed mob, ServerWorld world, BlockPos pos) {
 		if (!CrossedWorldModificationPolicy.canBreak(world, pos, mob)) {
 			return Optional.empty();
 		}
@@ -189,7 +189,7 @@ final class CrossedVillageDisruptionService {
 		return Optional.of(new DisruptionTarget(pos.toImmutable(), tier, score));
 	}
 
-	static BreakTier getVillageBreakTier(AbstractCrossedEntity mob, ServerWorld world, BlockPos pos, BlockState state) {
+	static BreakTier getVillageBreakTier(Crossed mob, ServerWorld world, BlockPos pos, BlockState state) {
 		if (!CrossedWorldModificationPolicy.canBreak(world, pos, state, mob)) {
 			return BreakTier.NONE;
 		}

@@ -86,6 +86,104 @@ final class PursuitTargetPredictorTest {
 	}
 
 	@Test
+	void sustainedCutbackIsVisibleBeforeTheLongVelocityWindowCancelsOut() {
+		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
+		double x = 10.5D;
+		for (long tick = 100L; tick <= 110L; tick++, x += 0.25D) {
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, 3.5D), true, tick);
+		}
+		for (long tick = 111L; tick <= 115L; tick++, x -= 0.25D) {
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, 3.5D), true, tick);
+		}
+
+		Vec3d velocity = predictor.velocity(115L);
+
+		assertTrue(velocity.x < -0.03D,
+				"FIRST WRONG TRANSITION: five sustained westbound ticks must not disappear as zero motion merely because the ten-tick window cancels the earlier eastbound run: " + velocity);
+	}
+
+	@Test
+	void sustainedRightAngleTurnUsesTheRecentCourseBeforeRunUpCommitment() {
+		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
+		double x = 10.5D;
+		double z = 3.5D;
+		for (long tick = 100L; tick <= 110L; tick++, x += 0.25D) {
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, tick);
+		}
+		x -= 0.25D;
+		for (long tick = 111L; tick <= 113L; tick++) {
+			z += 0.25D;
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, tick);
+		}
+
+		Vec3d velocity = predictor.velocity(113L);
+
+		assertTrue(Math.abs(velocity.x) < 0.03D && velocity.z > 0.20D,
+				"FIRST WRONG TRANSITION: three sustained northbound ticks after an eastbound run must expose the recent 90-degree course while autonomous run-up is still reversible: " + velocity);
+	}
+
+	@Test
+	void recentCourseKeepsTheCommittedHeadingAsTheTurnBaseline() {
+		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
+		double x = 20.5D;
+		double z = 0.5D;
+		for (long tick = 90L; tick <= 100L; tick++, x += 0.25D) {
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, tick);
+		}
+		x -= 0.25D;
+		for (long tick = 101L; tick <= 107L; tick++) {
+			x += Math.cos(Math.toRadians(60.0D)) * 0.25D;
+			z += Math.sin(Math.toRadians(60.0D)) * 0.25D;
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, tick);
+		}
+		for (long tick = 108L; tick <= 110L; tick++) {
+			x += Math.cos(Math.toRadians(100.0D)) * 0.25D;
+			z += Math.sin(Math.toRadians(100.0D)) * 0.25D;
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, tick);
+		}
+
+		Vec3d recent = predictor.recentVelocity(110L);
+		double cosineFromEast = recent.x / recent.horizontalLength();
+
+		assertTrue(cosineFromEast < 0.25881904510252074D,
+				"FIRST WRONG TRANSITION: reversible run-up commitment must see the reliable recent course against its frozen EAST heading even after a gradual turn moved the long-window baseline: " + recent);
+	}
+
+	@Test
+	void oneTickLateralNoiseCannotAgeIntoAFakeRecentTurn() {
+		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
+		double x = 20.5D;
+		double z = 0.5D;
+		for (long tick = 90L; tick <= 100L; tick++, x += 0.25D) {
+			predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, tick);
+		}
+		x -= 0.25D;
+		z += 0.40D;
+		predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, 101L);
+		x += 0.05D;
+		predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, 102L);
+		x += 0.05D;
+		predictor.observe(PLAYER, new Vec3d(x, 64.0D, z), true, 103L);
+
+		Vec3d recent = predictor.recentVelocity(103L);
+		double cosineFromEast = recent.x / recent.horizontalLength();
+
+		assertTrue(cosineFromEast > 0.25881904510252074D,
+				"FIRST WRONG TRANSITION: after two consecutive EAST recovery ticks, an older one-tick lateral spike must not age into a false >75-degree course turn: " + recent);
+	}
+
+	@Test
+	void normalizedFractionalSupportHeightDrivesGroundedPrediction() {
+		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
+		predictor.observe(PLAYER, new Vec3d(10.5D, 7.0625D, 3.5D), true, 100L, 8);
+
+		BlockPos predicted = predictor.predict(new Vec3d(0.5D, 8.0D, 3.5D), 100L);
+
+		assertEquals(8, predicted.getY(),
+				"FIRST WRONG TRANSITION: carpet/snow support must use the normalized logical feet Y, not floor(actorY), for elevated pursuit decisions");
+	}
+
+	@Test
 	void unknownOrStaleTargetHasNoPrediction() {
 		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
 		assertNull(predictor.predict(new Vec3d(0.5D, 64.0D, 0.5D), 100L));

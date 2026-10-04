@@ -11,7 +11,7 @@ import java.util.UUID;
 
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
@@ -74,7 +74,7 @@ public final class CrossedRaidManager {
 
 		registered = true;
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-			if (entity instanceof AbstractCrossedEntity crossed) {
+			if (entity instanceof Crossed crossed) {
 				recordConfirmedRaiderDeath(crossed);
 			}
 		});
@@ -83,7 +83,7 @@ public final class CrossedRaidManager {
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> clear());
 	}
 
-	private static void recordConfirmedRaiderDeath(AbstractCrossedEntity crossed) {
+	private static void recordConfirmedRaiderDeath(Crossed crossed) {
 		UUID raidId = crossed.getActiveRaidId();
 		CrossedRaid raid = raidId == null ? null : ACTIVE_RAIDS.get(raidId);
 		if (raid == null || !raid.markMemberDead(crossed.getUuid())) {
@@ -279,7 +279,7 @@ public final class CrossedRaidManager {
 
 		UUID raidId = UUID.randomUUID();
 
-		for (AbstractCrossedEntity member : group.members()) {
+		for (Crossed member : group.members()) {
 			member.setActiveRaidId(raidId);
 		}
 
@@ -424,7 +424,7 @@ public final class CrossedRaidManager {
 
 	private static Optional<String> updateRaid(ServerWorld world, CrossedRaid raid) {
 		long worldTime = world.getTime();
-		List<AbstractCrossedEntity> aliveMembers = getAliveMembers(world, raid);
+		List<Crossed> aliveMembers = getAliveMembers(world, raid);
 		raid.setLastAliveMemberCount(aliveMembers.size());
 
 		if (aliveMembers.isEmpty()) {
@@ -457,10 +457,10 @@ public final class CrossedRaidManager {
 		boolean anyRaidTerrainWork = false;
 		double closestDistance = Double.MAX_VALUE;
 
-		for (AbstractCrossedEntity member : aliveMembers) {
+		for (Crossed member : aliveMembers) {
 			LivingEntity target = member.getTarget();
 
-			if (target != null && target.isAlive() && !(target instanceof AbstractCrossedEntity)) {
+			if (target != null && target.isAlive() && !(target instanceof Crossed)) {
 				anyTarget = true;
 			}
 
@@ -550,7 +550,7 @@ public final class CrossedRaidManager {
 				&& raid.getConfirmedAliveMemberCount() <= Math.max(1, raid.getInitialMemberCount() / 3);
 	}
 
-	static boolean isOrganizedRaidMember(CrossedRaid raid, AbstractCrossedEntity member) {
+	static boolean isOrganizedRaidMember(CrossedRaid raid, Crossed member) {
 		if (raid == null || member == null || !member.isOrganizedForCohesion()) {
 			return false;
 		}
@@ -561,13 +561,13 @@ public final class CrossedRaidManager {
 				|| !raid.isMemberConfirmedDead(leaderUuid);
 	}
 
-	private static List<AbstractCrossedEntity> getAliveMembers(ServerWorld world, CrossedRaid raid) {
-		List<AbstractCrossedEntity> members = new ArrayList<>();
+	private static List<Crossed> getAliveMembers(ServerWorld world, CrossedRaid raid) {
+		List<Crossed> members = new ArrayList<>();
 
 		for (UUID uuid : raid.getMemberUuids()) {
 			Entity entity = world.getEntity(uuid);
 
-			if (entity instanceof AbstractCrossedEntity crossed
+			if (entity instanceof Crossed crossed
 					&& crossed.isAlive()
 					&& raid.getId().equals(crossed.getActiveRaidId())
 					&& world.getRegistryKey().equals(raid.getTarget().dimension())) {
@@ -578,10 +578,10 @@ public final class CrossedRaidManager {
 		return members;
 	}
 
-	private static void refreshRaidObjectives(CrossedRaid raid, List<AbstractCrossedEntity> aliveMembers) {
+	private static void refreshRaidObjectives(CrossedRaid raid, List<Crossed> aliveMembers) {
 		long durationTicks = PressureSettings.getRaidInvestigationDurationTicks();
 
-		for (AbstractCrossedEntity member : aliveMembers) {
+		for (Crossed member : aliveMembers) {
 			if (member.hasBrokenCohesion()) {
 				continue;
 			}
@@ -613,7 +613,7 @@ public final class CrossedRaidManager {
 						+ " | "
 						+ reason);
 
-		for (AbstractCrossedEntity member : getAliveMembers(world, raid)) {
+		for (Crossed member : getAliveMembers(world, raid)) {
 			BlockPos currentTarget = member.getHuntingPartyInvestigationTarget();
 
 			if (raid.getId().equals(member.getActiveRaidId())) {
@@ -675,13 +675,13 @@ public final class CrossedRaidManager {
 
 	private static SpawnedRaidGroup spawnGroup(ServerWorld world, BlockPos spawnOrigin, BlockPos targetPos, CrossedRaid.Tier tier, Random random) {
 		int count = Math.min(getGroupSize(tier, random), PressureSettings.getRaidMaxGroupSize());
-		List<AbstractCrossedEntity> members = new ArrayList<>();
-		AbstractCrossedEntity leader = null;
+		List<Crossed> members = new ArrayList<>();
+		Crossed leader = null;
 		boolean namedSpawned = false;
 		boolean leaderRequired = PressureSettings.isHuntingPartyLeaderEnabled() && tier == CrossedRaid.Tier.LARGE;
 
 		if (shouldSpawnLeader(tier, random)) {
-			EntityType<? extends AbstractCrossedEntity> leaderType = chooseLeaderEntityType(tier, random);
+			EntityType<? extends Crossed> leaderType = chooseLeaderEntityType(tier, random);
 
 			if (leaderType == ModEntities.NAMED_CREW_CROSSED) {
 				namedSpawned = true;
@@ -698,13 +698,13 @@ public final class CrossedRaidManager {
 		}
 
 		for (int i = members.size(); i < count; i++) {
-			EntityType<? extends AbstractCrossedEntity> type = chooseEntityType(tier, random, namedSpawned);
+			EntityType<? extends Crossed> type = chooseEntityType(tier, random, namedSpawned);
 
 			if (type == ModEntities.NAMED_CREW_CROSSED) {
 				namedSpawned = true;
 			}
 
-			AbstractCrossedEntity member = spawnMember(world, type, spawnOrigin, targetPos, random);
+			Crossed member = spawnMember(world, type, spawnOrigin, targetPos, random);
 
 			if (member == null) {
 				continue;
@@ -721,9 +721,9 @@ public final class CrossedRaidManager {
 		return new SpawnedRaidGroup(members, leader == null ? null : leader.getUuid());
 	}
 
-	private static AbstractCrossedEntity spawnMember(
+	private static Crossed spawnMember(
 			ServerWorld world,
-			EntityType<? extends AbstractCrossedEntity> type,
+			EntityType<? extends Crossed> type,
 			BlockPos spawnOrigin,
 			BlockPos targetPos,
 			Random random) {
@@ -744,7 +744,7 @@ public final class CrossedRaidManager {
 		};
 	}
 
-	private static EntityType<? extends AbstractCrossedEntity> chooseLeaderEntityType(CrossedRaid.Tier tier, Random random) {
+	private static EntityType<? extends Crossed> chooseLeaderEntityType(CrossedRaid.Tier tier, Random random) {
 		float roll = random.nextFloat();
 
 		return switch (tier) {
@@ -754,7 +754,7 @@ public final class CrossedRaidManager {
 		};
 	}
 
-	private static EntityType<? extends AbstractCrossedEntity> chooseEntityType(CrossedRaid.Tier tier, Random random, boolean namedAlreadySpawned) {
+	private static EntityType<? extends Crossed> chooseEntityType(CrossedRaid.Tier tier, Random random, boolean namedAlreadySpawned) {
 		float roll = random.nextFloat();
 
 		return switch (tier) {
@@ -898,7 +898,7 @@ public final class CrossedRaidManager {
 	private record TargetCandidate(CrossedRaidTarget target, CrossedRaid.Tier tier, double score) {
 	}
 
-	private record SpawnedRaidGroup(List<AbstractCrossedEntity> members, UUID leaderUuid) {
+	private record SpawnedRaidGroup(List<Crossed> members, UUID leaderUuid) {
 	}
 
 	private record RaidChunkKey(String dimension, long chunkPos) {

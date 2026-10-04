@@ -2,7 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import java.util.Set;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
 
@@ -13,7 +13,7 @@ import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
 final class CrossedWaterExitService {
 	private final CrossedTerrainActionExecutor executor;
 
-	CrossedWaterExitService(AbstractCrossedEntity mob) {
+	CrossedWaterExitService(Crossed mob) {
 		this.executor = CrossedTerrainActionExecutor.waterExit(mob);
 	}
 

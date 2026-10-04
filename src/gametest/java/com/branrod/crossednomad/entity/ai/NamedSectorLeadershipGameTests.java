@@ -3,7 +3,7 @@ package com.branrod.crossednomad.entity.ai;
 import java.util.Comparator;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.registry.ModEntities;
@@ -28,9 +28,9 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_named_leader_loss", tickLimit = 80)
 	public void leaderLossSuppressesUnresolvedNamedSectorSearch(TestContext c) {
 		arena(c); wall(c);
-			AbstractCrossedEntity leader = actor(c, new BlockPos(3, 2, 2));
-			AbstractCrossedEntity first = actor(c, new BlockPos(3, 2, 4));
-			AbstractCrossedEntity second = actor(c, new BlockPos(3, 2, 6));
+			Crossed leader = actor(c, new BlockPos(3, 2, 2));
+			Crossed first = actor(c, new BlockPos(3, 2, 4));
+			Crossed second = actor(c, new BlockPos(3, 2, 6));
 		UUID crew = UUID.randomUUID();
 				leader.makeCrewLeader(crew);
 				first.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
@@ -74,13 +74,13 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 			@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_named_mixed_leader", tickLimit = 80)
 				public void nonNamedOperationLeaderDoesNotSuppressNamedBoundedSearch(TestContext c) {
 				arena(c); wall(c);
-				AbstractCrossedEntity leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(1, 2, 2));
-				AbstractCrossedEntity first = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
-				AbstractCrossedEntity second = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
+				Crossed leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(1, 2, 2));
+				Crossed first = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
+				Crossed second = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
 				UUID party = UUID.randomUUID();
 				leader.setHuntingPartyId(party);
 				leader.makeHuntLeader(leader.getRandom(), false);
-				for (AbstractCrossedEntity follower : new AbstractCrossedEntity[]{first, second}) {
+				for (Crossed follower : new Crossed[]{first, second}) {
 					follower.setHuntingPartyId(party);
 					follower.setHuntingPartyLeader(leader);
 				}
@@ -117,8 +117,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_group_evidence")
 	public void formerGroupLeadersCannotPropagateTargetOrSearchEvidence(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity crewLeader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity crewFollower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
+		Crossed crewLeader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
+		Crossed crewFollower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
 		UUID crew = UUID.randomUUID();
 		crewLeader.makeCrewLeader(crew);
 		crewFollower.assignCrewRole(crew, crewLeader.getUuid(), CrewRole.NORMAL);
@@ -131,8 +131,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 		crewFollower.getTraversalGoal().tick();
 		c.assertTrue(crewFollower.getLastKnownTargetPos() == null, "former crew cannot copy unrelated search coordinates");
 
-		AbstractCrossedEntity huntLeader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 5));
-		AbstractCrossedEntity huntFollower = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 6));
+		Crossed huntLeader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 5));
+		Crossed huntFollower = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 6));
 		UUID party = UUID.randomUUID();
 		huntLeader.setHuntingPartyId(party);
 		huntLeader.makeHuntLeader(huntLeader.getRandom(), false);
@@ -154,8 +154,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 		@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_copy_ttl", tickLimit = 20)
 		public void copiedSearchDeadlineNeverOutlivesSource(TestContext c) {
 			arena(c);
-			AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
-			AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
+			Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
+			Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
 		UUID crew = UUID.randomUUID();
 			leader.makeCrewLeader(crew);
 			follower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
@@ -182,7 +182,7 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 
 			net.minecraft.nbt.NbtCompound saved = new net.minecraft.nbt.NbtCompound();
 			follower.writeCustomDataToNbt(saved);
-			AbstractCrossedEntity restored = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 5));
+			Crossed restored = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 5));
 			restored.readCustomDataFromNbt(saved);
 			restored.getTraversalGoal().start();
 			restored.copyLastKnownTargetSearchFrom(leader);
@@ -220,8 +220,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_named_fallback")
 	public void operationWithoutHuntLeaderFallsBackToElectedNamedCrewLeader(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
 		UUID crew = UUID.randomUUID();
 		leader.makeCrewLeader(crew);
 		follower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
@@ -248,8 +248,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_sector_revisit")
 	public void temporaryLeaseCollisionDoesNotConsumeReleasedSector(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
-		AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 5));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
+		Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 5));
 		UUID crew = UUID.randomUUID();
 		leader.makeCrewLeader(crew);
 		follower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
@@ -279,8 +279,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_arrival_sector_exhaustion")
 	public void followerArrivalSearchDoesNotExhaustWhileSharedSectorLeaseIsLive(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 8));
-		AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(9, 9, 8));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 8));
+		Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(9, 9, 8));
 		UUID crew = UUID.randomUUID();
 		leader.makeCrewLeader(crew);
 		follower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
@@ -307,7 +307,7 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_search_generation")
 	public void temporaryRawUnavailabilityPreservesSearchGeneration(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(3, 2, 3));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(3, 2, 3));
 		assign(c, hunter);
 		TraversalObjective raw = hunter.getTraversalGoal().rawObjective();
 		CrossedTraversalGuidance guidance = hunter.getTraversalGoal().guidance();
@@ -335,8 +335,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_leader_search_generation")
 	public void freshLeaderSearchAtSameCoordinateResetsFollowerGeneration(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
 		UUID crew = UUID.randomUUID();
 		leader.makeCrewLeader(crew);
 		follower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
@@ -368,7 +368,7 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_pack_search_tuning")
 	public void packLastKnownSearchUsesV2ArchetypeTuning(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity pack = actor(c, ModEntities.PACK_CROSSED, new BlockPos(3, 2, 3));
+		Crossed pack = actor(c, ModEntities.PACK_CROSSED, new BlockPos(3, 2, 3));
 		pack.startLastKnownTargetSearch(c.getAbsolutePos(new BlockPos(5, 2, 3)));
 		TraversalObjective raw = pack.getTraversalGoal().rawObjective();
 		c.assertTrue(raw != null && raw.kind() == TraversalObjective.Kind.SEARCH,
@@ -384,11 +384,11 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 		pack.discard(); c.complete();
 	}
 
-		private static void assign(TestContext c, AbstractCrossedEntity mob) {
+		private static void assign(TestContext c, Crossed mob) {
 		mob.setVillageWarningInvestigationTarget(c.getAbsolutePos(new BlockPos(5, 2, 3)), 300L);
 	}
 
-		private static AbstractCrossedEntity actor(TestContext c, BlockPos pos) {
+		private static Crossed actor(TestContext c, BlockPos pos) {
 			return actor(c, ModEntities.NAMED_CREW_CROSSED, pos);
 		}
 
@@ -433,7 +433,7 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 
 		private static void installPendingSearchWork(
 				TestContext c,
-				AbstractCrossedEntity mob,
+				Crossed mob,
 				BlockPos evidence,
 				BlockPos mutation) {
 			TraversalObjective objective = new TraversalObjective(
@@ -454,8 +454,8 @@ public final class NamedSectorLeadershipGameTests implements FabricGameTest {
 					BreakTier.NONE));
 		}
 
-			private static AbstractCrossedEntity actor(TestContext c, EntityType<? extends AbstractCrossedEntity> type, BlockPos pos) {
-			AbstractCrossedEntity mob = c.spawnEntity(type, pos);
+			private static Crossed actor(TestContext c, EntityType<? extends Crossed> type, BlockPos pos) {
+			Crossed mob = c.spawnEntity(type, pos);
 				GameTestEntityAccess.clearTargetGoals(mob);
 			mob.setPersistent(); mob.setAiDisabled(true); mob.setOnGround(true); mob.getTraversalGoal().start();
 			return mob;

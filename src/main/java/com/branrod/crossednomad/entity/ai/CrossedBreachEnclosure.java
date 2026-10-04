@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
@@ -53,7 +53,7 @@ final class CrossedBreachEnclosure {
 		this.verifiedExterior = verifiedExterior;
 	}
 
-	static CrossedBreachEnclosure prove(AbstractCrossedEntity mob, TerrainAction action, BlockPos target) {
+	static CrossedBreachEnclosure prove(Crossed mob, TerrainAction action, BlockPos target) {
 		if (!(mob.getWorld() instanceof ServerWorld world) || action == null || action.type() != ActionType.BREAK
 				|| target == null || !loaded(world, action.sourcePos()) || !loaded(world, action.blockPos())
 					|| !loaded(world, action.standPos())) {
@@ -152,7 +152,7 @@ final class CrossedBreachEnclosure {
 		return new CrossedBreachEnclosure(interior, shell, interiorTerrain, exterior.toImmutable());
 	}
 
-	boolean remainsRelevant(AbstractCrossedEntity mob, BlockPos target) {
+	boolean remainsRelevant(Crossed mob, BlockPos target) {
 		if (!(mob.getWorld() instanceof ServerWorld world) || target == null
 				|| !interior.contains(mob.getBlockPos())
 				|| interior.contains(new BlockPos(target.getX(), verifiedExterior.getY(), target.getZ()))
@@ -174,7 +174,7 @@ final class CrossedBreachEnclosure {
 	 * geometry at the same actor cell for a bounded interval. Never cache shell
 	 * openings, denied probes or a usable route.
 	 */
-	boolean hasPotentialInteriorEscapeChange(AbstractCrossedEntity mob, long now) {
+	boolean hasPotentialInteriorEscapeChange(Crossed mob, long now) {
 		if (!(mob.getWorld() instanceof ServerWorld world)) { return true; }
 		boolean changed = false;
 		boolean matchesFailedProbe = this.failedInteriorExitTerrain != null
@@ -194,7 +194,7 @@ final class CrossedBreachEnclosure {
 	}
 
 	/** Call only after an admitted fresh path to verifiedExterior was actually tried and failed. */
-	void noteInteriorExitProbeFailed(AbstractCrossedEntity mob, long now) {
+	void noteInteriorExitProbeFailed(Crossed mob, long now) {
 		if (!(mob.getWorld() instanceof ServerWorld world)) { return; }
 		Map<BlockPos, BlockState> snapshot = new HashMap<>(this.interiorTerrain.size());
 		boolean changed = false;
@@ -215,7 +215,7 @@ final class CrossedBreachEnclosure {
 	}
 
 	/** Cheap change check; the caller admits the one additional vanilla A* via shared budget. */
-	boolean hasOpenedShell(AbstractCrossedEntity mob) {
+	boolean hasOpenedShell(Crossed mob) {
 		if (!(mob.getWorld() instanceof ServerWorld world)) { return false; }
 		for (Map.Entry<BlockPos, BlockState> entry : shell.entrySet()) {
 			BlockPos pos = entry.getKey();
@@ -226,7 +226,7 @@ final class CrossedBreachEnclosure {
 	}
 
 	/** Exactly one budgeted fresh vanilla path to an exterior stand proven relevant at admission. */
-	Path freshOpenedExit(AbstractCrossedEntity mob) {
+	Path freshOpenedExit(Crossed mob) {
 		if (!(mob.getWorld() instanceof ServerWorld world)
 				|| !loadedBodyAndSupport(world, verifiedExterior)
 				|| !CrossedNavigationHelper.isValidGroundPos(world, verifiedExterior)) { return null; }

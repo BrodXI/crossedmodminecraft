@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Comparator;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
@@ -413,7 +413,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 					public void newerSamePositionWarningSurvivesStaleTraversalStop(TestContext context) {
 					largeFlatArena(context);
 					BlockPos center = new BlockPos(3, 9, 8);
-					AbstractCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, center);
+					Crossed hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, center);
 					hunter.setAiDisabled(true);
 					hunter.setOnGround(true);
 					GameTestEntityAccess.clearTargetGoals(hunter);
@@ -454,7 +454,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 					public void newerSamePositionWarningGetsFreshArrivalSearchGeneration(TestContext context) {
 						largeFlatArena(context);
 						BlockPos center = new BlockPos(3, 9, 8);
-						AbstractCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, center);
+						Crossed hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, center);
 						hunter.setAiDisabled(true);
 						hunter.setOnGround(true);
 						GameTestEntityAccess.clearTargetGoals(hunter);
@@ -579,7 +579,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 		public void goalSelectorConsumesOneObjectiveResolutionPerTraversalTick(TestContext context) {
 			largeFlatArena(context);
 			BlockPos spawn = new BlockPos(2, 9, 8);
-			AbstractCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, spawn);
+			Crossed hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, spawn);
 			hunter.setAiDisabled(true);
 			hunter.setOnGround(true);
 			GameTestEntityAccess.clearTargetGoals(hunter);
@@ -629,7 +629,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 			leader.makeCrewLeader(crew);
 			firstFollower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
 			secondFollower.assignCrewRole(crew, leader.getUuid(), CrewRole.NORMAL);
-			for (AbstractCrossedEntity mob : List.of(leader, firstFollower, secondFollower)) {
+			for (Crossed mob : List.of(leader, firstFollower, secondFollower)) {
 				mob.setAiDisabled(true);
 				mob.setOnGround(true);
 				GameTestEntityAccess.clearTargetGoals(mob);
@@ -676,7 +676,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 			}
 		}
 
-					private static void assertSealedSignRejected(TestContext context, AbstractCrossedEntity mob, int range) {
+					private static void assertSealedSignRejected(TestContext context, Crossed mob, int range) {
 		BlockPos signRelative = isolatedEvidencePos(context);
 		sealedVault(context, signRelative);
 		BlockPos sign = context.getAbsolutePos(signRelative);
@@ -726,7 +726,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 
 		private static void assertTerminalFailureCooldownAndHandoff(
 				TestContext context,
-				AbstractCrossedEntity mob,
+				Crossed mob,
 				RetryFixture fixture,
 				int maxFailures,
 				int legacyMinimum,
@@ -784,7 +784,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 
 	private static void assertPostArrivalSweepSkipsUnreachable(
 			TestContext context,
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			SweepFixture fixture,
 			int range) {
 		BlockPos center = context.getAbsolutePos(fixture.center());
@@ -834,7 +834,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 
 	private static void assertNullSweepRetriesWithoutWarningPreemption(
 			TestContext context,
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			RetryFixture fixture,
 			int range) {
 		BlockPos center = context.getAbsolutePos(fixture.center());
@@ -920,7 +920,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 					.orElseThrow(() -> new IllegalStateException("V2 warning/activity provider missing from default objective providers"));
 		}
 
-		private static GoalSelector goalSelector(AbstractCrossedEntity mob) {
+		private static GoalSelector goalSelector(Crossed mob) {
 			try {
 				Field field = MobEntity.class.getDeclaredField("goalSelector");
 				field.setAccessible(true);
@@ -1097,7 +1097,7 @@ public final class ActivityProviderGameTests implements FabricGameTest {
 		}
 
 		private static SelectionFixture closeSelectionFixture(
-				AbstractCrossedEntity mob,
+				Crossed mob,
 				BlockPos center,
 				int radius,
 				int attempts,

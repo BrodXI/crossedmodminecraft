@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -23,12 +24,13 @@ import net.minecraft.util.math.BlockPos;
  */
 final class AutonomousParkourPlanner {
 	private static final double MIN_HORIZONTAL_DISTANCE_SQUARED = 1.5D * 1.5D;
-	private static final double MAX_HORIZONTAL_DISTANCE_SQUARED = 3.5D * 3.5D;
-	private static final int HORIZONTAL_REACH = 3;
+	private static final int HORIZONTAL_REACH = 4;
 	private static final int MIN_VERTICAL_DELTA = -2;
 	private static final int MAX_VERTICAL_DELTA = 1;
 	/** How far across a crown top Named may run up to a takeoff edge within one hop. */
 	private static final int RUN_UP_RADIUS = 3;
+	/** Four-cell level/drop jumps need real approach room; the live acceptance uses two cells. */
+	static final int MIN_EXTENDED_RUN_UP = 2;
 	/** A route must bring Named at least this many real blocks closer; squared distance hid loops. */
 	static final double MIN_ROUTE_PROGRESS = 1.0D;
 	/** Every extra hop costs time, so a longer route must earn its extra jumps. */
@@ -41,15 +43,18 @@ final class AutonomousParkourPlanner {
 	private static final double SCORE_EPSILON = 1.0E-9D;
 
 	private static final int MAX_ROUTE_HOPS = 4;
-	private static final int MAX_TAKEOFFS_PER_NODE = 8;
 	private static final int MAX_FIRST_HOP_CHECKS = 24;
-	private static final int MAX_EXPANDED_FIRST_HOPS = 8;
 	private static final int BEAM_WIDTH = 6;
 	private static final int MAX_BEAM_ROUTES_PER_FIRST_HOP = 2;
+	/** Keep one beam slot available for the best fallback while maximizing elevated route diversity. */
+	private static final int MIN_ELEVATED_BEAM_FIRST_HOPS = BEAM_WIDTH - 1;
 	private static final int MAX_DEEP_CHECKS_PER_NODE = 6;
+	/** The old 8-first-hop frontier spent at most 8 * 6 checks looking for hop two. */
+	private static final int MAX_FIRST_HOP_CONTINUATION_CHECKS = 8 * MAX_DEEP_CHECKS_PER_NODE;
 	/** Hard cap on world-backed corridor validations for one plan (the sum of the layer budgets). */
 	static final int MAX_JUMP_CHECKS = MAX_FIRST_HOP_CHECKS
-			+ (MAX_EXPANDED_FIRST_HOPS + (MAX_ROUTE_HOPS - 2) * BEAM_WIDTH) * MAX_DEEP_CHECKS_PER_NODE;
+			+ MAX_FIRST_HOP_CONTINUATION_CHECKS
+			+ (MAX_ROUTE_HOPS - 2) * BEAM_WIDTH * MAX_DEEP_CHECKS_PER_NODE;
 	/** Hard cap on distinct safe-stand probes for one plan; results are memoized within the plan. */
 	static final int MAX_STAND_CHECKS = 2048;
 
@@ -93,12 +98,11 @@ final class AutonomousParkourPlanner {
 		List<Node> layer = search.expand(root, MAX_FIRST_HOP_CHECKS);
 		routes.addAll(layer);
 		for (int depth = 2; depth <= MAX_ROUTE_HOPS && !layer.isEmpty(); depth++) {
-			List<Node> frontier = depth == 2
-					? search.firstHopFrontier(layer)
-					: search.beam(layer);
-			List<Node> next = new ArrayList<>();
-			for (Node node : frontier) {
-				next.addAll(search.expand(node, MAX_DEEP_CHECKS_PER_NODE));
+			List<Node> next;
+			if (depth == 2) {
+				next = search.expandFirstHopFrontier(layer);
+			} else {
+				next = search.expandBeamFrontier(layer);
 			}
 			routes.addAll(next);
 			layer = next;
@@ -109,6 +113,11 @@ final class AutonomousParkourPlanner {
 
 	/** Revalidates one hop's jump from a concrete takeoff; nothing is assumed from planning time. */
 	static Optional<PlayerParkourTrail.Link> hopFrom(View view, BlockPos source, BlockPos landing, long now) {
+		return hopFrom(view, source, landing, now, false);
+	}
+
+	static Optional<PlayerParkourTrail.Link> hopFrom(
+			View view, BlockPos source, BlockPos landing, long now, boolean extendedRunUp) {
 		if (view == null || source == null || landing == null) {
 			return Optional.empty();
 		}
@@ -117,7 +126,7 @@ final class AutonomousParkourPlanner {
 		int dz = landing.getZ() - source.getZ();
 		double horizontalDistanceSquared = dx * dx + dz * dz;
 		if (horizontalDistanceSquared < MIN_HORIZONTAL_DISTANCE_SQUARED
-				|| horizontalDistanceSquared > MAX_HORIZONTAL_DISTANCE_SQUARED
+				|| horizontalDistanceSquared > PlayerParkourReplay.maxHorizontalDistanceSquared(dy, extendedRunUp)
 				|| dy < MIN_VERTICAL_DELTA || dy > MAX_VERTICAL_DELTA
 				|| !view.safeStand(source)
 				|| !view.safeStand(landing)
@@ -134,26 +143,59 @@ final class AutonomousParkourPlanner {
 		return distance(from, target) - distance(end, target) - HOP_COST * Math.max(0, hops - 1);
 	}
 
-	/**
-	 * A run-up stays on one level and every cell of the rectangle spanned by its ends is a safe
-	 * stand, so walking straight from one to the other never passes over a hole or an edge.
-	 */
+	/** A run-up stays on one level and every stand cell actually entered by its center path is safe. */
 	static boolean runUpClear(Predicate<BlockPos> safeStand, BlockPos from, BlockPos to) {
 		if (from == null || to == null || from.getY() != to.getY() || chebyshev(from, to) > RUN_UP_RADIUS) {
 			return false;
 		}
-		int minX = Math.min(from.getX(), to.getX());
-		int maxX = Math.max(from.getX(), to.getX());
-		int minZ = Math.min(from.getZ(), to.getZ());
-		int maxZ = Math.max(from.getZ(), to.getZ());
-		for (int x = minX; x <= maxX; x++) {
-			for (int z = minZ; z <= maxZ; z++) {
-				if (!safeStand.test(new BlockPos(x, from.getY(), z))) {
-					return false;
-				}
+		for (BlockPos cell : runUpCells(from, to)) {
+			if (!safeStand.test(cell)) {
+				return false;
 			}
 		}
 		return true;
+	}
+
+	/** Exact 2-D voxel traversal from stand-center to stand-center; corner ties enter the diagonal cell. */
+	static List<BlockPos> runUpCells(BlockPos from, BlockPos to) {
+		if (from == null || to == null || from.getY() != to.getY()) {
+			return List.of();
+		}
+		return runUpCells(from.getX() + 0.5D, from.getZ() + 0.5D,
+				to.getX() + 0.5D, to.getZ() + 0.5D, from.getY());
+	}
+
+	static List<BlockPos> runUpCells(double fromX, double fromZ, double toX, double toZ, int y) {
+		List<BlockPos> cells = new ArrayList<>();
+		int x = (int) Math.floor(fromX);
+		int z = (int) Math.floor(fromZ);
+		int endX = (int) Math.floor(toX);
+		int endZ = (int) Math.floor(toZ);
+		int stepX = Integer.compare(endX, x);
+		int stepZ = Integer.compare(endZ, z);
+		double dx = toX - fromX;
+		double dz = toZ - fromZ;
+		double tDeltaX = stepX == 0 ? Double.POSITIVE_INFINITY : 1.0D / Math.abs(dx);
+		double tDeltaZ = stepZ == 0 ? Double.POSITIVE_INFINITY : 1.0D / Math.abs(dz);
+		double tMaxX = stepX == 0 ? Double.POSITIVE_INFINITY : ((stepX > 0 ? x + 1.0D : x) - fromX) / dx;
+		double tMaxZ = stepZ == 0 ? Double.POSITIVE_INFINITY : ((stepZ > 0 ? z + 1.0D : z) - fromZ) / dz;
+		cells.add(new BlockPos(x, y, z));
+		while (x != endX || z != endZ) {
+			if (Math.abs(tMaxX - tMaxZ) < 1.0E-12D) {
+				x += stepX;
+				z += stepZ;
+				tMaxX += tDeltaX;
+				tMaxZ += tDeltaZ;
+			} else if (tMaxX < tMaxZ) {
+				x += stepX;
+				tMaxX += tDeltaX;
+			} else {
+				z += stepZ;
+				tMaxZ += tDeltaZ;
+			}
+			cells.add(new BlockPos(x, y, z));
+		}
+		return cells;
 	}
 
 	private static PlayerParkourTrail.Link link(BlockPos source, BlockPos landing, long now) {
@@ -165,13 +207,33 @@ final class AutonomousParkourPlanner {
 	}
 
 	private static boolean startsAcrossGap(Predicate<BlockPos> safeStand, BlockPos source, BlockPos landing) {
-		int stepX = Integer.signum(landing.getX() - source.getX());
-		int stepZ = Integer.signum(landing.getZ() - source.getZ());
-		if (stepX == 0 && stepZ == 0) {
+		BlockPos first = firstHorizontalStep(source, landing);
+		if (first == null) {
 			return false;
 		}
-		BlockPos first = source.add(stepX, 0, stepZ);
 		return !first.equals(landing) && !safeStand.test(first);
+	}
+
+	/**
+	 * First stand cell entered by the centerline from one cell center to another. For a shallow
+	 * diagonal the dominant axis crosses its cell boundary first; only a true 45-degree line enters
+	 * the diagonal neighbour at the first boundary crossing.
+	 */
+	private static BlockPos firstHorizontalStep(BlockPos source, BlockPos landing) {
+		int dx = landing.getX() - source.getX();
+		int dz = landing.getZ() - source.getZ();
+		if (dx == 0 && dz == 0) {
+			return null;
+		}
+		int absX = Math.abs(dx);
+		int absZ = Math.abs(dz);
+		if (absX > absZ) {
+			return source.add(Integer.signum(dx), 0, 0);
+		}
+		if (absZ > absX) {
+			return source.add(0, 0, Integer.signum(dz));
+		}
+		return source.add(Integer.signum(dx), 0, Integer.signum(dz));
 	}
 
 	private static double distance(BlockPos first, BlockPos second) {
@@ -218,6 +280,19 @@ final class AutonomousParkourPlanner {
 		boolean safeStand(BlockPos feet);
 
 		boolean jumpClear(BlockPos source, BlockPos landing);
+
+		default boolean runUpClear(BlockPos from, BlockPos to, Predicate<BlockPos> cachedSafeStand) {
+			return AutonomousParkourPlanner.runUpClear(cachedSafeStand, from, to);
+		}
+
+		/**
+		 * Root-only live execution preflight. Pure planner views have no off-center actor pose, while
+		 * the world view can reject a candidate whose nominal stand-center geometry cannot actually
+		 * be entered from Named's current body position.
+		 */
+		default boolean firstHopExecutable(BlockPos stand, PlayerParkourTrail.Link planned) {
+			return true;
+		}
 	}
 
 	record Request(
@@ -323,6 +398,15 @@ final class AutonomousParkourPlanner {
 	private record Candidate(BlockPos takeoff, BlockPos landing, int dx, int dz, int runUp, double rank) {
 	}
 
+	private record CandidateCursor(int groupIndex, int retryRound, Candidate candidate) {
+	}
+
+	private enum StandState {
+		SAFE,
+		UNSAFE,
+		UNKNOWN
+	}
+
 	private static final class Search {
 		private final View view;
 		private final Request request;
@@ -335,19 +419,23 @@ final class AutonomousParkourPlanner {
 			this.request = request;
 		}
 
-		private boolean safeStand(BlockPos feet) {
-			Boolean cached = this.stands.get(feet);
-			if (cached != null) {
-				return cached;
+			private StandState standState(BlockPos feet) {
+				Boolean cached = this.stands.get(feet);
+				if (cached != null) {
+					return cached ? StandState.SAFE : StandState.UNSAFE;
+				}
+				if (this.standChecks >= MAX_STAND_CHECKS) {
+					return StandState.UNKNOWN;
+				}
+				this.standChecks++;
+				boolean safe = this.view.safeStand(feet);
+				this.stands.put(feet.toImmutable(), safe);
+				return safe ? StandState.SAFE : StandState.UNSAFE;
 			}
-			if (this.standChecks >= MAX_STAND_CHECKS) {
-				return false;
+
+			private boolean safeStand(BlockPos feet) {
+				return standState(feet) == StandState.SAFE;
 			}
-			this.standChecks++;
-			boolean safe = this.view.safeStand(feet);
-			this.stands.put(feet.toImmutable(), safe);
-			return safe;
-		}
 
 		private boolean jumpClear(BlockPos source, BlockPos landing) {
 			if (this.jumpChecks >= MAX_JUMP_CHECKS) {
@@ -357,11 +445,211 @@ final class AutonomousParkourPlanner {
 			return this.view.jumpClear(source, landing);
 		}
 
+		private final class Expansion {
+			private final Node node;
+			private final List<List<Candidate>> candidateGroups;
+			private final PriorityQueue<CandidateCursor> candidates;
+			/** Descending hypotheses under a level/higher target; empty when the chase is not elevated. */
+			private final PriorityQueue<CandidateCursor> lowerCandidates;
+			private final int[] nextCandidate;
+			private int checks;
+			private Boolean lastFromLower;
+
+			private Expansion(
+					Node node,
+					List<List<Candidate>> candidateGroups,
+					PriorityQueue<CandidateCursor> candidates,
+					PriorityQueue<CandidateCursor> lowerCandidates,
+					int[] nextCandidate) {
+				this.node = node;
+				this.candidateGroups = candidateGroups;
+				this.candidates = candidates;
+				this.lowerCandidates = lowerCandidates;
+				this.nextCandidate = nextCandidate;
+			}
+
+			private boolean hasCandidate() {
+				return !this.candidates.isEmpty() || !this.lowerCandidates.isEmpty();
+			}
+
+			private void offer(CandidateCursor cursor) {
+				(Search.this.descendsUnderElevatedTarget(cursor.candidate()) ? this.lowerCandidates : this.candidates)
+						.add(cursor);
+			}
+
+			/**
+			 * Closer drops can outnumber the whole bounded check budget in a layered canopy. While the
+			 * target is level or higher, non-descending and descending hypotheses therefore alternate
+			 * for the same checks, so the elevated continuation rule in choose() can see both kinds.
+			 */
+			private CandidateCursor nextCursor() {
+				PriorityQueue<CandidateCursor> queue;
+				if (this.lowerCandidates.isEmpty()) {
+					queue = this.candidates;
+				} else if (this.candidates.isEmpty()) {
+					queue = this.lowerCandidates;
+				} else if (this.lastFromLower == null) {
+					queue = this.candidates.comparator().compare(this.candidates.peek(), this.lowerCandidates.peek()) <= 0
+							? this.candidates : this.lowerCandidates;
+				} else {
+					queue = this.lastFromLower ? this.candidates : this.lowerCandidates;
+				}
+				this.lastFromLower = queue == this.lowerCandidates;
+				return queue.remove();
+			}
+
+			/** Performs exactly one physical corridor validation and returns its child on success. */
+			private Node step() {
+				CandidateCursor cursor = nextCursor();
+				Candidate candidate = cursor.candidate();
+				PlayerParkourTrail.Link hop = link(
+						candidate.takeoff(), candidate.landing(), Search.this.request.now());
+				this.checks++;
+				if (this.node.depth == 0 && !Search.this.view.firstHopExecutable(this.node.pos, hop)
+						|| !Search.this.jumpClear(candidate.takeoff(), candidate.landing())) {
+					List<Candidate> group = this.candidateGroups.get(cursor.groupIndex());
+					Candidate alternate = Search.this.nextAcceptedCandidate(
+							group, this.nextCandidate, cursor.groupIndex());
+					if (alternate != null) {
+						// Retry rounds make the bounded physical-check budget fair across
+						// landing hypotheses within this route node.
+						offer(new CandidateCursor(cursor.groupIndex(), cursor.retryRound() + 1, alternate));
+					}
+					return null;
+				}
+				boolean demonstrated = Search.this.request.demonstratedStands().stream()
+						.anyMatch(stand -> near(stand, candidate.landing()));
+				int depth = this.node.depth + 1;
+				int runUp = this.node.runUp + candidate.runUp();
+				double reversalPenalty = this.node.reversalPenalty
+						+ reversalCost(this.node.hop, candidate.dx(), candidate.dz());
+				int demonstratedHops = this.node.demonstratedHops + (demonstrated ? 1 : 0);
+				return new Node(candidate.landing(), this.node, hop, depth, runUp, reversalPenalty, demonstratedHops,
+						Search.this.value(candidate.landing(), depth, reversalPenalty, demonstratedHops));
+			}
+		}
+
 		/**
 		 * Cheap geometry first (crown area, run-up edges, landing stands, gap crossing, loop
 		 * rejection), then corridor validation only for the best-ranked few candidates.
 		 */
 		private List<Node> expand(Node node, int checkLimit) {
+			Expansion expansion = prepareExpansion(node);
+			List<Node> children = new ArrayList<>();
+			while (expansion.checks < checkLimit && expansion.hasCandidate()) {
+				Node child = expansion.step();
+				if (child != null) {
+					children.add(child);
+				}
+			}
+			return children;
+		}
+
+		/**
+		 * Hop two keeps the historical 48-check total, but spends it work-conservingly across every
+		 * validated first-hop branch. One physical check is offered to each ranked branch per round,
+		 * up to the historical six checks per branch. Branches with no remaining candidates consume
+		 * nothing, so their unused share stays available to harder branches later in the round-robin.
+		 */
+		private List<Node> expandFirstHopFrontier(List<Node> firstHops) {
+			List<Expansion> expansions = new ArrayList<>();
+			for (Node node : firstHopFrontier(firstHops)) {
+				expansions.add(prepareExpansion(node));
+			}
+			List<Node> children = new ArrayList<>();
+			int totalChecks = 0;
+			for (int round = 0; round < MAX_DEEP_CHECKS_PER_NODE
+					&& totalChecks < MAX_FIRST_HOP_CONTINUATION_CHECKS; round++) {
+				for (Expansion expansion : expansions) {
+					if (totalChecks >= MAX_FIRST_HOP_CONTINUATION_CHECKS) {
+						break;
+					}
+					if (!expansion.hasCandidate()) {
+						continue;
+					}
+					Node child = expansion.step();
+					totalChecks++;
+					if (child != null) {
+						children.add(child);
+					}
+				}
+			}
+			while (totalChecks < MAX_FIRST_HOP_CONTINUATION_CHECKS) {
+				boolean attempted = false;
+				for (Expansion expansion : expansions) {
+					if (totalChecks >= MAX_FIRST_HOP_CONTINUATION_CHECKS) {
+						break;
+					}
+					if (!expansion.hasCandidate()) {
+						continue;
+					}
+					Node child = expansion.step();
+					totalChecks++;
+					attempted = true;
+					if (child != null) {
+						children.add(child);
+					}
+				}
+				if (!attempted) {
+					break;
+				}
+			}
+			return children;
+		}
+
+		/**
+		 * Deeper layers keep the historical {@code BEAM_WIDTH * MAX_DEEP_CHECKS_PER_NODE}
+		 * validation budget. Every surviving beam node gets the old six-check fair share first;
+		 * if some branches exhaust early, their unused checks are then reused round-robin by the
+		 * remaining branches instead of disappearing.
+		 */
+		private List<Node> expandBeamFrontier(List<Node> nodes) {
+			List<Expansion> expansions = new ArrayList<>();
+			for (Node node : beam(nodes)) {
+				expansions.add(prepareExpansion(node));
+			}
+			List<Node> children = new ArrayList<>();
+			int totalBudget = BEAM_WIDTH * MAX_DEEP_CHECKS_PER_NODE;
+			int totalChecks = 0;
+			for (int round = 0; round < MAX_DEEP_CHECKS_PER_NODE && totalChecks < totalBudget; round++) {
+				for (Expansion expansion : expansions) {
+					if (totalChecks >= totalBudget) {
+						break;
+					}
+					if (!expansion.hasCandidate()) {
+						continue;
+					}
+					Node child = expansion.step();
+					totalChecks++;
+					if (child != null) {
+						children.add(child);
+					}
+				}
+			}
+			while (totalChecks < totalBudget) {
+				boolean attempted = false;
+				for (Expansion expansion : expansions) {
+					if (totalChecks >= totalBudget) {
+						break;
+					}
+					if (!expansion.hasCandidate()) {
+						continue;
+					}
+					Node child = expansion.step();
+					totalChecks++;
+					attempted = true;
+					if (child != null) {
+						children.add(child);
+					}
+				}
+				if (!attempted) {
+					break;
+				}
+			}
+			return children;
+		}
+
+		private Expansion prepareExpansion(Node node) {
 			BlockPos target = this.request.target();
 			node.area = walkableArea(node.pos);
 			// Every stand walkable from anywhere already on this route, including here. Landing
@@ -373,58 +661,66 @@ final class AutonomousParkourPlanner {
 				}
 			}
 
-			Map<BlockPos, Candidate> bestPerLanding = new HashMap<>();
+			Map<BlockPos, List<Candidate>> candidatesPerLanding = new HashMap<>();
 			for (Takeoff takeoff : takeoffs(node)) {
 				BlockPos source = takeoff.cell();
 				for (int dy = MIN_VERTICAL_DELTA; dy <= MAX_VERTICAL_DELTA; dy++) {
 					for (int dx = -HORIZONTAL_REACH; dx <= HORIZONTAL_REACH; dx++) {
 						for (int dz = -HORIZONTAL_REACH; dz <= HORIZONTAL_REACH; dz++) {
 							double horizontalDistanceSquared = dx * dx + dz * dz;
-							if (horizontalDistanceSquared < MIN_HORIZONTAL_DISTANCE_SQUARED
-									|| horizontalDistanceSquared > MAX_HORIZONTAL_DISTANCE_SQUARED) {
+								boolean extendedRunUp = takeoff.runUp() >= MIN_EXTENDED_RUN_UP;
+								if (horizontalDistanceSquared < MIN_HORIZONTAL_DISTANCE_SQUARED
+										|| horizontalDistanceSquared > PlayerParkourReplay.maxHorizontalDistanceSquared(dy, extendedRunUp)) {
 								continue;
 							}
 							BlockPos landing = source.add(dx, dy, dz);
-							if (nearAny(landing, occupied)
-									|| !safeStand(landing)
-									|| !startsAcrossGap(this::safeStand, source, landing)) {
+								if (nearAny(landing, occupied)
+										|| !safeStand(landing)
+										|| !startsAcrossKnownGap(source, landing)) {
 								continue;
 							}
 							Candidate candidate = new Candidate(source, landing.toImmutable(), dx, dz, takeoff.runUp(),
 									distance(landing, target) + reversalCost(node.hop, dx, dz));
-							bestPerLanding.merge(candidate.landing(), candidate,
-									(current, other) -> compareCandidates(other, current) < 0 ? other : current);
+							candidatesPerLanding.computeIfAbsent(candidate.landing(), ignored -> new ArrayList<>())
+									.add(candidate);
 						}
 					}
 				}
 			}
-			List<Candidate> candidates = new ArrayList<>(bestPerLanding.values());
-			candidates.sort(Search::compareCandidates);
 
-			List<Node> children = new ArrayList<>();
-			int checked = 0;
-			for (Candidate candidate : candidates) {
-				if (checked >= checkLimit) {
-					break;
+			List<List<Candidate>> candidateGroups = new ArrayList<>(candidatesPerLanding.values());
+			Comparator<CandidateCursor> candidateOrder = (first, second) -> {
+				int roundOrder = Integer.compare(first.retryRound(), second.retryRound());
+				return roundOrder != 0 ? roundOrder : compareCandidates(first.candidate(), second.candidate());
+			};
+			Expansion expansion = new Expansion(node, candidateGroups,
+					new PriorityQueue<>(candidateOrder), new PriorityQueue<>(candidateOrder), new int[candidateGroups.size()]);
+			for (int groupIndex = 0; groupIndex < candidateGroups.size(); groupIndex++) {
+				List<Candidate> group = candidateGroups.get(groupIndex);
+				group.sort(Search::compareCandidates);
+				Candidate candidate = nextAcceptedCandidate(group, expansion.nextCandidate, groupIndex);
+				if (candidate != null) {
+					expansion.offer(new CandidateCursor(groupIndex, 0, candidate));
 				}
-				PlayerParkourTrail.Link hop = link(candidate.takeoff(), candidate.landing(), this.request.now());
-				if (this.request.rejected().test(hop)) {
-					continue;
-				}
-				checked++;
-				if (!jumpClear(candidate.takeoff(), candidate.landing())) {
-					continue;
-				}
-				boolean demonstrated = this.request.demonstratedStands().stream()
-						.anyMatch(stand -> near(stand, candidate.landing()));
-				int depth = node.depth + 1;
-				int runUp = node.runUp + candidate.runUp();
-				double reversalPenalty = node.reversalPenalty + reversalCost(node.hop, candidate.dx(), candidate.dz());
-				int demonstratedHops = node.demonstratedHops + (demonstrated ? 1 : 0);
-				children.add(new Node(candidate.landing(), node, hop, depth, runUp, reversalPenalty, demonstratedHops,
-						value(candidate.landing(), depth, reversalPenalty, demonstratedHops)));
 			}
-			return children;
+			return expansion;
+		}
+
+		/** The same elevation test as the beam reserve and choose(): below launch height under a level/higher target. */
+		private boolean descendsUnderElevatedTarget(Candidate candidate) {
+			int launchY = this.request.launch().getY();
+			return this.request.target().getY() >= launchY && candidate.landing().getY() < launchY;
+		}
+
+		private Candidate nextAcceptedCandidate(List<Candidate> group, int[] nextCandidate, int groupIndex) {
+			while (nextCandidate[groupIndex] < group.size()) {
+				Candidate candidate = group.get(nextCandidate[groupIndex]++);
+				PlayerParkourTrail.Link hop = link(candidate.takeoff(), candidate.landing(), this.request.now());
+				if (!this.request.rejected().test(hop)) {
+					return candidate;
+				}
+			}
+			return null;
 		}
 
 		/** Same-level crown-top stands connected to {@code start} within the run-up radius. */
@@ -450,7 +746,7 @@ final class AutonomousParkourPlanner {
 		private List<Takeoff> takeoffs(Node node) {
 			List<Takeoff> edges = new ArrayList<>();
 			for (BlockPos cell : node.area) {
-				if (!cell.equals(node.pos) && isEdge(cell) && runUpClear(this::safeStand, node.pos, cell)) {
+				if (!cell.equals(node.pos) && isEdge(cell) && this.view.runUpClear(node.pos, cell, this::safeStand)) {
 					edges.add(new Takeoff(cell, chebyshev(node.pos, cell)));
 				}
 			}
@@ -460,21 +756,38 @@ final class AutonomousParkourPlanner {
 					.thenComparing(Takeoff::cell, AutonomousParkourPlanner::compareBlocks));
 			List<Takeoff> takeoffs = new ArrayList<>();
 			takeoffs.add(new Takeoff(node.pos, 0));
-			takeoffs.addAll(edges.size() < MAX_TAKEOFFS_PER_NODE ? edges : edges.subList(0, MAX_TAKEOFFS_PER_NODE - 1));
+			// Do not discard crown edges before seeing the landings they expose. The crown itself is
+			// already bounded by RUN_UP_RADIUS, while expand() separately caps expensive jumpClear
+			// validations. Preselecting only the target-nearest edges can erase the only useful
+			// sideways takeoff on an irregular crown before physical candidate ranking even begins.
+			takeoffs.addAll(edges);
 			return takeoffs;
 		}
 
 		/** Only a stand with an unsupported neighbour can start a hop that crosses a gap. */
-		private boolean isEdge(BlockPos cell) {
-			for (int dx = -1; dx <= 1; dx++) {
-				for (int dz = -1; dz <= 1; dz++) {
-					if ((dx != 0 || dz != 0) && !safeStand(cell.add(dx, 0, dz))) {
-						return true;
+			private boolean isEdge(BlockPos cell) {
+				for (int dx = -1; dx <= 1; dx++) {
+					for (int dz = -1; dz <= 1; dz++) {
+						if ((dx != 0 || dz != 0)
+								&& standState(cell.add(dx, 0, dz)) == StandState.UNSAFE) {
+							return true;
+						}
 					}
 				}
+				return false;
 			}
-			return false;
-		}
+
+			/**
+			 * Planning may only infer a gap from a stand probe that actually returned unsafe.
+			 * Budget exhaustion is UNKNOWN and must fail closed instead of masquerading as air.
+			 */
+			private boolean startsAcrossKnownGap(BlockPos source, BlockPos landing) {
+				BlockPos first = firstHorizontalStep(source, landing);
+				if (first == null) {
+					return false;
+				}
+				return !first.equals(landing) && standState(first) == StandState.UNSAFE;
+			}
 
 		private static boolean nearAny(BlockPos landing, LongOpenHashSet cells) {
 			for (int dx = -1; dx <= 1; dx++) {
@@ -501,9 +814,12 @@ final class AutonomousParkourPlanner {
 			return order != 0 ? order : compareBlocks(first.takeoff(), second.takeoff());
 		}
 
+		private double pursuitValue(BlockPos end, int depth, double reversalPenalty) {
+			return routeProgress(this.request.launch(), end, this.request.target(), depth) - reversalPenalty;
+		}
+
 		private double value(BlockPos end, int depth, double reversalPenalty, int demonstratedHops) {
-			return routeProgress(this.request.launch(), end, this.request.target(), depth)
-					- reversalPenalty
+			return pursuitValue(end, depth, reversalPenalty)
 					+ DEMONSTRATED_STAND_BONUS * Math.min(MAX_DEMONSTRATED_BONUS_HOPS, demonstratedHops);
 		}
 
@@ -511,44 +827,113 @@ final class AutonomousParkourPlanner {
 			List<Node> ranked = new ArrayList<>(firstHops);
 			ranked.sort(Comparator.comparing((Node node) -> this.request.discouraged().test(node.hop))
 					.thenComparing(Search::compareRoutes));
-			return ranked.size() <= MAX_EXPANDED_FIRST_HOPS ? ranked : ranked.subList(0, MAX_EXPANDED_FIRST_HOPS);
+			return ranked;
 		}
 
 		/** Keeps the best few partial routes while preserving diversity across first hops. */
-		private List<Node> beam(List<Node> layer) {
-			List<Node> ranked = new ArrayList<>(layer);
-			ranked.sort(Search::compareRoutes);
-			List<Node> kept = new ArrayList<>(BEAM_WIDTH);
-			Map<PlayerParkourTrail.Link, Integer> perFirstHop = new HashMap<>();
-			for (Node node : ranked) {
+			private List<Node> beam(List<Node> layer) {
+				List<Node> ranked = new ArrayList<>(layer);
+				ranked.sort(Search::compareRoutes);
+				List<Node> kept = new ArrayList<>(BEAM_WIDTH);
+				Map<PlayerParkourTrail.Link, Integer> perFirstHop = new HashMap<>();
+				for (Node node : ranked) {
 				if (kept.size() >= BEAM_WIDTH) {
 					break;
 				}
 				int used = perFirstHop.merge(node.firstHop(), 1, Integer::sum);
-				if (used <= MAX_BEAM_ROUTES_PER_FIRST_HOP) {
-					kept.add(node);
+					if (used <= MAX_BEAM_ROUTES_PER_FIRST_HOP) {
+						kept.add(node);
+					}
 				}
+				// The per-first-hop quota protects route diversity, but it must not waste beam slots.
+				// When fewer distinct first hops exist, fill the remaining capacity with the best
+				// siblings instead of pruning a deeper continuation solely because it ranked third.
+				for (Node node : ranked) {
+					if (kept.size() >= BEAM_WIDTH) {
+						break;
+					}
+					if (!kept.contains(node)) {
+						kept.add(node);
+					}
+				}
+				// A lower route can have much better immediate distance gain while an elevated prefix
+				// needs one more sideways hop before it pays off. Preserve distinct elevated first-hop
+				// hypotheses up to the beam's fallback reserve when chasing a level/higher target. Ranking
+				// cannot tell which sub-threshold prefix owns the continuation until the next bounded layer.
+				int launchY = this.request.launch().getY();
+				if (this.request.target().getY() >= launchY) {
+					Set<PlayerParkourTrail.Link> elevatedFirstHops = new HashSet<>();
+					Map<PlayerParkourTrail.Link, Integer> elevatedCounts = new HashMap<>();
+					kept.stream().filter(node -> node.landingsAtOrAbove(launchY)).forEach(node -> {
+						elevatedFirstHops.add(node.firstHop());
+						elevatedCounts.merge(node.firstHop(), 1, Integer::sum);
+					});
+					for (Node elevated : ranked) {
+						if (elevatedFirstHops.size() >= MIN_ELEVATED_BEAM_FIRST_HOPS) {
+							break;
+						}
+						if (!elevated.landingsAtOrAbove(launchY) || elevatedFirstHops.contains(elevated.firstHop())
+								|| kept.contains(elevated)) {
+							continue;
+						}
+						if (kept.size() < BEAM_WIDTH) {
+							kept.add(elevated);
+							elevatedFirstHops.add(elevated.firstHop());
+							elevatedCounts.merge(elevated.firstHop(), 1, Integer::sum);
+							continue;
+						}
+						int replacement = -1;
+						// Prefer removing the worst redundant elevated sibling so the fallback slot survives.
+						for (int i = kept.size() - 1; i >= 0; i--) {
+							Node current = kept.get(i);
+							if (current.landingsAtOrAbove(launchY)
+									&& elevatedCounts.getOrDefault(current.firstHop(), 0) > 1) {
+								replacement = i;
+								break;
+							}
+						}
+						if (replacement < 0) {
+							for (int i = kept.size() - 1; i >= 0; i--) {
+								if (!kept.get(i).landingsAtOrAbove(launchY)) {
+									replacement = i;
+									break;
+								}
+							}
+						}
+						if (replacement >= 0) {
+							Node removed = kept.set(replacement, elevated);
+							if (removed.landingsAtOrAbove(launchY)) {
+								elevatedCounts.computeIfPresent(removed.firstHop(), (ignored, count) -> count > 1 ? count - 1 : null);
+							}
+							elevatedFirstHops.add(elevated.firstHop());
+							elevatedCounts.merge(elevated.firstHop(), 1, Integer::sum);
+						}
+					}
+				}
+				return kept;
 			}
-			return kept;
-		}
 
 		private Optional<Route> choose(List<Node> routes) {
 			List<Node> eligible = routes.stream()
-					.filter(node -> node.value + SCORE_EPSILON >= MIN_ROUTE_PROGRESS)
+					// Demonstrated player evidence may rank otherwise viable routes, but it cannot
+					// manufacture the minimum real pursuit gain required to jump at all.
+					.filter(node -> pursuitValue(node.pos, node.depth, node.reversalPenalty)
+							+ SCORE_EPSILON >= MIN_ROUTE_PROGRESS)
 					.toList();
-			List<Node> pool = eligible.stream()
+			// An elevated chase descends only when no bounded elevated continuation exists. The
+			// check spans every eligible route so a soft first-hop preference cannot hide the only
+			// elevated continuation and accidentally authorize a drop.
+			int launchY = this.request.launch().getY();
+			List<Node> pool = eligible;
+				if (this.request.target().getY() >= launchY
+						&& pool.stream().anyMatch(node -> node.depth >= 2 && node.landingsAtOrAbove(launchY))) {
+					pool = pool.stream().filter(node -> node.landingsAtOrAbove(launchY)).toList();
+				}
+			List<Node> preferred = pool.stream()
 					.filter(node -> !this.request.discouraged().test(node.firstHop()))
 					.toList();
-			if (pool.isEmpty()) {
-				pool = eligible;
-			}
-
-			// An elevated chase descends only when no bounded elevated continuation exists. The
-			// check spans the whole pool so the choice never depends on candidate order.
-			int launchY = this.request.launch().getY();
-			if (this.request.target().getY() >= launchY
-					&& pool.stream().anyMatch(node -> node.depth >= 2 && node.landingsAtOrAbove(launchY))) {
-				pool = pool.stream().filter(node -> node.firstHop().verticalDelta() >= 0).toList();
+			if (!preferred.isEmpty()) {
+				pool = preferred;
 			}
 
 			return pool.stream().min(Search::compareRoutes).map(node -> new Route(

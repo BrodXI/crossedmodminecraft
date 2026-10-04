@@ -1,6 +1,6 @@
 package com.branrod.crossednomad.entity.ai;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 
@@ -8,10 +8,10 @@ import net.minecraft.block.BlockState;
 import net.minecraft.entity.ai.goal.DoorInteractGoal;
 
 public class CrossedOpenDoorGoal extends DoorInteractGoal {
-	private final AbstractCrossedEntity crossed;
+	private final Crossed crossed;
 	private int ticksLeft;
 
-	public CrossedOpenDoorGoal(AbstractCrossedEntity mob) {
+	public CrossedOpenDoorGoal(Crossed mob) {
 		super(mob);
 		this.crossed = mob;
 	}

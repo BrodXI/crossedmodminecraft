@@ -2,7 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import java.util.EnumSet;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.Goal;
@@ -11,7 +11,7 @@ import net.minecraft.util.math.Vec3d;
 public class CrossedRangedAttackGoal extends Goal {
 	private static final int LOST_SIGHT_GRACE_TICKS = 8;
 
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private int warmupTicks;
 	private int cooldownTicks;
 	private int lostSightTicks;
@@ -21,7 +21,7 @@ public class CrossedRangedAttackGoal extends Goal {
 	private long continuedAssignedTargetTick = Long.MIN_VALUE;
 	private long continuedAssignedTargetRevision = Long.MIN_VALUE;
 
-	public CrossedRangedAttackGoal(AbstractCrossedEntity mob) {
+	public CrossedRangedAttackGoal(Crossed mob) {
 		this.mob = mob;
 		this.setControls(EnumSet.of(Control.LOOK));
 	}

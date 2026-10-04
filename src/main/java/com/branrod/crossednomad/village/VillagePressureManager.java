@@ -9,7 +9,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.DisturbanceManager;
@@ -70,7 +70,7 @@ public final class VillagePressureManager {
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> clear());
 	}
 
-	public static void tryWarnFromVillager(VillagerEntity villager, AbstractCrossedEntity threat) {
+	public static void tryWarnFromVillager(VillagerEntity villager, Crossed threat) {
 		if (!(villager.getWorld() instanceof ServerWorld world) || threat == null || !threat.isAlive()) {
 			return;
 		}
@@ -93,7 +93,7 @@ public final class VillagePressureManager {
 
 	public static void tryWarnFromVillager(
 			VillagerEntity villager,
-			AbstractCrossedEntity threat,
+			Crossed threat,
 			VillagerPathProbeBudget pathBudget) {
 		if (!(villager.getWorld() instanceof ServerWorld world)
 				|| threat == null
@@ -320,7 +320,7 @@ public final class VillagePressureManager {
 		return Optional.empty();
 	}
 
-	private static void ringBell(ServerWorld world, VillagerEntity villager, AbstractCrossedEntity threat, BellTarget bell) {
+	private static void ringBell(ServerWorld world, VillagerEntity villager, Crossed threat, BellTarget bell) {
 		BlockState state = world.getBlockState(bell.pos());
 
 		if (!(state.getBlock() instanceof BellBlock bellBlock)) {

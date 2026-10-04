@@ -6,7 +6,7 @@ import java.util.ListIterator;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ScatteredCrossedEntity;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
@@ -57,7 +57,7 @@ public final class VillagerConversionManager {
 					&& entity.getWorld() instanceof ServerWorld world
 					&& !villager.isBaby()
 					&& world.getDifficulty() != Difficulty.PEACEFUL
-					&& source.getAttacker() instanceof AbstractCrossedEntity crossed
+					&& source.getAttacker() instanceof Crossed crossed
 					&& crossed.getRandom().nextFloat() < crossed.getVillagerConversionChance()) {
 				scheduleConversion(world, villager.getUuid(), villager.getBlockPos());
 			}

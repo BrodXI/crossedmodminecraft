@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
@@ -40,8 +40,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_reuse")
 	public void followerReusesIndependentRouteAfterFreshFailure(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(6,2,3)); assign(c, follower, new BlockPos(6,2,3));
 		leader.getTraversalGoal().tick();
@@ -74,8 +74,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_reuse_proximity")
 	public void farFollowerRejectsSharedRouteBeforeGeometryValidation(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,2));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,6));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,2));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,6));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(6,2,2)); assign(c, follower, new BlockPos(6,2,2));
 		leader.getTraversalGoal().tick();
@@ -96,8 +96,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_isolation")
 	public void groupLeaderGeometryAndCapabilityChangesRejectGuidance(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(6,2,3)); assign(c, follower, new BlockPos(6,2,3));
 		leader.getTraversalGoal().tick();
@@ -133,8 +133,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_fresh")
 	public void freshVanillaRouteWinsBeforeGroupReuse(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(6,2,3)); assign(c, follower, new BlockPos(6,2,3));
 		leader.getTraversalGoal().tick(); follower.getTraversalGoal().tick();
@@ -146,8 +146,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_fresh_partial")
 	public void freshUsefulPartialWinsBeforeGroupReuse(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,9,4));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,9,5));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,9,4));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,9,5));
 		group(leader, follower);
 		BlockPos relativeGoal = new BlockPos(28,9,4);
 		BlockPos goal = c.getAbsolutePos(relativeGoal);
@@ -181,8 +181,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_diagonal_geometry")
 	public void changedDiagonalCornerRejectsSharedRoute(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,2));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,3));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,2));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,3));
 		group(leader, follower);
 		BlockPos relativeGoal = new BlockPos(6,2,6);
 		assign(c, leader, relativeGoal); assign(c, follower, relativeGoal);
@@ -218,7 +218,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_search", tickLimit = 100)
 	public void hunterInspectsRealAlternativeWithoutMutation(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
 		assign(c, hunter, new BlockPos(5,2,3));
 		Map<BlockPos, BlockState> terrain = snapshot(c);
 		BlockPos start = hunter.getBlockPos();
@@ -244,8 +244,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_sectors", tickLimit = 80)
 	public void namedCrewUsesDistinctSectorsAndReleasesRemovedMember(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
-		AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,4));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
+		Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,4));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(5,2,3)); assign(c, follower, new BlockPos(5,2,3));
 		leader.getNavigation().setRangeMultiplier(0.0F);
@@ -275,7 +275,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_opening", tickLimit = 80)
 	public void rawOpeningRetiresSearchAndEvidenceLossStopsIt(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
 		assign(c, hunter, new BlockPos(5,2,3));
 		hunter.getNavigation().setRangeMultiplier(0.0F);
 		Path[] warningRoute = {null};
@@ -318,7 +318,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_bounds", tickLimit = 260)
 		public void newSamePositionWarningGenerationGetsFreshBoundedSearchAfterPreemption(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(3,2,3));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(3,2,3));
 		assign(c, hunter, new BlockPos(5,2,3));
 		c.runAtEveryTick(() -> hunter.getTraversalGoal().tick());
 			int[] exhausted = {-1};
@@ -354,7 +354,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_gps", tickLimit = 60)
 	public void unseenAssignedPlayerCannotManufactureSearchCoordinates(TestContext c) {
 		arena(c); wall(c);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
 		BlockPos evidence = c.getAbsolutePos(new BlockPos(5,2,3));
 		hunter.setHuntingPartyInvestigationTarget(evidence, 200L);
 		var client = net.minecraft.server.network.ConnectedClientData.createDefault(
@@ -394,8 +394,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_route_expiry", tickLimit = 90)
 	public void expiredLeaderSnapshotCannotBeRenewedByConsumption(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(6,2,3)); assign(c, follower, new BlockPos(6,2,3));
 		leader.getTraversalGoal().tick();
@@ -411,8 +411,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_unloaded")
 	public void changedDimensionAndUnloadedEvidenceCancelGuidance(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
+		Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2,2,3));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2,2,4));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(6,2,3)); assign(c, follower, new BlockPos(6,2,3));
 		leader.getTraversalGoal().tick(); follower.getTraversalGoal().tick();
@@ -457,8 +457,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_crew_movement", tickLimit = 100)
 	public void namedMembersActuallyCompleteDistinctInspections(TestContext c) {
 		arena(c); wall(c);
-			AbstractCrossedEntity leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3,2,2));
-			AbstractCrossedEntity follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3,2,5));
+			Crossed leader = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3,2,2));
+			Crossed follower = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3,2,5));
 		group(leader, follower);
 		assign(c, leader, new BlockPos(5,2,3)); assign(c, follower, new BlockPos(5,2,3));
 		leader.setAiDisabled(false); follower.setAiDisabled(false);
@@ -480,7 +480,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	public void accessibleOpeningWinsBeforeSearchOrTerrain(TestContext c) {
 		arena(c); wall(c);
 		c.setBlockState(new BlockPos(4,2,5), Blocks.AIR); c.setBlockState(new BlockPos(4,3,5), Blocks.AIR);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2,2,3));
 		assign(c, hunter, new BlockPos(5,2,3));
 		Map<BlockPos, BlockState> terrain = snapshot(c);
 		hunter.getTraversalGoal().tick();
@@ -496,8 +496,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_stale_rejoin")
 	public void staleOperationLeaderCannotOutrankLiveHunt(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(30,9,4));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(4,9,4));
+		Crossed leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(30,9,4));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(4,9,4));
 		UUID party = UUID.randomUUID();
 		leader.setHuntingPartyId(party);
 		leader.makeHuntLeader(leader.getRandom(), false);
@@ -521,7 +521,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_hold")
 	public void v2HunterHoldsValidRangedFiringPosition(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(6,9,4));
+		Crossed hunter = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(6,9,4));
 		var target = c.spawnEntity(EntityType.VILLAGER, new BlockPos(16,9,4));
 		target.setAiDisabled(true);
 		hunter.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
@@ -538,7 +538,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_backoff")
 	public void v2NamedRangedRoleBacksOffWhileTraversalKeepsMoveOwnership(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity ranged = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10,9,4));
+		Crossed ranged = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10,9,4));
 		var target = c.spawnEntity(EntityType.VILLAGER, new BlockPos(14,9,4));
 		target.setAiDisabled(true);
 		ranged.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
@@ -563,8 +563,8 @@ public final class Phase5GameTests implements FabricGameTest {
 		largeFlatArena(c);
 		// Keep the fixture in one loaded chunk while putting the follower just beyond
 		// LEGACY's CHAOTIC hard-return threshold (400 follow sq * 4 = 1600 sq).
-		AbstractCrossedEntity leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(25, 50, 4));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(4, 9, 4));
+		Crossed leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(25, 50, 4));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(4, 9, 4));
 		UUID party = UUID.randomUUID();
 		leader.setHuntingPartyId(party);
 		leader.makeHuntLeader(leader.getRandom(), false);
@@ -587,8 +587,8 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_generic_target_preservation")
 	public void genericLeaderFocusNeverOverwritesExistingNonPlayerTarget(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 3));
+		Crossed leader = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(c, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 3));
 		UUID party = UUID.randomUUID();
 		leader.setHuntingPartyId(party);
 		leader.makeHuntLeader(leader.getRandom(), false);
@@ -607,7 +607,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_chaotic_gate")
 	public void chaoticNamedRangedRoleDoesNotOwnRetreatMovement(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity ranged = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 4));
+		Crossed ranged = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 4));
 		var target = c.spawnEntity(EntityType.VILLAGER, new BlockPos(14, 9, 4));
 		target.setAiDisabled(true);
 		ranged.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
@@ -627,7 +627,7 @@ public final class Phase5GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_failure_release", tickLimit = 180)
 	public void failedNamedRangedRepositionsEventuallyReleaseTraversalToPursuit(TestContext c) {
 		largeFlatArena(c);
-		AbstractCrossedEntity ranged = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 4));
+		Crossed ranged = actor(c, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 4));
 		var target = c.spawnEntity(EntityType.VILLAGER, new BlockPos(14, 9, 4));
 		target.setAiDisabled(true);
 		ranged.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
@@ -677,7 +677,7 @@ public final class Phase5GameTests implements FabricGameTest {
 				List.of(bridge, openDoor), 2.0D, 3, 1, 0, true);
 		c.assertTrue(CrossedTraversalGoal.hasSupportedConstructionContinuation(bridgeThenDoor, c.getWorld()),
 				"ordinary DoorBlock OPEN remains a valid continuation handled independently by the door goal");
-		AbstractCrossedEntity doorOwnerProbe = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 3));
+		Crossed doorOwnerProbe = actor(c, ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 3));
 		CrossedOpeningService exactOpening = new CrossedOpeningService(doorOwnerProbe);
 		c.assertTrue(!exactOpening.start(hunt, openDoor, () -> true),
 				"ordinary DoorBlock OPEN must stay owned by CrossedOpenDoorGoal, not the exact opening service");
@@ -714,8 +714,8 @@ public final class Phase5GameTests implements FabricGameTest {
 		c.complete();
 	}
 
-	private static void restart(AbstractCrossedEntity mob) { mob.getTraversalGoal().stop(); mob.getTraversalGoal().start(); mob.getTraversalGoal().tick(); }
-	private static void setWorldForTesting(AbstractCrossedEntity mob, net.minecraft.world.World world) {
+	private static void restart(Crossed mob) { mob.getTraversalGoal().stop(); mob.getTraversalGoal().start(); mob.getTraversalGoal().tick(); }
+	private static void setWorldForTesting(Crossed mob, net.minecraft.world.World world) {
 		try {
 			var method = net.minecraft.entity.Entity.class.getDeclaredMethod("setWorld", net.minecraft.world.World.class);
 			method.setAccessible(true);
@@ -724,15 +724,15 @@ public final class Phase5GameTests implements FabricGameTest {
 			throw new AssertionError(e);
 		}
 	}
-	private static void group(AbstractCrossedEntity leader, AbstractCrossedEntity follower) {
+	private static void group(Crossed leader, Crossed follower) {
 		UUID group = leader.getCrewId() == null ? UUID.randomUUID() : leader.getCrewId();
 		leader.makeCrewLeader(group); follower.assignCrewRole(group, leader.getUuid(), CrewRole.NORMAL);
 	}
-	private static void assign(TestContext c, AbstractCrossedEntity mob, BlockPos pos) {
+	private static void assign(TestContext c, Crossed mob, BlockPos pos) {
 		mob.setVillageWarningInvestigationTarget(c.getAbsolutePos(pos), 300L);
 	}
-	private static AbstractCrossedEntity actor(TestContext c, EntityType<? extends AbstractCrossedEntity> type, BlockPos pos) {
-		AbstractCrossedEntity mob = c.spawnEntity(type, pos);
+	private static Crossed actor(TestContext c, EntityType<? extends Crossed> type, BlockPos pos) {
+		Crossed mob = c.spawnEntity(type, pos);
 		GameTestEntityAccess.clearTargetGoals(mob);
 		mob.setPersistent(); mob.setAiDisabled(true); mob.setOnGround(true); mob.getTraversalGoal().start();
 		return mob;

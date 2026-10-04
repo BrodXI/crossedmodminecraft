@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.registry.ModEntities;
 
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
@@ -26,7 +26,7 @@ public final class RaidLeaderDeathOrganizationGameTests implements FabricGameTes
 		fixture.leader().setRemoved(Entity.RemovalReason.KILLED);
 
 			assertLeaderAbsentAndUnresolved(context, fixture, leaderUuid);
-			for (AbstractCrossedEntity follower : fixture.followers()) {
+			for (Crossed follower : fixture.followers()) {
 				context.assertTrue(follower.isOrganizedForCohesion(),
 						"raw entity state intentionally retains the stale leader UUID before raid-local validation");
 				context.assertTrue(!CrossedRaidManager.isOrganizedRaidMember(fixture.raid(), follower),
@@ -50,7 +50,7 @@ public final class RaidLeaderDeathOrganizationGameTests implements FabricGameTes
 			context.assertTrue(!fixture.raid().isMemberConfirmedDead(leaderUuid),
 					"temporary unload must not become a confirmed death");
 
-			for (AbstractCrossedEntity follower : fixture.followers()) {
+			for (Crossed follower : fixture.followers()) {
 				context.assertTrue(CrossedRaidManager.isOrganizedRaidMember(fixture.raid(), follower),
 						"unresolved but unconfirmed leader links must preserve raid organization");
 			}
@@ -68,18 +68,18 @@ public final class RaidLeaderDeathOrganizationGameTests implements FabricGameTes
 			UUID leaderUuid) {
 		context.assertTrue(context.getWorld().getEntity(leaderUuid) == null,
 				"removed raid leader must be absent from ServerWorld UUID lookup");
-		for (AbstractCrossedEntity follower : fixture.followers()) {
+		for (Crossed follower : fixture.followers()) {
 			context.assertTrue(follower.getHuntingPartyLeader() == null,
 					"an absent operation leader must be unresolved by validated follower lookup");
 		}
 	}
 
 	private static RaidFixture fixture(TestContext context) {
-		AbstractCrossedEntity leader = actor(context, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity first = actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(3, 2, 2));
-		AbstractCrossedEntity second = actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(4, 2, 2));
+		Crossed leader = actor(context, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
+		Crossed first = actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(3, 2, 2));
+		Crossed second = actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(4, 2, 2));
 		UUID raidId = UUID.randomUUID();
-		for (AbstractCrossedEntity member : List.of(leader, first, second)) {
+		for (Crossed member : List.of(leader, first, second)) {
 			member.setActiveRaidId(raidId);
 		}
 		leader.makeHuntLeader(leader.getRandom(), false);
@@ -101,11 +101,11 @@ public final class RaidLeaderDeathOrganizationGameTests implements FabricGameTes
 		return new RaidFixture(raid, leader, List.of(first, second));
 	}
 
-	private static AbstractCrossedEntity actor(
+	private static Crossed actor(
 			TestContext context,
-			net.minecraft.entity.EntityType<? extends AbstractCrossedEntity> type,
+			net.minecraft.entity.EntityType<? extends Crossed> type,
 			BlockPos position) {
-		AbstractCrossedEntity actor = context.spawnEntity(type, position);
+		Crossed actor = context.spawnEntity(type, position);
 		actor.setAiDisabled(true);
 		actor.setNoGravity(true);
 		actor.setPersistent();
@@ -127,10 +127,10 @@ public final class RaidLeaderDeathOrganizationGameTests implements FabricGameTes
 
 	private record RaidFixture(
 			CrossedRaid raid,
-			AbstractCrossedEntity leader,
-			List<AbstractCrossedEntity> followers) {
+			Crossed leader,
+			List<Crossed> followers) {
 		private void discardFollowers() {
-			for (AbstractCrossedEntity follower : this.followers) {
+			for (Crossed follower : this.followers) {
 				follower.discard();
 			}
 		}

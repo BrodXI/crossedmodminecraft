@@ -285,7 +285,7 @@ public final class HiddenPlayerPriorityGameTests implements FabricGameTest {
 	private static void invokeProductionPriority(HunterCrossedEntity hunter) {
 		try {
 			hunter.age = Math.floorMod(-hunter.getId(), 10);
-			var method = com.branrod.crossednomad.entity.AbstractCrossedEntity.class
+			var method = com.branrod.crossednomad.entity.Crossed.class
 					.getDeclaredMethod("tickPriorityTargeting");
 			method.setAccessible(true);
 			method.invoke(hunter);
@@ -296,7 +296,7 @@ public final class HiddenPlayerPriorityGameTests implements FabricGameTest {
 
 	private static long nextPriorityProbeAt(HunterCrossedEntity hunter) {
 		try {
-			var field = com.branrod.crossednomad.entity.AbstractCrossedEntity.class
+			var field = com.branrod.crossednomad.entity.Crossed.class
 					.getDeclaredField("nextPriorityPlayerPathCheckTick");
 			field.setAccessible(true);
 			return field.getLong(hunter);

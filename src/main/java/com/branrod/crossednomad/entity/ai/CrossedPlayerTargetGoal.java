@@ -1,6 +1,6 @@
 package com.branrod.crossednomad.entity.ai;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.ActiveTargetGoal;
@@ -13,10 +13,10 @@ public class CrossedPlayerTargetGoal extends ActiveTargetGoal<PlayerEntity> {
 	private static final double HUNTING_TRAVEL_PLAYER_NOTICE_RANGE = 18.0D;
 	private static final double HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE = 24.0D;
 	private static final int MAX_TICKS_WITHOUT_VISIBILITY = 200;
-	private final AbstractCrossedEntity crossed;
+	private final Crossed crossed;
 	private PlayerEntity startedTarget;
 
-	public CrossedPlayerTargetGoal(AbstractCrossedEntity mob, int reciprocalChance) {
+	public CrossedPlayerTargetGoal(Crossed mob, int reciprocalChance) {
 		super(mob, PlayerEntity.class, reciprocalChance, true, false, target -> canNoticePlayer(mob, target));
 		this.crossed = mob;
 		this.setMaxTimeWithoutVisibility(MAX_TICKS_WITHOUT_VISIBILITY);
@@ -47,7 +47,7 @@ public class CrossedPlayerTargetGoal extends ActiveTargetGoal<PlayerEntity> {
 			return false;
 		}
 
-		if (mob instanceof AbstractCrossedEntity crossed && !crossed.canTargetPlayerDuringRaidApproach(player)) {
+		if (mob instanceof Crossed crossed && !crossed.canTargetPlayerDuringRaidApproach(player)) {
 			return false;
 		}
 
@@ -57,7 +57,7 @@ public class CrossedPlayerTargetGoal extends ActiveTargetGoal<PlayerEntity> {
 			noticeRange *= SNEAKING_NOTICE_MULTIPLIER;
 		}
 
-		if (mob instanceof AbstractCrossedEntity crossed && crossed.isTravelingToHuntingGoal()) {
+		if (mob instanceof Crossed crossed && crossed.isTravelingToHuntingGoal()) {
 			double huntingTravelRange = crossed.isHuntLeader() ? HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE : HUNTING_TRAVEL_PLAYER_NOTICE_RANGE;
 			noticeRange = Math.min(noticeRange, huntingTravelRange);
 		}

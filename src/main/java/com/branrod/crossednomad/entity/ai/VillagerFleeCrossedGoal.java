@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.mixin.EntityNavigationAccessor;
@@ -58,7 +58,7 @@ public class VillagerFleeCrossedGoal extends Goal {
 	private static final double ARRIVAL_DISTANCE_SQUARED = 4.0D;
 
 	private final VillagerEntity villager;
-	private AbstractCrossedEntity threat;
+	private Crossed threat;
 	private BlockPos fleeTarget;
 	private Path fleePath;
 	private ServerWorld fleeWorld;
@@ -260,12 +260,12 @@ public class VillagerFleeCrossedGoal extends Goal {
 		}
 	}
 
-	private Optional<AbstractCrossedEntity> findNearestThreat(ServerWorld world) {
+	private Optional<Crossed> findNearestThreat(ServerWorld world) {
 		Box searchBox = this.villager.getBoundingBox().expand(LEADER_NOTICE_RANGE, 8.0D, LEADER_NOTICE_RANGE);
-		AbstractCrossedEntity closest = null;
+		Crossed closest = null;
 		double closestDistance = Double.MAX_VALUE;
 
-		for (AbstractCrossedEntity crossed : world.getEntitiesByClass(AbstractCrossedEntity.class, searchBox, AbstractCrossedEntity::isAlive)) {
+		for (Crossed crossed : world.getEntitiesByClass(Crossed.class, searchBox, Crossed::isAlive)) {
 			double noticeRange = getNoticeRange(crossed);
 			double distance = this.villager.squaredDistanceTo(crossed);
 
@@ -629,7 +629,7 @@ public class VillagerFleeCrossedGoal extends Goal {
 				|| (VillagePressureManager.isVillageSignBlock(state) && !state.isIn(BlockTags.CROPS) && !state.isOf(Blocks.FARMLAND));
 	}
 
-	private static double getNoticeRange(AbstractCrossedEntity crossed) {
+	private static double getNoticeRange(Crossed crossed) {
 		if (crossed.isHuntLeader() || crossed instanceof NamedCrewCrossedEntity) {
 			return LEADER_NOTICE_RANGE;
 		}

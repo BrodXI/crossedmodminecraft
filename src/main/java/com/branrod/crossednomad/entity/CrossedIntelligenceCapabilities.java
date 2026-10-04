@@ -48,7 +48,7 @@ public final class CrossedIntelligenceCapabilities {
 		};
 	}
 
-	public static CrossedIntelligenceCapabilities forMob(AbstractCrossedEntity mob) {
+	public static CrossedIntelligenceCapabilities forMob(Crossed mob) {
 		return forArchetype(Objects.requireNonNull(mob, "mob").getArchetype());
 	}
 

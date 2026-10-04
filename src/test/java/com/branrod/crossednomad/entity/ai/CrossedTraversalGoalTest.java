@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
@@ -16,8 +17,19 @@ import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
+	@Test
+	void blockedRunUpImmediateTakeoffValidatesFromActorsActualPosition() {
+		PlayerParkourTrail.Link link = new PlayerParkourTrail.Link(
+				new BlockPos(0, 10, 0), new BlockPos(-2, 10, 0), 100L, 100L, 2.7D * 2.7D, 0);
+		Vec3d actor = new Vec3d(1.2D, 10.0D, 0.5D);
+
+		assertEquals(actor, CrossedTraversalGoal.parkourValidationOrigin(link, true, false, actor),
+				"FIRST WRONG TRANSITION: when a blocked run-up falls back to immediate TAKEOFF, physical validation must use the actor's real off-center pose rather than the unreachable takeoff edge");
+	}
+
 	@Test
 	void waterExitPrefixKeepsEveryWaterWaypointAndStopsBeforeDryTerrainWork() {
 		BlockPos start = new BlockPos(0, 4, 0);
@@ -348,6 +360,22 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void demonstratedDescentIsDeferredOnlyWhileThePlayerIsLevelOrHigher() {
+		PlayerParkourTrail.Link descent = new PlayerParkourTrail.Link(
+				new BlockPos(4, 8, 9), new BlockPos(6, 6, 11), 100L, 103L, 8.0D, -2);
+		PlayerParkourTrail.Link level = new PlayerParkourTrail.Link(
+				new BlockPos(4, 8, 9), new BlockPos(7, 8, 9), 100L, 103L, 9.0D, 0);
+
+		assertTrue(CrossedTraversalGoal.demonstratedLinkDescendsUnderElevatedTarget(descent, new BlockPos(13, 8, 7)),
+				"a demonstrated drop below a level player must yield to Named's own elevated planning first");
+		assertTrue(CrossedTraversalGoal.demonstratedLinkDescendsUnderElevatedTarget(descent, new BlockPos(13, 9, 7)));
+		assertFalse(CrossedTraversalGoal.demonstratedLinkDescendsUnderElevatedTarget(descent, new BlockPos(13, 6, 7)),
+				"following the player's own drop to a lower player stays immediate");
+		assertFalse(CrossedTraversalGoal.demonstratedLinkDescendsUnderElevatedTarget(level, new BlockPos(13, 8, 7)),
+				"level demonstrated jumps are not deferred");
+	}
+
+	@Test
 	void completedAutonomousHopRecognizesImmediateReverseFromLandingRadiusNeighbor() {
 		PlayerParkourTrail.Link completed = new PlayerParkourTrail.Link(
 				new BlockPos(0, 4, 0), new BlockPos(3, 4, 0), 100L, 112L, 9.0D, 0);
@@ -376,6 +404,116 @@ final class CrossedTraversalGoalTest {
 				"a supported center cell stays the launch");
 		assertNull(CrossedTraversalGoal.resolveParkourLaunch(337.5D, 85.0D, 28.5D, 0.3D, safe::contains),
 				"a footprint that does not overlap any safe stand has no launch");
+	}
+
+	@Test
+	void fractionalSupportResolvesTheDiscreteFeetCellAboveIt() {
+		BlockPos aboveSlab = new BlockPos(12, 8, 4);
+
+		assertEquals(aboveSlab,
+				CrossedTraversalGoal.resolveParkourLaunch(12.5D, 7.5D, 4.5D, 0.3D, java.util.Set.of(aboveSlab)::contains),
+				"FIRST WRONG TRANSITION: a slab/carpet-height actor must plan from the empty discrete feet cell above its support");
+	}
+
+	@Test
+	void mixedHeightFootprintChoosesTheSurfaceActuallySupportingTheActor() {
+		BlockPos thinCenter = new BlockPos(1, 10, 0);
+		BlockPos fullNeighbor = new BlockPos(0, 10, 0);
+		java.util.Set<BlockPos> safe = java.util.Set.of(thinCenter, fullNeighbor);
+
+		BlockPos resolved = CrossedTraversalGoal.resolveParkourLaunch(
+				1.20D, 10.0D, 0.5D, 0.30D, safe::contains,
+				feet -> feet.equals(thinCenter) ? 9.0625D : feet.equals(fullNeighbor) ? 10.0D : Double.NaN);
+
+		assertEquals(fullNeighbor, resolved,
+				"FIRST WRONG TRANSITION: a safe thin support under the actor center must not override the neighboring support whose real top matches the grounded actor Y");
+	}
+
+	@Test
+	void activeRunUpUsesTheSameNormalizedStandAsParkourAdmission() {
+		BlockPos aboveSlab = new BlockPos(12, 8, 4);
+
+		assertEquals(aboveSlab,
+				CrossedTraversalGoal.resolveActiveParkourRunUpStand(
+						12.5D, 7.5D, 4.5D, 0.3D, java.util.Set.of(aboveSlab)::contains),
+				"FIRST WRONG TRANSITION: active run-up reconsideration must not use raw block Y on partial-height support because elevation decisions use the logical parkour feet cell");
+	}
+
+	@Test
+	void retainedHopUsesTheFirstReliableRecentCourseForACutback() {
+		UUID player = UUID.fromString("2d9e88a2-1475-4fc9-b23d-c0e6b8bde100");
+		PursuitTargetPredictor predictor = new PursuitTargetPredictor();
+		double x = 10.5D;
+		for (long tick = 100L; tick <= 110L; tick++, x += 0.25D) {
+			predictor.observe(player, new Vec3d(x, 10.0D, 3.5D), true, tick);
+		}
+		x -= 0.25D;
+		BlockPos a = new BlockPos(0, 10, 3);
+		BlockPos b = new BlockPos(3, 10, 3);
+		BlockPos c = new BlockPos(6, 10, 3);
+		BlockPos d = new BlockPos(9, 10, 3);
+		BlockPos plannedTarget = predictor.predict(Vec3d.ofBottomCenter(a), 110L);
+		ParkourRouteCommitment commitment = new ParkourRouteCommitment();
+		commitment.commit(new AutonomousParkourPlanner.Route(List.of(
+				parkourLink(a, b, 110L), parkourLink(b, c, 110L), parkourLink(c, d, 110L)),
+				0.0D, plannedTarget, 0, 0), player, predictor.velocity(110L), 110L);
+
+		predictor.observe(player, new Vec3d(x, 10.0D, 3.75D), true, 111L);
+		predictor.observe(player, new Vec3d(x, 10.0D, 4.0D), true, 112L);
+		commitment.onHopCompleted(b, 112L);
+		BlockPos predicted = predictor.predict(Vec3d.ofBottomCenter(b), 112L);
+
+		ParkourRouteCommitment.Retention retention = commitment.retain(
+				b, predicted, player, CrossedTraversalGoal.retainedParkourTargetVelocity(predictor, 112L), 112L);
+		assertEquals(ParkourRouteCommitment.Kind.REPLAN, retention.kind(),
+				"FIRST WRONG TRANSITION: once two consistent northbound segments establish a reliable >75-degree cut, the retained next hop is still reversible and must not commit on the stale smoothed east course");
+		assertEquals("target-turned", retention.reason());
+	}
+
+	@Test
+	void diagonalRunUpBodySweepRejectsAdjacentCollisionOutsideCenterCells() {
+		BlockPos from = new BlockPos(0, 10, 0);
+		BlockPos to = new BlockPos(3, 10, 2);
+		double halfWidth = 0.29D;
+
+		assertFalse(CrossedTraversalGoal.sampleRunUpBodyPath(from, to, 0.20D,
+				(x, z) -> !overlapsUnitCell(x, z, halfWidth, 0, 1)),
+				"FIRST WRONG TRANSITION: a centerline-only diagonal check would miss an adjacent block clipped by Named's 0.6-wide body");
+		assertTrue(CrossedTraversalGoal.sampleRunUpBodyPath(from, to, 0.20D,
+				(x, z) -> !overlapsUnitCell(x, z, halfWidth, 3, 0)),
+				"an off-corridor corner outside the swept body must not recreate the old bounding-rectangle rejection");
+	}
+
+	@Test
+	void exactBodySweepCatchesThinCollisionEntirelyBetweenPoseSamples() {
+		Box thin = new Box(0.75D, 10.0D, 1.125D, 0.8125D, 11.0D, 1.1875D);
+		assertTrue(CrossedTraversalGoal.runUpSweepIntersects(
+				0.5D, 0.5D, 3.5D, 2.5D, 0.29D, thin),
+				"FIRST WRONG TRANSITION: a 1/16-wide adjacent collision may sit wholly between 0.20 pose samples but still intersects the swept 0.6-wide body");
+		Box offCorridor = new Box(3.0D, 10.0D, 0.0D, 4.0D, 11.0D, 1.0D);
+		assertFalse(CrossedTraversalGoal.runUpSweepIntersects(
+				0.5D, 0.5D, 3.5D, 2.5D, 0.29D, offCorridor),
+				"exact body sweep must not recreate the old whole-rectangle rejection");
+	}
+
+	@Test
+	void runUpCannotTreatCarpetToFullBlockAsLevelGround() {
+		assertFalse(CrossedTraversalGoal.runUpSupportStepReachable(7.0625D, 8.0D, 0.6D),
+				"FIRST WRONG TRANSITION: equal logical feet Y must not hide a real support-height step taller than grounded movement can climb");
+		assertTrue(CrossedTraversalGoal.runUpSupportStepReachable(7.5D, 8.0D, 0.6D),
+				"ordinary slab-to-block height remains a reachable grounded step");
+	}
+
+	private static boolean overlapsUnitCell(double x, double z, double halfWidth, int cellX, int cellZ) {
+		return x + halfWidth > cellX && x - halfWidth < cellX + 1.0D
+				&& z + halfWidth > cellZ && z - halfWidth < cellZ + 1.0D;
+	}
+
+	private static PlayerParkourTrail.Link parkourLink(BlockPos launch, BlockPos landing, long now) {
+		double dx = landing.getX() - launch.getX();
+		double dz = landing.getZ() - launch.getZ();
+		return new PlayerParkourTrail.Link(
+				launch, landing, now, now, dx * dx + dz * dz, landing.getY() - launch.getY());
 	}
 
 	private static TerrainAction water(BlockPos source, BlockPos stand) {

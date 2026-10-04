@@ -8,7 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
@@ -80,7 +80,7 @@ final class CrossedTerrainActionExecutor {
 	private static final double PLACEMENT_SOURCE_CENTER_DISTANCE_SQUARED = 0.25D;
 	private static final double OPEN_DROP_CENTER_DISTANCE_SQUARED = 0.0001D;
 	private static final double PILLAR_CLEARANCE_EPSILON = 0.015D;
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private TerrainPlan plan;
 	private BlockPos planObjectiveSource;
 	private UUID planObjectiveToken;
@@ -141,19 +141,19 @@ final class CrossedTerrainActionExecutor {
 	private boolean exactCompleted;
 	private java.util.function.BooleanSupplier permit;
 
-	static CrossedTerrainActionExecutor construction(AbstractCrossedEntity mob) {
+	static CrossedTerrainActionExecutor construction(Crossed mob) {
 		return new CrossedTerrainActionExecutor(mob, Mode.CONSTRUCTION);
 	}
 
-	static CrossedTerrainActionExecutor breach(AbstractCrossedEntity mob) {
+	static CrossedTerrainActionExecutor breach(Crossed mob) {
 		return new CrossedTerrainActionExecutor(mob, Mode.BREACH);
 	}
 
-	static CrossedTerrainActionExecutor opening(AbstractCrossedEntity mob) {
+	static CrossedTerrainActionExecutor opening(Crossed mob) {
 		return new CrossedTerrainActionExecutor(mob, Mode.OPENING);
 	}
 
-	static CrossedTerrainActionExecutor waterExit(AbstractCrossedEntity mob) {
+	static CrossedTerrainActionExecutor waterExit(Crossed mob) {
 		return new CrossedTerrainActionExecutor(mob, Mode.WATER_EXIT);
 	}
 
@@ -302,7 +302,7 @@ final class CrossedTerrainActionExecutor {
 		}
 	}
 
-	private CrossedTerrainActionExecutor(AbstractCrossedEntity mob, Mode mode) {
+	private CrossedTerrainActionExecutor(Crossed mob, Mode mode) {
 		this.mob = mob;
 		this.mode = mode;
 	}
@@ -1185,7 +1185,7 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	/** The planner must reject an unsafe falling column before spending on its approach. */
-	static boolean hasSafePlannedGravityEnvelope(AbstractCrossedEntity mob, BlockPos breakPos) {
+	static boolean hasSafePlannedGravityEnvelope(Crossed mob, BlockPos breakPos) {
 		World world = mob.getWorld();
 		BlockPos above = highestAtomicallyRemovedBlock(world, breakPos).up();
 		if (!isLoaded(world, above)) {
@@ -1225,7 +1225,7 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private static GravityEnvelope captureGravityEnvelope(
-			AbstractCrossedEntity mob, BlockPos breakPos, java.util.function.Predicate<Box> occupied) {
+			Crossed mob, BlockPos breakPos, java.util.function.Predicate<Box> occupied) {
 		World world = mob.getWorld();
 		if (!(world instanceof ServerWorld) || breakPos == null) {
 			return null;
@@ -1975,7 +1975,7 @@ final class CrossedTerrainActionExecutor {
 				body,
 				entity -> CrossedTerrainGeometry.isHardTransientTerrainObstacle(entity)
 						&& (this.objective == null || entity != this.objective.target())
-						&& !(entity instanceof AbstractCrossedEntity)).isEmpty();
+						&& !(entity instanceof Crossed)).isEmpty();
 	}
 
 	private boolean waitForDynamicObstacle(BlockPos stand, long now) {

@@ -25,6 +25,7 @@ import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
 import net.minecraft.block.BlockState;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
@@ -46,7 +47,6 @@ import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
-import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.entity.passive.GolemEntity;
 import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.passive.VillagerEntity;
@@ -63,6 +63,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.Hand;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
@@ -72,8 +73,11 @@ import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.ServerWorldAccess;
 import net.minecraft.world.World;
 
-	public abstract class AbstractCrossedEntity extends ZombieEntity implements RangedAttackMob {
-		private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
+		public abstract class Crossed extends HostileEntity implements RangedAttackMob {
+			private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
+		private static final Identifier LEGACY_ZOMBIE_RANDOM_SPAWN_BONUS_ID = Identifier.ofVanilla("zombie_random_spawn_bonus");
+		private static final Identifier LEGACY_LEADER_ZOMBIE_BONUS_ID = Identifier.ofVanilla("leader_zombie_bonus");
+		private static final Identifier LEGACY_RANDOM_SPAWN_BONUS_ID = Identifier.ofVanilla("random_spawn_bonus");
 		private static final double HUNTING_GOAL_ENTITY_RADIUS_SQUARED = 196.0D;
 	private static final double HUNTING_DIRECT_THREAT_DISTANCE_SQUARED = 25.0D;
 	private static final double HUNTING_PATH_BLOCK_DISTANCE_SQUARED = 9.0D;
@@ -173,8 +177,8 @@ import net.minecraft.world.World;
 	public long getVillageWarningInvestigationRevision() { return this.villageWarningInvestigationRevision; }
 	private CrossedTraversalGoal traversalGoal;
 
-	protected AbstractCrossedEntity(EntityType<? extends ZombieEntity> entityType, World world, int experiencePoints) {
-		super(entityType, world);
+		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
+			super(entityType, world);
 		this.coordinateObjectiveDimension = world.getRegistryKey().getValue().toString();
 		this.experiencePoints = experiencePoints;
 	}
@@ -185,14 +189,13 @@ import net.minecraft.world.World;
 			double movementSpeed,
 			double armor,
 			double followRange) {
-		return HostileEntity.createHostileAttributes()
-				.add(EntityAttributes.GENERIC_MAX_HEALTH, maxHealth)
-				.add(EntityAttributes.GENERIC_ATTACK_DAMAGE, attackDamage)
-				.add(EntityAttributes.GENERIC_MOVEMENT_SPEED, movementSpeed)
-				.add(EntityAttributes.GENERIC_ARMOR, armor)
-				.add(EntityAttributes.GENERIC_FOLLOW_RANGE, followRange)
-				.add(EntityAttributes.ZOMBIE_SPAWN_REINFORCEMENTS, 0.0D);
-	}
+			return HostileEntity.createHostileAttributes()
+					.add(EntityAttributes.GENERIC_MAX_HEALTH, maxHealth)
+					.add(EntityAttributes.GENERIC_ATTACK_DAMAGE, attackDamage)
+					.add(EntityAttributes.GENERIC_MOVEMENT_SPEED, movementSpeed)
+					.add(EntityAttributes.GENERIC_ARMOR, armor)
+					.add(EntityAttributes.GENERIC_FOLLOW_RANGE, followRange);
+		}
 
 	@Override
 	protected void initGoals() {
@@ -230,24 +233,8 @@ import net.minecraft.world.World;
 
 	public CrossedTraversalGoal getTraversalGoal() { return this.traversalGoal; }
 
-	@Override
-	protected boolean burnsInDaylight() {
-		return false;
-	}
-
-	@Override
-	protected boolean canConvertInWater() {
-		return false;
-	}
-
-	@Override
-	public boolean onKilledOther(ServerWorld world, LivingEntity other) {
-		// Crossed use their own delayed villager conversion system, not vanilla zombie villagers.
-		return true;
-	}
-
-	@Override
-	public void tick() {
+		@Override
+		public void tick() {
 		validateCoordinateObjectiveDimension();
 		if (!this.getWorld().isClient()
 				&& this.activeRaidId != null
@@ -306,18 +293,22 @@ import net.minecraft.world.World;
 		return false;
 	}
 
-	@Override
-	public void setBaby(boolean baby) {
-		super.setBaby(false);
-	}
+		@Override
+		public void setBaby(boolean baby) {
+			// Crossed are always adults. This is an explicit Crossed rule, not zombie state.
+		}
 
-	@Override
-	public EntityData initialize(ServerWorldAccess world, LocalDifficulty difficulty, SpawnReason spawnReason, EntityData entityData) {
-		EntityData initializedData = super.initialize(world, difficulty, spawnReason, entityData);
-		this.setBaby(false);
-		refreshBuildBlockBudget();
-		return initializedData;
-	}
+		@Override
+		public EntityData initialize(ServerWorldAccess world, LocalDifficulty difficulty, SpawnReason spawnReason, EntityData entityData) {
+			EntityData initializedData = super.initialize(world, difficulty, spawnReason, entityData);
+			Random random = world.getRandom();
+			this.setCanPickUpLoot(random.nextFloat() < 0.55F * difficulty.getClampedLocalDifficulty());
+			this.setBaby(false);
+			this.initEquipment(random, difficulty);
+			this.updateEnchantments(world, random, difficulty);
+			refreshBuildBlockBudget();
+			return initializedData;
+		}
 
 	protected double getMeleeSpeed() {
 		return 1.05D;
@@ -326,6 +317,40 @@ import net.minecraft.world.World;
 	/** V2 resolves this live so post-construction crew-role assignment can change pursuit speed. */
 	public double getTraversalPursuitSpeed() {
 		return getMeleeSpeed();
+	}
+
+	/**
+	 * Live player-pursuit speed policy. The faster tier is deliberately narrow: it only applies
+	 * while a player is actually sprinting across broad, supported ground. Chokepoints, unsafe
+	 * edges, active terrain work and canopy supports keep the archetype's ordinary pursuit speed.
+	 */
+	public double getTraversalPursuitSpeed(LivingEntity target) {
+		double ordinary = getTraversalPursuitSpeed();
+		if (!(target instanceof PlayerEntity player)
+				|| !player.isSprinting()
+				|| !canUseOpenGroundSprintPace(target)) {
+			return ordinary;
+		}
+		return Math.max(ordinary, getOpenGroundSprintPursuitSpeed());
+	}
+
+	/** Archetypes opt in explicitly; Pack/Scattered inherit their ordinary pursuit speed. */
+	protected double getOpenGroundSprintPursuitSpeed() {
+		return getTraversalPursuitSpeed();
+	}
+
+	private boolean canUseOpenGroundSprintPace(LivingEntity target) {
+		if (target == null || target.getWorld() != this.getWorld() || !(this.getWorld() instanceof ServerWorld world)
+				|| isTerrainModificationRouteActive()
+				|| isInConstrictedPassageToward(target)
+				|| isNearUnsafeTerrainEdge()) {
+			return false;
+		}
+
+		// A broad crown can otherwise look locally safe. Canopy traversal is intentionally
+		// separate from the open-ground pace contract and must not inherit this speed boost.
+		BlockState support = world.getBlockState(this.getBlockPos().down());
+		return !support.isIn(BlockTags.LEAVES) && !support.isIn(BlockTags.LOGS);
 	}
 
 	protected double getWanderSpeed() {
@@ -579,7 +604,7 @@ import net.minecraft.world.World;
 
 	@Override
 	public void pushAwayFrom(Entity entity) {
-		if (entity instanceof AbstractCrossedEntity other) {
+		if (entity instanceof Crossed other) {
 			// Protect the elected executor while it walks an unfinished route as well
 			// as during the exact edit. Otherwise followers that are already near a
 			// partial bridge can pin the owner before its next placement. This excludes
@@ -912,7 +937,7 @@ import net.minecraft.world.World;
 		return this.crewLeaderUuid;
 	}
 
-	public AbstractCrossedEntity getCrewLeader() {
+	public Crossed getCrewLeader() {
 		if (this.crewLeaderUuid == null || this.crewId == null) {
 			return null;
 		}
@@ -926,7 +951,7 @@ import net.minecraft.world.World;
 		}
 
 		Entity entity = serverWorld.getEntity(this.crewLeaderUuid);
-		return entity instanceof AbstractCrossedEntity crossed
+		return entity instanceof Crossed crossed
 				&& crossed.isAlive() && !crossed.isRemoved() && crossed.getWorld() == this.getWorld()
 				&& this.crewId.equals(crossed.crewId) && crossed.isCrewLeader()
 				&& crossed.getUuid().equals(crossed.crewLeaderUuid) ? crossed : null;
@@ -1097,7 +1122,7 @@ import net.minecraft.world.World;
 	 * leader copy may shorten a stale local copy to the source deadline, but it can never
 	 * roll the follower beyond the source evidence.
 	 */
-	public void copyLastKnownTargetSearchFrom(AbstractCrossedEntity source) {
+	public void copyLastKnownTargetSearchFrom(Crossed source) {
 		validateCoordinateObjectiveDimension();
 		if (source == null || source == this || source.getWorld() != this.getWorld()
 				|| source != this.getCrewLeader() && source != this.getHuntingPartyLeader()
@@ -1363,7 +1388,7 @@ import net.minecraft.world.World;
 				|| target == null
 				|| !target.isAlive()
 				|| target.isRemoved()
-				|| target instanceof AbstractCrossedEntity) {
+				|| target instanceof Crossed) {
 			return false;
 		}
 
@@ -1486,7 +1511,7 @@ import net.minecraft.world.World;
 		return isRangedWeapon(this.getMainHandStack()) ? Hand.MAIN_HAND : Hand.OFF_HAND;
 	}
 
-	public void setHuntingPartyLeader(AbstractCrossedEntity leader) {
+	public void setHuntingPartyLeader(Crossed leader) {
 		if (!java.util.Objects.equals(this.huntingPartyLeaderUuid, leader == null ? null : leader.getUuid())) { this.traversalEvidenceRevision++; }
 		this.huntingPartyLeaderUuid = leader == null ? null : leader.getUuid();
 	}
@@ -1495,19 +1520,19 @@ import net.minecraft.world.World;
 		return this.huntingPartyLeaderUuid;
 	}
 
-	public AbstractCrossedEntity getHuntingPartyLeader() {
+	public Crossed getHuntingPartyLeader() {
 		if (this.huntingPartyLeaderUuid == null || !(this.getWorld() instanceof ServerWorld serverWorld)) {
 			return null;
 		}
 
 		Entity entity = serverWorld.getEntity(this.huntingPartyLeaderUuid);
-		return entity instanceof AbstractCrossedEntity crossed
+		return entity instanceof Crossed crossed
 				&& crossed.isAlive() && !crossed.isRemoved() && crossed.getWorld() == this.getWorld()
 				&& sharesCurrentOperationWith(crossed) && crossed.isHuntLeader()
 				&& crossed.getUuid().equals(crossed.huntingPartyLeaderUuid) ? crossed : null;
 	}
 
-	private boolean sharesCurrentOperationWith(AbstractCrossedEntity other) {
+	private boolean sharesCurrentOperationWith(Crossed other) {
 		if (other == null || other.getWorld() != this.getWorld()) {
 			return false;
 		}
@@ -1924,10 +1949,11 @@ import net.minecraft.world.World;
 		}
 	}
 
-	@Override
-	public void readCustomDataFromNbt(NbtCompound nbt) {
-		super.readCustomDataFromNbt(nbt);
-		this.coordinateObjectiveDimension = this.getWorld().getRegistryKey().getValue().toString();
+		@Override
+		public void readCustomDataFromNbt(NbtCompound nbt) {
+			super.readCustomDataFromNbt(nbt);
+			stripLegacyZombieAttributeModifiers();
+			this.coordinateObjectiveDimension = this.getWorld().getRegistryKey().getValue().toString();
 		this.recoveryCreditOwner = null; // Persisted watchdog grace remains; reload grants no new work credit.
 		this.rememberedPlayerTargetUuid = null;
 		boolean validCoordinateDimension = !nbt.contains("CoordinateObjectiveDimension")
@@ -1999,7 +2025,8 @@ import net.minecraft.world.World;
 									terrainBreakReadNow,
 									TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS)));
 		}
-		this.rangedShotsRemaining = nbt.contains("RangedShotsRemaining") ? Math.max(0, nbt.getInt("RangedShotsRemaining")) : 0;
+
+			this.rangedShotsRemaining = nbt.contains("RangedShotsRemaining") ? Math.max(0, nbt.getInt("RangedShotsRemaining")) : 0;
 
 		if (this.isHuntLeader()) {
 			hideHuntLeaderName();
@@ -2125,11 +2152,32 @@ import net.minecraft.world.World;
 				&& nbt.getLong("TerrainRecoveryObjectiveDeadline") == objectiveDeadline(recoveryOwner)) {
 			this.recoveryCreditOwner = recoveryOwner;
 			this.recoveryCreditDeadline = objectiveDeadline(recoveryOwner);
+			}
+
 		}
 
-	}
+		private void stripLegacyZombieAttributeModifiers() {
+			EntityAttributeInstance followRange = this.getAttributeInstance(EntityAttributes.GENERIC_FOLLOW_RANGE);
+			if (followRange != null) {
+				followRange.removeModifier(LEGACY_ZOMBIE_RANDOM_SPAWN_BONUS_ID);
+			}
 
-	private void hideHuntLeaderName() {
+			EntityAttributeInstance maxHealth = this.getAttributeInstance(EntityAttributes.GENERIC_MAX_HEALTH);
+			if (maxHealth != null) {
+				maxHealth.removeModifier(LEGACY_LEADER_ZOMBIE_BONUS_ID);
+			}
+
+			EntityAttributeInstance knockback = this.getAttributeInstance(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE);
+			if (knockback != null) {
+				knockback.removeModifier(LEGACY_RANDOM_SPAWN_BONUS_ID);
+			}
+
+			if (this.getHealth() > this.getMaxHealth()) {
+				this.setHealth(this.getMaxHealth());
+			}
+		}
+
+		private void hideHuntLeaderName() {
 		this.setCustomName(null);
 		this.setCustomNameVisible(false);
 	}
@@ -2347,7 +2395,7 @@ import net.minecraft.world.World;
 		double closestDistance = range * range;
 
 		for (T candidate : this.getWorld().getEntitiesByClass(targetClass, box, predicate::test)) {
-			if (!candidate.isAlive() || candidate instanceof AbstractCrossedEntity) {
+			if (!candidate.isAlive() || candidate instanceof Crossed) {
 				continue;
 			}
 
@@ -2543,7 +2591,7 @@ import net.minecraft.world.World;
 	}
 
 	private void copyLeaderLastKnownSearch() {
-		AbstractCrossedEntity leader = this.getHuntingPartyLeader();
+		Crossed leader = this.getHuntingPartyLeader();
 
 		if (leader != null && leader.hasActiveLastKnownTargetSearch() && leader.getLastKnownTargetPos() != null) {
 			copyLastKnownTargetSearchFrom(leader);
@@ -2739,7 +2787,7 @@ import net.minecraft.world.World;
 	}
 
 	private boolean canTargetInvestigationPriority(LivingEntity target) {
-		if (target instanceof AbstractCrossedEntity) {
+		if (target instanceof Crossed) {
 			return false;
 		}
 
@@ -2758,7 +2806,7 @@ import net.minecraft.world.World;
 	}
 
 	private boolean canTargetGolem(LivingEntity target) {
-		if (target instanceof AbstractCrossedEntity) {
+		if (target instanceof Crossed) {
 			return false;
 		}
 
@@ -2781,7 +2829,7 @@ import net.minecraft.world.World;
 	private boolean canTargetGolemRetaliation(LivingEntity target) {
 		return this.squaredDistanceTo(target) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED
 				|| this.getAttacker() == target
-				|| target instanceof MobEntity mobTarget && mobTarget.getTarget() instanceof AbstractCrossedEntity
+				|| target instanceof MobEntity mobTarget && mobTarget.getTarget() instanceof Crossed
 				|| isGolemThreateningNearbyCrossedThrottled(target);
 	}
 
@@ -2806,7 +2854,7 @@ import net.minecraft.world.World;
 	private boolean isGolemThreateningNearbyCrossed(LivingEntity target) {
 		Box box = target.getBoundingBox().expand(GOLEM_RETALIATION_RADIUS, 6.0D, GOLEM_RETALIATION_RADIUS);
 
-		for (AbstractCrossedEntity crossed : this.getWorld().getEntitiesByClass(AbstractCrossedEntity.class, box, AbstractCrossedEntity::isAlive)) {
+		for (Crossed crossed : this.getWorld().getEntitiesByClass(Crossed.class, box, Crossed::isAlive)) {
 			if (crossed == this) {
 				continue;
 			}
@@ -2827,7 +2875,7 @@ import net.minecraft.world.World;
 				|| currentTarget instanceof GolemEntity
 				|| isPriorityCivilian(currentTarget)
 				|| hasActivePriorityCivilianCommitment()
-				|| target instanceof AbstractCrossedEntity) {
+				|| target instanceof Crossed) {
 			return false;
 		}
 
@@ -3036,11 +3084,11 @@ import net.minecraft.world.World;
 	 * mid-action without granting permanent awareness through walls.
 	 */
 	private static final class RememberingTargetGoal<T extends LivingEntity> extends ActiveTargetGoal<T> {
-		private final AbstractCrossedEntity crossed;
+		private final Crossed crossed;
 		private LivingEntity startedTarget;
 
 		private RememberingTargetGoal(
-				AbstractCrossedEntity mob,
+				Crossed mob,
 				Class<T> targetClass,
 				int reciprocalChance,
 				Predicate<LivingEntity> predicate,

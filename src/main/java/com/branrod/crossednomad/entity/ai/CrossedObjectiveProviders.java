@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.branrod.crossednomad.cohesion.CohesionState;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.pressure.ActivitySign;
@@ -48,7 +48,7 @@ public final class CrossedObjectiveProviders {
 
 	static void retireCompletedLocalVillageWarning(
 			List<CrossedObjectiveProvider> providers,
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			TraversalObjective raw) {
 		if (raw == null || raw.kind() != TraversalObjective.Kind.INVESTIGATION) {
 			return;
@@ -63,7 +63,7 @@ public final class CrossedObjectiveProviders {
 
 	static void retireWarningActivityAfterEarlierWinner(
 			List<CrossedObjectiveProvider> providers,
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			CrossedObjectiveProvider winner) {
 		boolean winnerSeen = false;
 		for (CrossedObjectiveProvider provider : providers) {
@@ -82,7 +82,7 @@ public final class CrossedObjectiveProviders {
 
 	static void retireWarningActivityForTraversalStop(
 			List<CrossedObjectiveProvider> providers,
-			AbstractCrossedEntity mob) {
+			Crossed mob) {
 		for (CrossedObjectiveProvider provider : providers) {
 			if (provider instanceof WarningActivityProvider warningActivity) {
 				warningActivity.retireForSchedulerPreemption(mob);
@@ -93,7 +93,7 @@ public final class CrossedObjectiveProviders {
 
 	/** Valid live-target state captured once for one traversal objective-resolution pass. */
 	public record TargetSnapshot(LivingEntity target, boolean rangedVisibilityKnown, boolean rangedVisible) {
-		public static TargetSnapshot capture(AbstractCrossedEntity mob, boolean captureRangedVisibility) {
+		public static TargetSnapshot capture(Crossed mob, boolean captureRangedVisibility) {
 			LivingEntity target = mob.getTarget();
 			if (target == null || !mob.canUseRangedAttack()) {
 				return new TargetSnapshot(target, false, false);
@@ -113,19 +113,19 @@ public final class CrossedObjectiveProviders {
 		}
 	}
 
-	public static boolean validTarget(AbstractCrossedEntity mob, LivingEntity target) {
+	public static boolean validTarget(Crossed mob, LivingEntity target) {
 		return mob.canTrackLiveTarget(target);
 	}
 
 	private static CrossedObjectiveProvider pursuitProvider() {
 		return new CrossedObjectiveProvider() {
 			@Override
-			public TraversalObjective currentObjective(AbstractCrossedEntity mob) {
+			public TraversalObjective currentObjective(Crossed mob) {
 				return pursuit(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
-			public TraversalObjective currentObjective(AbstractCrossedEntity mob, TargetSnapshot targetSnapshot) {
+			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
 				return pursuit(mob, targetSnapshot);
 			}
 		};
@@ -134,31 +134,31 @@ public final class CrossedObjectiveProviders {
 	private static CrossedObjectiveProvider formationProvider() {
 		return new CrossedObjectiveProvider() {
 			@Override
-			public TraversalObjective currentObjective(AbstractCrossedEntity mob) {
+			public TraversalObjective currentObjective(Crossed mob) {
 				return formation(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
-			public TraversalObjective currentObjective(AbstractCrossedEntity mob, TargetSnapshot targetSnapshot) {
+			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
 				return formation(mob, targetSnapshot);
 			}
 		};
 	}
 
-	private static TraversalObjective pursuit(AbstractCrossedEntity mob, TargetSnapshot targetSnapshot) {
+	private static TraversalObjective pursuit(Crossed mob, TargetSnapshot targetSnapshot) {
 		LivingEntity target = targetSnapshot.target();
 		return target != null ? new TraversalObjective(TraversalObjective.Kind.PURSUIT,
 				target.getUuid(), mob.getWorld().getRegistryKey(), target.getBlockPos(), target,
-					mob.getTraversalPursuitSpeed(), 0.0D, true) : null;
+					mob.getTraversalPursuitSpeed(target), 0.0D, true) : null;
 	}
 
 	/** Role-sensitive Named spacing with the historical generic operation hard-return fallback. */
-	private static TraversalObjective formation(AbstractCrossedEntity mob, TargetSnapshot targetSnapshot) {
+	private static TraversalObjective formation(Crossed mob, TargetSnapshot targetSnapshot) {
 		if (mob.hasBrokenCohesion()) {
 			return null;
 		}
 		boolean namedFormation = mob.getArchetype() == CrossedArchetype.NAMED_CREW && mob.isNamedCrewMember();
-		AbstractCrossedEntity leader = CrossedTraversalGuidance.leader(mob);
+		Crossed leader = CrossedTraversalGuidance.leader(mob);
 		if (leader == null || leader == mob) {
 			return null;
 		}
@@ -197,11 +197,11 @@ public final class CrossedObjectiveProviders {
 	}
 
 	/** Live leader evidence is read through the validated current group scope, never copied with a new TTL. */
-	private static TraversalObjective leaderSupport(AbstractCrossedEntity mob) {
+	private static TraversalObjective leaderSupport(Crossed mob) {
 		if (mob.getTarget() != null || mob.hasChaoticOrBrokenCohesion()) {
 			return null;
 		}
-		AbstractCrossedEntity leader = CrossedTraversalGuidance.leader(mob);
+		Crossed leader = CrossedTraversalGuidance.leader(mob);
 		if (leader == null || leader == mob) {
 			return null;
 		}
@@ -230,13 +230,13 @@ public final class CrossedObjectiveProviders {
 		return null;
 	}
 
-	private static TraversalObjective search(AbstractCrossedEntity mob) {
+	private static TraversalObjective search(Crossed mob) {
 		return mob.hasActiveLastKnownTargetSearch()
 				? coordinate(mob, TraversalObjective.Kind.SEARCH, null, mob.getLastKnownTargetPos(), 4.0D, false,
 						mob.getEffectiveHuntingPartyInvestigateSpeed()) : null;
 	}
 
-	private static TraversalObjective operation(AbstractCrossedEntity mob) {
+	private static TraversalObjective operation(Crossed mob) {
 		if (!mob.hasActiveHuntingPartyInvestigation() || mob.hasMarkedHuntingPartyInvestigationReached()) {
 			return null;
 		}
@@ -249,19 +249,19 @@ public final class CrossedObjectiveProviders {
 				raid != null, mob.getEffectiveHuntingPartyInvestigateSpeed());
 	}
 
-	private static TraversalObjective coordinate(AbstractCrossedEntity mob, TraversalObjective.Kind kind,
+	private static TraversalObjective coordinate(Crossed mob, TraversalObjective.Kind kind,
 			UUID token, BlockPos pos, double arrival, boolean destructive, double speed) {
 		return pos == null ? null : new TraversalObjective(kind, token, mob.getWorld().getRegistryKey(), pos,
 				null, speed, arrival, destructive);
 	}
 
-	static boolean shouldAdoptLeaderTarget(AbstractCrossedEntity mob, AbstractCrossedEntity leader, LivingEntity leaderTarget) {
+	static boolean shouldAdoptLeaderTarget(Crossed mob, Crossed leader, LivingEntity leaderTarget) {
 		return shouldAdoptLeaderTarget(mob, leader, leaderTarget, mob.getTarget());
 	}
 
-	static boolean shouldAdoptLeaderTarget(AbstractCrossedEntity mob, AbstractCrossedEntity leader,
+	static boolean shouldAdoptLeaderTarget(Crossed mob, Crossed leader,
 			LivingEntity leaderTarget, LivingEntity currentTarget) {
-		if (leader == null || leader == mob || leaderTarget == null || leaderTarget instanceof AbstractCrossedEntity
+		if (leader == null || leader == mob || leaderTarget == null || leaderTarget instanceof Crossed
 				|| currentTarget == leaderTarget) {
 			return false;
 		}
@@ -341,7 +341,7 @@ public final class CrossedObjectiveProviders {
 		};
 	}
 
-	private static double formationSpeed(AbstractCrossedEntity mob) {
+	private static double formationSpeed(Crossed mob) {
 		double speed = mob.getCrewRole() == CrewRole.SCOUT ? 1.12D : mob.getEffectiveHuntingPartyInvestigateSpeed();
 		return switch (mob.getCohesionState()) {
 			case STRAINED -> speed * 0.94D;
@@ -358,7 +358,7 @@ public final class CrossedObjectiveProviders {
 		private long suppressedEntityRevision = Long.MIN_VALUE;
 
 		@Override
-		public TraversalObjective currentObjective(AbstractCrossedEntity mob) {
+		public TraversalObjective currentObjective(Crossed mob) {
 			if (!(mob.getWorld() instanceof ServerWorld world) || mob.getTarget() != null
 					|| mob.hasActiveLastKnownTargetSearch() || mob.hasActiveHuntingPartyInvestigation()) {
 				retireLocal(mob);
@@ -407,11 +407,11 @@ public final class CrossedObjectiveProviders {
 					false, mob.getEffectiveHuntingPartyInvestigateSpeed());
 		}
 
-		private void retireLocal(AbstractCrossedEntity mob) {
+		private void retireLocal(Crossed mob) {
 			retireLocal(mob, null, Long.MIN_VALUE);
 		}
 
-		private void retireLocal(AbstractCrossedEntity mob, BlockPos suppliedTarget, long suppliedRevision) {
+		private void retireLocal(Crossed mob, BlockPos suppliedTarget, long suppliedRevision) {
 			BlockPos activeTarget = mob.hasActiveVillageWarningInvestigation()
 					? mob.getVillageWarningInvestigationTarget()
 					: null;
@@ -429,14 +429,14 @@ public final class CrossedObjectiveProviders {
 			clearLocalOwnership();
 		}
 
-		private boolean hasLocallyOwnedState(AbstractCrossedEntity mob) {
+		private boolean hasLocallyOwnedState(Crossed mob) {
 			return this.locallyOwnedTarget != null
 					&& mob.hasActiveVillageWarningInvestigation()
 					&& this.locallyOwnedTarget.equals(mob.getVillageWarningInvestigationTarget())
 					&& this.locallyOwnedRevision == mob.getVillageWarningInvestigationRevision();
 		}
 
-		private void retireCompletedLocalWarning(AbstractCrossedEntity mob, TraversalObjective raw) {
+		private void retireCompletedLocalWarning(Crossed mob, TraversalObjective raw) {
 			if (!(mob.getWorld() instanceof ServerWorld world) || this.locallyOwnedTarget == null
 					|| raw.position() == null || !raw.position().equals(this.locallyOwnedTarget)
 					|| !hasLocallyOwnedState(mob)) {
@@ -476,7 +476,7 @@ public final class CrossedObjectiveProviders {
 		private long lastSearchSelectionTick = Long.MIN_VALUE;
 
 		@Override
-		public TraversalObjective currentObjective(AbstractCrossedEntity mob) {
+		public TraversalObjective currentObjective(Crossed mob) {
 			if (!(mob.getWorld() instanceof ServerWorld world) || !eligible(mob)) {
 				resetActive();
 				return null;
@@ -545,7 +545,7 @@ public final class CrossedObjectiveProviders {
 					world.getRegistryKey(), this.selected, null, activitySpeed(mob), 20.25D, false);
 		}
 
-		private boolean eligible(AbstractCrossedEntity mob) {
+		private boolean eligible(Crossed mob) {
 			if (!mob.getIntelligenceCapabilities().canTrackActivityEvidence()
 					|| !PressureSettings.isActivitySignsEnabled() || mob.getTarget() != null
 					|| mob.isTravelingToHuntingGoal() || mob.hasActiveLastKnownTargetSearch()) {
@@ -558,22 +558,22 @@ public final class CrossedObjectiveProviders {
 					|| mob.getCrewRole() != CrewRole.SCOUT || mob.getCohesionState().isChaoticOrWorse()) {
 				return false;
 			}
-			AbstractCrossedEntity leader = mob.getCrewLeader();
+			Crossed leader = mob.getCrewLeader();
 			return leader == null || leader == mob || leader.isAlive() && leader.getWorld() == mob.getWorld()
 					&& mob.squaredDistanceTo(leader) <= 900.0D;
 		}
 
-		private BlockPos nextSearchPosition(AbstractCrossedEntity mob) {
+		private BlockPos nextSearchPosition(Crossed mob) {
 			int radius = mob.getArchetype() == CrossedArchetype.HUNTER ? 14 : 12;
 			int attempts = mob.getArchetype() == CrossedArchetype.HUNTER ? 18 : 14;
 			return CrossedNavigationHelper.pickSearchPosAround(mob, this.center, radius, 5, attempts).orElse(null);
 		}
 
-		private static int maxSearchFailures(AbstractCrossedEntity mob) {
+		private static int maxSearchFailures(Crossed mob) {
 			return mob.getArchetype() == CrossedArchetype.HUNTER ? 6 : 5;
 		}
 
-		private static long failureScanDeadline(AbstractCrossedEntity mob, long now) {
+		private static long failureScanDeadline(Crossed mob, long now) {
 			int configured = PressureSettings.getHunterActivityScanIntervalTicks();
 			if (mob.getArchetype() == CrossedArchetype.HUNTER) {
 				return now + Math.max(80, configured) + mob.getRandom().nextInt(40);
@@ -581,13 +581,13 @@ public final class CrossedObjectiveProviders {
 			return now + Math.max(100, configured) + mob.getRandom().nextInt(50);
 		}
 
-		private static boolean arrived(AbstractCrossedEntity mob, BlockPos pos) {
+		private static boolean arrived(Crossed mob, BlockPos pos) {
 			return pos != null && mob.squaredDistanceTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D) <= 20.25D
 					&& CrossedNavigationHelper.isValidGroundPos(mob.getWorld(), pos)
 					&& CrossedNavigationHelper.hasBodySizedCoordinateApproach(mob, net.minecraft.util.math.Vec3d.ofBottomCenter(pos));
 		}
 
-		private static double activitySpeed(AbstractCrossedEntity mob) {
+		private static double activitySpeed(Crossed mob) {
 			if (mob.getArchetype() == CrossedArchetype.HUNTER) {
 				return 1.08D;
 			}
@@ -621,7 +621,7 @@ public final class CrossedObjectiveProviders {
 		private long warningTraversalRevision = Long.MIN_VALUE;
 
 		@Override
-		public TraversalObjective currentObjective(AbstractCrossedEntity mob) {
+		public TraversalObjective currentObjective(Crossed mob) {
 			if (mob.getArchetype() == CrossedArchetype.HUNTER) {
 				this.samePriorityActive = null;
 				if (mob.isTravelingToHuntingGoal()) {
@@ -674,7 +674,7 @@ public final class CrossedObjectiveProviders {
 			return activityObjective;
 		}
 
-		private void retireCompletedLocalWarning(AbstractCrossedEntity mob, TraversalObjective raw) {
+		private void retireCompletedLocalWarning(Crossed mob, TraversalObjective raw) {
 			boolean wasActiveLocalWarning = this.warningSupplyingTraversal && this.warning.hasLocallyOwnedState(mob);
 			this.warning.retireCompletedLocalWarning(mob, raw);
 			if (wasActiveLocalWarning) {
@@ -685,7 +685,7 @@ public final class CrossedObjectiveProviders {
 			}
 		}
 
-		private void retireForSchedulerPreemption(AbstractCrossedEntity mob) {
+		private void retireForSchedulerPreemption(Crossed mob) {
 			if (this.activity.hasActiveState()) {
 				this.activity.resetActive();
 			}
@@ -693,7 +693,7 @@ public final class CrossedObjectiveProviders {
 			this.samePriorityActive = null;
 		}
 
-		private void retireActiveWarning(AbstractCrossedEntity mob) {
+		private void retireActiveWarning(Crossed mob) {
 			if (!this.warningSupplyingTraversal) {
 				return;
 			}
@@ -706,7 +706,7 @@ public final class CrossedObjectiveProviders {
 			}
 		}
 
-		private void trackWarningTraversal(AbstractCrossedEntity mob, TraversalObjective objective) {
+		private void trackWarningTraversal(Crossed mob, TraversalObjective objective) {
 			this.warningSupplyingTraversal = objective != null;
 			this.warningTraversalTarget = objective == null || objective.position() == null
 					? null
@@ -724,7 +724,7 @@ public final class CrossedObjectiveProviders {
 		private long nextScanAt;
 
 		@Override
-		public TraversalObjective currentObjective(AbstractCrossedEntity mob) {
+		public TraversalObjective currentObjective(Crossed mob) {
 			if (!(mob.getWorld() instanceof ServerWorld world)) {
 				clear();
 				return null;
@@ -764,13 +764,13 @@ public final class CrossedObjectiveProviders {
 			return objective(mob);
 		}
 
-		private TraversalObjective objective(AbstractCrossedEntity mob) {
+		private TraversalObjective objective(Crossed mob) {
 			return new TraversalObjective(TraversalObjective.Kind.VILLAGE_DISRUPTION, null,
 					mob.getWorld().getRegistryKey(), this.selectedSource, null, mob.getEffectiveHuntingPartyInvestigateSpeed(),
 					0.64D, false, this.selectedTarget);
 		}
 
-		private static boolean eligible(AbstractCrossedEntity mob, ServerWorld world) {
+		private static boolean eligible(Crossed mob, ServerWorld world) {
 			return mob.getTarget() == null && PressureSettings.isBlockBreakingEnabled()
 					&& PressureSettings.isRaidBlockDamageEnabled()
 					&& world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)
