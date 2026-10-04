@@ -112,7 +112,7 @@ final class PlayerParkourReplayTest {
 	@Test
 	void takeoffVelocityProvidesBoundedMomentumTowardDemonstratedLanding() {
 		PlayerParkourTrail.Link east = link(new BlockPos(0, 4, 0), new BlockPos(3, 4, 0), 100L, 104L);
-		Vec3d velocity = PlayerParkourReplay.takeoffVelocity(east, 0.12D);
+		Vec3d velocity = CrossedMotionModel.takeoffVelocity(east.launch(), east.landing(), 0.12D);
 
 		assertEquals(0.12D, velocity.y, 0.000001D);
 		assertEquals(0.0D, velocity.z, 0.000001D);
@@ -125,7 +125,7 @@ final class PlayerParkourReplayTest {
 		PlayerParkourTrail.Link east = link(new BlockPos(0, 4, 0), new BlockPos(3, 4, 0), 100L, 104L);
 
 		// Named landed its previous hop off-center: 0.4 east and 0.3 north of the launch center.
-		Vec3d velocity = PlayerParkourReplay.takeoffVelocity(east, 0.9D, 0.2D, 0.12D);
+		Vec3d velocity = CrossedMotionModel.takeoffVelocity(east.landing(), 0.9D, 0.2D, 0.12D);
 
 		double expectedDx = 3.5D - 0.9D;
 		double expectedDz = 0.5D - 0.2D;

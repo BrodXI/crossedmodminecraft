@@ -76,7 +76,6 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final double TERMINAL_EDGE_HOLD_RADIUS_SQUARED = 4.0D;
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
-	private static final double PARKOUR_REPLAY_MIN_SPEED = 1.25D;
 	private static final double PARKOUR_STAND_VERTICAL_TOLERANCE = 0.75D;
 	private static final long AUTONOMOUS_PARKOUR_RETRY_TICKS = 40L;
 	// Probes fire almost every tick while a player runs. A search that found nothing from this
@@ -2722,12 +2721,12 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		double landingX = link.landing().getX() + 0.5D;
 		double landingZ = link.landing().getZ() + 0.5D;
-		double speed = Math.max(PARKOUR_REPLAY_MIN_SPEED, this.objective == null ? 0.0D : this.objective.speed());
+		double speed = CrossedMotionModel.parkourCommandedSpeed(this.objective == null ? 0.0D : this.objective.speed());
 		this.mob.getLookControl().lookAt(landingX, link.landing().getY() + 0.8D, landingZ, 30.0F, 30.0F);
 		this.mob.getMoveControl().moveTo(landingX, link.landing().getY(), landingZ, speed);
 		if (takeoff) {
-			Vec3d takeoffVelocity = PlayerParkourReplay.takeoffVelocity(
-					link, this.mob.getX(), this.mob.getZ(), this.mob.getVelocity().y);
+			Vec3d takeoffVelocity = CrossedMotionModel.takeoffVelocity(
+					link.landing(), this.mob.getX(), this.mob.getZ(), this.mob.getVelocity().y);
 			this.mob.setVelocity(takeoffVelocity);
 			this.mob.getJumpControl().setActive();
 		}
@@ -2738,7 +2737,7 @@ public final class CrossedTraversalGoal extends Goal {
 		if (link == null) {
 			return;
 		}
-		double speed = Math.max(PARKOUR_REPLAY_MIN_SPEED, this.objective == null ? 0.0D : this.objective.speed());
+		double speed = CrossedMotionModel.parkourCommandedSpeed(this.objective == null ? 0.0D : this.objective.speed());
 		Vec3d edge = PlayerParkourReplay.takeoffEdge(link);
 		// Vanilla MoveControl jumps when its target is more than a step above Named and within a block.
 		// On thin supports the logical feet cell sits ~1 above the real surface, so aim at that surface.
@@ -2820,105 +2819,10 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		// The jump is valid only if Named's real vanilla motion from this takeoff touches down where
 		// replay COMPLETE accepts it; a constant-speed arc misjudged both overhangs and landing ceilings.
-		return simulateParkourJump(world, link, launchX, launchY, launchZ).completes();
-	}
-
-	/** Where and when a simulated physical jump first touches down, or why it never completes. */
-	record ParkourJumpSimulation(boolean completes, double x, double y, double z, int ticks, String outcome) {
-	}
-
-	/**
-	 * Replays one autonomous/demonstrated jump with Named's real vanilla 1.21.1 movement order:
-	 * replay sets the takeoff velocity and MoveControl input toward the landing, JumpControl jumps,
-	 * forward input is damped by 0.98, ground input/friction apply on the takeoff tick, air input and
-	 * 0.91 drag afterwards, and every tick moves Named's real bounding box with vanilla block
-	 * collision. Any side or head collision before touchdown fails; touchdown must satisfy the same
-	 * landing test as replay COMPLETE.
-	 */
-	ParkourJumpSimulation simulateParkourJump(
-			ServerWorld world, PlayerParkourTrail.Link link, double launchX, double launchY, double launchZ) {
-		double landingStandY = CrossedTerrainGeometry.findStandY(world, link.landing(), this.mob.getWidth());
-		double landingX = link.landing().getX() + 0.5D;
-		double landingZ = link.landing().getZ() + 0.5D;
-		double jumpVelocity = parkourJumpVelocity(world, link);
-		double gravity = Math.max(0.0D, this.mob.getFinalGravity());
-		double steerSpeed = Math.max(PARKOUR_REPLAY_MIN_SPEED, this.objective == null ? 0.0D : this.objective.speed());
-		double movementSpeed = (float) (steerSpeed * this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED));
-		double halfWidth = this.mob.getWidth() * 0.5D;
-		double height = this.mob.getHeight();
-		Vec3d takeoff = PlayerParkourReplay.takeoffVelocity(link, launchX, launchZ, jumpVelocity);
-		double vx = takeoff.x;
-		double vy = jumpVelocity;
-		double vz = takeoff.z;
-		double x = launchX;
-		double y = launchY;
-		double z = launchZ;
-		boolean onGround = true;
-		for (int tick = 1; tick <= PlayerParkourReplay.MAX_REPLAY_TICKS; tick++) {
-			float slipperiness = world.getBlockState(BlockPos.ofFloored(x, y - 0.5000001D, z)).getBlock().getSlipperiness();
-			double inputFactor = onGround
-					? movementSpeed * (0.21600002F / (slipperiness * slipperiness * slipperiness))
-					: 0.02F;
-			double toLandingX = landingX - x;
-			double toLandingZ = landingZ - z;
-			double toLanding = Math.sqrt(toLandingX * toLandingX + toLandingZ * toLandingZ);
-			if (toLanding > 1.0E-4D) {
-				double input = movementSpeed * 0.98D * inputFactor;
-				vx += toLandingX / toLanding * input;
-				vz += toLandingZ / toLanding * input;
-			}
-			Vec3d movement = new Vec3d(vx, vy, vz);
-			Box body = new Box(x - halfWidth, y, z - halfWidth, x + halfWidth, y + height, z + halfWidth);
-			Vec3d moved = net.minecraft.entity.Entity.adjustMovementForCollisions(this.mob, movement, body, world, List.of());
-			x += moved.x;
-			y += moved.y;
-			z += moved.z;
-			boolean sideX = !MathHelper.approximatelyEquals(moved.x, movement.x);
-			boolean sideZ = !MathHelper.approximatelyEquals(moved.z, movement.z);
-			if ((sideX || sideZ) && onGround) {
-				// Vanilla may step up here; that grounded branch is not modelled, so stay conservative.
-				return new ParkourJumpSimulation(false, x, y, z, tick, "takeoff-side-collision");
-			}
-			// Airborne contact zeroes only the blocked velocity component, exactly as Entity.move does.
-			if (sideX) {
-				vx = 0.0D;
-			}
-			if (sideZ) {
-				vz = 0.0D;
-			}
-			if (moved.y != movement.y && movement.y > 0.0D) {
-				// A head bump cancels vertical velocity (Block.onEntityLand) but not the jump's momentum.
-				vy = 0.0D;
-			} else if (moved.y != movement.y) {
-				BlockPos actualStand = resolveParkourLaunch(x, y, z, Math.max(0.1D, halfWidth - 0.01D),
-						feet -> isSafeParkourStand(world, feet),
-						feet -> CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
-				double actualStandY = actualStand == null ? Double.NaN
-						: CrossedTerrainGeometry.findStandY(world, actualStand, this.mob.getWidth());
-				boolean completes = PlayerParkourReplay.touchdownCompletes(
-						link, landingStandY, actualStand, actualStandY, x, y, z);
-				return new ParkourJumpSimulation(completes, x, y, z, tick, completes ? "landed" : "missed-landing");
-			}
-			BlockPos feet = BlockPos.ofFloored(x, y, z);
-			float velocityMultiplier = world.getBlockState(feet).getBlock().getVelocityMultiplier();
-			if (velocityMultiplier == 1.0F) {
-				velocityMultiplier = world.getBlockState(BlockPos.ofFloored(x, y - 0.5000001D, z)).getBlock().getVelocityMultiplier();
-			}
-			double friction = onGround ? slipperiness * 0.91F : 0.91F;
-			vx *= velocityMultiplier * friction;
-			vz *= velocityMultiplier * friction;
-			vy = (vy - gravity) * 0.98F;
-			onGround = false;
-		}
-		return new ParkourJumpSimulation(false, x, y, z, (int) PlayerParkourReplay.MAX_REPLAY_TICKS, "timeout");
-	}
-
-	private double parkourJumpVelocity(ServerWorld world, PlayerParkourTrail.Link link) {
-		float feetMultiplier = world.getBlockState(link.launch()).getBlock().getJumpVelocityMultiplier();
-		float supportMultiplier = world.getBlockState(link.launch().down()).getBlock().getJumpVelocityMultiplier();
-		float multiplier = feetMultiplier == 1.0F ? supportMultiplier : feetMultiplier;
-		return this.mob.getAttributeValue(EntityAttributes.GENERIC_JUMP_STRENGTH) * multiplier
-				+ this.mob.getJumpBoostVelocityModifier();
+		double requestedSpeed = this.objective == null ? 0.0D : this.objective.speed();
+		CrossedMotionModel.JumpInput input = CrossedMotionModel.captureParkourJump(
+				this.mob, world, link.launch(), link.landing(), launchX, launchY, launchZ, requestedSpeed);
+		return CrossedMotionModel.predictParkourJump(input).completes();
 	}
 
 	private boolean isParkourPoseClear(ServerWorld world, double x, double y, double z) {

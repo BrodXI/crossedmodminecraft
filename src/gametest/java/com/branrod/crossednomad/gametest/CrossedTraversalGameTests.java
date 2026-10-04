@@ -9,14 +9,18 @@ import java.util.UUID;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.ai.CrossedMotionModel;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalMeleeGoal;
 import com.branrod.crossednomad.entity.ai.TraversalObjective;
 import com.branrod.crossednomad.entity.ai.TraversalEscalation;
+import com.branrod.crossednomad.mixin.MoveControlAccessor;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import com.branrod.crossednomad.util.CrossedNavigationRequest;
+import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.BlockState;
@@ -32,6 +36,7 @@ import net.minecraft.server.world.ChunkTicketType;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -136,18 +141,113 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 			java.lang.reflect.Method method = CrossedTraversalGoal.class.getDeclaredMethod(
 					"isParkourRunUpCorridorClear", net.minecraft.server.world.ServerWorld.class,
 					BlockPos.class, BlockPos.class);
-			method.setAccessible(true);
-			boolean clear = (boolean) method.invoke(traversal, context.getWorld(),
-					context.getAbsolutePos(from), context.getAbsolutePos(to));
-			context.assertTrue(clear,
-					"FIRST WRONG TRANSITION: while the footprint still overlaps the full-height source support,"
-							+ " the lower diagonal slab must not make a flush side top slab become a body collision");
+				method.setAccessible(true);
+				boolean clear = (boolean) method.invoke(traversal, context.getWorld(),
+						context.getAbsolutePos(from), context.getAbsolutePos(to));
+				String diagnostic = clear ? "" : describeRunUpCorridorFailure(
+						traversal, context.getWorld(), context.getAbsolutePos(from), context.getAbsolutePos(to), named);
+				context.assertTrue(clear,
+						"FIRST WRONG TRANSITION: while the footprint still overlaps the full-height source support,"
+								+ " the lower diagonal slab must not make a flush side top slab become a body collision; "
+								+ diagnostic);
 		} catch (ReflectiveOperationException exception) {
 			throw new IllegalStateException("could not inspect descending run-up corridor", exception);
 		} finally {
 			named.discard();
 		}
 		context.complete();
+	}
+
+	@SuppressWarnings("unchecked")
+	private static String describeRunUpCorridorFailure(
+			CrossedTraversalGoal traversal,
+			net.minecraft.server.world.ServerWorld world,
+			BlockPos from,
+			BlockPos to,
+			Crossed mob) {
+		try {
+			Class<?> planner = Class.forName("com.branrod.crossednomad.entity.ai.AutonomousParkourPlanner");
+			java.lang.reflect.Method runUpCells = planner.getDeclaredMethod("runUpCells", BlockPos.class, BlockPos.class);
+			runUpCells.setAccessible(true);
+			List<BlockPos> cells = (List<BlockPos>) runUpCells.invoke(null, from, to);
+			java.lang.reflect.Method safeStand = CrossedTraversalGoal.class.getDeclaredMethod(
+					"isSafeParkourStand", net.minecraft.server.world.ServerWorld.class, BlockPos.class);
+			safeStand.setAccessible(true);
+			java.lang.reflect.Method intersects = CrossedTraversalGoal.class.getDeclaredMethod(
+					"runUpSweepIntersectsAtLocalHeight",
+					net.minecraft.server.world.ServerWorld.class,
+					double.class, double.class, double.class, double.class,
+					double.class, double.class, Box.class, Map.class);
+			intersects.setAccessible(true);
+
+			Map<BlockPos, Double> supports = new HashMap<>();
+			double minStandY = Double.POSITIVE_INFINITY;
+			double maxStandY = Double.NEGATIVE_INFINITY;
+			StringBuilder samples = new StringBuilder("[");
+			for (BlockPos cell : cells) {
+				boolean safe = (boolean) safeStand.invoke(traversal, world, cell);
+				double standY = CrossedTerrainGeometry.findStandY(world, cell, mob.getWidth());
+				if (samples.length() > 1) {
+					samples.append(", ");
+				}
+				samples.append(cell).append(" state=").append(world.getBlockState(cell.down()))
+						.append(" standY=").append(standY).append(" safe=").append(safe);
+				if (safe && Double.isFinite(standY)) {
+					supports.put(cell, standY);
+					minStandY = Math.min(minStandY, standY);
+					maxStandY = Math.max(maxStandY, standY);
+				}
+			}
+			samples.append(']');
+			if (supports.size() != cells.size() || !Double.isFinite(minStandY) || !Double.isFinite(maxStandY)) {
+				return "supportSamples=" + samples;
+			}
+
+			double fromX = from.getX() + 0.5D;
+			double fromZ = from.getZ() + 0.5D;
+			double toX = to.getX() + 0.5D;
+			double toZ = to.getZ() + 0.5D;
+			double halfWidth = Math.max(0.1D, mob.getWidth() * 0.5D - 0.01D);
+			double height = Math.max(1.0D, mob.getHeight() - 0.02D);
+			int minX = (int) Math.floor(Math.min(fromX, toX) - halfWidth);
+			int maxX = (int) Math.floor(Math.max(fromX, toX) + halfWidth);
+			int minZ = (int) Math.floor(Math.min(fromZ, toZ) - halfWidth);
+			int maxZ = (int) Math.floor(Math.max(fromZ, toZ) + halfWidth);
+			int minY = (int) Math.floor(minStandY + 0.01D);
+			int maxY = (int) Math.floor(maxStandY + height);
+			for (int x = minX; x <= maxX; x++) {
+				for (int y = minY; y <= maxY; y++) {
+					for (int z = minZ; z <= maxZ; z++) {
+						BlockPos pos = new BlockPos(x, y, z);
+						BlockState state = world.getBlockState(pos);
+						for (Box local : state.getCollisionShape(world, pos).getBoundingBoxes()) {
+							Box collision = local.offset(x, y, z);
+							Double supportTop = supports.get(pos.up());
+							if (supportTop != null && collision.maxY <= supportTop + 1.0E-6D) {
+								continue;
+							}
+							if (collision.maxY <= minStandY + 1.0E-6D || collision.minY >= maxStandY + height) {
+								continue;
+							}
+							boolean hit = (boolean) intersects.invoke(
+									null, world, fromX, fromZ, toX, toZ, halfWidth, height, collision, supports);
+							if (hit) {
+								return "supportSamples=" + samples
+										+ " collisionPos=" + pos
+										+ " collisionState=" + state
+										+ " collisionBox=" + collision
+										+ " supportTop=" + supportTop
+										+ " minStandY=" + minStandY
+										+ " maxStandY=" + maxStandY;
+							}
+						}
+					}
+				}
+			}
+			return "supportSamples=" + samples + " collision=not-reproduced-by-diagnostic-pass";
+		} catch (ReflectiveOperationException exception) {
+			return "diagnostic-error=" + exception;
+		}
 	}
 
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "parkour_partial_support_footprint", required = true)
@@ -2359,6 +2459,129 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		assertJumpSimulationMatchesReality(context, jumpFixtureNamed(context, spawn, new BlockPos(8, 8, 7)));
 	}
 
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "p2_motion_model_overhang", required = true)
+	public void motionModelAcceptsClearArcAndRejectsCollisionBlockedTwin(TestContext context) {
+		elevatedVoidArena(context);
+		BlockPos launch = new BlockPos(4, 8, 7);
+		BlockPos landing = new BlockPos(7, 8, 7);
+		for (int z = 6; z <= 8; z++) {
+			for (int x : List.of(2, 3, 4, 7, 8, 9)) {
+				context.setBlockState(new BlockPos(x, 7, z), persistentLeaves());
+			}
+		}
+		for (int z = 3; z <= 11; z++) {
+			context.setBlockState(new BlockPos(5, 11, z), persistentLeaves());
+		}
+
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, launch);
+		named.setOnGround(true);
+		BlockPos absoluteLaunch = context.getAbsolutePos(launch);
+		BlockPos absoluteLanding = context.getAbsolutePos(landing);
+		Vec3d origin = Vec3d.ofBottomCenter(absoluteLaunch);
+		CrossedMotionModel.JumpInput input = CrossedMotionModel.captureParkourJump(
+				named, context.getWorld(), absoluteLaunch, absoluteLanding,
+				origin.x, origin.y, origin.z, 1.25D);
+		CrossedMotionModel.JumpPrediction clear = CrossedMotionModel.predictParkourJump(input);
+		context.assertTrue(clear.completes(),
+				"the extracted model must accept the currently valid branch-clear jump: " + clear);
+
+		for (int z = 3; z <= 11; z++) {
+			context.setBlockState(new BlockPos(6, 9, z), Blocks.BEDROCK);
+		}
+		CrossedMotionModel.JumpPrediction blocked = CrossedMotionModel.predictParkourJump(
+				CrossedMotionModel.captureParkourJump(
+						named, context.getWorld(), absoluteLaunch, absoluteLanding,
+						origin.x, origin.y, origin.z, 1.25D));
+		context.assertTrue(!blocked.completes(),
+				"the same direct model must reject the collision-blocked twin: " + blocked);
+		named.discard();
+		context.complete();
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "p2_motion_model_prediction_purity", required = true)
+	public void motionModelPredictionDoesNotMutateNamedOrWorld(TestContext context) {
+		elevatedVoidArena(context);
+		BlockPos launch = new BlockPos(4, 8, 7);
+		BlockPos landing = new BlockPos(7, 8, 7);
+		for (int z = 6; z <= 8; z++) {
+			for (int x : List.of(2, 3, 4, 7, 8, 9)) {
+				context.setBlockState(new BlockPos(x, 7, z), persistentLeaves());
+			}
+		}
+		BlockPos sentinel = new BlockPos(6, 4, 7);
+		context.setBlockState(sentinel, Blocks.GOLD_BLOCK);
+
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, launch);
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		BlockPos navigationTarget = context.getAbsolutePos(new BlockPos(2, 8, 7));
+		context.assertTrue(named.getNavigation().startMovingTo(
+				navigationTarget.getX() + 0.5D, navigationTarget.getY(), navigationTarget.getZ() + 0.5D, 0.73D),
+				"purity fixture must begin with a live navigation command");
+		named.getMoveControl().moveTo(named.getX() + 0.37D, named.getY() + 0.11D, named.getZ() - 0.23D, 0.73D);
+		Vec3d beforePos = named.getPos();
+		Vec3d beforeVelocity = named.getVelocity();
+		boolean beforeSprinting = named.isSprinting();
+		boolean beforeOnGround = named.isOnGround();
+		float beforeYaw = named.getYaw();
+		float beforePitch = named.getPitch();
+		float beforeMovementSpeed = named.getMovementSpeed();
+		int beforeBudget = named.getBuildBlocksAvailable();
+		Path beforePath = named.getNavigation().getCurrentPath();
+		boolean beforeNavigationIdle = named.getNavigation().isIdle();
+		BlockPos beforeNavigationTarget = named.getNavigation().getTargetPos();
+		long beforeNavigationRevision = ((CrossedNavigationRequest) named.getNavigation())
+				.crossedNomad$getRequestRevision();
+		MoveControlAccessor beforeMove = (MoveControlAccessor) named.getMoveControl();
+		double beforeMoveX = beforeMove.crossedNomad$getTargetX();
+		double beforeMoveY = beforeMove.crossedNomad$getTargetY();
+		double beforeMoveZ = beforeMove.crossedNomad$getTargetZ();
+		double beforeMoveSpeed = beforeMove.crossedNomad$getSpeed();
+		Map<BlockPos, BlockState> beforeFixture = new HashMap<>();
+		for (int x = 2; x <= 9; x++) {
+			for (int y = 7; y <= 11; y++) {
+				for (int z = 6; z <= 8; z++) {
+					BlockPos sample = new BlockPos(x, y, z);
+					beforeFixture.put(sample, context.getBlockState(sample));
+				}
+			}
+		}
+		BlockState beforeSentinel = context.getBlockState(sentinel);
+		BlockPos absoluteLaunch = context.getAbsolutePos(launch);
+		BlockPos absoluteLanding = context.getAbsolutePos(landing);
+		CrossedMotionModel.predictParkourJump(CrossedMotionModel.captureParkourJump(
+				named, context.getWorld(), absoluteLaunch, absoluteLanding,
+				beforePos.x, beforePos.y, beforePos.z, 1.25D));
+
+		context.assertEquals(named.getPos(), beforePos, "prediction must not move Named");
+		context.assertEquals(named.getVelocity(), beforeVelocity, "prediction must not alter Named velocity");
+		context.assertEquals(named.isSprinting(), beforeSprinting, "prediction must not toggle sprint state");
+		context.assertEquals(named.isOnGround(), beforeOnGround, "prediction must not alter grounded state");
+		context.assertEquals(named.getYaw(), beforeYaw, "prediction must not alter yaw");
+		context.assertEquals(named.getPitch(), beforePitch, "prediction must not alter pitch");
+		context.assertEquals(named.getMovementSpeed(), beforeMovementSpeed, "prediction must not alter movement speed");
+		context.assertEquals(named.getBuildBlocksAvailable(), beforeBudget, "prediction must not spend build budget");
+		context.assertTrue(named.getNavigation().getCurrentPath() == beforePath
+				&& named.getNavigation().isIdle() == beforeNavigationIdle,
+				"prediction must not alter navigation state");
+		context.assertEquals(named.getNavigation().getTargetPos(), beforeNavigationTarget,
+				"prediction must not alter navigation target");
+		context.assertEquals(((CrossedNavigationRequest) named.getNavigation()).crossedNomad$getRequestRevision(),
+				beforeNavigationRevision, "prediction must not issue or stop a navigation request");
+		MoveControlAccessor afterMove = (MoveControlAccessor) named.getMoveControl();
+		context.assertEquals(afterMove.crossedNomad$getTargetX(), beforeMoveX, "prediction must not alter move-control X");
+		context.assertEquals(afterMove.crossedNomad$getTargetY(), beforeMoveY, "prediction must not alter move-control Y");
+		context.assertEquals(afterMove.crossedNomad$getTargetZ(), beforeMoveZ, "prediction must not alter move-control Z");
+		context.assertEquals(afterMove.crossedNomad$getSpeed(), beforeMoveSpeed, "prediction must not alter move-control speed");
+		for (Map.Entry<BlockPos, BlockState> sample : beforeFixture.entrySet()) {
+			context.assertEquals(context.getBlockState(sample.getKey()), sample.getValue(),
+					"prediction must not mutate motion fixture block " + sample.getKey());
+		}
+		context.assertEquals(context.getBlockState(sentinel), beforeSentinel, "prediction must not mutate world blocks");
+		named.discard();
+		context.complete();
+	}
+
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "parkour_branch_above_landing_edge",
 			tickLimit = 190, required = true)
 	public void namedCrewTakesFourCellJumpUnderBranchAboveLandingEdge(TestContext context) {
@@ -2500,7 +2723,7 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		Vec3d[] previous = {named.getPos()};
 		boolean[] previousOnGround = {true};
 		long[] takeoffTick = {Long.MIN_VALUE};
-		Object[] predicted = {null};
+			CrossedMotionModel.JumpPrediction[] predicted = {null};
 		context.runAtEveryTick(() -> {
 			Vec3d now = named.getPos();
 			try {
@@ -2513,25 +2736,28 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 						activeLink.setAccessible(true);
 						Object link = activeLink.invoke(replay);
 						context.assertTrue(link != null, "takeoff must belong to an active parkour replay");
-						Class<?> linkClass = Class.forName("com.branrod.crossednomad.entity.ai.PlayerParkourTrail$Link");
-						java.lang.reflect.Method simulate = CrossedTraversalGoal.class.getDeclaredMethod("simulateParkourJump",
-								net.minecraft.server.world.ServerWorld.class, linkClass, double.class, double.class, double.class);
-						simulate.setAccessible(true);
-						predicted[0] = simulate.invoke(traversal, context.getWorld(), link,
-								previous[0].x, previous[0].y, previous[0].z);
+							BlockPos launch = (BlockPos) recordComponent(link, "launch");
+							BlockPos landing = (BlockPos) recordComponent(link, "landing");
+							java.lang.reflect.Field objectiveField = CrossedTraversalGoal.class.getDeclaredField("objective");
+							objectiveField.setAccessible(true);
+							TraversalObjective objective = (TraversalObjective) objectiveField.get(traversal);
+							predicted[0] = CrossedMotionModel.predictParkourJump(CrossedMotionModel.captureParkourJump(
+									named, context.getWorld(), launch, landing,
+									previous[0].x, previous[0].y, previous[0].z,
+									objective == null ? 0.0D : objective.speed()));
 						takeoffTick[0] = context.getTick() - 1L;
 					}
 				} else if (named.isOnGround()) {
-					Object simulation = predicted[0];
-					double px = (double) recordComponent(simulation, "x");
-					double py = (double) recordComponent(simulation, "y");
-					double pz = (double) recordComponent(simulation, "z");
-					int pticks = (int) recordComponent(simulation, "ticks");
-					boolean completes = (boolean) recordComponent(simulation, "completes");
-					long realTicks = context.getTick() - takeoffTick[0];
-					String detail = "real=" + context.getRelative(now) + " t=" + realTicks
-							+ " sim=" + context.getRelative(new Vec3d(px, py, pz)) + " t=" + pticks
-							+ " outcome=" + recordComponent(simulation, "outcome") + " completes=" + completes;
+						CrossedMotionModel.JumpPrediction simulation = predicted[0];
+						double px = simulation.x();
+						double py = simulation.y();
+						double pz = simulation.z();
+						int pticks = simulation.ticks();
+						boolean completes = simulation.completes();
+						long realTicks = context.getTick() - takeoffTick[0];
+						String detail = "real=" + context.getRelative(now) + " t=" + realTicks
+								+ " sim=" + context.getRelative(new Vec3d(px, py, pz)) + " t=" + pticks
+								+ " outcome=" + simulation.outcome() + " completes=" + completes;
 					context.assertTrue(Math.hypot(now.x - px, now.z - pz) <= 0.25D && Math.abs(now.y - py) <= 0.05D
 							&& Math.abs(realTicks - pticks) <= 1L,
 							"FIRST WRONG TRANSITION: the jump simulation disagrees with Named's real vanilla touchdown: " + detail);

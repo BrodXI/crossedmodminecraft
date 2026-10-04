@@ -9,16 +9,11 @@ import net.minecraft.util.math.Vec3d;
  */
 final class PlayerParkourReplay {
 	static final long MAX_REPLAY_TICKS = 30L;
-	private static final double MAX_BASE_HORIZONTAL_DISTANCE_SQUARED = 3.5D * 3.5D;
-	private static final double MAX_EXTENDED_RUN_UP_LEVEL_OR_DROP_DISTANCE_SQUARED = 4.0D * 4.0D;
 	private static final double LAUNCH_RADIUS_SQUARED = 0.85D * 0.85D;
 	private static final double LANDING_RADIUS_SQUARED = 1.25D * 1.25D;
 	private static final double MAX_VERTICAL_ERROR = 0.75D;
 	private static final int MIN_VERTICAL_DELTA = -2;
 	private static final int MAX_VERTICAL_DELTA = 1;
-	private static final double TAKEOFF_SPEED_PER_BLOCK = 0.155D;
-	private static final double MIN_TAKEOFF_HORIZONTAL_SPEED = 0.20D;
-	private static final double MAX_TAKEOFF_HORIZONTAL_SPEED = 0.48D;
 
 	/** A run-up crosses at most a few blocks of one crown top; it never becomes general navigation. */
 	static final long MAX_RUN_UP_TICKS = 24L;
@@ -288,19 +283,31 @@ final class PlayerParkourReplay {
 	 * neighbouring stand actually carrying Named.
 	 */
 	static boolean touchdownCompletes(
-			PlayerParkourTrail.Link link,
+				PlayerParkourTrail.Link link,
 			double landingStandY,
 			BlockPos actualStand,
 			double actualStandY,
 			double actorX,
 			double actorY,
 			double actorZ) {
-		if (link == null) {
+		return link != null && touchdownCompletes(
+				link.landing(), landingStandY, actualStand, actualStandY, actorX, actorY, actorZ);
+	}
+
+	static boolean touchdownCompletes(
+				BlockPos landing,
+				double landingStandY,
+				BlockPos actualStand,
+				double actualStandY,
+				double actorX,
+				double actorY,
+				double actorZ) {
+		if (landing == null) {
 			return false;
 		}
-		double landingY = Double.isFinite(actualStandY) && logicallyAdjacent(actualStand, link.landing())
+		double landingY = Double.isFinite(actualStandY) && logicallyAdjacent(actualStand, landing)
 				? actualStandY : landingStandY;
-		return Double.isFinite(landingY) && near(link.landing(), landingY, actorX, actorY, actorZ, LANDING_RADIUS_SQUARED);
+		return Double.isFinite(landingY) && near(landing, landingY, actorX, actorY, actorZ, LANDING_RADIUS_SQUARED);
 	}
 
 	private static boolean logicallyAdjacent(BlockPos first, BlockPos second) {
@@ -362,37 +369,7 @@ final class PlayerParkourReplay {
 	 * harder rising case and short/standing/demonstrated takeoffs at the established 3.5-block envelope.
 	 */
 	static double maxHorizontalDistanceSquared(int verticalDelta, boolean extendedRunUp) {
-		return extendedRunUp && verticalDelta <= 0
-				? MAX_EXTENDED_RUN_UP_LEVEL_OR_DROP_DISTANCE_SQUARED
-				: MAX_BASE_HORIZONTAL_DISTANCE_SQUARED;
-	}
-
-	static Vec3d takeoffVelocity(PlayerParkourTrail.Link link, double verticalVelocity) {
-		if (link == null) {
-			return new Vec3d(0.0D, verticalVelocity, 0.0D);
-		}
-		return takeoffVelocity(link, link.launch().getX() + 0.5D, link.launch().getZ() + 0.5D, verticalVelocity);
-	}
-
-	/**
-	 * Aims from where the actor actually stands to the landing center. An off-center takeoff
-	 * (anywhere inside the launch radius) otherwise flies parallel to the planned line and lands
-	 * off-center, which compounds across consecutive hops.
-	 */
-	static Vec3d takeoffVelocity(PlayerParkourTrail.Link link, double actorX, double actorZ, double verticalVelocity) {
-		if (link == null) {
-			return new Vec3d(0.0D, verticalVelocity, 0.0D);
-		}
-		double dx = link.landing().getX() + 0.5D - actorX;
-		double dz = link.landing().getZ() + 0.5D - actorZ;
-		double distance = Math.sqrt(dx * dx + dz * dz);
-		if (distance < 0.0001D) {
-			return new Vec3d(0.0D, verticalVelocity, 0.0D);
-		}
-		double speed = Math.max(
-				MIN_TAKEOFF_HORIZONTAL_SPEED,
-				Math.min(MAX_TAKEOFF_HORIZONTAL_SPEED, distance * TAKEOFF_SPEED_PER_BLOCK));
-		return new Vec3d(dx / distance * speed, verticalVelocity, dz / distance * speed);
+		return CrossedMotionModel.maxHorizontalDistanceSquared(verticalDelta, extendedRunUp);
 	}
 
 	/** At the forward-edge target, with only a small longitudinal lag and bounded side error. */
