@@ -36,17 +36,69 @@ Branch:
 feature/parkour-pursuit
 
 Latest committed source-bearing commit:
-c3a82723361696e05337cf4e7128e17ed029f4df
+c8d4c2fbd7d7ba5a9bceada8904b11e79197c5ba
 
 Short source commit:
-c3a8272
+c8d4c2f
 
 Commit message:
-Prevent autonomous parkour ping-pong
+Add predictive parkour pursuit routing
 
-The autonomous parkour source and tests up to `c3a8272` are committed and pushed to `origin/feature/parkour-pursuit`.
+The predictive parkour source and tests up to c8d4c2f are committed and pushed to origin/feature/parkour-pursuit. Current branch HEAD is 6b20218 (Expand deploy-ready change reporting); the newer 2026-09-29/30 gameplay changes described below remain validated/deployed but uncommitted.
 
 IMPORTANT (2026-09-28 evening): the pursuit route milestone described in "Pursuit route milestone" below is implemented, validated and deployed to Prism, but its source is still UNCOMMITTED in the local working tree on top of `95bcdd4` (`Add Opus parkour architecture brief`). Commit it before any branch switch or cleanup.
+
+### 2026-09-30 23:42 parkour quality-pass deployment
+
+The current dirty parkour tree received another focused quality pass and was deployed. New fixes in this pass:
+
+- grounded autonomous run-up now replans before takeoff when the committed route no longer makes pursuit progress after the player closes inside it
+- elevated route selection establishes the viable canopy pool before applying the soft recent-reverse preference, so that preference cannot erase the only elevated continuation and force a drop
+- replay refreshes its grounded run-up floor before evaluating drop tolerance, allowing valid fractional-height support transitions to remain in approach instead of falsely aborting
+- autonomous planner failure now emits a `NO_ROUTE` terrain-debug receipt, which made live physical-validation failures directly diagnosable
+- the canopy-continuity GameTest fixture now clears the arena ceiling above the elevated route; the previous bedrock ceiling intersected the real jump arc at physics tick 3 and made the expected jump physically impossible
+
+Focused regressions cover stale run-up progress, reverse-preference canopy preservation, fractional-height grounded run-up, and the three-hop canopy frontier. Final validation: JUnit 460/460, Semgrep production findings 0, `git diff --check` clean, all 266 required GameTests green, and final `clean build --no-daemon --console=plain --max-workers=2` exit 0. One unrelated `namedCrewRefusesTheSameDamagingFall` GameTest flaked once during the release sequence and passed unchanged on the immediate rerun and final clean build.
+
+Deployment: built `build/libs/crossed-nomad-0.1.0.jar`, 731,537 bytes, SHA-256 `30E4DC5CDB5BB0AE21AB99F518C329133C5A129E1A56A84244B1252910811177`. Previous active SHA-256 was `8FB2F77770381BA9683414F0A6CC16659ECCC844697F4EFD4EF1432A0CCAA251`; backup is `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260930-234259771-crossed-nomad-0.1.0.jar`. Installed hash matches the build and exactly one active `crossed-nomad*.jar` is present.
+
+### 2026-10-01 00:13 adversarial parkour quality-pass deployment
+
+An autonomous deterministic adversarial pass continued from the 23:42 deployment instead of waiting for user gameplay. It reproduced and fixed additional first-wrong-transition failures across moving-target cutbacks, partial-height supports, deeper canopy search, and elevated-route retention:
+
+- a grounded active run-up now replans with reason `elevation` if its active hop descends but the predicted player has risen to the current crown height or above before takeoff
+- active-run-up reconsideration now uses the same normalized logical parkour stand as admission/run-up geometry, so slab/partial-height actor Y cannot hide that elevation invalidation
+- `PursuitTargetPredictor` uses the minimum reliable recent window when a sustained cutback clearly opposes or cancels the ten-tick trend; a five-tick reversal can no longer disappear as zero motion while a reversible run-up continues along the old course
+- replay launch/landing proximity now uses real world-backed stand surface heights rather than only discrete feet-cell Y, so valid carpet/snow-like thin supports are not falsely rejected
+- those stand heights are refreshed during replay ticks after live geometry revalidation, so a still-safe support changing height while Named is approaching/airborne cannot leave replay comparing against a stale surface snapshot
+- deeper beam search keeps route diversity without wasting spare beam slots on a hard two-siblings-per-first-hop ceiling; a third sibling can survive when it is the only branch that completes a four-hop route
+- when pursuing a level/higher target, the fixed-width deeper beam preserves at least one all-elevated partial branch so closer lower prefixes cannot erase the only later canopy continuation before it becomes eligible
+- once a bounded elevated continuation exists, final route selection now restricts the candidate route itself to landings at/above launch height, rather than merely requiring its first hop to be non-descending
+
+Focused RED regressions were observed before the owner-level fixes for each new behavior. Final validation on the deployed source: focused neighboring parkour suites green; full JUnit **467/467** with 0 failures/errors; standalone required GameTests **266/266**; Semgrep 1.178.0 on the five changed production AI files **0 findings**; `git diff --check` clean; final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 1m35s with all 266 required GameTests passing again.
+
+Deployment: remapped JAR `build/libs/crossed-nomad-0.1.0.jar`, **732,991 bytes**, SHA-256 `78A801360F5FC97911931412CF731075D5F347E716A9BF7BBAF1DBA975BA4AE9`. Replaced active SHA-256 `30E4DC5CDB5BB0AE21AB99F518C329133C5A129E1A56A84244B1252910811177`; verified backup `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261001-001340473-crossed-nomad-0.1.0.jar` has that exact old hash. Installed hash equals the new build and exactly one active Crossed JAR remains.
+
+One conservative planner limitation was identified but intentionally not changed in this release: `runUpClear` validates the full axis-aligned rectangle between a stand and diagonal takeoff, so an off-corridor crown hole can reject a physically plausible diagonal run-up. Replacing that with a swept-footprint corridor needs an explicit body-width safety proof; do not loosen it to a centerline-only check merely to gain routes.
+
+### 2026-10-01 00:28 swept run-up corridor deployment
+
+Continued autonomously from deployed SHA-256 `78A801360F5FC97911931412CF731075D5F347E716A9BF7BBAF1DBA975BA4AE9`, preserving the existing dirty tree and leaving the malformed untracked `C…/` directory untouched. The previously documented diagonal-run-up limitation is now resolved with an explicit support/body-width split rather than a centerline shortcut:
+
+- planner run-up support uses exact 2-D voxel traversal through only the stand cells actually entered by the center path; irrelevant holes elsewhere in the old axis-aligned rectangle no longer erase a valid diagonal/sideways run-up
+- planner `View.runUpClear` still receives the search-owned cached stand predicate, preserving the stand-check budget on dense crowns instead of bypassing the cache
+- live run-up validation separately checks the mob's full body footprint, keeping unsupported-air policy distinct from collision clearance
+- collision safety is exact rather than sample-only: each relevant collision-shape AABB is expanded horizontally by Named's half-width and the center segment is slab-tested against that Minkowski-expanded box, catching thin 1/16 shapes that can fit entirely between 0.20 pose samples
+- sampled poses remain as a secondary live check, while exact collision geometry is the safety proof
+- real support surface heights are tracked across the run-up and adjacent supports may differ only within the mob's actual step height; e.g. carpet-top `7.0625` -> full-block top `8.0` is no longer falsely treated as level ground, while slab `7.5` -> block `8.0` remains reachable
+- execution-time APPROACH validation no longer assumes the normalized stand-cell center: it traces exact entered support cells and full-body collision from Named's actual current X/Z to `PlayerParkourReplay.takeoffEdge(link)`, closing the imperfect-landing/off-center corner-clip gap while nominal future-hop planning remains centered and bounded
+- grounded player observations now feed `PursuitTargetPredictor` the same world-normalized logical parkour feet Y used by `PlayerParkourTrail`; fractional supports can no longer make a player appear one logical block too low and suppress elevated-route preservation or reversible run-up elevation replanning
+
+New deterministic regressions cover the safe diagonal with an irrelevant bounding-box hole, a missing actually-entered stand, an irregular-crown route that depends on that diagonal run-up, adjacent body-width collision outside center cells, a 1/16 collision shape entirely between pose samples, unreachable carpet-to-block support height, and normalized fractional-support target prediction. Existing cutback/reversal, replay, imperfect landing, elevated multi-hop, and drop-vs-elevated suites remained green.
+
+Final validation: full JUnit **473/473** with 0 failures/errors; required GameTests **266/266**; Semgrep on the three changed production AI files **0 findings**; `git diff --check` clean; final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 1m47s with all **266/266** required GameTests passing again. One earlier intermediate GameTest invocation hit the existing timing-sensitive `sixteenExhaustedHuntersRetainOneRecoveringBridgeRoute` pacing assertion at a 579-tick gap versus its 600-tick cadence; the immediate final standalone gate and clean-build gate both passed all 266 tests, and no code in that subsystem was changed.
+
+Deployment: remapped JAR `build/libs/crossed-nomad-0.1.0.jar`, **737,132 bytes**, SHA-256 `C9D88EE8477056066ED6D04C3CB1DC98D28AF46032A82AF5ED4DA33C09522343`. Replaced active SHA-256 `78A801360F5FC97911931412CF731075D5F347E716A9BF7BBAF1DBA975BA4AE9`; verified backup `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261001-002810886-crossed-nomad-0.1.0.jar` has that exact old hash. Installed hash equals the new build and exactly one active Crossed JAR remains.
 
 Source files introduced or updated by that commit:
 
@@ -727,9 +779,150 @@ For code changes:
 Do not claim interrupted tests completed.
 Do not redeploy an identical JAR simply to reconstruct history.
 
+## 2026-09-28 PRIME post-Opus parkour review and deployment
+
+PRIME reviewed the predictive pursuit milestone with four independent Chat On Steroids workers covering architecture, pursuit intelligence, physical replay and performance, then independently reconciled their findings against source and required GameTests. The newest real Prism `latest.log` from the user did not contain the parkour debug prefixes, so it was used only for ordinary runtime-error inspection and not as proof of route decisions.
+
+Confirmed first-wrong-transition fixes in the currently deployed working tree:
+
+- autonomous run-up no longer declares the edge reached around the launch-cell center; it must reach the actual forward-edge target within 0.10 blocks longitudinally and 0.10 blocks cross-track before TAKEOFF
+- replay admission now rejects both four-cell-center jumps hidden by shorter recorded player displacement and demonstrated standing takeoffs whose actor-to-landing distance is actually beyond the 3.5-block replay limit
+- demonstrated player-route evidence can rank otherwise viable autonomous routes but cannot promote a route below the planner's minimum real pursuit-progress threshold
+- committed routes are bound to the pursued player's UUID, preventing a replacement player from inheriting stale route intent
+- active autonomous run-up is reconsidered while it is still grounded/reversible; a real target course turn or target replacement cancels the run-up before takeoff, while the airborne jump remains atomic
+- target-turn detection uses the player's predicted motion course when available and an immutable planning-origin positional fallback, so route curvature and shrinking prediction lead do not look like false turns
+- when predictor velocity is unavailable at plan time, the first reliable velocity sample seeds the course baseline instead of being treated as a turn
+- adapted autonomous hops may rebuild their launch from Named's actual stand while retaining the committed landing intent
+- canceling a grounded run-up neutralizes the stale MoveControl target and horizontal velocity rather than letting Named continue toward an abandoned takeoff edge
+- starting parkour no longer discards already-confirmed traversal failure evidence; successful landing clears it, while an aborted run-up can reuse it after the required fresh probe instead of restarting the fallback gate
+
+One required GameTest initially failed after the safer edge rule, but the first wrong transition was in the test observer, not production motion: it counted a transient `isOnGround=false` run-up flicker as jump airtime before any TAKEOFF occurred. The test now latches airborne state only after Named physically rises more than 0.15 blocks above canopy feet height, matching the existing single-gap physical-jump acceptance rule. The original 210-tick deadline and intended elevated landing assertions were not relaxed.
+
+Final validation for this deployed working tree:
+
+- `./gradlew.bat build --no-daemon --console=plain`: BUILD SUCCESSFUL in 1m 56s
+- JUnit: 442/442 passed, 0 failures, 0 errors, 0 skipped
+- required GameTests: 263/263 passed in 1.447 min
+- `git diff --check`: clean
+- static canopy continuity produced physical APPROACH -> TAKEOFF -> COMPLETE -> retained APPROACH -> TAKEOFF after the observer fix
+- moving-canopy pursuit produced a 12-tick first run-up and a 6-tick retained run-up, both followed by physical TAKEOFF/COMPLETE transitions
+
+Deployed artifact:
+
+- path: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`
+- size: 723501 bytes
+- SHA256: `82CA9B93B609EDFB4B815098BE52DD856C1C6239BC8B72FA6617C6B41055B413`
+- deployed/verified: 2026-09-28 22:32 local time
+- active Crossed JAR count after deployment: 1
+
+Backup of the replaced predictive-pursuit artifact:
+
+- `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260928-223216298-crossed-nomad-0.1.0.jar`
+- SHA256: `42C14B17554F158B874D2AC8552E0B915D04748E1FF46F812250B4D3B90C9D5D`
+
+Deferred review items are not established bugs and should not be changed without a concrete live/fixture first wrong transition: the axis-aligned run-up-support rectangle on irregular diagonal crowns, synthetic center-to-center arc validation versus the exact live actor launch point, near-limit rising `+1` jumps, and broader cross-Named planner admission/performance coordination.
+
+## 2026-09-29 irregular-canopy alternate-takeoff fix and deployment
+
+The user supplied `TESTING VIDS/test.mp4` plus two canopy screenshots showing Named choosing successful but irrational detours instead of an apparently better nearby jump. The clip's earliest visibly poor route choice is around 0:02-0:03. The matching Prism `latest.log` did not contain parkour debug receipts for that run, so the video was used as symptom evidence rather than as proof of an internal planner branch.
+
+The concrete first wrong transition reproduced in JUnit was in `AutonomousParkourPlanner.Search.expand()`: candidates from different takeoff cells that reached the same landing were collapsed to one preferred source before source-dependent `jumpClear(source, landing)` validation. On an irregular crown, the preferred short-run-up arc could clip leaves or trunk while another edge had a clear arc to the same useful landing. The blocked preferred arc then erased the landing entirely and forced the planner toward a weaker detour.
+
+Current fix:
+
+- candidates are grouped by landing but same-landing takeoff alternatives survive until physical corridor validation
+- each landing's candidates retain the existing `compareCandidates` order
+- a shared priority queue keeps all unresolved landing groups in global candidate order
+- if the preferred arc is blocked, only that landing's next non-rejected takeoff is reinserted into the global queue
+- every actual `jumpClear` attempt still consumes the existing per-node check budget; rejected exact launch/landing pairs do not consume corridor budget
+- once one takeoff succeeds for a landing, that landing produces one child and no further alternatives are queued
+- complete vanilla-path authority, retained-route admission, and physical replay ownership are unchanged by this planner fix
+
+Focused regression:
+
+- `alternateClearTakeoffToSameLandingSurvivesBlockedPreferredArc`: preferred source -> direct landing is physically blocked, an alternate crown edge -> same direct landing is clear, and a weaker detour exists. The old planner chose the wrong source/detour path; the fixed planner selects the clear alternate takeoff to the direct landing.
+
+Final validation on 2026-09-29:
+
+- full JUnit: 443/443 passed, 0 failures, 0 errors, 0 skipped
+- required GameTests: 263/263 passed in the clean no-daemon run
+- `gradlew.bat build --no-daemon --console=plain`: BUILD SUCCESSFUL in 1m 42s; the build's required GameTest phase again reported all 263 required tests passed
+- `git diff --check`: clean
+- planner-specific suite: 25/25 passed, including dense-canopy validation-budget coverage and the new alternate-takeoff regression
+- independent planner review found no blockers in validation-budget accounting, global candidate ranking, rejection semantics, or vanilla/retained-route integration
+
+Deployed to Prism at 2026-09-29 18:34:13 local time:
+
+- installed path: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`
+- installed size: 725215 bytes
+- installed/build SHA256: `F0766B2ACF09AF47E4FF96112C15BFBAEBF05ACE54DB412E39EF18DDCA2208ED`
+- replaced SHA256: `82CA9B93B609EDFB4B815098BE52DD856C1C6239BC8B72FA6617C6B41055B413`
+- backup: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20260929-183413957-crossed-nomad-0.1.0.jar`
+- backup SHA256: `82CA9B93B609EDFB4B815098BE52DD856C1C6239BC8B72FA6617C6B41055B413`
+- active Crossed JAR count after deployment: 1
+
+One separate code-path risk remains worth testing with live receipts rather than changing speculatively: a still-valid retained multi-hop route can preempt a newly available shortcut until a normal route invalidator fires. The 2026-09-29 source review proved that path exists, but the reported clip had no parkour debug receipts tying that behavior to this incident, so it was deliberately left unchanged.
+
+## 2026-09-30 irregular-crown frontier/fairness hardening and live Prism validation
+
+The user live-tested the F0766B2A...08ED deployment and reported that the visible canopy behavior was still effectively unchanged. The fresh Prism log materially changed the diagnosis: Named was completing the selected physical jump cleanly, then the planner had no useful continuation from the landing crown and later fallback movement/terrain behavior moved it away again. A temporary partial-vanilla rollback guard was RED/GREEN tested, but independent review correctly identified it as a symptom mask that could strand Named after a legitimate landing; that guard was removed before release.
+
+The additional owning planner defects reproduced and fixed were:
+
+- Irregular-crown takeoff preselection: MAX_TAKEOFFS_PER_NODE=8 kept the current stand plus only seven target-nearest edge cells before landing generation. A useful side edge ranked eighth could therefore be erased before the planner knew that the seven nearer edges had no usable jump. The cap was removed; every runUpClear edge inside the already bounded radius-3 crown reaches candidate generation.
+- First-hop frontier truncation: depth-two lookahead previously expanded only the eight best immediate first hops. The planner now keeps all physically validated root first hops (root physical budget remains 24) so a lower-immediate-value staging branch can still reveal the best continuation.
+- Static hop-two quotas: depth-two exploration now uses resumable per-branch Expansion state and a work-conserving round-robin. It spends at most 48 physical hop-two checks total and at most 6 per branch, one branch step per round, so unused checks naturally flow to branches that still have candidates.
+- Stand-probe exhaustion semantics: the 2048-probe cap remains hard, but planning now distinguishes SAFE, UNSAFE, and UNKNOWN. Budget exhaustion returns UNKNOWN instead of pretending the unprobed cell is unsafe/air. Landing, walkable-area, and run-up admission require SAFE; isEdge and planning gap detection require explicit UNSAFE. Execution-side hopFrom keeps its raw live unbudgeted world checks.
+
+The resulting physical-validation bound remains unchanged:
+
+- root: at most 24 jumpClear checks
+- hop two: at most 48 aggregate, at most 6 per first-hop branch
+- depths three/four: beam 6 × 6 checks each
+- global MAX_JUMP_CHECKS: 144
+- global memoized stand probes: 2048
+
+Focused regressions now include:
+
+- irregularCrownKeepsUsefulSideTakeoffEvenWhenCloserEdgesHaveNoJump
+- ninthRankedStagingHopStillReceivesDepthTwoLookahead
+- wideFrontierReusesUnusedDepthTwoBudgetForViableBranch
+- wideFirstHopFrontierDoesNotExhaustStandProbeBudgetDuringPreparation
+- blockedLandingAlternatesCannotStarveUntriedClearLandingWithinBudget
+- exhaustedStandBudgetCannotInventAGapOnAnActuallySupportedFirstStep
+
+The stand-exhaustion fixture was explicitly observed RED before the tri-state change: after exactly 2048 real stand probes, old code physically validated a jump whose first step was actually supported because budget exhaustion had been treated as air. The same focused test is GREEN after the fix.
+
+Final automated release gate on the exact deployed source:
+
+- clean build: gradlew.bat clean build --no-daemon --console=plain -> BUILD SUCCESSFUL in 1m 37s
+- JUnit: 449/449 passed, 0 failures, 0 errors, 0 skipped
+- required GameTests: 264/264 passed during the final clean build
+- git diff --check: clean
+- Semgrep 1.178.0 on the four modified production AI files: 0 findings / 0 errors
+- independent Chat On Steroids planner/full-diff reviews: no deployment blockers
+- independent Claude Code/Opus read-only release review: NO BLOCKERS
+
+Deployed to Prism at 2026-09-30 00:29:19 local time:
+
+- installed/build size: 729027 bytes
+- installed/build SHA256: 8FB2F77770381BA9683414F0A6CC16659ECCC844697F4EFD4EF1432A0CCAA251
+- replaced SHA256: F0766B2ACF09AF47E4FF96112C15BFBAEBF05ACE54DB412E39EF18DDCA2208ED
+- backup: C:\\Users\\Brandon\\AppData\\Roaming\\PrismLauncher\\instances\\crossed\\crossed-nomad-backups\\20260930-002919494-crossed-nomad-0.1.0.jar
+- backup SHA256: F0766B2ACF09AF47E4FF96112C15BFBAEBF05ACE54DB412E39EF18DDCA2208ED
+- active Crossed JAR count after deployment: 1
+
+Real Prism + Carpet + MCPFabric live validation was then run in the integrated MCP Test World against that exact installed SHA. The irregular-crown fixture was rebuilt at three separate coordinate anchors. All three runs independently selected the intended non-obvious side takeoff and completed a real physical jump:
+
+- run 1: 1006,100,1008 -> 1008,100,1010, APPROACH -> TAKEOFF -> COMPLETE
+- run 2: 1056,100,1058 -> 1058,100,1060, APPROACH -> TAKEOFF -> COMPLETE
+- run 3: 1106,100,1108 -> 1108,100,1110, APPROACH -> TAKEOFF -> COMPLETE
+
+Each selected route reported value about 1.19 and planning checks 311/1 (stand/jump). In every run the first terrain-construction receipt appeared only after the tested isolated landing had already completed and the one-hop route reported reason=exhausted. That later construction is an intentional consequence of the synthetic fixture having no elevated continuation between the isolated landing and target; it is not a failure of the side-takeoff acceptance. The original live failure mode -- losing the useful side edge before making the jump -- did not reproduce on the final build.
+
 ## Git preservation
 
-The deployed build is the pursuit route artifact 42C14B17... recorded above. It contains the order-independence fix, the successful-hop anti-ping-pong fix and the pursuit route milestone. The pursuit route milestone source is committed locally as `c8d4c2f` (`Add predictive parkour pursuit routing`).
+The currently deployed build is the 2026-09-30 validated pursuit artifact 8FB2F777...AA251 recorded above. Its gameplay/test changes are validated and deployed but remain uncommitted. Current Git HEAD is 6b20218 (Expand deploy-ready change reporting); the latest committed source-bearing predictive-pursuit milestone remains c8d4c2f (Add predictive parkour pursuit routing).
 
 Latest committed source-bearing commit:
 c8d4c2f (`Add predictive parkour pursuit routing`)
@@ -776,27 +969,117 @@ Latest committed source-bearing commit:
 c8d4c2fbd7d7ba5a9bceada8904b11e79197c5ba
 
 Working tree:
-pursuit route milestone implemented, validated, deployed, and committed; only this handoff sync remains before the final push
+PRIME-reviewed pursuit fixes, same-landing alternate handling, irregular-crown takeoff expansion, work-conserving multi-branch lookahead, stand-budget tri-state hardening, related regressions/GameTests, and this handoff update are validated and deployed but currently uncommitted; preserve them exactly, and preserve the unrelated malformed untracked C.../ directory
 
 Deployed JAR SHA256:
-42C14B17554F158B874D2AC8552E0B915D04748E1FF46F812250B4D3B90C9D5D (721279 bytes, deployed 2026-09-28 21:33:56)
+8FB2F77770381BA9683414F0A6CC16659ECCC844697F4EFD4EF1432A0CCAA251 (729027 bytes, deployed/verified 2026-09-30 00:29 local time)
 
 Active Crossed JAR count in Prism:
 1
 
 Latest full build:
-successful (`gradlew build --no-daemon`, 2m 59s)
+successful (gradlew clean build --no-daemon --console=plain, 1m 37s)
 
 Latest JUnit:
-432/432 passed
+449/449 passed
 
 Latest required GameTests:
-263/263 passed
+264/264 passed
 
 Latest required GameTest runtime:
-2.295 min
+1.074 min in the final clean build
 
 Current next goal:
-live-test the deployed pursuit route milestone on a real tree canopy with terrain debug enabled and pair the video with `latest.log` receipts; encode the first wrong live transition as a RED regression
+the final 8FB2F777...AA251 build has already passed three synthetic live Prism irregular-crown repetitions. The next meaningful gameplay evidence should come from the user's natural moving tree-canopy chase rather than more speculative planner changes. If a remaining failure appears, pair video time with the terrain/parkour debug log, identify the first wrong transition, then RED-first fix only that owner.
 
 That is the state to continue from.
+
+### 2026-10-01 00:51 planner/execution consistency and beam-diversity deployment
+
+- Reconciled the pass from installed `C9D88EE8477056066ED6D04C3CB1DC98D28AF46032A82AF5ED4DA33C09522343` (737,132 bytes), exactly one active Crossed JAR. The intentionally dirty tree was preserved and the malformed untracked directory remained untouched. Runtime checks found no game; only the Gradle MCP helper Java process was present before heavy work.
+- Proved the late-audit root mismatch RED: stand-center planning admitted an elevated first hop while Named's real off-center swept body path could not reach that takeoff, allowing the impossible elevated route to crowd out a clear lower alternative.
+- Added `AutonomousParkourPlanner.View.firstHopExecutable(...)` and root-only world preflight inside the existing bounded candidate loop. The preflight mirrors live replay admission instead of loosening jump/collision/support rules, so a bad first-hop candidate is rejected before route policy can suppress its executable alternative.
+- Found a sibling imperfect-landing contract mismatch: replay deliberately permits immediate TAKEOFF when run-up support is unavailable but the actor is already within launch radius, while the new preflight rejected every `runUpClear=false` case and commit validated from the unreachable takeoff edge. Added `parkourValidationOrigin(...)`; preflight now uses a temporary replay admission check, and both preflight/commit validate from the takeoff edge only for a real supported run-up, otherwise from Named's actual pose.
+- Added deterministic regressions `offCenterBlockedElevatedRunUpCannotCrowdOutClearDropAlternative` and `blockedRunUpImmediateTakeoffValidatesFromActorsActualPosition`.
+- Adversarial beam review found a separate first-wrong-transition: one dead-end elevated prefix could occupy the only elevation-preservation slot and prune the viable sideways multi-hop continuation, authorizing a closer drop. A stronger three-hypothesis fixture proved that a fixed quota of two was still insufficient.
+- Final beam rule remains bounded at width 6 but preserves distinct all-elevated first-hop hypotheses up to `BEAM_WIDTH - 1`, explicitly reserving one fallback slot while maximizing elevated route diversity until the next bounded layer can reveal which sub-threshold prefix actually continues. Regressions: `deadEndElevatedPrefixCannotPruneOnlyViableElevatedContinuation` and `thirdElevatedHypothesisCanOwnOnlyBoundedContinuation`. Existing same-first-hop third-sibling coverage remained green and was not reworked.
+- Existing adversarial suites for diagonal/sideways swept run-ups, irregular crowns, fractional supports, moving-target cutbacks/reversals, route commitment/replay, multi-hop elevated pursuit, and drop-vs-elevated choices remained green. No canopy/frontier work was reopened without new evidence.
+- Final validation on the actual release source: focused planner/traversal/commitment/replay/predictor suites green; full JUnit `477/477`; Semgrep `0 findings` on the five production parkour AI files; `git diff --check` clean; standalone required GameTests `266/266`; final `clean build` successful in `1m44s` and again passed `266/266` GameTests.
+- An intermediate artifact `7DC2616665623BE9273A7F98C924A31805AF86EC2EF0604F9296B845B88589AB` (738,275 bytes) was briefly deployed after the first complete gate. A late worker report then produced the stronger three-elevated-hypothesis RED, so that artifact was treated as intermediate, not final. Its backup before final replacement is `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261001-005125898-crossed-nomad-0.1.0.jar`, hash verified equal to `7DC26166...`.
+- The original `C9D88EE8...` build was backed up before the intermediate deployment at `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261001-004606753-crossed-nomad-0.1.0.jar`, hash verified equal to `C9D88EE8...`.
+- Final deployed artifact: `17D0D29C2EF6BA682514D04C7BACB012925603C01B83F75BC3CED8C8408D5950`, 738,278 bytes. Build and installed hashes match and final active Crossed JAR count is exactly 1.
+
+### 2026-10-01 01:44 live pursuit, thin-support admission, and elevated-beam diversity deployment
+
+- Resumed from the installed `17D0D29C2EF6BA682514D04C7BACB012925603C01B83F75BC3CED8C8408D5950` artifact with exactly one active Crossed JAR. The intentional dirty pursuit tree was preserved and the malformed untracked `C.../` path remained completely untouched.
+- Before changing the installed artifact, ran a fresh real Prism pursuit in `MCF Test World` on a three-crown unsupported-gap fixture. Named selected a two-hop planned route `3,100,-1 -> 6,100,-1 -> 12,100,1`, completed the first physical jump, retained the second hop, then completed the second physical jump. Fresh `latest.log` showed `APPROACH -> TAKEOFF -> COMPLETE` for both hops with no replay abort or construction before the tested route completed. A target cutback/teleport was also injected afterward; it produced no new consequential parkour failure.
+- Fresh current-source adversarial audit found one new beam first-wrong-transition distinct from the resolved third-sibling case: a width-6 all-elevated beam could be saturated by redundant siblings from already-represented first hops and prune a lower-ranked distinct elevated first-hop hypothesis that owned the only good bounded continuation. Added deterministic regression `redundantElevatedSiblingsCannotCrowdOutDistinctElevatedFirstHop`. Owner fix keeps the beam width unchanged, preserves distinct elevated first-hop hypotheses up to `BEAM_WIDTH - 1`, evicts the worst redundant elevated sibling before sacrificing the fallback slot, and updates diversity counts only after a candidate is actually admitted. Adjacent five-distinct-first-hop saturation probing stayed green.
+- Fresh replay audit found a separate fractional-support admission mismatch: supported run-up admission still used the legacy integer launch-cell Y for its 4.5-block locality gate, so a carpet-height actor at `7.0625` could be rejected despite world-backed run-up geometry proving the approach safe. Added regression `thinSupportRunUpAdmissionUsesWorldBackedSurfaceClearance`. Owner fix keeps the physical envelope and `MAX_VERTICAL_ERROR` unchanged; the run-up locality gate is now horizontal-only because `runUpClear` is already the world-backed support/body-path/step-height proof. Direct takeoff proximity remains surface-height-aware.
+- Rechecks confirmed the earlier fractional target predictor, active-run-up normalization, imperfect thin-support landing, moving-target recent-course cutback, and blocked-run-up immediate-takeoff findings are already fixed in current source. No stale canopy/frontier or old third-sibling issue was reopened.
+- Final validation after both new fixes: focused regressions green; full JUnit **482/482** with 0 failures/errors; Semgrep `--config auto` on the five production parkour AI files **0 findings**; `git diff --check` clean; standalone required GameTests **266/266** in 1.200 min; final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 1m47s and again passed all **266/266** required GameTests.
+- Final remapped JAR: `1AB69BD575A43752FA7AADF288AFD606D44D35DABB907CAA48282DABA40F603B`, 739,448 bytes. It differs from `17D0D29C...`, so deployment was warranted. The old installed JAR was backed up to `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261001-014401462-crossed-nomad-0.1.0.jar`; backup SHA-256 was verified exactly `17D0D29C2EF6BA682514D04C7BACB012925603C01B83F75BC3CED8C8408D5950`. Installed SHA-256 now equals `1AB69BD575A43752FA7AADF288AFD606D44D35DABB907CAA48282DABA40F603B`, and exactly one active Crossed JAR remains.
+- Post-deploy runtime smoke verification launched the Prism `crossed` instance successfully. Fresh `latest.log` recorded `Initializing Crossed Nomad client` and loaded `crossed_nomad` in the resource manager; the game reached normal client startup without a mod-load failure, then was closed cleanly.
+
+### 2026-10-01 02:15 cutback, imperfect-landing, run-up-step, and deep-beam deployment
+
+- Resumed from installed `1AB69BD575A43752FA7AADF288AFD606D44D35DABB907CAA48282DABA40F603B` (739,448 bytes), exactly one active Crossed JAR. The intentional dirty pursuit tree was preserved and the malformed untracked `C.../` path remained completely untouched.
+- Fresh real Prism survival pursuit first stressed the newest runtime contracts. A debug Named continuously pursued through a sustained W -> A -> D course sequence, exercising a 90-degree cutback followed by a 180-degree reversal without losing the pursuit objective. A separate unsupported-gap fixture landed on a bottom-slab fractional support and logged `APPROACH -> TAKEOFF -> COMPLETE` with no replay abort. A broader irregular two-hop fixture then completed a raised leaves landing followed by a fractional slab landing; the retained second hop started immediately after the first `COMPLETE`, and both hops completed without construction/breach.
+- RED-first replay audit found that nominal-link invalidation could preempt a physically safe neighboring imperfect touchdown after the actor had already been airborne. Added `imperfectNeighborLandingCompletesWhenNominalSupportDisappearsAtTouchdown`. `PlayerParkourReplay.tick` now keeps expiry and in-flight invalidation strict but allows a grounded, finite world-resolved actual stand to classify the touchdown before stale nominal support can force `ABORT`.
+- RED-first predictor audit found a one-tick lateral velocity spike could age into a false >75-degree recent-course turn after two ticks back on the committed heading. Added `oneTickLateralNoiseCannotAgeIntoAFakeRecentTurn`. `recentVelocity` now requires the two latest motion segments to be individually reliable and directionally consistent at the existing 75-degree semantic threshold before exposing a reversible-course signal; smooth prediction remains unchanged.
+- RED-first run-up geometry audit proved a reachable 0.5-block slab-to-full-block step was rejected because generic sampled body poses treated the next support riser as an obstruction. Added required GameTest `reachableSlabToBlockRunUpStepIsNotAFalseCollision`, which failed on the old behavior. Run-up validation now carries exact DDA support cells and real stand heights into the exact swept-body check, exempts only each traversed cell's proven support collision, and conservatively rejects other swept collisions. The old path-global support-height exemption was removed; jump physics, support safety, and body footprint were not loosened.
+- RED-first deep-beam audit found depth >= 3 discarded unused per-layer validation budget: with one surviving beam node, six blocked closer candidates hid the seventh physical candidate that owned the only bounded elevated continuation, authorizing a lower drop. Added `deeperLayerReusesUnusedBeamBudgetForSeventhElevatedCandidate`. Deeper expansion is now work-conserving under the same fixed `BEAM_WIDTH * MAX_DEEP_CHECKS_PER_NODE` layer budget: every beam node receives its historical fair share first, then unused checks are reused round-robin. Beam width and `MAX_JUMP_CHECKS` remain bounded and unchanged.
+- Adjacent audits found no new distinct beam-diversity/retention failure after excluding already-resolved third-sibling/diversity families. The old off-center root mismatch remained protected by root `firstHopExecutable` preflight and was not reopened.
+- Final release validation on the resulting source: full JUnit **485/485** with 0 failures/errors/skips; Semgrep `--config auto` on the five production parkour AI files **0 findings**; `git diff --check` clean; standalone required GameTests **267/267** in 1.068 min; final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 1m38s and again passed all **267/267** required GameTests.
+- Final remapped JAR: `EF422A92EEFF715038A0258C5BB0F76334CF213823A9D6E90318BB51B2DEC5AC`, 739,865 bytes. It differs from `1AB69BD5...`, so deployment was warranted. The prior installed JAR was backed up to `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261001-021458638-crossed-nomad-0.1.0.jar`; backup SHA-256 was verified exactly `1AB69BD575A43752FA7AADF288AFD606D44D35DABB907CAA48282DABA40F603B`. Installed SHA-256 now equals `EF422A92EEFF715038A0258C5BB0F76334CF213823A9D6E90318BB51B2DEC5AC`, and exactly one active Crossed JAR remains.
+- Post-deploy smoke launch at 02:15 loaded the new Prism `crossed` client successfully. Fresh `latest.log` recorded `Initializing Crossed Nomad client` and `crossed_nomad` in the resource manager; no Crossed mod-load failure occurred, then the smoke client was closed.
+
+### 2026-10-02 broad parkour hardening and deployment
+
+- Resumed from installed `EF422A92EEFF715038A0258C5BB0F76334CF213823A9D6E90318BB51B2DEC5AC` (739,865 bytes), exactly one active Crossed JAR. The intentional dirty pursuit tree was preserved throughout and the malformed untracked `C.../` path remained completely untouched.
+- A broad parallel audit covered target prediction/cutbacks, replay touchdown semantics, retained-route replanning, bounded beam search, irregular run-up geometry, natural-vs-terrain priority, jump execution, and adversarial coverage. The resulting matrix exercised 33 parkour scenarios rather than reopening already-fixed historical cases without new evidence.
+- Replay touchdown hardening now rejects a catastrophic miss that lands many blocks below the intended canopy even when X/Z is still inside the nominal landing radius. Valid one-cell-short, fractional-height, neighboring-safe-support, and nominal-support-disappears-after-takeoff touchdowns remain accepted.
+- Retained autonomous routes now use the predictor's first reliable recent course signal for commitment/replan decisions. A sustained 90-degree cutback can therefore invalidate the next still-reversible retained hop as soon as the recent course is reliable instead of waiting an extra tick for the longer smoothed velocity window.
+- Hop-two planner exploration is work-conserving under the existing fixed 48-check layer budget: each first-hop branch receives its fair initial share, then unused checks can reach candidate 7+ on surviving branches instead of being stranded behind an obsolete per-branch ceiling. Global route/jump budgets remain bounded.
+- Grounded parkour stand resolution is now height-aware. On a mixed-height footprint, the resolver chooses the safe support whose real surface height matches the actor before using horizontal proximity, preventing a thin center support from overriding the neighboring full-height surface actually carrying Named.
+- Newly viable natural parkour may preempt a pending *reversible* terrain task. The pending task is retained until parkour actually returns `APPROACH`/`TAKEOFF`; only then does the existing parkour commit path cancel it. The short failed-plan cache is bypassed while reversible terrain is pending so newly appeared geometry is not hidden. Atomic construction jump/landing, breach settlement, and committed opening-fall phases remain fenced by their existing top-of-tick returns.
+- Required regression `newlyViableParkourRetiresPendingConstructionBeforeMutation` intercepts a live bridge `WINDUP`, opens a parkour-only canopy continuation, and checks the first admitted fresh probe. The final run logged `probe=FAILED`, `TraversalCancel reason=autonomous-parkour-start`, then parkour `APPROACH`/`SELECTED` on the same tick with the build budget unchanged.
+- Run-up collision validation now keeps the exact 2-D Minkowski obstacle sweep but computes body Y from the real support shapes physically under Named's footprint at each path interval. This fixes reachable rising/descending half-block transitions without letting a stair's logical cell raise the body before its high tread is actually overlapped. RED receipts: the corrected rising local-height fixture produced exactly 1 required failure out of 269 tests before its owner fix; the descending diagonal straddle fixture produced exactly 1 required failure out of 270; the partial-shape stair fixture produced exactly 1 required failure out of 271. The final shape-aware implementation passes all three plus the earlier thin-obstacle and slab-to-block regressions.
+- Independent support-interval review confirmed the final rule: exact horizontal obstacle clipping, support intervals derived only from collision boxes whose absolute top equals the resolved stand surface, and the maximum stand height among simultaneously overlapped real supports. No tolerance widening or safety relaxation was added.
+- One intermediate required GameTest failure in the existing sealed-oak-funnel targeting fixture was investigated read-only. The run-up changes execute after vanilla fresh-path classification and could not cause its `probe=USABLE` first transition; the unchanged test passed repeated reruns, including both final release gates. No production change was made for that one-off fixture/timing result.
+- Final validation on the exact deployed source: full JUnit **490/490** with 0 failures/errors/skips; Semgrep 1.178.0 `--config auto` on the five production parkour AI files **0 findings**; `git diff --check` clean; standalone required GameTests **271/271** (`BUILD SUCCESSFUL` in 1m53s); final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 2m15s and again passed all **271/271** required GameTests while rebuilding/remapping from scratch.
+- Final remapped JAR: `B731F677D99D576F50DE07D1802E5D938BAA8A92708453A556C0348BD0276304`, 742,765 bytes. The replaced installed SHA was `EF422A92EEFF715038A0258C5BB0F76334CF213823A9D6E90318BB51B2DEC5AC`. Backup: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261002-161353622-crossed-nomad-0.1.0.jar`; its SHA-256 was verified exactly equal to the replaced artifact. Installed SHA-256 now equals `B731F677D99D576F50DE07D1802E5D938BAA8A92708453A556C0348BD0276304`, installed size is 742,765 bytes, and exactly one active `crossed-nomad*.jar` remains.
+- Post-deploy Prism smoke launched the `crossed` instance against that exact installed JAR. Fresh `latest.log` recorded `crossed_nomad 0.1.0`, `Initializing Crossed Nomad client`, and `crossed_nomad` in the resource manager. The only matching exception text was an unrelated Sodium-options class warning; there was no Crossed mod-load error. The smoke Minecraft and Prism processes were then closed cleanly.
+
+### 2026-10-02 parkour quality pass (Claude Code; source/tests only, NOT deployed)
+
+Worked on the existing dirty pursuit tree from installed `B731F677D99D576F50DE07D1802E5D938BAA8A92708453A556C0348BD0276304`; nothing was reset/stashed and the malformed untracked `C.../` path was untouched. No JAR was built for deployment or installed; CoS owns review and deployment of this pass.
+
+Four first-wrong-transition defects were reproduced RED, fixed at the owning logic, and proven GREEN:
+
+- **Planner root/node budget starvation** (`AutonomousParkourPlanner.Search.Expansion`): in a layered canopy more than 24 closer lower landings consumed every root corridor check, so the only elevated staging hop was never validated and a 2-block drop was authorized under a level target (RED: route `(1,10,0)->(5,8,0)`, exactly 24 checks). The symmetric case (many blocked canopy landings) starved the only viable drop and returned no route. While the target is level/higher, non-descending and descending landing hypotheses now alternate for the same unchanged per-node check budget. Regressions: `denseLowerCanopyCannotStarveRootBudgetBeforeElevatedStagingIsValidated`, `blockedElevatedLandingsCannotStarveTheOnlyViableDropUnderALevelTarget`; inverse `lowerTargetDoesNotReserveRootChecksForElevatedLandings`.
+- **Deliberate-descent run-up thrash** (`ParkourRouteCommitment.reconsiderActiveRunUp`): a descent the planner chose while the target was already level (no bounded elevated continuation) was invalidated with `REPLAN reason=elevation` on the first APPROACH tick, re-selected, and invalidated again every tick, so Named never took off. RED GameTest receipts: `SELECTED -> REPLAN elevation phase=APPROACH -> SELECTED` on consecutive ticks. The elevation reconsideration now fires only when the target has risen to the crown since the route was planned. Regressions: JUnit `plannedDescentUnderALevelTargetIsNotReinvalidatedDuringItsOwnRunUp`, required GameTest `namedCrewCommitsToDeliberateDescentUnderLevelTargetWithoutRunUpThrash`.
+- **Run-up across a reachable half-block step-down aborted** (two consecutive transitions): (a) live `isParkourRunUpClear` seeded support cells only from the actor's center cell, so while the footprint still rested on the higher block behind, the exact sweep placed the body at slab height inside that block (ABORT 4 ticks into the run-up); (b) after (a), replay judged the 0.5 free fall against the last grounded floor (ABORT at the third fall tick, `vy=-0.304`). Fixes: live run-up validation also treats safe same-level stand cells under the current footprint (step-reachable from the path) as proven support; the goal now passes the lowest world-proven support of the remaining clear run-up to `PlayerParkourReplay.tick`, whose fall tolerance uses `min(grounded floor, proven support)`. Unproven callers keep the old contract. Regressions: required GameTest `namedCrewRunUpSurvivesReachableHalfBlockStepDown`; JUnit `airborneHalfBlockStepDownOntoProvenRunUpSupportIsNotAFall`, `fallBelowTheProvenRunUpSupportStillAborts`, `unprovenStepDownKeepsTheGroundedFloorTolerance`.
+- **Thin-support run-up triggered a premature vanilla jump** (`CrossedTraversalGoal.steerParkourRunUp`): the run-up steered to the logical feet-cell Y; on carpet-height support that target sits ~0.94 above the real surface, so vanilla `MoveControl` jumped ~0.5 block before the takeoff edge with no replay TAKEOFF. The run-up now steers at the launch's real surface height (identical for full blocks). Regression: required GameTest `namedCrewRunUpOnThinSupportDoesNotTriggerPrematureVanillaJump`.
+
+Validation on the final source: full JUnit **497/497** (0 failures/errors/skips); final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 1m50s with all **274/274** required GameTests (271 previous + 3 new); Semgrep 1.178.0 `--config auto` on the five production parkour AI files **0 findings / 0 errors**; `git diff --check` clean. Each new GameTest was observed RED in a full required run before its fix (exactly 1 required failure each); the planner and commitment JUnit regressions were observed RED before their fixes.
+
+Recorded, intentionally not changed (need CoS/user decision or in-world evidence):
+
+- while a reversible terrain task is pending, the failed-plan cache is bypassed and exact terrain work probes every tick, so a full bounded parkour search can run on every grounded tick of construction (deliberate earlier trade-off for immediate detection of newly viable parkour)
+- `isParkourLinkPhysicallyValid` simulates constant 0.48 b/t horizontal speed that arrives early then drops vertically; vanilla 1.21.1 applies takeoff-tick ground friction (0.546 on leaves) and 0.91/tick air drag, so the validated swept volume differs from the real arc
+- demonstrated player links still preempt a retained autonomous route and are not subject to the elevated-continuation rule (unchanged policy)
+
+### 2026-10-03 00:06 parkour follow-up fixes and deployment (user-directed)
+
+The user asked Claude Code to fix the four open items from the 2026-10-02 pass and then deploy. Each item was reproduced RED (in-world where relevant) before its owner-level fix:
+
+- **Elevation re-plan baseline per hop** (`ParkourRouteCommitment`): the run-up elevation re-check now compares against the target height when the *active hop* was decided (route commit for the first hop, `onHopStarted(now, target)` for retained hops) instead of the route-level plan target. Regression: `targetRisingAfterARetainedDescentWasAcceptedReplansItsRunUp`.
+- **Demonstrated jumps vs autonomous route intent** (`CrossedTraversalGoal.tryStartParkourReplay`): order is now retained autonomous hop (no fresh search) -> demonstrated jumps -> fresh planning -> deferred demonstrated descents. A demonstrated jump that descends while the predicted player is level/higher is deferred behind Named's own planning (same rule as autonomous routes). Required GameTests: `demonstratedDescentDoesNotPreemptElevatedContinuationUnderLevelTarget` (RED: replayed drop to the lower crown), `retainedAutonomousRouteContinuesBeforeUnrelatedDemonstratedLink` (RED: TAKEOFF onto a side crown with no SELECTED right after hop-1 COMPLETE). JUnit `demonstratedDescentIsDeferredOnlyWhileThePlayerIsLevelOrHigher`.
+- **Search cost during construction**: new `util.ParkourTerrainRevision` records per-chunk-section block-change revisions via `ServerWorldParkourTerrainRevisionMixin` (HEAD of `ServerWorld.onBlockChanged`; entries dropped on chunk unload). A failed parkour search now remembers the revision and loaded-chunk count of the region it actually probed and is reused only while those are unchanged (plus the existing 10-tick/2-block keys). The pending-terrain cache bypass was removed. Required GameTests: `unchangedGeometryDoesNotRepeatParkourSearchEveryConstructionTick` (RED: 24 searches in a 60-tick construction window, allowed 14) and `serverBlockChangesAdvanceParkourTerrainRevisionOnlyWhereTheyHappen`; the existing `newlyViableParkourRetiresPendingConstructionBeforeMutation` contract stayed green. JUnit `ParkourTerrainRevisionTest` (3).
+- **Jump validation uses vanilla-faithful motion** (`CrossedTraversalGoal.simulateParkourJump`, used by `isParkourLinkPhysicallyValid`): replaces the constant-speed arc with Named's real 1.21.1 order (replay velocity + MoveControl input, jump, 0.98 forward damping, ground input/friction on the takeoff tick, 0.02 air input and 0.91 drag after, vanilla block collision on Named's real box, head bump zeroes only vertical velocity, airborne side contact zeroes only that component). Acceptance mirrors replay COMPLETE (`PlayerParkourReplay.touchdownCompletes`). Six required sim-vs-reality GameTests compare predicted and real touchdown (level 3, level 4 run-up, -2 drop, +1 rise, diagonal, and a branch just past the crown edge) within 0.25 blocks / 1 tick. Required GameTest `namedCrewTakesFourCellJumpUnderBranchAboveLandingEdge` was RED on the old arc (rejected a clear jump; Named began PLACE_BRIDGE). An offline model's claim that the old arc approved a head-bump fall was disproven in-world (the real jump lands) and was not used as evidence.
+- Consequence: two mixed-roof terrain fixtures now see Named bridge two cells and cross the last open cell under their feet+2 ceiling with a real head-bump hop (one fewer support). Their `supports >= 7` floor now also accepts exactly 6 only when that cell stayed open and Named made an autonomous parkour start; every structural support assertion is unchanged.
+- Flake observed once: `descendingDiagonalRunUpKeepsHigherSupportUntilCleared` failed in one run with an unchanged code path and passed on every later run (arena-isolation flake class).
+
+Validation on the deployed source: full JUnit **502/502**; final `clean build --no-daemon --console=plain --max-workers=2` **BUILD SUCCESSFUL** in 4m10s with all **285/285** required GameTests; Semgrep 1.178.0 `--config auto` on the 8 changed production files **0 findings / 0 errors**; `git diff --check` clean.
+
+Deployment: remapped JAR `build/libs/crossed-nomad-0.1.0.jar`, **753,284 bytes**, SHA-256 `43EE76866CC521CCA9118F2898C4FB1799B8D1CDA11297420C076718045D9E66`. Replaced active SHA-256 `B731F677D99D576F50DE07D1802E5D938BAA8A92708453A556C0348BD0276304`; backup `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261003-000609727-crossed-nomad-0.1.0.jar` verified equal to that hash. Installed hash equals the build and exactly one active `crossed-nomad*.jar` remains. No Minecraft client was running during the swap. No live gameplay with this build has been observed yet.
