@@ -4,14 +4,13 @@ import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
-import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.World;
 
-public class ScatteredCrossedEntity extends AbstractCrossedEntity {
-	public ScatteredCrossedEntity(EntityType<? extends ZombieEntity> entityType, World world) {
+public class ScatteredCrossedEntity extends Crossed {
+	public ScatteredCrossedEntity(EntityType<? extends Crossed> entityType, World world) {
 		super(entityType, world, 6);
 	}
 

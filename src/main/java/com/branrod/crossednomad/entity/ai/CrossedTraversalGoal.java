@@ -9,7 +9,8 @@ import java.util.Set;
 import java.util.WeakHashMap;
 
 import com.branrod.crossednomad.CrossedNomad;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
@@ -17,18 +18,21 @@ import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
 import com.branrod.crossednomad.mixin.EntityNavigationAccessor;
+import com.branrod.crossednomad.mixin.MoveControlAccessor;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationRequest;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
+import com.branrod.crossednomad.util.ParkourTerrainRevision;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.DoorBlock;
 
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.player.PlayerEntity;
@@ -37,6 +41,8 @@ import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
 /**
@@ -44,6 +50,7 @@ import net.minecraft.util.math.Vec3d;
  * and obstruction work is delegated only after fresh route failure.
  */
 public final class CrossedTraversalGoal extends Goal {
+	private static final String GROUND_PURSUIT_DEBUG_TAG = "crossed_nomad.ground_pursuit_debug";
 	private static final int PROBE_INTERVAL = 10;
 	private static final int MAX_PLANS_PER_SERVER_TICK = 4;
 	private static MinecraftServer plannerBudgetServer;
@@ -69,11 +76,47 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final double TERMINAL_EDGE_HOLD_RADIUS_SQUARED = 4.0D;
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
+	private static final double PARKOUR_STAND_VERTICAL_TOLERANCE = 0.75D;
+	private static final long AUTONOMOUS_PARKOUR_RETRY_TICKS = 40L;
+	// Probes fire almost every tick while a player runs. A search that found nothing from this
+	// stand is not repeated until Named moves, the pursuit target shifts, or this window passes.
+	private static final long FAILED_PARKOUR_PLAN_RETRY_TICKS = 10L;
+	private static final double FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED = 4.0D;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private final List<CrossedObjectiveProvider> providers;
 	private final CrossedTraversalGuidance guidance;
 	private final TraversalEscalation escalation = new TraversalEscalation();
+	private final PlayerParkourTrail parkourTrail = new PlayerParkourTrail();
+	private final PlayerParkourReplay parkourReplay = new PlayerParkourReplay();
+	private final PursuitTargetPredictor parkourTargetMotion = new PursuitTargetPredictor();
+	private final ParkourRouteCommitment parkourRoute = new ParkourRouteCommitment();
+	private boolean activeParkourAutonomous;
+	/** Launch origin used by both planning-time and live collision revalidation of the active jump. */
+	private Vec3d activeParkourValidationOrigin;
+	private PlayerParkourTrail.Link lastCompletedAutonomousParkour;
+	private BlockPos failedAutonomousParkourLaunch;
+	private BlockPos failedAutonomousParkourLanding;
+	private long failedAutonomousParkourUntil = Long.MIN_VALUE;
+	private BlockPos failedParkourPlanLaunch;
+	private BlockPos failedParkourPlanTarget;
+	private long failedParkourPlanUntil = Long.MIN_VALUE;
+	/** World region the failed search probed, and its terrain revision/loaded chunks at failure. */
+	private BlockPos failedParkourPlanRegionMin;
+	private BlockPos failedParkourPlanRegionMax;
+	private long failedParkourPlanTerrainRevision;
+	private int failedParkourPlanLoadedChunks;
+	private int autonomousParkourStarts;
+	private int autonomousParkourRoutePlans;
+	private int autonomousParkourRetainedHops;
+	private int autonomousParkourRunUps;
+	private boolean groundPursuitDebugInitialized;
+	private boolean groundPursuitDebugWasOnGround;
+	private Vec3d groundPursuitDebugPreviousPos;
+	private float groundPursuitDebugPreviousYaw;
+	private Path groundPursuitDebugPath;
+	private int groundPursuitDebugNodeIndex = -1;
+	private long groundPursuitDebugRequest = Long.MIN_VALUE;
 	private TraversalObjective objective;
 	private Path ownedPath;
 	private long ownedRequest = -1L;
@@ -161,7 +204,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private long guidanceRawTargetRevision = Long.MIN_VALUE;
 	private long guidanceRawEvidenceRevision = Long.MIN_VALUE;
 
-	public CrossedTraversalGoal(AbstractCrossedEntity mob, List<CrossedObjectiveProvider> providers) {
+	public CrossedTraversalGoal(Crossed mob, List<CrossedObjectiveProvider> providers) {
 		this.mob = mob;
 		this.providers = List.copyOf(providers);
 		this.guidance = new CrossedTraversalGuidance(mob);
@@ -181,6 +224,10 @@ public final class CrossedTraversalGoal extends Goal {
 			clearSchedulerPreflight();
 			return true;
 		}
+		if (this.parkourReplay.isActive()) {
+			clearSchedulerPreflight();
+			return this.mob.isAlive();
+		}
 		TraversalObjective raw = currentObjective(false);
 		cacheSchedulerPreflight(raw);
 		return raw != null;
@@ -192,7 +239,8 @@ public final class CrossedTraversalGoal extends Goal {
 	@Override
 	public boolean canStop() {
 		return !this.construction.isCommittedJumping() && !this.construction.isLanding()
-				&& !this.breach.isSettling() && !this.opening.isCommittedFall();
+				&& !this.breach.isSettling() && !this.opening.isCommittedFall()
+				&& !this.parkourReplay.isActive();
 	}
 
 	@Override
@@ -221,7 +269,14 @@ public final class CrossedTraversalGoal extends Goal {
 		this.guidance.stop();
 		cancelTerrainTask("goal-stopped");
 		this.villageDisruption.cancel();
-		stopOwnedPath();
+		this.parkourReplay.reset();
+		this.activeParkourAutonomous = false;
+		this.lastCompletedAutonomousParkour = null;
+			this.parkourRoute.clear();
+			clearAutonomousParkourFailure();
+			clearFailedParkourPlan();
+			resetGroundPursuitDebug();
+			stopOwnedPath();
 		this.objective = null;
 		this.objectiveAnchor = null;
 		this.progressPosition = null;
@@ -268,6 +323,9 @@ public final class CrossedTraversalGoal extends Goal {
 			} else {
 				tickExactTask(this.mob.getWorld().getTime());
 			}
+			return;
+		}
+		if (this.parkourReplay.isActive() && tickActiveParkourReplay()) {
 			return;
 		}
 					TraversalObjective raw = consumeSchedulerPreflightOrResolve();
@@ -355,8 +413,9 @@ public final class CrossedTraversalGoal extends Goal {
 					// follows the target.
 						this.objectiveAnchor = next;
 			}
-			boolean speedChanged = this.objective != null && Double.compare(this.objective.speed(), next.speed()) != 0;
-			this.objective = next;
+				boolean speedChanged = this.objective != null && Double.compare(this.objective.speed(), next.speed()) != 0;
+				this.objective = next;
+				debugGroundPursuitMotion(now, next, changed, targetDrift);
 			if (speedChanged && this.ownedPath != null && this.mob.getNavigation() instanceof CrossedNavigationRequest request
 					&& request.crossedNomad$getRequestRevision() == this.ownedRequest) {
 				// Vanilla can replace the Path during recalculation without replacing our command.
@@ -503,9 +562,10 @@ public final class CrossedTraversalGoal extends Goal {
 				resetEscalationEvidence();
 				return;
 			}
-			boolean usefulPartial = this.pendingAction == null
-						&& next.kind() != TraversalObjective.Kind.STRUCTURE_SEARCH
-						&& isUsefulPartial(fresh, next);
+					boolean usefulPartial = this.pendingAction == null
+							&& next.kind() != TraversalObjective.Kind.STRUCTURE_SEARCH
+							&& isUsefulPartial(fresh, next);
+					debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
 					boolean sharedRouteConflict = usefulPartial
@@ -608,25 +668,41 @@ public final class CrossedTraversalGoal extends Goal {
 					}
 					return;
 				}
-			if (usefulPartial) {
-				if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
-					rememberOwnedPath(next.target() == null ? 0 : 1, false);
+				if (usefulPartial
+						&& shouldAttemptParkourReplay(complete, true, this.lastProbe)
+						&& tryStartParkourReplay(world, next, now)) {
+					return;
+				}
+				if (usefulPartial) {
+					long requestBefore = groundPursuitDebugRequestRevision();
+					Path pathBefore = this.mob.getNavigation().getCurrentPath();
+					if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
+						rememberOwnedPath(next.target() == null ? 0 : 1, false);
+						debugGroundPursuitReissue(now, next, "useful-partial", requestBefore, pathBefore,
+								this.mob.getNavigation().getCurrentPath());
 					this.adoptedPartialEnd = fresh.getEnd().getBlockPos().toImmutable();
 					this.followingConstructionContinuation = continuationPartial;
 				}
 				if (!continuationPartial) { resetEscalationEvidence(); }
 				return;
 			}
-				if (!complete && this.pendingAction == null) {
-					Path shared = this.guidance.reuse(raw);
-				if (isComplete(shared, raw)) {
-					if (this.mob.getNavigation().startMovingAlong(shared, raw.speed())) { rememberOwnedPath(raw.target() == null ? 0 : 1, false); }
-					resetTerrainPlanBackoff(now);
-					resetEscalationEvidence();
-				return;
-			}
-					if (this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
-				}
+					if (!complete) {
+						if (this.pendingAction == null) {
+							Path shared = this.guidance.reuse(raw);
+							if (isComplete(shared, raw)) {
+								if (this.mob.getNavigation().startMovingAlong(shared, raw.speed())) { rememberOwnedPath(raw.target() == null ? 0 : 1, false); }
+								resetTerrainPlanBackoff(now);
+								resetEscalationEvidence();
+								return;
+							}
+						}
+						if (shouldAttemptParkourReplay(complete, false, this.lastProbe)
+								&& tryStartParkourReplay(world, next, now)) {
+							return;
+						}
+						if (this.pendingAction == null
+								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
+					}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
@@ -642,11 +718,15 @@ public final class CrossedTraversalGoal extends Goal {
 				return;
 			}
 		}
-			if (complete) {
-			if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
+				if (complete) {
+				long requestBefore = groundPursuitDebugRequestRevision();
+				Path pathBefore = this.mob.getNavigation().getCurrentPath();
+				if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
 				// Vanilla may retain an equivalent live Path instead of the supplied object.
-					rememberOwnedPath(next.target() == null ? 0 : 1, false);
-			}
+						rememberOwnedPath(next.target() == null ? 0 : 1, false);
+						debugGroundPursuitReissue(now, next, "complete", requestBefore, pathBefore,
+								this.mob.getNavigation().getCurrentPath());
+				}
 		} else if (changed) {
 			stopOwnedPath();
 		}
@@ -1268,44 +1348,84 @@ public final class CrossedTraversalGoal extends Goal {
 	public int getActiveBreakWindupTicks() { return this.breach.activeBreakWindupTicks(); }
 	public boolean isConstructionActive() { return this.construction.isActive(); }
 	public int getConstructionStarts() { return this.constructionStarts; }
+	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
+	public int getAutonomousParkourRoutePlans() { return this.autonomousParkourRoutePlans; }
+	public int getAutonomousParkourRetainedHops() { return this.autonomousParkourRetainedHops; }
+	public int getAutonomousParkourRunUps() { return this.autonomousParkourRunUps; }
 	public boolean isOpeningActive() { return this.opening.isActive(); }
 	public int getOpeningStarts() { return this.openingStarts; }
 	public boolean isWaterExitActive() { return this.waterExit.isActive(); }
 
-			private TraversalObjective currentObjective(boolean captureRangedVisibility) {
-				if (!this.mob.isAlive() || !(this.mob.getWorld() instanceof ServerWorld world)) {
-					this.targetSnapshot = null;
-					clearGuidanceRawObjective();
-					return null;
-				}
-			CrossedObjectiveProviders.TargetSnapshot targetSnapshot =
-					CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
-			AbstractCrossedEntity leader = CrossedTraversalGuidance.leader(this.mob);
-			LivingEntity leaderTarget = leader == null ? null : leader.getTarget();
-			if (CrossedObjectiveProviders.shouldAdoptLeaderTarget(this.mob, leader, leaderTarget, targetSnapshot.target())) {
-				this.mob.setTarget(leaderTarget);
-				targetSnapshot = CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
-			}
-			this.targetSnapshot = targetSnapshot;
-			for (CrossedObjectiveProvider provider : this.providers) {
-				TraversalObjective candidate = provider.currentObjective(this.mob, targetSnapshot);
+	private TraversalObjective currentObjective(boolean captureRangedVisibility) {
+		if (!this.mob.isAlive() || !(this.mob.getWorld() instanceof ServerWorld world)) {
+			this.targetSnapshot = null;
+			clearGuidanceRawObjective();
+			return null;
+		}
+		CrossedObjectiveProviders.TargetSnapshot targetSnapshot =
+				CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
+		Crossed leader = CrossedTraversalGuidance.leader(this.mob);
+		LivingEntity leaderTarget = leader == null ? null : leader.getTarget();
+		if (CrossedObjectiveProviders.shouldAdoptLeaderTarget(this.mob, leader, leaderTarget, targetSnapshot.target())) {
+			this.mob.setTarget(leaderTarget);
+			targetSnapshot = CrossedObjectiveProviders.TargetSnapshot.capture(this.mob, captureRangedVisibility);
+		}
+		this.targetSnapshot = targetSnapshot;
+		observeParkourTarget(targetSnapshot, world);
+		for (CrossedObjectiveProvider provider : this.providers) {
+			TraversalObjective candidate = provider.currentObjective(this.mob, targetSnapshot);
 			if (candidate != null) {
 				BlockPos pos = candidate.position();
 				BlockPos action = candidate.advisoryActionPos();
-					if (candidate.dimension().equals(world.getRegistryKey())
-							&& world.isInBuildLimit(pos) && world.getWorldBorder().contains(pos)
-							&& world.isChunkLoaded(new ChunkPos(pos).toLong())
-							&& (action == null || world.isInBuildLimit(action) && world.getWorldBorder().contains(action)
-									&& world.isChunkLoaded(new ChunkPos(action).toLong()))) {
-							CrossedObjectiveProviders.retireWarningActivityAfterEarlierWinner(this.providers, this.mob, provider);
-							rememberGuidanceRawObjective(candidate, world);
-							return candidate;
-					}
-			}
+				if (candidate.dimension().equals(world.getRegistryKey())
+						&& world.isInBuildLimit(pos) && world.getWorldBorder().contains(pos)
+						&& world.isChunkLoaded(new ChunkPos(pos).toLong())
+						&& (action == null || world.isInBuildLimit(action) && world.getWorldBorder().contains(action)
+								&& world.isChunkLoaded(new ChunkPos(action).toLong()))) {
+					CrossedObjectiveProviders.retireWarningActivityAfterEarlierWinner(this.providers, this.mob, provider);
+					rememberGuidanceRawObjective(candidate, world);
+					return candidate;
 				}
-				rememberGuidanceRawObjective(null, world);
-				return null;
 			}
+		}
+		rememberGuidanceRawObjective(null, world);
+		return null;
+	}
+
+	private void observeParkourTarget(CrossedObjectiveProviders.TargetSnapshot snapshot, ServerWorld world) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(snapshot.target() instanceof PlayerEntity player)) {
+			this.parkourTrail.reset();
+			this.parkourTargetMotion.reset();
+			return;
+		}
+		observeParkourPlayer(player, world);
+	}
+
+	private void observeParkourPlayer(PlayerEntity player, ServerWorld world) {
+		BlockPos observedFeet = player.getBlockPos();
+		if (player.isOnGround()) {
+			BlockPos normalizedFeet = resolveParkourLaunch(
+					player.getX(), player.getY(), player.getZ(),
+					Math.max(0.1D, player.getWidth() * 0.5D - 0.01D),
+					feet -> isSafeParkourStand(world, feet),
+					feet -> CrossedTerrainGeometry.findStandY(world, feet, player.getWidth()));
+			if (normalizedFeet != null) {
+				observedFeet = normalizedFeet;
+			}
+		}
+		this.parkourTargetMotion.observe(player.getUuid(), player.getPos(), player.isOnGround(), world.getTime(),
+				player.isOnGround() ? observedFeet.getY() : Integer.MIN_VALUE);
+		PlayerParkourTrail.Link link = this.parkourTrail.observe(
+				player.getUuid(), observedFeet, player.getPos(), player.isOnGround(), world.getTime());
+		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[ParkourTrailDebug] mob={} uuid={} player={} launch={} landing={} launchTick={} landingTick={} horizontalDistanceSq={} verticalDelta={}",
+					this.mob.getId(), this.mob.getUuid(), player.getGameProfile().getName(),
+					link.launch(), link.landing(), link.launchTick(), link.landingTick(),
+					link.horizontalDistanceSquared(), link.verticalDelta());
+		}
+	}
 
 				TraversalObjective rawObjective() {
 					clearSchedulerPreflight();
@@ -1624,7 +1744,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean isCloseEnoughToRangedLeader() {
-		AbstractCrossedEntity leader = this.mob.getCrewLeader();
+		Crossed leader = this.mob.getCrewLeader();
 		return leader == null || this.mob.squaredDistanceTo(leader) <= RANGED_MAX_LEADER_DISTANCE_SQUARED;
 	}
 
@@ -1749,6 +1869,1153 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
 		this.mob.setMovementSpeed(0.0F);
 		this.mob.setVelocity(0.0D, velocity.y, 0.0D);
+	}
+
+	private boolean tryStartParkourReplay(ServerWorld world, TraversalObjective next, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+					|| next.kind() != TraversalObjective.Kind.PURSUIT
+					|| !(next.target() instanceof PlayerEntity)
+					|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
+			return false;
+		}
+
+		// A committed autonomous route that still holds is Named's own pursuit decision; continue it
+		// before replaying an unrelated player jump. Fresh planning still comes after demonstrations.
+		if (this.parkourRoute.isActive() && tryStartAutonomousParkour(world, next, now, false)) {
+			return true;
+		}
+
+		// A demonstrated descent under a level/higher player obeys the same elevated-continuation rule
+		// as autonomous routes: it is a fallback only when Named's own planning finds no route.
+		BlockPos pursuitTarget = predictedPursuitTarget(next, now);
+		List<PlayerParkourTrail.Link> deferredDescents = new java.util.ArrayList<>();
+		for (PlayerParkourTrail.Link link : this.parkourTrail.links(now)) {
+			if (!parkourLinkAdvancesTowardObjective(link, next.position())) {
+				continue;
+			}
+			if (demonstratedLinkDescendsUnderElevatedTarget(link, pursuitTarget)) {
+				deferredDescents.add(link);
+				continue;
+			}
+			if (commitParkourReplay(world, link, now, false)) {
+				return true;
+			}
+		}
+
+		if (tryStartAutonomousParkour(world, next, now, true)) {
+			return true;
+		}
+		for (PlayerParkourTrail.Link link : deferredDescents) {
+			if (commitParkourReplay(world, link, now, false)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static boolean demonstratedLinkDescendsUnderElevatedTarget(PlayerParkourTrail.Link link, BlockPos pursuitTarget) {
+		return link != null && pursuitTarget != null
+				&& link.landing().getY() < link.launch().getY()
+				&& pursuitTarget.getY() >= link.launch().getY();
+	}
+
+	/** @param allowPlanning false continues only a retained route and never starts a fresh search. */
+	private boolean tryStartAutonomousParkour(ServerWorld world, TraversalObjective next, long now, boolean allowPlanning) {
+		BlockPos launch = resolveParkourLaunch(this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+				Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D),
+				feet -> isSafeParkourStand(world, feet),
+				feet -> CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
+		if (launch == null) {
+			this.parkourRoute.clear();
+			return false;
+		}
+		BlockPos pursuitTarget = predictedPursuitTarget(next, now);
+		Vec3d pursuitVelocity = this.parkourTargetMotion.velocity(now);
+		Vec3d retentionVelocity = retainedParkourTargetVelocity(this.parkourTargetMotion, now);
+		ParkourProbeBounds probed = new ParkourProbeBounds(launch);
+		AutonomousParkourPlanner.View view = new AutonomousParkourPlanner.View() {
+			@Override
+			public boolean safeStand(BlockPos feet) {
+				probed.include(feet);
+				return isSafeParkourStand(world, feet);
+			}
+
+			@Override
+			public boolean jumpClear(BlockPos source, BlockPos landing) {
+				probed.include(source);
+				probed.include(landing);
+				PlayerParkourTrail.Link candidate = syntheticParkourLink(source, landing, now);
+				return isParkourLinkPhysicallyValid(world, candidate, PlayerParkourReplay.takeoffEdge(candidate));
+			}
+
+			@Override
+			public boolean runUpClear(BlockPos from, BlockPos to, java.util.function.Predicate<BlockPos> cachedSafeStand) {
+				probed.include(from);
+				probed.include(to);
+				return isParkourRunUpCorridorClear(world, from, to);
+			}
+
+			@Override
+			public boolean firstHopExecutable(BlockPos stand, PlayerParkourTrail.Link planned) {
+				probed.include(stand);
+				if (planned != null) {
+					probed.include(planned.launch());
+					probed.include(planned.landing());
+				}
+				return isAutonomousHopGeometryExecutable(world, this, stand, planned, now);
+			}
+		};
+
+		// Continue the committed route without a new search while it still leads toward the
+		// player. The retained hop is rebuilt from Named's real stand and revalidated live.
+		java.util.UUID pursuitTargetId = next.target() instanceof PlayerEntity player ? player.getUuid() : null;
+		ParkourRouteCommitment.Retention retention = this.parkourRoute.retain(
+				launch, pursuitTarget, pursuitTargetId, retentionVelocity, now);
+		if (retention.kind() == ParkourRouteCommitment.Kind.RETAIN) {
+			if (commitAutonomousHop(world, view, launch, retention.nextHop(), now,
+					"source=RETAINED remaining=" + this.parkourRoute.remainingHops()
+							+ " predicted=" + pursuitTarget.toShortString())) {
+				this.parkourRoute.onHopStarted(now, pursuitTarget);
+				this.autonomousParkourRetainedHops++;
+				return true;
+			}
+			retention = ParkourRouteCommitment.Retention.replan("retained-hop-invalid");
+		}
+		if (retention.kind() == ParkourRouteCommitment.Kind.REPLAN) {
+			logAutonomousRoute("REPLAN", launch, pursuitTarget, now, "reason=" + retention.reason());
+			this.parkourRoute.clear();
+		}
+		if (!allowPlanning) {
+			return false;
+		}
+
+			// A negative result is reused only while Named's stand, the pursuit target, and every
+			// block in the region that search probed are unchanged. Terrain that appears before a
+			// reversible construction commits therefore still gets a fresh search on that probe.
+			if (isRecentFailedParkourPlan(world, launch, pursuitTarget, now)) {
+				return false;
+			}
+		this.autonomousParkourRoutePlans++;
+		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRoute(view,
+				AutonomousParkourPlanner.Request.of(launch, pursuitTarget, now)
+						.withRejected(link -> isRejectedAutonomousParkour(link, now))
+						.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
+						.withDemonstratedStands(demonstratedParkourStands(now)))
+				.orElse(null);
+		if (route == null) {
+			logAutonomousRoute("NO_ROUTE", launch, pursuitTarget, now, "planner-empty");
+			noteFailedParkourPlan(world, launch, pursuitTarget, now, probed);
+			return false;
+		}
+		if (!commitAutonomousHop(world, view, launch, route.first(), now, describeRoute(route, next))) {
+			logAutonomousRoute("REJECTED", launch, pursuitTarget, now, "commit-failed " + describeRoute(route, next));
+			noteFailedParkourPlan(world, launch, pursuitTarget, now, probed);
+			return false;
+		}
+		this.parkourRoute.commit(route, pursuitTargetId, pursuitVelocity, now);
+		clearFailedParkourPlan();
+		return true;
+	}
+
+	static Vec3d retainedParkourTargetVelocity(PursuitTargetPredictor predictor, long now) {
+		return predictor == null ? Vec3d.ZERO : predictor.recentVelocity(now);
+	}
+
+	/**
+	 * Starts one planned hop from Named's real stand: a jump straight from here when that is a valid
+	 * takeoff for the planned landing, otherwise a run-up to the planned takeoff edge first. Both the
+	 * run-up support and the jump corridor are revalidated against the live world.
+	 */
+	private boolean commitAutonomousHop(
+			ServerWorld world,
+			AutonomousParkourPlanner.View view,
+			BlockPos stand,
+			PlayerParkourTrail.Link planned,
+			long now,
+			String detail) {
+		if (planned == null) {
+			return false;
+		}
+		PlayerParkourTrail.Link direct = AutonomousParkourPlanner.hopFrom(view, stand, planned.landing(), now, false)
+				.filter(link -> !isRejectedAutonomousParkour(link, now))
+				.orElse(null);
+		if (direct != null) {
+			// Standing behind the takeoff center, Named first steps to the edge on its own cell.
+			return commitParkourReplay(world, direct, now, true, true, false, detail);
+		}
+		if (planned.launch().equals(stand)
+				|| !view.runUpClear(stand, planned.launch(), view::safeStand)) {
+			return false;
+		}
+		boolean extendedRunUp = Math.max(
+				Math.abs(stand.getX() - planned.launch().getX()),
+				Math.abs(stand.getZ() - planned.launch().getZ())) >= AutonomousParkourPlanner.MIN_EXTENDED_RUN_UP;
+		PlayerParkourTrail.Link runUp = AutonomousParkourPlanner.hopFrom(
+				view, planned.launch(), planned.landing(), now, extendedRunUp)
+				.filter(link -> !isRejectedAutonomousParkour(link, now))
+				.orElse(null);
+		return runUp != null && commitParkourReplay(world, runUp, now, true, true, extendedRunUp, detail);
+	}
+
+	/** Same geometry gate as commitAutonomousHop, but without mutating replay/route state. */
+	private boolean isAutonomousHopGeometryExecutable(
+			ServerWorld world,
+			AutonomousParkourPlanner.View view,
+			BlockPos stand,
+			PlayerParkourTrail.Link planned,
+			long now) {
+		if (planned == null) {
+			return false;
+		}
+		PlayerParkourTrail.Link direct = AutonomousParkourPlanner.hopFrom(view, stand, planned.landing(), now, false)
+				.filter(link -> !isRejectedAutonomousParkour(link, now))
+				.orElse(null);
+		if (direct != null) {
+			return canCommitParkourReplayGeometry(world, direct, now, true, false);
+		}
+		if (planned.launch().equals(stand)
+				|| !view.runUpClear(stand, planned.launch(), view::safeStand)) {
+			return false;
+		}
+		boolean extendedRunUp = Math.max(
+				Math.abs(stand.getX() - planned.launch().getX()),
+				Math.abs(stand.getZ() - planned.launch().getZ())) >= AutonomousParkourPlanner.MIN_EXTENDED_RUN_UP;
+		PlayerParkourTrail.Link runUp = AutonomousParkourPlanner.hopFrom(
+				view, planned.launch(), planned.landing(), now, extendedRunUp)
+				.filter(link -> !isRejectedAutonomousParkour(link, now))
+				.orElse(null);
+		return runUp != null && canCommitParkourReplayGeometry(world, runUp, now, true, extendedRunUp);
+	}
+
+	private boolean canCommitParkourReplayGeometry(
+			ServerWorld world,
+			PlayerParkourTrail.Link link,
+			long now,
+			boolean runUp,
+			boolean extendedRunUp) {
+		boolean runUpClear = runUp && isParkourRunUpClear(world, link);
+		Vec3d actor = new Vec3d(this.mob.getX(), 0.0D, this.mob.getZ());
+		Vec3d validationOrigin = parkourValidationOrigin(link, runUp, runUpClear, actor);
+		boolean valid = isParkourLinkPhysicallyValid(world, link, validationOrigin);
+		double launchStandY = CrossedTerrainGeometry.findStandY(world, link.launch(), this.mob.getWidth());
+		double landingStandY = CrossedTerrainGeometry.findStandY(world, link.landing(), this.mob.getWidth());
+		PlayerParkourReplay.Decision decision = new PlayerParkourReplay().start(
+				link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid,
+				runUpClear, extendedRunUp, launchStandY, landingStandY);
+		return decision == PlayerParkourReplay.Decision.TAKEOFF
+				|| decision == PlayerParkourReplay.Decision.APPROACH;
+	}
+
+	static Vec3d parkourValidationOrigin(
+			PlayerParkourTrail.Link link,
+			boolean runUp,
+			boolean runUpClear,
+			Vec3d actor) {
+		return runUp && runUpClear ? PlayerParkourReplay.takeoffEdge(link) : actor;
+	}
+
+	/** Named is still on the straight supported strip between its stand and the takeoff edge. */
+	private boolean isParkourRunUpClear(ServerWorld world, PlayerParkourTrail.Link link) {
+		return Double.isFinite(parkourRunUpSupportFloor(world, link));
+	}
+
+	/**
+	 * Lowest world-proven support surface on the remaining live run-up, or NaN when that run-up is
+	 * not clear. Replay judges a fall against this real support rather than the last grounded tick.
+	 */
+	private double parkourRunUpSupportFloor(ServerWorld world, PlayerParkourTrail.Link link) {
+		BlockPos stand = resolveParkourLaunch(this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+				Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D),
+				feet -> isSafeParkourStand(world, feet),
+				feet -> CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
+		if (stand == null || link == null) {
+			return Double.NaN;
+		}
+		Vec3d edge = PlayerParkourReplay.takeoffEdge(link);
+		List<BlockPos> cells = AutonomousParkourPlanner.runUpCells(
+				this.mob.getX(), this.mob.getZ(), edge.x, edge.z, stand.getY());
+		double previousStandY = Double.NaN;
+		double minStandY = Double.POSITIVE_INFINITY;
+		double maxStandY = Double.NEGATIVE_INFINITY;
+		Map<BlockPos, Double> supportStandYs = new HashMap<>();
+		for (BlockPos cell : cells) {
+			if (!isSafeParkourStand(world, cell)) {
+				return Double.NaN;
+			}
+			double standY = CrossedTerrainGeometry.findStandY(world, cell, this.mob.getWidth());
+			if (!Double.isFinite(standY)
+					|| Double.isFinite(previousStandY)
+							&& !runUpSupportStepReachable(previousStandY, standY, this.mob.getStepHeight())) {
+				return Double.NaN;
+			}
+			previousStandY = standY;
+			minStandY = Math.min(minStandY, standY);
+			maxStandY = Math.max(maxStandY, standY);
+			supportStandYs.put(cell, standY);
+		}
+		// Mid run-up the center can already be over a lower step while the footprint still rests on
+		// the higher support behind it. That support is real floor under the body, not an obstacle;
+		// only safe stands actually under the current footprint and step-reachable from the path qualify.
+		double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D);
+		double firstStandY = supportStandYs.get(cells.getFirst());
+		for (int cellX : new int[] {(int) Math.floor(this.mob.getX() - halfWidth), (int) Math.floor(this.mob.getX() + halfWidth)}) {
+			for (int cellZ : new int[] {(int) Math.floor(this.mob.getZ() - halfWidth), (int) Math.floor(this.mob.getZ() + halfWidth)}) {
+				BlockPos footprint = new BlockPos(cellX, stand.getY(), cellZ);
+				if (supportStandYs.containsKey(footprint) || !isSafeParkourStand(world, footprint)) {
+					continue;
+				}
+				double standY = CrossedTerrainGeometry.findStandY(world, footprint, this.mob.getWidth());
+				if (Double.isFinite(standY) && runUpSupportStepReachable(standY, firstStandY, this.mob.getStepHeight())) {
+					minStandY = Math.min(minStandY, standY);
+					maxStandY = Math.max(maxStandY, standY);
+					supportStandYs.put(footprint, standY);
+				}
+			}
+		}
+		return isExactParkourRunUpBodySweepClear(
+				world, this.mob.getX(), this.mob.getZ(), edge.x, edge.z,
+				minStandY, maxStandY, supportStandYs) ? minStandY : Double.NaN;
+	}
+
+	/**
+	 * Live run-up validation: exact entered stand cells provide continuous support while sampled
+	 * full-body poses prove that a diagonal/sideways center path does not clip adjacent crown blocks.
+	 */
+	private boolean isParkourRunUpCorridorClear(ServerWorld world, BlockPos from, BlockPos to) {
+		List<BlockPos> cells = AutonomousParkourPlanner.runUpCells(from, to);
+		if (cells.isEmpty()) {
+			return false;
+		}
+		double previousStandY = Double.NaN;
+		double minStandY = Double.POSITIVE_INFINITY;
+		double maxStandY = Double.NEGATIVE_INFINITY;
+		Map<BlockPos, Double> supportStandYs = new HashMap<>();
+		for (BlockPos cell : cells) {
+			if (!isSafeParkourStand(world, cell)) {
+				return false;
+			}
+			double standY = CrossedTerrainGeometry.findStandY(world, cell, this.mob.getWidth());
+			if (!Double.isFinite(standY)
+					|| Double.isFinite(previousStandY)
+							&& !runUpSupportStepReachable(previousStandY, standY, this.mob.getStepHeight())) {
+				return false;
+			}
+			previousStandY = standY;
+			minStandY = Math.min(minStandY, standY);
+			maxStandY = Math.max(maxStandY, standY);
+			supportStandYs.put(cell, standY);
+		}
+		return isExactParkourRunUpBodySweepClear(world, from, to, minStandY, maxStandY, supportStandYs);
+	}
+
+	private boolean isExactParkourRunUpBodySweepClear(
+			ServerWorld world, BlockPos from, BlockPos to, double minStandY, double maxStandY,
+			Map<BlockPos, Double> supportStandYs) {
+		return isExactParkourRunUpBodySweepClear(world,
+				from.getX() + 0.5D, from.getZ() + 0.5D, to.getX() + 0.5D, to.getZ() + 0.5D,
+				minStandY, maxStandY, supportStandYs);
+	}
+
+	private boolean isExactParkourRunUpBodySweepClear(
+			ServerWorld world, double fromX, double fromZ, double toX, double toZ,
+			double minStandY, double maxStandY, Map<BlockPos, Double> supportStandYs) {
+		if (!Double.isFinite(minStandY) || !Double.isFinite(maxStandY)) {
+			return false;
+		}
+		double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D);
+		double height = Math.max(1.0D, this.mob.getHeight() - 0.02D);
+		int minX = (int) Math.floor(Math.min(fromX, toX) - halfWidth);
+		int maxX = (int) Math.floor(Math.max(fromX, toX) + halfWidth);
+		int minZ = (int) Math.floor(Math.min(fromZ, toZ) - halfWidth);
+		int maxZ = (int) Math.floor(Math.max(fromZ, toZ) + halfWidth);
+		int minY = (int) Math.floor(minStandY + 0.01D);
+		int maxY = (int) Math.floor(maxStandY + height);
+		for (int x = minX; x <= maxX; x++) {
+			for (int y = minY; y <= maxY; y++) {
+				for (int z = minZ; z <= maxZ; z++) {
+					BlockPos pos = new BlockPos(x, y, z);
+					for (Box local : world.getBlockState(pos).getCollisionShape(world, pos).getBoundingBoxes()) {
+						Box collision = local.offset(x, y, z);
+						Double supportTop = supportStandYs == null ? null : supportStandYs.get(pos.up());
+						// Only the proven support beneath a traversed center cell is exempt as floor/step
+						// geometry. A path-global height exemption can hide an adjacent low obstacle.
+						if (supportTop != null && collision.maxY <= supportTop + 1.0E-6D) {
+							continue;
+						}
+						if (collision.maxY <= minStandY + 1.0E-6D
+								|| collision.minY >= maxStandY + height) {
+							continue;
+						}
+				if (runUpSweepIntersectsAtLocalHeight(
+						world, fromX, fromZ, toX, toZ, halfWidth, height, collision, supportStandYs)) {
+					return false;
+				}
+					}
+				}
+			}
+		}
+			return true;
+		}
+
+		private static boolean runUpSweepIntersectsAtLocalHeight(
+				ServerWorld world,
+				double fromX, double fromZ, double toX, double toZ,
+				double halfWidth, double height, Box collision, Map<BlockPos, Double> supportStandYs) {
+			if (world == null || collision == null || supportStandYs == null || supportStandYs.isEmpty()
+					|| halfWidth < 0.0D || height <= 0.0D) {
+				return false;
+			}
+			double dx = toX - fromX;
+			double dz = toZ - fromZ;
+			double[] obstacleInterval = {0.0D, 1.0D};
+			if (!clipRunUpAxis(fromX, dx, collision.minX - halfWidth, collision.maxX + halfWidth, obstacleInterval)
+					|| !clipRunUpAxis(fromZ, dz, collision.minZ - halfWidth, collision.maxZ + halfWidth, obstacleInterval)) {
+				return false;
+			}
+
+			List<double[]> supportIntervals = new java.util.ArrayList<>();
+			List<Double> breakpoints = new java.util.ArrayList<>();
+			breakpoints.add(obstacleInterval[0]);
+			breakpoints.add(obstacleInterval[1]);
+			for (Map.Entry<BlockPos, Double> entry : supportStandYs.entrySet()) {
+				BlockPos cell = entry.getKey();
+				double standY = entry.getValue();
+				if (cell == null || !Double.isFinite(standY)) {
+					continue;
+				}
+
+				BlockPos floorPos = cell.down();
+				for (Box localSupport : world.getBlockState(floorPos)
+						.getCollisionShape(world, floorPos).getBoundingBoxes()) {
+					Box support = localSupport.offset(floorPos.getX(), floorPos.getY(), floorPos.getZ());
+					if (Math.abs(support.maxY - standY) > 1.0E-6D) {
+						continue;
+					}
+					double[] interval = {0.0D, 1.0D};
+					if (!clipRunUpAxis(fromX, dx, support.minX - halfWidth, support.maxX + halfWidth, interval)
+							|| !clipRunUpAxis(fromZ, dz, support.minZ - halfWidth, support.maxZ + halfWidth, interval)) {
+						continue;
+					}
+					double start = Math.max(interval[0], obstacleInterval[0]);
+					double end = Math.min(interval[1], obstacleInterval[1]);
+					if (start > end) {
+						continue;
+					}
+					supportIntervals.add(new double[] {start, end, standY});
+					breakpoints.add(start);
+					breakpoints.add(end);
+				}
+			}
+			if (supportIntervals.isEmpty()) {
+				return true;
+			}
+
+			// Support overlap changes only at these exact interval boundaries. At each boundary and
+			// each open interval between them, the body rides the highest proven support top actually
+			// under its footprint. Partial-shape blocks such as stairs therefore raise the body only
+			// over their real top-bearing collision footprint, not merely on logical-cell overlap.
+			breakpoints.sort(Double::compare);
+			for (int point = 0; point < breakpoints.size(); point++) {
+				double t = breakpoints.get(point);
+				if (runUpCollisionIntersectsAtSupportHeight(t, height, collision, supportIntervals)) {
+					return true;
+				}
+				if (point + 1 < breakpoints.size() && breakpoints.get(point + 1) > t) {
+					double mid = (t + breakpoints.get(point + 1)) * 0.5D;
+					if (runUpCollisionIntersectsAtSupportHeight(
+							mid, height, collision, supportIntervals)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		private static boolean runUpCollisionIntersectsAtSupportHeight(
+				double t, double height, Box collision, List<double[]> supportIntervals) {
+			double standY = Double.NEGATIVE_INFINITY;
+			for (double[] interval : supportIntervals) {
+				if (t >= interval[0] && t <= interval[1]) {
+					standY = Math.max(standY, interval[2]);
+				}
+			}
+			if (!Double.isFinite(standY)) {
+				return true;
+			}
+			return collision.maxY > standY + 1.0E-6D && collision.minY < standY + height;
+		}
+
+		static boolean runUpSweepIntersects(
+			double fromX, double fromZ, double toX, double toZ, double halfWidth, Box collision) {
+		if (collision == null || halfWidth < 0.0D) {
+			return false;
+		}
+		double minX = collision.minX - halfWidth;
+		double maxX = collision.maxX + halfWidth;
+		double minZ = collision.minZ - halfWidth;
+		double maxZ = collision.maxZ + halfWidth;
+		double dx = toX - fromX;
+		double dz = toZ - fromZ;
+		double[] interval = {0.0D, 1.0D};
+		return clipRunUpAxis(fromX, dx, minX, maxX, interval)
+				&& clipRunUpAxis(fromZ, dz, minZ, maxZ, interval);
+	}
+
+	private static boolean clipRunUpAxis(double origin, double delta, double min, double max, double[] interval) {
+		if (Math.abs(delta) < 1.0E-12D) {
+			return origin >= min && origin <= max;
+		}
+		double first = (min - origin) / delta;
+		double second = (max - origin) / delta;
+		if (first > second) {
+			double swap = first;
+			first = second;
+			second = swap;
+		}
+		interval[0] = Math.max(interval[0], first);
+		interval[1] = Math.min(interval[1], second);
+		return interval[0] <= interval[1];
+	}
+
+	static boolean runUpSupportStepReachable(double fromY, double toY, double maxStepHeight) {
+		return Double.isFinite(fromY) && Double.isFinite(toY) && maxStepHeight >= 0.0D
+				&& Math.abs(toY - fromY) <= maxStepHeight + 1.0E-6D;
+	}
+
+	static boolean sampleRunUpBodyPath(
+			BlockPos from,
+			BlockPos to,
+			double maxStep,
+			java.util.function.BiPredicate<Double, Double> poseClear) {
+		if (from == null || to == null || poseClear == null || from.getY() != to.getY() || maxStep <= 0.0D) {
+			return false;
+		}
+		double fromX = from.getX() + 0.5D;
+		double fromZ = from.getZ() + 0.5D;
+		double toX = to.getX() + 0.5D;
+		double toZ = to.getZ() + 0.5D;
+		return sampleRunUpBodyPath(fromX, fromZ, toX, toZ, maxStep, poseClear);
+	}
+
+	static boolean sampleRunUpBodyPath(
+			double fromX, double fromZ, double toX, double toZ, double maxStep,
+			java.util.function.BiPredicate<Double, Double> poseClear) {
+		if (poseClear == null || maxStep <= 0.0D) {
+			return false;
+		}
+		double span = Math.hypot(toX - fromX, toZ - fromZ);
+		int samples = Math.max(1, (int) Math.ceil(span / maxStep));
+		for (int sample = 0; sample <= samples; sample++) {
+			double t = (double) sample / samples;
+			double x = fromX + (toX - fromX) * t;
+			double z = fromZ + (toZ - fromZ) * t;
+			if (!poseClear.test(x, z)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Where the pursuit is heading: the player's predicted intercept point, else the live objective. */
+	private BlockPos predictedPursuitTarget(TraversalObjective next, long now) {
+		BlockPos predicted = next.target() instanceof PlayerEntity
+				? this.parkourTargetMotion.predict(this.mob.getPos(), now)
+				: null;
+		return predicted != null ? predicted : next.position();
+	}
+
+	private Set<BlockPos> demonstratedParkourStands(long now) {
+		Set<BlockPos> stands = new HashSet<>();
+		for (PlayerParkourTrail.Link link : this.parkourTrail.links(now)) {
+			stands.add(link.launch());
+			stands.add(link.landing());
+		}
+		return stands;
+	}
+
+	private boolean isRecentFailedParkourPlan(ServerWorld world, BlockPos launch, BlockPos target, long now) {
+		return now < this.failedParkourPlanUntil
+				&& launch.equals(this.failedParkourPlanLaunch)
+				&& this.failedParkourPlanTarget != null
+				&& squaredBlockDistance(target, this.failedParkourPlanTarget) <= FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED
+				&& this.failedParkourPlanRegionMin != null
+				&& ParkourTerrainRevision.revision(world, this.failedParkourPlanRegionMin, this.failedParkourPlanRegionMax)
+						== this.failedParkourPlanTerrainRevision
+				&& loadedChunks(world, this.failedParkourPlanRegionMin, this.failedParkourPlanRegionMax)
+						== this.failedParkourPlanLoadedChunks;
+	}
+
+	private void noteFailedParkourPlan(
+			ServerWorld world, BlockPos launch, BlockPos target, long now, ParkourProbeBounds probed) {
+		this.failedParkourPlanLaunch = launch.toImmutable();
+		this.failedParkourPlanTarget = target.toImmutable();
+		this.failedParkourPlanUntil = now + FAILED_PARKOUR_PLAN_RETRY_TICKS;
+		// Stand probes read the floor below; jump arcs and run-up bodies reach about three blocks above.
+		this.failedParkourPlanRegionMin = probed.min().add(-2, -1, -2);
+		this.failedParkourPlanRegionMax = probed.max().add(2, 4, 2);
+		this.failedParkourPlanTerrainRevision = ParkourTerrainRevision.revision(
+				world, this.failedParkourPlanRegionMin, this.failedParkourPlanRegionMax);
+		this.failedParkourPlanLoadedChunks = loadedChunks(
+				world, this.failedParkourPlanRegionMin, this.failedParkourPlanRegionMax);
+	}
+
+	private void clearFailedParkourPlan() {
+		this.failedParkourPlanLaunch = null;
+		this.failedParkourPlanTarget = null;
+		this.failedParkourPlanUntil = Long.MIN_VALUE;
+		this.failedParkourPlanRegionMin = null;
+		this.failedParkourPlanRegionMax = null;
+		this.failedParkourPlanTerrainRevision = 0L;
+		this.failedParkourPlanLoadedChunks = 0;
+	}
+
+	private static int loadedChunks(ServerWorld world, BlockPos min, BlockPos max) {
+		int loaded = 0;
+		for (int chunkX = min.getX() >> 4; chunkX <= max.getX() >> 4; chunkX++) {
+			for (int chunkZ = min.getZ() >> 4; chunkZ <= max.getZ() >> 4; chunkZ++) {
+				if (world.isChunkLoaded(ChunkPos.toLong(chunkX, chunkZ))) {
+					loaded++;
+				}
+			}
+		}
+		return loaded;
+	}
+
+	/** Inclusive bounding box of every cell one parkour search asked the world about. */
+	private static final class ParkourProbeBounds {
+		private int minX;
+		private int minY;
+		private int minZ;
+		private int maxX;
+		private int maxY;
+		private int maxZ;
+
+		private ParkourProbeBounds(BlockPos origin) {
+			this.minX = origin.getX();
+			this.maxX = origin.getX();
+			this.minY = origin.getY();
+			this.maxY = origin.getY();
+			this.minZ = origin.getZ();
+			this.maxZ = origin.getZ();
+		}
+
+		private void include(BlockPos pos) {
+			if (pos == null) {
+				return;
+			}
+			this.minX = Math.min(this.minX, pos.getX());
+			this.minY = Math.min(this.minY, pos.getY());
+			this.minZ = Math.min(this.minZ, pos.getZ());
+			this.maxX = Math.max(this.maxX, pos.getX());
+			this.maxY = Math.max(this.maxY, pos.getY());
+			this.maxZ = Math.max(this.maxZ, pos.getZ());
+		}
+
+		private BlockPos min() {
+			return new BlockPos(this.minX, this.minY, this.minZ);
+		}
+
+		private BlockPos max() {
+			return new BlockPos(this.maxX, this.maxY, this.maxZ);
+		}
+	}
+
+	private static String describeRoute(AutonomousParkourPlanner.Route route, TraversalObjective next) {
+		StringBuilder landings = new StringBuilder();
+		for (PlayerParkourTrail.Link hop : route.hops()) {
+			if (!landings.isEmpty()) {
+				landings.append(" > ");
+			}
+			landings.append(hop.landing().toShortString());
+		}
+		return "source=PLANNED route=[" + landings + "] value=" + String.format(java.util.Locale.ROOT, "%.2f", route.value())
+				+ " predicted=" + route.target().toShortString() + " live=" + next.position().toShortString()
+				+ " checks=" + route.standChecks() + "/" + route.jumpChecks();
+	}
+
+	private boolean commitParkourReplay(
+			ServerWorld world,
+			PlayerParkourTrail.Link link,
+			long now,
+			boolean autonomous) {
+		return commitParkourReplay(world, link, now, autonomous, false, false, null);
+	}
+
+	private boolean commitParkourReplay(
+			ServerWorld world,
+			PlayerParkourTrail.Link link,
+			long now,
+			boolean autonomous,
+			boolean runUp,
+			boolean extendedRunUp,
+			String autonomousDetail) {
+		boolean runUpClear = runUp && isParkourRunUpClear(world, link);
+		Vec3d validationOrigin = parkourValidationOrigin(
+				link, runUp, runUpClear, new Vec3d(this.mob.getX(), 0.0D, this.mob.getZ()));
+		boolean valid = isParkourLinkPhysicallyValid(world, link, validationOrigin);
+		double launchStandY = CrossedTerrainGeometry.findStandY(world, link.launch(), this.mob.getWidth());
+		double landingStandY = CrossedTerrainGeometry.findStandY(world, link.landing(), this.mob.getWidth());
+		PlayerParkourReplay.Decision decision = this.parkourReplay.start(
+				link, now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(), valid,
+				runUpClear, extendedRunUp, launchStandY, landingStandY);
+		if (decision != PlayerParkourReplay.Decision.TAKEOFF && decision != PlayerParkourReplay.Decision.APPROACH) {
+			return false;
+		}
+
+		this.activeParkourAutonomous = autonomous;
+		this.activeParkourValidationOrigin = validationOrigin;
+		if (autonomous) {
+			this.autonomousParkourStarts++;
+			if (decision == PlayerParkourReplay.Decision.APPROACH) {
+				this.autonomousParkourRunUps++;
+			}
+		} else {
+			// Following the player's demonstrated jump replaces any autonomous route intent.
+			this.parkourRoute.clear();
+		}
+		clearTerminalEdgeHold();
+		cancelTerrainTask(autonomous ? "autonomous-parkour-start" : "parkour-replay-start");
+		stopOwnedPath();
+		// Keep fresh failure evidence while parkour is unresolved. Active replay short-circuits
+		// terrain planning, COMPLETE clears the evidence, and ABORT can reuse the earlier failure
+		// after the mandatory same-tick fresh probe instead of waiting through another gate.
+		this.arrived = false;
+		this.nextProbeAt = 0L;
+		if (decision == PlayerParkourReplay.Decision.APPROACH) {
+			steerParkourRunUp(link);
+			logParkourReplay("APPROACH", link, now);
+		} else {
+			steerParkourReplay(link, true);
+			logParkourReplay("TAKEOFF", link, now);
+		}
+		if (autonomous) {
+			logAutonomousParkour("SELECTED", link, now, autonomousDetail);
+		}
+		return true;
+	}
+
+	private boolean tickActiveParkourReplay() {
+		boolean wasRunningUp = this.parkourReplay.isRunningUp();
+		if (!(this.mob.getWorld() instanceof ServerWorld world)
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(this.mob.getTarget() instanceof PlayerEntity player)
+				|| !this.mob.isValidLiveTarget(player)) {
+			if (wasRunningUp) {
+				stopParkourRunUpMotion();
+			}
+			this.parkourReplay.reset();
+			this.activeParkourAutonomous = false;
+			this.activeParkourValidationOrigin = null;
+			this.parkourRoute.clear();
+			return false;
+		}
+
+		observeParkourPlayer(player, world);
+		PlayerParkourTrail.Link link = this.parkourReplay.activeLink();
+		boolean autonomous = this.activeParkourAutonomous;
+		boolean runningUp = this.parkourReplay.isRunningUp();
+		long now = world.getTime();
+		if (autonomous && runningUp) {
+			BlockPos predictedTarget = this.parkourTargetMotion.predict(this.mob.getPos(), now);
+			if (predictedTarget == null) {
+				predictedTarget = player.getBlockPos();
+			}
+			Vec3d targetVelocity = this.parkourTargetMotion.recentVelocity(now);
+			BlockPos runUpStand = resolveActiveParkourRunUpStand(
+					this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+					Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D),
+					feet -> isSafeParkourStand(world, feet),
+					feet -> CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
+			ParkourRouteCommitment.Retention runUpRetention = this.parkourRoute.reconsiderActiveRunUp(
+					runUpStand, predictedTarget, player.getUuid(), targetVelocity, link, now);
+			if (runUpRetention.kind() == ParkourRouteCommitment.Kind.REPLAN) {
+				logAutonomousRoute("REPLAN", this.mob.getBlockPos(), predictedTarget, now,
+						"reason=" + runUpRetention.reason() + " phase=APPROACH");
+				stopParkourRunUpMotion();
+					this.parkourReplay.reset();
+					this.activeParkourAutonomous = false;
+					this.activeParkourValidationOrigin = null;
+					this.parkourRoute.clear();
+				this.nextProbeAt = 0L;
+				this.arrived = false;
+				return false;
+			}
+		}
+		boolean linkValid = isParkourLinkPhysicallyValid(world, link, this.activeParkourValidationOrigin);
+		double liveLaunchStandY = CrossedTerrainGeometry.findStandY(world, link.launch(), this.mob.getWidth());
+		double liveLandingStandY = CrossedTerrainGeometry.findStandY(world, link.landing(), this.mob.getWidth());
+		BlockPos actualGroundedStand = null;
+		double actualGroundedStandY = Double.NaN;
+		if (this.mob.isOnGround()) {
+			BlockPos actualStand = resolveParkourLaunch(
+					this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+					Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D),
+					feet -> isSafeParkourStand(world, feet),
+					feet -> CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
+			if (actualStand != null) {
+				actualGroundedStand = actualStand;
+				actualGroundedStandY = CrossedTerrainGeometry.findStandY(world, actualStand, this.mob.getWidth());
+			}
+		}
+		double runUpSupportFloorY = runningUp ? parkourRunUpSupportFloor(world, link) : Double.NaN;
+		PlayerParkourReplay.Decision decision = this.parkourReplay.tick(
+				now, this.mob.getX(), this.mob.getY(), this.mob.getZ(), this.mob.isOnGround(),
+				linkValid, Double.isFinite(runUpSupportFloorY),
+				liveLaunchStandY, liveLandingStandY, actualGroundedStand, actualGroundedStandY, runUpSupportFloorY);
+		switch (decision) {
+			case APPROACH -> {
+				steerParkourRunUp(link);
+				return true;
+			}
+			case TAKEOFF -> {
+				steerParkourReplay(link, true);
+				if (runningUp) {
+					logParkourReplay("TAKEOFF", link, world.getTime());
+				}
+				return true;
+			}
+			case STEER -> {
+				steerParkourReplay(link, false);
+				return true;
+			}
+			case COMPLETE -> {
+				logParkourReplay("COMPLETE", link, world.getTime());
+				if (autonomous) {
+					this.lastCompletedAutonomousParkour = link;
+					this.parkourRoute.onHopCompleted(link.landing(), world.getTime());
+					logAutonomousParkour("COMPLETE", link, world.getTime());
+				}
+					this.activeParkourAutonomous = false;
+					this.activeParkourValidationOrigin = null;
+				this.progressPosition = this.mob.getPos();
+				this.nextProbeAt = 0L;
+				this.arrived = false;
+				resetEscalationEvidence();
+				return false;
+			}
+			case ABORT -> {
+				logParkourReplay("ABORT", link, world.getTime());
+				if (runningUp) {
+					stopParkourRunUpMotion();
+				}
+				if (autonomous) {
+					noteAutonomousParkourFailure(link, world.getTime());
+					this.parkourRoute.clear();
+					logAutonomousParkour("ABORT", link, world.getTime());
+				}
+					this.activeParkourAutonomous = false;
+					this.activeParkourValidationOrigin = null;
+				this.nextProbeAt = 0L;
+				return false;
+			}
+			case NONE -> {
+				return false;
+			}
+		}
+		return false;
+	}
+
+	private void steerParkourReplay(PlayerParkourTrail.Link link, boolean takeoff) {
+		if (link == null) {
+			return;
+		}
+		double landingX = link.landing().getX() + 0.5D;
+		double landingZ = link.landing().getZ() + 0.5D;
+		double speed = CrossedMotionModel.parkourCommandedSpeed(this.objective == null ? 0.0D : this.objective.speed());
+		this.mob.getLookControl().lookAt(landingX, link.landing().getY() + 0.8D, landingZ, 30.0F, 30.0F);
+		this.mob.getMoveControl().moveTo(landingX, link.landing().getY(), landingZ, speed);
+		if (takeoff) {
+			Vec3d takeoffVelocity = CrossedMotionModel.takeoffVelocity(
+					link.landing(), this.mob.getX(), this.mob.getZ(), this.mob.getVelocity().y);
+			this.mob.setVelocity(takeoffVelocity);
+			this.mob.getJumpControl().setActive();
+		}
+	}
+
+	/** Runs across the crown top to the takeoff cell's forward edge while already facing the landing. */
+	private void steerParkourRunUp(PlayerParkourTrail.Link link) {
+		if (link == null) {
+			return;
+		}
+		double speed = CrossedMotionModel.parkourCommandedSpeed(this.objective == null ? 0.0D : this.objective.speed());
+		Vec3d edge = PlayerParkourReplay.takeoffEdge(link);
+		// Vanilla MoveControl jumps when its target is more than a step above Named and within a block.
+		// On thin supports the logical feet cell sits ~1 above the real surface, so aim at that surface.
+		double surfaceY = CrossedTerrainGeometry.findStandY(this.mob.getWorld(), link.launch(), this.mob.getWidth());
+		this.mob.getLookControl().lookAt(
+				link.landing().getX() + 0.5D, link.landing().getY() + 0.8D, link.landing().getZ() + 0.5D, 30.0F, 30.0F);
+		this.mob.getMoveControl().moveTo(edge.x, Double.isFinite(surfaceY) ? surfaceY : edge.y, edge.z, speed);
+	}
+
+	/** Cancels only a grounded reversible run-up command; airborne replay remains atomic. */
+	private void stopParkourRunUpMotion() {
+		Vec3d velocity = this.mob.getVelocity();
+		this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
+		this.mob.setMovementSpeed(0.0F);
+		this.mob.setVelocity(0.0D, velocity.y, 0.0D);
+	}
+
+	private static PlayerParkourTrail.Link syntheticParkourLink(BlockPos launch, BlockPos landing, long now) {
+		double dx = landing.getX() - launch.getX();
+		double dz = landing.getZ() - launch.getZ();
+		return new PlayerParkourTrail.Link(
+				launch.toImmutable(), landing.toImmutable(), now, now,
+				dx * dx + dz * dz, landing.getY() - launch.getY());
+	}
+
+	private boolean isRejectedAutonomousParkour(PlayerParkourTrail.Link link, long now) {
+		return link != null
+				&& now < this.failedAutonomousParkourUntil
+				&& link.launch().equals(this.failedAutonomousParkourLaunch)
+				&& link.landing().equals(this.failedAutonomousParkourLanding);
+	}
+
+	private void noteAutonomousParkourFailure(PlayerParkourTrail.Link link, long now) {
+		if (link == null) {
+			return;
+		}
+		this.failedAutonomousParkourLaunch = link.launch().toImmutable();
+		this.failedAutonomousParkourLanding = link.landing().toImmutable();
+		this.failedAutonomousParkourUntil = now + AUTONOMOUS_PARKOUR_RETRY_TICKS;
+	}
+
+	private void clearAutonomousParkourFailure() {
+		this.failedAutonomousParkourLaunch = null;
+		this.failedAutonomousParkourLanding = null;
+		this.failedAutonomousParkourUntil = Long.MIN_VALUE;
+	}
+
+	static boolean isImmediateAutonomousParkourReverse(
+			PlayerParkourTrail.Link completed,
+			PlayerParkourTrail.Link candidate) {
+		if (completed == null || candidate == null || !candidate.landing().equals(completed.launch())) {
+			return false;
+		}
+		BlockPos current = candidate.launch();
+		BlockPos previousLanding = completed.landing();
+		return Math.abs(current.getX() - previousLanding.getX()) <= 1
+				&& Math.abs(current.getY() - previousLanding.getY()) <= 1
+				&& Math.abs(current.getZ() - previousLanding.getZ()) <= 1;
+	}
+
+	private boolean isParkourLinkPhysicallyValid(
+			ServerWorld world, PlayerParkourTrail.Link link, Vec3d launchOrigin) {
+		if (world == null || link == null
+				|| !isSafeParkourStand(world, link.launch())
+				|| !isSafeParkourStand(world, link.landing())) {
+			return false;
+		}
+
+		double launchY = CrossedTerrainGeometry.findStandY(world, link.launch(), this.mob.getWidth());
+		double landingY = CrossedTerrainGeometry.findStandY(world, link.landing(), this.mob.getWidth());
+		if (!Double.isFinite(launchY) || !Double.isFinite(landingY)) {
+			return false;
+		}
+
+		double launchX = launchOrigin == null ? link.launch().getX() + 0.5D : launchOrigin.x;
+		double launchZ = launchOrigin == null ? link.launch().getZ() + 0.5D : launchOrigin.z;
+		if (!isParkourPoseClear(world, launchX, launchY, launchZ)) {
+			return false;
+		}
+		// The jump is valid only if Named's real vanilla motion from this takeoff touches down where
+		// replay COMPLETE accepts it; a constant-speed arc misjudged both overhangs and landing ceilings.
+		double requestedSpeed = this.objective == null ? 0.0D : this.objective.speed();
+		CrossedMotionModel.JumpInput input = CrossedMotionModel.captureParkourJump(
+				this.mob, world, link.launch(), link.landing(), launchX, launchY, launchZ, requestedSpeed);
+		return CrossedMotionModel.predictParkourJump(input).completes();
+	}
+
+	private boolean isParkourPoseClear(ServerWorld world, double x, double y, double z) {
+		double halfWidth = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.01D);
+		double height = Math.max(1.0D, this.mob.getHeight() - 0.02D);
+		Box body = new Box(
+				x - halfWidth, y + 0.01D, z - halfWidth,
+				x + halfWidth, y + height, z + halfWidth);
+		return !world.getBlockCollisions(this.mob, body).iterator().hasNext();
+	}
+
+	private boolean isSafeParkourStand(ServerWorld world, BlockPos feet) {
+		if (feet == null
+				|| !world.isInBuildLimit(feet) || !world.isInBuildLimit(feet.up()) || !world.isInBuildLimit(feet.down())
+				|| !world.getWorldBorder().contains(feet)
+				|| !world.isChunkLoaded(new ChunkPos(feet).toLong())) {
+			return false;
+		}
+		BlockState feetState = world.getBlockState(feet);
+		BlockState headState = world.getBlockState(feet.up());
+		BlockState floorState = world.getBlockState(feet.down());
+		return feetState.getCollisionShape(world, feet).isEmpty()
+				&& headState.getCollisionShape(world, feet.up()).isEmpty()
+				&& feetState.getFluidState().isEmpty()
+				&& headState.getFluidState().isEmpty()
+				&& !CrossedTerrainGeometry.isHazardous(feetState)
+				&& !CrossedTerrainGeometry.isHazardous(headState)
+				&& !CrossedTerrainGeometry.isHazardous(floorState)
+				&& Double.isFinite(CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
+	}
+
+	/**
+	 * The stand Named actually occupies for parkour. After an imperfect landing its center can hang
+	 * over the unsupported cell while its footprint still rests on the neighbouring block.
+	 */
+	static BlockPos resolveParkourLaunch(
+			double x,
+			double y,
+			double z,
+			double halfWidth,
+			java.util.function.Predicate<BlockPos> safeStand) {
+		BlockPos feet = BlockPos.ofFloored(x, y, z);
+		if (safeStand.test(feet)) {
+			return feet;
+		}
+		BlockPos aboveFractionalSupport = feet.up();
+		if (safeStand.test(aboveFractionalSupport)) {
+			return aboveFractionalSupport;
+		}
+		BlockPos best = null;
+		double bestDistance = Double.MAX_VALUE;
+		for (int cellY : new int[] {feet.getY(), feet.getY() + 1}) {
+			for (int cellX : new int[] {(int) Math.floor(x - halfWidth), (int) Math.floor(x + halfWidth)}) {
+				for (int cellZ : new int[] {(int) Math.floor(z - halfWidth), (int) Math.floor(z + halfWidth)}) {
+					BlockPos cell = new BlockPos(cellX, cellY, cellZ);
+					if (cell.equals(feet) || cell.equals(aboveFractionalSupport)
+							|| cell.equals(best) || !safeStand.test(cell)) {
+						continue;
+					}
+					double dx = cellX + 0.5D - x;
+					double dz = cellZ + 0.5D - z;
+					double distance = dx * dx + dz * dz;
+					if (distance < bestDistance) {
+						best = cell;
+						bestDistance = distance;
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	static BlockPos resolveParkourLaunch(
+			double x,
+			double y,
+			double z,
+			double halfWidth,
+			java.util.function.Predicate<BlockPos> safeStand,
+			java.util.function.ToDoubleFunction<BlockPos> standY) {
+		if (safeStand == null || standY == null) {
+			return null;
+		}
+		BlockPos feet = BlockPos.ofFloored(x, y, z);
+		java.util.ArrayList<BlockPos> candidates = new java.util.ArrayList<>();
+		candidates.add(feet);
+		candidates.add(feet.up());
+		for (int cellY : new int[] {feet.getY(), feet.getY() + 1}) {
+			for (int cellX : new int[] {(int) Math.floor(x - halfWidth), (int) Math.floor(x + halfWidth)}) {
+				for (int cellZ : new int[] {(int) Math.floor(z - halfWidth), (int) Math.floor(z + halfWidth)}) {
+					candidates.add(new BlockPos(cellX, cellY, cellZ));
+				}
+			}
+		}
+
+		BlockPos best = null;
+		double bestVerticalError = Double.MAX_VALUE;
+		double bestHorizontalDistance = Double.MAX_VALUE;
+		java.util.HashSet<BlockPos> seen = new java.util.HashSet<>();
+		for (BlockPos candidate : candidates) {
+			if (!seen.add(candidate) || !safeStand.test(candidate)) {
+				continue;
+			}
+			double surfaceY = standY.applyAsDouble(candidate);
+			if (!Double.isFinite(surfaceY)) {
+				continue;
+			}
+			double verticalError = Math.abs(y - surfaceY);
+			if (verticalError > PARKOUR_STAND_VERTICAL_TOLERANCE) {
+				continue;
+			}
+			double dx = candidate.getX() + 0.5D - x;
+			double dz = candidate.getZ() + 0.5D - z;
+			double horizontalDistance = dx * dx + dz * dz;
+			if (verticalError + 1.0E-9D < bestVerticalError
+					|| Math.abs(verticalError - bestVerticalError) <= 1.0E-9D
+							&& horizontalDistance + 1.0E-9D < bestHorizontalDistance) {
+				best = candidate;
+				bestVerticalError = verticalError;
+				bestHorizontalDistance = horizontalDistance;
+			}
+		}
+		return best;
+	}
+
+	static BlockPos resolveActiveParkourRunUpStand(
+			double x,
+			double y,
+			double z,
+			double halfWidth,
+			java.util.function.Predicate<BlockPos> safeStand) {
+		return resolveParkourLaunch(x, y, z, halfWidth, safeStand);
+	}
+
+	static BlockPos resolveActiveParkourRunUpStand(
+			double x,
+			double y,
+			double z,
+			double halfWidth,
+			java.util.function.Predicate<BlockPos> safeStand,
+			java.util.function.ToDoubleFunction<BlockPos> standY) {
+		return resolveParkourLaunch(x, y, z, halfWidth, safeStand, standY);
+	}
+
+	static boolean parkourLinkAdvancesTowardObjective(PlayerParkourTrail.Link link, BlockPos target) {
+		if (link == null || target == null) {
+			return false;
+		}
+		return squaredBlockDistance(link.landing(), target) + 0.25D
+				< squaredBlockDistance(link.launch(), target);
+	}
+
+	static boolean shouldAttemptParkourReplay(
+			boolean completeVanilla,
+			boolean usefulPartial,
+			TraversalEscalation.Probe probe) {
+		return !completeVanilla
+				&& (usefulPartial || probe == TraversalEscalation.Probe.FAILED);
+	}
+
+	private static double squaredBlockDistance(BlockPos first, BlockPos second) {
+		double dx = first.getX() - second.getX();
+		double dy = first.getY() - second.getY();
+		double dz = first.getZ() - second.getZ();
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	private void logParkourReplay(String result, PlayerParkourTrail.Link link, long now) {
+		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[ParkourReplayDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}",
+					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity());
+		}
+	}
+
+	private void logAutonomousParkour(String result, PlayerParkourTrail.Link link, long now) {
+		logAutonomousParkour(result, link, now, null);
+	}
+
+	private void logAutonomousParkour(String result, PlayerParkourTrail.Link link, long now, String detail) {
+		if (link != null && this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[AutonomousParkourDebug] mob={} uuid={} result={} launch={} landing={} tick={} velocity={}{}",
+					this.mob.getId(), this.mob.getUuid(), result, link.launch(), link.landing(), now, this.mob.getVelocity(),
+					detail == null ? "" : " " + detail);
+		}
+	}
+
+	private void logAutonomousRoute(String result, BlockPos launch, BlockPos pursuitTarget, long now, String detail) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[AutonomousParkourDebug] mob={} uuid={} result={} launch={} predicted={} tick={} {}",
+					this.mob.getId(), this.mob.getUuid(), result, launch, pursuitTarget, now, detail);
+		}
 	}
 
 	/** Called before vanilla's collision impulse; direction is that impulse on this mob. */
@@ -2032,8 +3299,8 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		double selfDistance = this.mob.squaredDistanceTo(target);
-		for (AbstractCrossedEntity other : this.mob.getWorld().getEntitiesByClass(
-				AbstractCrossedEntity.class,
+		for (Crossed other : this.mob.getWorld().getEntitiesByClass(
+				Crossed.class,
 				this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D),
 				other -> other != this.mob && other.isAlive() && !other.isRemoved()
 						&& other.getTarget() == target
@@ -2059,7 +3326,7 @@ public final class CrossedTraversalGoal extends Goal {
 		return constrictedPassage && stalledTicks >= CROWD_PASSAGE_STALL_TICKS && now >= nextAttemptAt;
 	}
 
-	private static boolean isPassageBlockerAhead(AbstractCrossedEntity self, AbstractCrossedEntity other, LivingEntity target) {
+	private static boolean isPassageBlockerAhead(Crossed self, Crossed other, LivingEntity target) {
 		double targetDx = target.getX() - self.getX();
 		double targetDz = target.getZ() - self.getZ();
 		double targetLength = Math.sqrt(targetDx * targetDx + targetDz * targetDz);
@@ -2144,6 +3411,158 @@ public final class CrossedTraversalGoal extends Goal {
 		return !complete && usefulPartial && sharedRouteConflict;
 	}
 
+	private boolean groundPursuitDebugEnabled(TraversalObjective pursuit) {
+		return pursuit != null
+				&& pursuit.kind() == TraversalObjective.Kind.PURSUIT
+				&& pursuit.target() != null
+				&& this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG);
+	}
+
+	private long groundPursuitDebugRequestRevision() {
+		return this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				? request.crossedNomad$getRequestRevision()
+				: Long.MIN_VALUE;
+	}
+
+	private void resetGroundPursuitDebug() {
+		this.groundPursuitDebugInitialized = false;
+		this.groundPursuitDebugWasOnGround = false;
+		this.groundPursuitDebugPreviousPos = null;
+		this.groundPursuitDebugPreviousYaw = 0.0F;
+		this.groundPursuitDebugPath = null;
+		this.groundPursuitDebugNodeIndex = -1;
+		this.groundPursuitDebugRequest = Long.MIN_VALUE;
+	}
+
+	private void debugGroundPursuitMotion(long now, TraversalObjective pursuit, boolean changed, boolean targetDrift) {
+		if (!groundPursuitDebugEnabled(pursuit)) {
+			resetGroundPursuitDebug();
+			return;
+		}
+
+		Path path = this.mob.getNavigation().getCurrentPath();
+		long request = groundPursuitDebugRequestRevision();
+		int nodeIndex = path == null ? -1 : path.getCurrentNodeIndex();
+		MoveControlAccessor move = (MoveControlAccessor) this.mob.getMoveControl();
+		Vec3d pos = this.mob.getPos();
+		boolean onGround = this.mob.isOnGround();
+
+		if (!this.groundPursuitDebugInitialized) {
+			this.groundPursuitDebugInitialized = true;
+			CrossedNomad.LOGGER.info(
+					"[GroundPursuitDebug] event=START tick={} mob={} uuid={} target={} actorPos={} targetPos={} request={} path={}",
+					now, this.mob.getId(), this.mob.getUuid(), pursuit.target().getUuid(), pos, pursuit.target().getPos(),
+					request, groundPursuitPathReceipt(path));
+		} else {
+			Vec3d previous = this.groundPursuitDebugPreviousPos;
+			if (this.groundPursuitDebugWasOnGround && !onGround) {
+				Vec3d velocity = this.mob.getVelocity();
+				BlockPos actorBlock = this.mob.getBlockPos();
+				BlockState state = this.mob.getWorld().getBlockState(actorBlock);
+				double collisionTop = state.getCollisionShape(this.mob.getWorld(), actorBlock).isEmpty()
+						? Double.NaN
+						: actorBlock.getY() + state.getCollisionShape(this.mob.getWorld(), actorBlock).getMax(Direction.Axis.Y);
+				double dx = move.crossedNomad$getTargetX() - this.mob.getX();
+				double dz = move.crossedNomad$getTargetZ() - this.mob.getZ();
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=TAKEOFF tick={} mob={} kind={} pos={} velocity={} moveTarget=({},{},{}) dy={} horizontalDistanceSq={} stepHeight={} actorBlock={} block={} collisionTop={} moveSpeed={} request={} path={} node={}",
+						now, this.mob.getId(), velocity.y > 0.08D ? "powered" : "drop", pos, velocity,
+						move.crossedNomad$getTargetX(), move.crossedNomad$getTargetY(), move.crossedNomad$getTargetZ(),
+						move.crossedNomad$getTargetY() - this.mob.getY(), dx * dx + dz * dz, this.mob.getStepHeight(),
+						actorBlock, state, collisionTop, move.crossedNomad$getSpeed(), request, groundPursuitPathReceipt(path), nodeIndex);
+			} else if (!this.groundPursuitDebugWasOnGround && onGround) {
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=LAND tick={} mob={} pos={} velocity={} request={} path={} node={}",
+						now, this.mob.getId(), pos, this.mob.getVelocity(), request, groundPursuitPathReceipt(path), nodeIndex);
+			}
+
+			if (previous != null) {
+				Vec3d step = pos.subtract(previous);
+				Vec3d toward = pursuit.target().getPos().subtract(previous).multiply(1.0D, 0.0D, 1.0D);
+				double horizontal = step.x * step.x + step.z * step.z;
+				double along = toward.horizontalLengthSquared() < 1.0E-6D
+						? 0.0D
+						: (step.x * toward.x + step.z * toward.z) / Math.sqrt(toward.horizontalLengthSquared());
+				float yawDelta = Math.abs(MathHelper.wrapDegrees(this.mob.getYaw() - this.groundPursuitDebugPreviousYaw));
+				if (horizontal >= 0.0025D && (along < -0.03D || yawDelta >= 90.0F)) {
+					CrossedNomad.LOGGER.info(
+							"[GroundPursuitDebug] event=TURN tick={} mob={} pos={} step={} along={} yaw={} yawDelta={} targetPos={} request={} path={} node={}",
+							now, this.mob.getId(), pos, step, along, this.mob.getYaw(), yawDelta, pursuit.target().getPos(),
+							request, groundPursuitPathReceipt(path), nodeIndex);
+				}
+			}
+		}
+
+		if (path != this.groundPursuitDebugPath || nodeIndex != this.groundPursuitDebugNodeIndex
+				|| request != this.groundPursuitDebugRequest) {
+			CrossedNomad.LOGGER.info(
+					"[GroundPursuitDebug] event=NAV_NODE tick={} mob={} changed={} targetDrift={} actorPos={} onGround={} request={} previousRequest={} path={} previousPathId={} moveTarget=({},{},{}) moveSpeed={}",
+					now, this.mob.getId(), changed, targetDrift, pos, onGround, request, this.groundPursuitDebugRequest,
+					groundPursuitPathReceipt(path), groundPursuitPathId(this.groundPursuitDebugPath),
+					move.crossedNomad$getTargetX(), move.crossedNomad$getTargetY(), move.crossedNomad$getTargetZ(),
+					move.crossedNomad$getSpeed());
+		}
+
+		this.groundPursuitDebugWasOnGround = onGround;
+		this.groundPursuitDebugPreviousPos = pos;
+		this.groundPursuitDebugPreviousYaw = this.mob.getYaw();
+		this.groundPursuitDebugPath = path;
+		this.groundPursuitDebugNodeIndex = nodeIndex;
+		this.groundPursuitDebugRequest = request;
+	}
+
+	private void debugGroundPursuitProbe(
+			long now,
+			TraversalObjective pursuit,
+			boolean changed,
+			boolean targetDrift,
+			Path live,
+			Path fresh,
+			boolean complete,
+			boolean usefulPartial) {
+		if (!groundPursuitDebugEnabled(pursuit)) {
+			return;
+		}
+		CrossedNomad.LOGGER.info(
+				"[GroundPursuitDebug] event=PROBE tick={} mob={} targetBlock={} changed={} targetDrift={} request={} live={} fresh={} complete={} usefulPartial={} arrived={}",
+				now, this.mob.getId(), pursuit.position(), changed, targetDrift, groundPursuitDebugRequestRevision(),
+				groundPursuitPathReceipt(live), groundPursuitPathReceipt(fresh), complete, usefulPartial, this.arrived);
+	}
+
+	private void debugGroundPursuitReissue(
+			long now,
+			TraversalObjective pursuit,
+			String reason,
+			long requestBefore,
+			Path pathBefore,
+			Path pathAfter) {
+		if (!groundPursuitDebugEnabled(pursuit)) {
+			return;
+		}
+		CrossedNomad.LOGGER.info(
+				"[GroundPursuitDebug] event=REISSUE tick={} mob={} reason={} targetBlock={} requestBefore={} requestAfter={} pathBefore={} pathAfter={}",
+				now, this.mob.getId(), reason, pursuit.position(), requestBefore, groundPursuitDebugRequestRevision(),
+				groundPursuitPathReceipt(pathBefore), groundPursuitPathReceipt(pathAfter));
+	}
+
+	private static String groundPursuitPathReceipt(Path path) {
+		if (path == null) {
+			return "null";
+		}
+		int index = path.getCurrentNodeIndex();
+		String current = index >= 0 && index < path.getLength() ? String.valueOf(path.getNodePos(index)) : "none";
+		String next = index + 1 >= 0 && index + 1 < path.getLength() ? String.valueOf(path.getNodePos(index + 1)) : "none";
+		return "id=" + groundPursuitPathId(path)
+				+ ",index=" + index + "/" + path.getLength()
+				+ ",current=" + current + ",next=" + next
+				+ ",end=" + (path.getEnd() == null ? "none" : path.getEnd().getBlockPos())
+				+ ",reaches=" + path.reachesTarget() + ",finished=" + path.isFinished();
+	}
+
+	private static int groundPursuitPathId(Path path) {
+		return path == null ? 0 : System.identityHashCode(path);
+	}
+
 	public boolean isEscalationConfirmed() { return this.escalation.isConfirmed(); }
 	public boolean isCrowdPassageYielding() { return this.crowdYieldUntil > this.mob.getWorld().getTime(); }
 	public boolean hasArrived() { return this.arrived; }
@@ -2187,7 +3606,8 @@ public final class CrossedTraversalGoal extends Goal {
 						? " cancel=" + this.lastTerrainCancellation : "")
 				+ " probe=" + this.lastProbe + " count=" + this.freshProbeCount
 					+ " arrived=" + this.arrived + " escalation=" + this.escalation.isConfirmed()
-				+ " action=" + this.pendingAction + " constructionStarts=" + this.constructionStarts + " breachStarts=" + this.breachStarts;
+				+ " action=" + this.pendingAction + " constructionStarts=" + this.constructionStarts + " breachStarts=" + this.breachStarts
+				+ (this.parkourRoute.isActive() ? " parkourRoute=" + this.parkourRoute.remainingHops() : "");
 	}
 
 	static boolean shouldYieldPassage(

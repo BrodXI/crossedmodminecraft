@@ -5,6 +5,8 @@
 	"mixins": [
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
+		"MoveControlAccessor",
+		"ServerWorldParkourTerrainRevisionMixin",
 		"VillagerEntityMixin"
 	],
 	"injectors": {

@@ -1,6 +1,6 @@
 package com.branrod.crossednomad.gametest;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 
 import net.minecraft.nbt.NbtCompound;
 
@@ -9,7 +9,7 @@ public final class GameTestObjectiveNbtFixtures {
 	private GameTestObjectiveNbtFixtures() {
 	}
 
-	public static void loadCopiedHuntingPartyInvestigation(AbstractCrossedEntity receiver, AbstractCrossedEntity source) {
+	public static void loadCopiedHuntingPartyInvestigation(Crossed receiver, Crossed source) {
 		NbtCompound receiverState = receiverState(receiver);
 		NbtCompound sourceState = sourceState(source);
 		copyPositionAndDeadline(receiverState, sourceState, "HuntingPartyTarget", "HuntingPartyInvestigationUntil");
@@ -18,7 +18,7 @@ public final class GameTestObjectiveNbtFixtures {
 		receiver.readCustomDataFromNbt(receiverState);
 	}
 
-	public static void loadCopiedVillageWarning(AbstractCrossedEntity receiver, AbstractCrossedEntity source) {
+	public static void loadCopiedVillageWarning(Crossed receiver, Crossed source) {
 		NbtCompound receiverState = receiverState(receiver);
 		NbtCompound sourceState = sourceState(source);
 		copyPositionAndDeadline(receiverState, sourceState, "VillageWarningTarget", "VillageWarningInvestigationUntil");
@@ -27,13 +27,13 @@ public final class GameTestObjectiveNbtFixtures {
 		receiver.readCustomDataFromNbt(receiverState);
 	}
 
-	private static NbtCompound receiverState(AbstractCrossedEntity receiver) {
+	private static NbtCompound receiverState(Crossed receiver) {
 		NbtCompound state = new NbtCompound();
 		receiver.writeCustomDataToNbt(state);
 		return state;
 	}
 
-	private static NbtCompound sourceState(AbstractCrossedEntity source) {
+	private static NbtCompound sourceState(Crossed source) {
 		NbtCompound state = new NbtCompound();
 		source.writeCustomDataToNbt(state);
 		return state;

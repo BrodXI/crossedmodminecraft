@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.pressure.HuntingPartyManager;

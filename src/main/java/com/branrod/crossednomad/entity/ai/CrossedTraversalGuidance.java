@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import net.minecraft.block.BlockState;
@@ -29,7 +29,7 @@ final class CrossedTraversalGuidance {
 	static final int ROUTE_TICKS = 60;
 	static final int SEARCH_TICKS = 200;
 	static final int MAX_SAMPLES = 24;
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private Route route;
 	private Search search;
 	private Scope scope;
@@ -43,7 +43,7 @@ final class CrossedTraversalGuidance {
 	private int publishedGeometryReads;
 	private int reuseGeometryReads;
 
-	CrossedTraversalGuidance(AbstractCrossedEntity mob) { this.mob = mob; }
+	CrossedTraversalGuidance(Crossed mob) { this.mob = mob; }
 
 	TraversalObjective refresh(TraversalObjective raw) {
 		Scope currentScope = scope(this.mob);
@@ -112,7 +112,7 @@ final class CrossedTraversalGuidance {
 
 	Path reuse(TraversalObjective raw) {
 		if (!this.mob.getIntelligenceCapabilities().canReuseLeaderRoutes() || this.mob.hasChaoticOrBrokenCohesion()) { return null; }
-		AbstractCrossedEntity leader = leader(this.mob);
+		Crossed leader = leader(this.mob);
 		if (leader == null || leader == this.mob || leader.getTraversalGoal() == null) { return null; }
 		CrossedTraversalGuidance owner = leader.getTraversalGoal().guidance();
 		Route shared = owner.route;
@@ -202,7 +202,7 @@ final class CrossedTraversalGuidance {
 
 	private CrossedTraversalGuidance sharedSectorOwner(TraversalObjective raw) {
 		if (!this.mob.getIntelligenceCapabilities().canCoordinateSearchSectors()) { return null; }
-		AbstractCrossedEntity electedLeader = leader(this.mob);
+		Crossed electedLeader = leader(this.mob);
 		if (electedLeader == null || electedLeader.getTraversalGoal() == null) { return null; }
 		if (electedLeader == this.mob) { return this; }
 		TraversalObjective leaderRaw = electedLeader.getTraversalGoal().guidanceRawObjective();
@@ -216,7 +216,7 @@ final class CrossedTraversalGuidance {
 	private boolean selectAlternative(TraversalObjective raw, boolean arrivalDriven) {
 		if (!searchable(raw) || this.mob.hasChaoticOrBrokenCohesion()) { return false; }
 		long now = this.mob.getWorld().getTime();
-		AbstractCrossedEntity electedLeader = leader(this.mob);
+		Crossed electedLeader = leader(this.mob);
 		CrossedTraversalGuidance owner = sectorOwner(raw, electedLeader, arrivalDriven);
 		boolean unresolvedOrganizedNamedCrew = this.mob.getIntelligenceCapabilities().canCoordinateSearchSectors()
 				&& (this.mob.getCrewId() != null || this.mob.getActiveRaidId() != null || this.mob.getHuntingPartyId() != null)
@@ -256,7 +256,7 @@ final class CrossedTraversalGuidance {
 		return false;
 	}
 
-	private CrossedTraversalGuidance sectorOwner(TraversalObjective raw, AbstractCrossedEntity leader, boolean arrivalDriven) {
+	private CrossedTraversalGuidance sectorOwner(TraversalObjective raw, Crossed leader, boolean arrivalDriven) {
 		if (!this.mob.getIntelligenceCapabilities().canCoordinateSearchSectors()) { return null; }
 		if (leader == null || leader.getTraversalGoal() == null
 					|| !Key.of(raw).equals(Key.of(leader.getTraversalGoal().guidanceRawObjective()))) { return null; }
@@ -271,7 +271,7 @@ final class CrossedTraversalGuidance {
 
 	private boolean validMember(UUID id) {
 		if (!(this.mob.getWorld() instanceof ServerWorld world)
-				|| !(world.getEntity(id) instanceof AbstractCrossedEntity member) || !member.isAlive()
+				|| !(world.getEntity(id) instanceof Crossed member) || !member.isAlive()
 				|| member.getTraversalGoal() == null || leader(member) != this.mob
 				|| !Objects.equals(scope(member), this.scope)) { return false; }
 		CrossedTraversalGuidance guidance = member.getTraversalGoal().guidance();
@@ -289,7 +289,7 @@ final class CrossedTraversalGuidance {
 	}
 
 	private CrossedTraversalGuidance owner() {
-		AbstractCrossedEntity leader = leader(this.mob);
+		Crossed leader = leader(this.mob);
 		return this.search != null && leader != null && leader.getUuid().equals(this.search.owner)
 				&& leader.getTraversalGoal() != null ? leader.getTraversalGoal().guidance() : null;
 	}
@@ -454,13 +454,13 @@ final class CrossedTraversalGuidance {
 						&& switch (raw.kind()) { case INVESTIGATION, ACTIVITY, HUNT, RAID -> true; default -> false; };
 	}
 
-	static AbstractCrossedEntity leader(AbstractCrossedEntity mob) {
+	static Crossed leader(Crossed mob) {
 		if (mob.hasBrokenCohesion()) { return null; }
 		boolean operation = mob.getActiveRaidId() != null || mob.getHuntingPartyId() != null;
-		AbstractCrossedEntity leader = operation ? mob.getHuntingPartyLeader() : mob.getCrewLeader();
+		Crossed leader = operation ? mob.getHuntingPartyLeader() : mob.getCrewLeader();
 		boolean crewFallback = false;
 		if (operation && leader == null) {
-			AbstractCrossedEntity candidate = mob.getCrewLeader();
+			Crossed candidate = mob.getCrewLeader();
 			if (candidate != null && candidate.getArchetype() == CrossedArchetype.NAMED_CREW
 					&& candidate.isCrewLeader() && Objects.equals(group(mob), group(candidate))) {
 				leader = candidate;
@@ -473,19 +473,19 @@ final class CrossedTraversalGuidance {
 		return leader.getUuid().equals(elected) ? leader : null;
 	}
 
-	private static Group group(AbstractCrossedEntity mob) {
+	private static Group group(Crossed mob) {
 		if (mob.getActiveRaidId() != null) { return new Group("raid", mob.getActiveRaidId()); }
 		if (mob.getHuntingPartyId() != null) { return new Group("hunt", mob.getHuntingPartyId()); }
 		return new Group("crew", mob.getCrewId() == null ? mob.getUuid() : mob.getCrewId());
 	}
 
-	private static Scope scope(AbstractCrossedEntity mob) {
-		AbstractCrossedEntity leader = leader(mob);
+	private static Scope scope(Crossed mob) {
+		Crossed leader = leader(mob);
 		return new Scope(group(mob), mob.getWorld().getRegistryKey(), leader == null ? null : leader.getUuid());
 	}
 
 	private long sourceRevision(TraversalObjective raw) {
-		AbstractCrossedEntity source = leader(this.mob);
+		Crossed source = leader(this.mob);
 		if (source == null || source == this.mob || source.getTraversalGoal() == null) {
 			return -1L;
 		}

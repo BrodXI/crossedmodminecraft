@@ -1,6 +1,6 @@
 package com.branrod.crossednomad.mixin;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedNavigationRequest;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.passive.VillagerEntity;
@@ -30,14 +30,14 @@ public abstract class EntityNavigationRequestMixin implements CrossedNavigationR
 	// Yarn 1.21.1 recalculatePath writes currentPath directly, without issuing a command.
 	@Inject(method = "startMovingAlong", at = @At("HEAD"))
 	private void crossedNomad$beginRequest(Path path, double speed, CallbackInfoReturnable<Boolean> ci) {
-		if (this.entity instanceof AbstractCrossedEntity || this.crossedNomad$trackingFlee) {
+		if (this.entity instanceof Crossed || this.crossedNomad$trackingFlee) {
 			this.crossedNomad$requestRevision++;
 		}
 	}
 
 	@Inject(method = "stop", at = @At("HEAD"))
 	private void crossedNomad$endRequest(CallbackInfo ci) {
-		if (this.entity instanceof AbstractCrossedEntity || this.crossedNomad$trackingFlee) {
+		if (this.entity instanceof Crossed || this.crossedNomad$trackingFlee) {
 			this.crossedNomad$requestRevision++;
 		}
 	}

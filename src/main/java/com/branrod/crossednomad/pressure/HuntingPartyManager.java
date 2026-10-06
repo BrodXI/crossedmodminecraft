@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.branrod.crossednomad.debug.CrossedDebugManager;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedSpawnHelper;
@@ -94,14 +94,14 @@ public final class HuntingPartyManager {
 				playerPos.getX() + range,
 				playerPos.getY() + 64.0D,
 				playerPos.getZ() + range);
-		List<AbstractCrossedEntity> candidates = world.getEntitiesByClass(
-				AbstractCrossedEntity.class,
+		List<Crossed> candidates = world.getEntitiesByClass(
+				Crossed.class,
 				box,
 				crossed -> crossed.isAlive() && (crossed.hasActiveHuntingPartyInvestigation() || crossed.isInHuntingParty()));
-		AbstractCrossedEntity nearest = null;
+		Crossed nearest = null;
 		double nearestDistance = Double.MAX_VALUE;
 
-		for (AbstractCrossedEntity candidate : candidates) {
+		for (Crossed candidate : candidates) {
 			double distance = candidate.squaredDistanceTo(player);
 
 			if (distance < nearestDistance) {
@@ -119,7 +119,7 @@ public final class HuntingPartyManager {
 		int members = 0;
 		int traveling = 0;
 
-		for (AbstractCrossedEntity candidate : candidates) {
+		for (Crossed candidate : candidates) {
 			boolean sameLeader = leaderUuid != null
 					&& (leaderUuid.equals(candidate.getUuid()) || leaderUuid.equals(candidate.getHuntingPartyLeaderUuid()));
 			boolean sameTarget = target != null
@@ -254,11 +254,11 @@ public final class HuntingPartyManager {
 		boolean namedSpawned = false;
 		boolean leaderRequired = PressureSettings.isHuntingPartyLeaderEnabled() && (band == PressureBand.HIGH || band == PressureBand.EXTREME);
 		boolean shouldSpawnLeader = shouldSpawnLeader(band, random);
-		AbstractCrossedEntity leader = null;
-		List<AbstractCrossedEntity> members = new ArrayList<>();
+		Crossed leader = null;
+		List<Crossed> members = new ArrayList<>();
 
 		if (shouldSpawnLeader) {
-			EntityType<? extends AbstractCrossedEntity> leaderType = chooseLeaderEntityType(band, random);
+			EntityType<? extends Crossed> leaderType = chooseLeaderEntityType(band, random);
 
 			if (leaderType == ModEntities.NAMED_CREW_CROSSED) {
 				namedSpawned = true;
@@ -277,13 +277,13 @@ public final class HuntingPartyManager {
 		}
 
 		for (int i = spawned; i < count; i++) {
-			EntityType<? extends AbstractCrossedEntity> type = chooseEntityType(band, random, namedSpawned);
+			EntityType<? extends Crossed> type = chooseEntityType(band, random, namedSpawned);
 
 			if (type == ModEntities.NAMED_CREW_CROSSED) {
 				namedSpawned = true;
 			}
 
-			AbstractCrossedEntity member = spawnMember(world, type, spawnOrigin, targetPos, random);
+			Crossed member = spawnMember(world, type, spawnOrigin, targetPos, random);
 
 			if (member != null) {
 				member.setHuntingPartyId(partyId);
@@ -298,13 +298,13 @@ public final class HuntingPartyManager {
 
 		NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(members, leader, random);
 
-		for (AbstractCrossedEntity member : members) {
+		for (Crossed member : members) {
 			member.assignHuntingPartyPlayerTarget(huntedPlayer);
 		}
 
 		if (spawned > 0) {
 			long expiresAt = members.stream()
-					.mapToLong(AbstractCrossedEntity::getHuntingPartyInvestigationUntil)
+					.mapToLong(Crossed::getHuntingPartyInvestigationUntil)
 					.max()
 					.orElse(world.getTime() + 6000L);
 			ACTIVE_PARTIES.put(partyId, expiresAt);
@@ -318,7 +318,7 @@ public final class HuntingPartyManager {
 
 		for (ServerWorld world : server.getWorlds()) {
 			for (net.minecraft.entity.Entity entity : world.iterateEntities()) {
-				if (entity instanceof AbstractCrossedEntity crossed
+				if (entity instanceof Crossed crossed
 						&& crossed.isAlive()
 						&& crossed.getHuntingPartyId() != null
 						&& crossed.hasActiveHuntingPartyInvestigation()) {
@@ -337,7 +337,7 @@ public final class HuntingPartyManager {
 
 		for (ServerWorld world : server.getWorlds()) {
 			for (net.minecraft.entity.Entity entity : world.iterateEntities()) {
-				if (entity instanceof AbstractCrossedEntity crossed
+				if (entity instanceof Crossed crossed
 						&& crossed.isAlive()
 						&& crossed.getHuntingPartyId() != null
 						&& crossed.hasActiveHuntingPartyInvestigation()) {
@@ -359,9 +359,9 @@ public final class HuntingPartyManager {
 				entry -> !loadedParties.contains(entry.getKey()));
 	}
 
-	private static AbstractCrossedEntity spawnMember(
+	private static Crossed spawnMember(
 			ServerWorld world,
-			EntityType<? extends AbstractCrossedEntity> type,
+			EntityType<? extends Crossed> type,
 			BlockPos spawnOrigin,
 			BlockPos targetPos,
 			Random random) {
@@ -382,7 +382,7 @@ public final class HuntingPartyManager {
 		};
 	}
 
-	private static EntityType<? extends AbstractCrossedEntity> chooseLeaderEntityType(PressureBand band, Random random) {
+	private static EntityType<? extends Crossed> chooseLeaderEntityType(PressureBand band, Random random) {
 		float roll = random.nextFloat();
 
 		return switch (band) {
@@ -394,7 +394,7 @@ public final class HuntingPartyManager {
 		};
 	}
 
-	private static EntityType<? extends AbstractCrossedEntity> chooseEntityType(PressureBand band, Random random, boolean namedAlreadySpawned) {
+	private static EntityType<? extends Crossed> chooseEntityType(PressureBand band, Random random, boolean namedAlreadySpawned) {
 		float roll = random.nextFloat();
 
 		return switch (band) {

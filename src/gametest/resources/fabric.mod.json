@@ -6,9 +6,10 @@
   "environment": "*",
   "entrypoints": {
     "fabric-gametest": [
-			"com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
-			"com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
-			"com.branrod.crossednomad.gametest.VillagePressureGameTests",
+				"com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
+				"com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
+				"com.branrod.crossednomad.gametest.CrossedBaseMigrationSaveCompatGameTests",
+				"com.branrod.crossednomad.gametest.VillagePressureGameTests",
 			"com.branrod.crossednomad.gametest.VillagerConversionGameTests",
 	      "com.branrod.crossednomad.gametest.CrossedTraversalGameTests",
       "com.branrod.crossednomad.gametest.CrossedTraversalParityGameTests",

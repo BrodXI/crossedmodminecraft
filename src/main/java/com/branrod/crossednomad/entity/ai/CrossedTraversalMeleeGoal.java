@@ -2,7 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import java.util.EnumSet;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.minecraft.entity.LivingEntity;
@@ -12,7 +12,7 @@ import net.minecraft.util.math.Vec3d;
 
 /** Attack-only V2 combat. No path requests, navigation stops, or independent stall detector. */
 public final class CrossedTraversalMeleeGoal extends Goal {
-	private final AbstractCrossedEntity mob;
+	private final Crossed mob;
 	private long nextAttackAt;
 	private LivingEntity continuedAssignedTarget;
 	private Vec3d continuedAssignedTargetPos;
@@ -20,7 +20,7 @@ public final class CrossedTraversalMeleeGoal extends Goal {
 	private long continuedAssignedTargetTick = Long.MIN_VALUE;
 	private long continuedAssignedTargetRevision = Long.MIN_VALUE;
 
-	public CrossedTraversalMeleeGoal(AbstractCrossedEntity mob) {
+	public CrossedTraversalMeleeGoal(Crossed mob) {
 		this.mob = mob;
 		setControls(EnumSet.of(Control.LOOK));
 	}

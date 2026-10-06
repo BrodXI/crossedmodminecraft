@@ -5,7 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
 import com.branrod.crossednomad.registry.ModEntities;
@@ -39,7 +39,7 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_hold_selector", tickLimit = 100)
 	public void v2HunterRangedHoldRunsThroughRealGoalSelector(TestContext context) {
 		largeFlatArena(context);
-		AbstractCrossedEntity hunter = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(6, 9, 4));
+		Crossed hunter = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(6, 9, 4));
 		VillagerEntity target = fixedTarget(context, new BlockPos(16, 9, 4));
 		hunter.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
 		hunter.setRangedShotsRemaining(8);
@@ -85,7 +85,7 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_continuation_reset", tickLimit = 100)
 	public void rangedReadyResetAlsoRetiresConstructionContinuation(TestContext context) {
 		largeFlatArena(context);
-		AbstractCrossedEntity hunter = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(6, 9, 4));
+		Crossed hunter = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(6, 9, 4));
 		VillagerEntity target = fixedTarget(context, new BlockPos(16, 9, 4));
 		hunter.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
 		hunter.setRangedShotsRemaining(8);
@@ -132,7 +132,7 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "phase5_ranged_backoff_selector", tickLimit = 160)
 	public void v2NamedRangedBackoffMovesThroughRealGoalSelector(TestContext context) {
 		largeFlatArena(context);
-		AbstractCrossedEntity ranged = liveV2Actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 4));
+		Crossed ranged = liveV2Actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 9, 4));
 		VillagerEntity target = fixedTarget(context, new BlockPos(14, 9, 4));
 		ranged.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
 		ranged.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.CROSSBOW));
@@ -194,15 +194,15 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 		}
 
 		VillagerEntity target = fixedTarget(context, new BlockPos(22, 9, laneZ));
-		List<AbstractCrossedEntity> actors = new ArrayList<>();
-		AbstractCrossedEntity front = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(7, 9, laneZ));
+		List<Crossed> actors = new ArrayList<>();
+		Crossed front = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(7, 9, laneZ));
 		front.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
 		front.setRangedShotsRemaining(0);
 		front.setTarget(target);
 		Vec3d frontAnchor = front.getPos();
 		actors.add(front);
 		for (int x : new int[] {6, 5}) {
-			AbstractCrossedEntity actor = liveV2Actor(context, ModEntities.HUNTER_CROSSED,
+			Crossed actor = liveV2Actor(context, ModEntities.HUNTER_CROSSED,
 					new BlockPos(x, 9, laneZ));
 			actor.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
 			actor.setRangedShotsRemaining(0);
@@ -228,7 +228,7 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 				front.setVelocity(Vec3d.ZERO);
 			}
 			for (int i = 0; i < actors.size(); i++) {
-				AbstractCrossedEntity actor = actors.get(i);
+				Crossed actor = actors.get(i);
 				if (drained[i]) {
 					continue;
 				}
@@ -314,11 +314,11 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 		});
 	}
 
-	private static AbstractCrossedEntity liveV2Actor(
+	private static Crossed liveV2Actor(
 			TestContext context,
-			EntityType<? extends AbstractCrossedEntity> type,
+			EntityType<? extends Crossed> type,
 			BlockPos pos) {
-		AbstractCrossedEntity mob = context.spawnEntity(type, pos);
+		Crossed mob = context.spawnEntity(type, pos);
 		GameTestEntityAccess.clearTargetGoals(mob);
 		mob.setPersistent();
 		return mob;

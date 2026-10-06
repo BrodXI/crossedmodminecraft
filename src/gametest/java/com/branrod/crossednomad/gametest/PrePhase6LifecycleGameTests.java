@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.raid.CrossedRaid;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
@@ -153,7 +153,7 @@ public final class PrePhase6LifecycleGameTests implements FabricGameTest {
 					context.assertTrue(!CrossedTerrainCoordinator.getSharedRouteDebugSummary(actor, objective, objectiveToken)
 							.contains("self:BREAK"), "active route must be released synchronously on removal path " + index);
 				} finally {
-					if (transferred instanceof AbstractCrossedEntity crossed) {
+					if (transferred instanceof Crossed crossed) {
 						crossed.discard();
 					}
 				}
@@ -408,7 +408,7 @@ public final class PrePhase6LifecycleGameTests implements FabricGameTest {
 		tracked.clear();
 	}
 
-	private static CrossedRaid raid(TestContext context, AbstractCrossedEntity member, UUID raidId, BlockPos target) {
+	private static CrossedRaid raid(TestContext context, Crossed member, UUID raidId, BlockPos target) {
 		return new CrossedRaid(
 				raidId,
 				new CrossedRaidTarget(context.getWorld().getRegistryKey(), target, CrossedRaidTarget.Source.DEBUG, 0.0D, 0.0D),

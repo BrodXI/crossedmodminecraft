@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.registry.ModEntities;
 
@@ -20,8 +20,8 @@ public final class OperationIdentityPrecedenceGameTests implements FabricGameTes
 
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "operation_identity_formation")
 	public void externalOperationLeaderOwnsSingleNamedFollowerFormation(TestContext context) {
-		AbstractCrossedEntity leader = actor(context, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(29, 2, 2));
+		Crossed leader = actor(context, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(29, 2, 2));
 		UUID partyId = UUID.randomUUID();
 		assignOperation(leader, follower, partyId);
 		NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(List.of(leader, follower), leader, leader.getRandom());
@@ -47,8 +47,8 @@ public final class OperationIdentityPrecedenceGameTests implements FabricGameTes
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "operation_identity_cohesion", tickLimit = 140)
 	public void externalOperationLeaderPreventsFalseMissingLeaderCohesion(TestContext context) {
-		AbstractCrossedEntity leader = actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
+		Crossed leader = actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
 		UUID partyId = UUID.randomUUID();
 		assignOperation(leader, follower, partyId);
 		NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(List.of(leader, follower), leader, leader.getRandom());
@@ -73,8 +73,8 @@ public final class OperationIdentityPrecedenceGameTests implements FabricGameTes
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "operation_identity_chaotic_target")
 	public void chaoticNamedFollowerDoesNotAdoptExternalOperationLeaderTarget(TestContext context) {
-		AbstractCrossedEntity leader = actor(context, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
+		Crossed leader = actor(context, ModEntities.PACK_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(3, 2, 2));
 		var target = context.spawnEntity(EntityType.VILLAGER, new BlockPos(4, 2, 2));
 		UUID partyId = UUID.randomUUID();
 		assignOperation(leader, follower, partyId);
@@ -101,8 +101,8 @@ public final class OperationIdentityPrecedenceGameTests implements FabricGameTes
 
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "operation_identity_named_fallback")
 	public void electedNamedLeaderRemainsFormationFallbackWithoutExternalLeader(TestContext context) {
-		AbstractCrossedEntity leader = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
-		AbstractCrossedEntity follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(29, 2, 2));
+		Crossed leader = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 2));
+		Crossed follower = actor(context, ModEntities.NAMED_CREW_CROSSED, new BlockPos(29, 2, 2));
 		UUID partyId = UUID.randomUUID();
 		leader.setHuntingPartyId(partyId);
 		follower.setHuntingPartyId(partyId);
@@ -123,8 +123,8 @@ public final class OperationIdentityPrecedenceGameTests implements FabricGameTes
 	}
 
 	private static void assignOperation(
-			AbstractCrossedEntity leader,
-			AbstractCrossedEntity follower,
+			Crossed leader,
+			Crossed follower,
 			UUID partyId) {
 		leader.setHuntingPartyId(partyId);
 		leader.makeHuntLeader(leader.getRandom(), false);
@@ -132,15 +132,15 @@ public final class OperationIdentityPrecedenceGameTests implements FabricGameTes
 		follower.setHuntingPartyLeader(leader);
 	}
 
-	private static TraversalObjective formationObjective(AbstractCrossedEntity follower) {
+	private static TraversalObjective formationObjective(Crossed follower) {
 		return CrossedObjectiveProviders.defaults().get(1).currentObjective(follower);
 	}
 
-	private static AbstractCrossedEntity actor(
+	private static Crossed actor(
 			TestContext context,
-			net.minecraft.entity.EntityType<? extends AbstractCrossedEntity> type,
+			net.minecraft.entity.EntityType<? extends Crossed> type,
 			BlockPos position) {
-		AbstractCrossedEntity actor = context.spawnEntity(type, position);
+		Crossed actor = context.spawnEntity(type, position);
 		actor.setAiDisabled(true);
 		actor.setNoGravity(true);
 		actor.setPersistent();

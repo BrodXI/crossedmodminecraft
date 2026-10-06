@@ -24,6 +24,14 @@ logs/
 *.iml
 .vscode/
 
+# Local AI / agent state. Project instructions and reusable project skills stay tracked.
+.claude/settings.local.json
+.agents/
+graphify-out/
+
+# Local evidence and manual playtest captures
+TESTING VIDS/
+
 # OS/editor noise
 .DS_Store
 Thumbs.db

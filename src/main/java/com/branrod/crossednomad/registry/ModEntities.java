@@ -1,7 +1,7 @@
 package com.branrod.crossednomad.registry;
 
 import com.branrod.crossednomad.CrossedNomad;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.PackCrossedEntity;
@@ -38,7 +38,7 @@ public final class ModEntities {
 		registerArchetype(NAMED_CREW_CROSSED, NamedCrewCrossedEntity.createAttributes(), PressureSettings.getNamedCrewSpawnWeight(), 4, PressureSettings.getMaxNamedCrewGroupSize());
 	}
 
-	private static <T extends AbstractCrossedEntity> EntityType<T> registerType(String name, EntityType.EntityFactory<T> factory) {
+	private static <T extends Crossed> EntityType<T> registerType(String name, EntityType.EntityFactory<T> factory) {
 		return Registry.register(
 				Registries.ENTITY_TYPE,
 				id(name),
@@ -49,7 +49,7 @@ public final class ModEntities {
 						.build(null));
 	}
 
-	private static <T extends AbstractCrossedEntity> void registerArchetype(
+	private static <T extends Crossed> void registerArchetype(
 			EntityType<T> entityType,
 			DefaultAttributeContainer.Builder attributes,
 			int spawnWeight,

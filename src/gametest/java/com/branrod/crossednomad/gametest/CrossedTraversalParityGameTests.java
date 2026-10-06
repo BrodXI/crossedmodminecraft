@@ -144,7 +144,7 @@ public final class CrossedTraversalParityGameTests implements FabricGameTest {
 			CrossedNavigationRequest request = (CrossedNavigationRequest) navigation;
 			long revision = request.crossedNomad$getRequestRevision();
 			navigation.tick();
-			context.assertEquals(named.getMoveControl().getSpeed(), 1.02D, "navigator forwards the initial role speed");
+				context.assertEquals(named.getMoveControl().getSpeed(), 1.02D, "navigator forwards the initial role speed");
 			context.runAtTick(context.getTick() + 25L, () -> {
 				named.setOnGround(true);
 				navigation.recalculatePath();

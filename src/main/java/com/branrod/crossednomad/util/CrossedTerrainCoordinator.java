@@ -14,7 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -66,13 +66,13 @@ public final class CrossedTerrainCoordinator {
 
 		registered = true;
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-			if (entity instanceof AbstractCrossedEntity crossed) {
+			if (entity instanceof Crossed crossed) {
 				release(crossed);
 				releaseActiveRoute(crossed);
 			}
 		});
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
-			if (entity instanceof AbstractCrossedEntity crossed) {
+			if (entity instanceof Crossed crossed) {
 				release(crossed);
 				releaseActiveRoute(crossed);
 			}
@@ -84,7 +84,7 @@ public final class CrossedTerrainCoordinator {
 	 * supported without coupling this utility to the package-private planner.
 	 */
 	public static boolean tryClaim(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			BlockPos objective,
@@ -98,7 +98,7 @@ public final class CrossedTerrainCoordinator {
 	 * beyond the positional fallback radius during a committed action.
 	 */
 	public static boolean tryClaim(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			BlockPos objective,
@@ -109,7 +109,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	public static boolean tryClaim(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			BlockPos objective,
@@ -118,7 +118,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	public static synchronized boolean tryClaim(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			BlockPos objective,
@@ -236,7 +236,7 @@ public final class CrossedTerrainCoordinator {
 	 * exact action claim at the frontier. MOVE-only plans are deliberately refused.
 	 */
 	public static synchronized boolean tryReservePlannedRoute(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			BlockPos objective,
@@ -291,7 +291,7 @@ public final class CrossedTerrainCoordinator {
 	 * the route expires, is released, or belongs to this mob, traversal resumes.
 	 */
 	public static synchronized boolean shouldYieldToSharedRoute(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			UUID objectiveToken) {
 		if (mob == null
@@ -315,7 +315,7 @@ public final class CrossedTerrainCoordinator {
 
 	/** Bounded server-side route state for diagnostics and regression failures. */
 	public static synchronized String getSharedRouteDebugSummary(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos objective,
 			UUID objectiveToken) {
 		if (mob == null
@@ -390,7 +390,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	/** Refreshes this entity's active claim while its reserved cells stay loaded. */
-	public static boolean refresh(AbstractCrossedEntity mob) {
+	public static boolean refresh(Crossed mob) {
 		return refresh(mob, null, null);
 	}
 
@@ -400,7 +400,7 @@ public final class CrossedTerrainCoordinator {
 	 * time, which keeps the original overload backward-compatible.
 	 */
 	public static synchronized boolean refresh(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos currentObjective,
 			UUID objectiveToken) {
 		if (mob == null || !(mob.getWorld() instanceof ServerWorld world)) {
@@ -457,7 +457,7 @@ public final class CrossedTerrainCoordinator {
 	 * corridors keep their fixed TTL and are never renewed here.
 	 */
 	public static synchronized boolean refreshActiveCommittedRoute(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos currentObjective,
 			UUID objectiveToken) {
 		if (mob == null
@@ -471,14 +471,14 @@ public final class CrossedTerrainCoordinator {
 
 	/** Renews a verified future-mutation route while its executor approaches. */
 	public static synchronized boolean refreshActivePlannedRoute(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos currentObjective,
 			UUID objectiveToken) {
 		return refreshActiveRoute(mob, currentObjective, objectiveToken, false);
 	}
 
 	private static boolean refreshActiveRoute(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos currentObjective,
 			UUID objectiveToken,
 			boolean requireCommittedCells) {
@@ -531,7 +531,7 @@ public final class CrossedTerrainCoordinator {
 	 * are never renewed.
 	 */
 	public static boolean refreshCommitted(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			Enum<?> actionType) {
@@ -540,7 +540,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	public static synchronized boolean refreshCommitted(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			String actionType) {
@@ -586,7 +586,7 @@ public final class CrossedTerrainCoordinator {
 	 * actions additionally require their matching captured route to remain live.
 	 */
 	public static boolean ownsCommitted(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			Enum<?> actionType) {
@@ -595,7 +595,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	public static synchronized boolean ownsCommitted(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			String actionType) {
@@ -697,7 +697,7 @@ public final class CrossedTerrainCoordinator {
 		return true;
 	}
 
-	public static synchronized void release(AbstractCrossedEntity mob) {
+	public static synchronized void release(Crossed mob) {
 		if (mob == null) {
 			return;
 		}
@@ -719,7 +719,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	/** Releases in-progress work without shortening a completed corridor lease. */
-	public static synchronized void releaseActiveRoute(AbstractCrossedEntity mob) {
+	public static synchronized void releaseActiveRoute(Crossed mob) {
 		if (mob == null) {
 			return;
 		}
@@ -742,7 +742,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	/** Adds a successfully changed cell to the currently owned active route. */
-	public static synchronized void recordCommittedCell(AbstractCrossedEntity mob, BlockPos cell) {
+	public static synchronized void recordCommittedCell(Crossed mob, BlockPos cell) {
 		if (mob == null || cell == null || !(mob.getWorld() instanceof ServerWorld world)) {
 			return;
 		}
@@ -767,7 +767,7 @@ public final class CrossedTerrainCoordinator {
 
 	/** Cached ownership proof used before a world mutation is committed. */
 	public static synchronized boolean ownsClaim(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell) {
 		return ownsClaim(mob, actionBlock, standCell, null, null);
@@ -779,7 +779,7 @@ public final class CrossedTerrainCoordinator {
 	 * their last scheduled refresh, before either executor can commit a mutation.
 	 */
 	public static synchronized boolean ownsClaim(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			BlockPos currentObjective,
@@ -876,7 +876,7 @@ public final class CrossedTerrainCoordinator {
 	 * the lease is only coordination metadata.
 	 */
 	public static synchronized boolean retainCompletedRoute(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			Collection<BlockPos> committedCells,
 			BlockPos objective,
 			UUID objectiveToken) {
@@ -1005,7 +1005,7 @@ public final class CrossedTerrainCoordinator {
 	 * Counts only active BREAK reservations for this exact block and dimension.
 	 * Nearby or different-height breach claims never accelerate this action.
 	 */
-	public static synchronized int countExactBreakers(AbstractCrossedEntity mob, BlockPos actionBlock) {
+	public static synchronized int countExactBreakers(Crossed mob, BlockPos actionBlock) {
 		if (!PressureSettings.isGroupBreachAssistEnabled()
 				|| mob == null
 				|| actionBlock == null
@@ -1113,7 +1113,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	private static boolean acquireRouteLease(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			DimensionState dimensionState,
 			RegistryKey<World> dimension,
 			GroupIdentity group,
@@ -1436,7 +1436,7 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	private static boolean canCooperateOnBreak(
-			AbstractCrossedEntity mob,
+			Crossed mob,
 			TerrainClaim existing,
 			BlockPos standCell,
 			BlockPos actionBlock,
@@ -1459,7 +1459,7 @@ public final class CrossedTerrainCoordinator {
 		return deterministicCooperationRoll(mob, actionBlock) <= chance;
 	}
 
-	private static float deterministicCooperationRoll(AbstractCrossedEntity mob, BlockPos actionBlock) {
+	private static float deterministicCooperationRoll(Crossed mob, BlockPos actionBlock) {
 		long mixed = mob.getUuid().getMostSignificantBits()
 				^ mob.getUuid().getLeastSignificantBits()
 				^ actionBlock.asLong();
@@ -1470,7 +1470,7 @@ public final class CrossedTerrainCoordinator {
 		return (double) value * value;
 	}
 
-	private static double corridorRadius(AbstractCrossedEntity mob) {
+	private static double corridorRadius(Crossed mob) {
 		return Math.max(
 				MIN_ROUTE_CORRIDOR_RADIUS,
 				Math.min(
@@ -1478,7 +1478,7 @@ public final class CrossedTerrainCoordinator {
 						mob.getEffectiveBreachCoordinationRange() * 2.0D));
 	}
 
-	private static GroupIdentity groupIdentity(AbstractCrossedEntity mob) {
+	private static GroupIdentity groupIdentity(Crossed mob) {
 		// The currently active operation is the broadest useful coordination scope.
 		// A Named Crew inside a raid or hunt must cooperate with the rest of that
 		// operation instead of reserving the same route as an unrelated subgroup.

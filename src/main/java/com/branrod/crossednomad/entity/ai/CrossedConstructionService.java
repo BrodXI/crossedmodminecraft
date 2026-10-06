@@ -3,7 +3,7 @@ package com.branrod.crossednomad.entity.ai;
 import java.util.function.BooleanSupplier;
 import java.util.Set;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
@@ -16,7 +16,7 @@ import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey
 final class CrossedConstructionService implements CrossedExactTerrainService {
 	private final CrossedTerrainActionExecutor executor;
 
-	CrossedConstructionService(AbstractCrossedEntity mob) {
+	CrossedConstructionService(Crossed mob) {
 		this.executor = CrossedTerrainActionExecutor.construction(mob);
 	}
 

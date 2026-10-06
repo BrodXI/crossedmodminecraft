@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.branrod.crossednomad.CrossedNomad;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
@@ -50,7 +50,7 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 	public void namedCrewRefusesTheSameDamagingFall(TestContext context) {
 		Map<BlockPos, BlockState> initial = prepareArena(context);
 		VillagerEntity target = villager(context);
-		AbstractCrossedEntity named = actor(context, ModEntities.NAMED_CREW_CROSSED);
+		Crossed named = actor(context, ModEntities.NAMED_CREW_CROSSED);
 		named.refreshBuildBlockBudget();
 		context.assertTrue(named.getSafeFallDistance() < 8, "Named Crew retains cautious vanilla fall-distance admission");
 		Path path = CrossedNaturalPathProbe.findFreshPathTo(named, context.getAbsolutePos(LANDING), 0);
@@ -160,10 +160,10 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 	}
 
 	private static void assertNaturalRecklessPursuit(TestContext context,
-			EntityType<? extends AbstractCrossedEntity> type) {
+			EntityType<? extends Crossed> type) {
 		Map<BlockPos, BlockState> initial = prepareArena(context);
 		VillagerEntity target = villager(context);
-		AbstractCrossedEntity mob = actor(context, type);
+		Crossed mob = actor(context, type);
 		context.assertTrue(mob.getSafeFallDistance() >= 8,
 				"reckless tier must admit the eight-block fall in vanilla's node maker");
 		Path path = CrossedNaturalPathProbe.findFreshPathTo(mob, context.getAbsolutePos(LANDING), 0);
@@ -252,7 +252,7 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 	}
 
 	private static void moveTargetAfterNaturalAcquisition(TestContext context,
-			AbstractCrossedEntity mob, VillagerEntity target, boolean[] moved) {
+			Crossed mob, VillagerEntity target, boolean[] moved) {
 		if (moved[0] || mob.getTarget() != target) {
 			return;
 		}
@@ -264,9 +264,9 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 				"the acquired live villager must arrive at the supported lower objective");
 	}
 
-	private static AbstractCrossedEntity actor(TestContext context,
-			EntityType<? extends AbstractCrossedEntity> type) {
-		AbstractCrossedEntity mob = context.spawnEntity(type, SOURCE);
+	private static Crossed actor(TestContext context,
+			EntityType<? extends Crossed> type) {
+		Crossed mob = context.spawnEntity(type, SOURCE);
 		GameTestEntityAccess.restoreDefaultGoals(mob);
 		mob.setPersistent();
 		mob.setOnGround(true);
@@ -283,14 +283,14 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 					&& context.getBlockState(entry.getKey()).isOf(Blocks.COBBLESTONE));
 	}
 
-	private static String shortMotion(TestContext context, AbstractCrossedEntity mob) {
+	private static String shortMotion(TestContext context, Crossed mob) {
 		Vec3d position = context.getRelative(mob.getPos());
 		return String.format(java.util.Locale.ROOT, "%.2f,%.2f,%.2f/vz%.2f",
 				position.x, position.y, position.z, mob.getVelocity().z);
 	}
 
 	/** Test-only reflection: observe the exact service without changing its public production API. */
-	private static String constructionSnapshot(TestContext context, AbstractCrossedEntity mob) {
+	private static String constructionSnapshot(TestContext context, Crossed mob) {
 		Object service = privateField(mob.getTraversalGoal(), "construction");
 		Object executor = privateField(service, "executor");
 		Object plan = privateField(executor, "plan");
@@ -352,7 +352,7 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 	}
 
 	/** Returns a floor actually underneath the entity's 0.6-wide collision footprint. */
-	private static BlockPos supportingFloor(AbstractCrossedEntity mob) {
+	private static BlockPos supportingFloor(Crossed mob) {
 		var bounds = mob.getBoundingBox();
 		int floorY = (int) Math.floor(mob.getY() - 0.01D);
 		if (Math.abs(mob.getY() - (floorY + 1.0D)) > 0.10D) {
@@ -371,7 +371,7 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 		return null;
 	}
 
-	private static String namedFallDiagnostic(TestContext context, AbstractCrossedEntity named,
+	private static String namedFallDiagnostic(TestContext context, Crossed named,
 			VillagerEntity target, double lastGroundedY, Vec3d lastGroundedPosition,
 			BlockPos lastGroundedSupport, int initialBudget, boolean budgetDebited,
 			boolean supportPlaced, boolean moved, int unsupportedGroundedObservations) {
@@ -399,7 +399,7 @@ public final class CrossedTierDropGameTests implements FabricGameTest {
 				+ " terrain=" + named.getTerrainDebugSummary();
 	}
 
-	private static String dropDiagnostic(TestContext context, AbstractCrossedEntity mob, VillagerEntity target) {
+	private static String dropDiagnostic(TestContext context, Crossed mob, VillagerEntity target) {
 		Path live = mob.getNavigation().getCurrentPath();
 		Path freshTarget = CrossedNaturalPathProbe.findFreshPathTo(mob, target, 1);
 		return "pos=" + context.getRelative(mob.getPos())

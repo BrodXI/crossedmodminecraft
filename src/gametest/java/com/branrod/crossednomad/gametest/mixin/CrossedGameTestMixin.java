@@ -1,6 +1,6 @@
 package com.branrod.crossednomad.gametest.mixin;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.gametest.GameTestTargetIsolation;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -8,8 +8,8 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(AbstractCrossedEntity.class)
-public abstract class AbstractCrossedEntityGameTestMixin implements GameTestTargetIsolation {
+@Mixin(Crossed.class)
+public abstract class CrossedGameTestMixin implements GameTestTargetIsolation {
 	@Unique
 	private boolean crossedNomad$targetIsolation;
 

@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.gametest.NavigationProbeCounter;
 import com.branrod.crossednomad.registry.ModEntities;
@@ -34,7 +34,7 @@ public final class TraversalIssues789GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v2_arrival_probe_budget", tickLimit = 40)
 	public void arrivalDrivenCandidateUsesOneFreshSearch(TestContext context) {
 		largeFlatArena(context);
-		AbstractCrossedEntity hunter = actor(context, new BlockPos(10, 9, 8));
+		Crossed hunter = actor(context, new BlockPos(10, 9, 8));
 		BlockPos rawCenter = hunter.getBlockPos().toImmutable();
 		TraversalObjective raw = new TraversalObjective(
 				TraversalObjective.Kind.SEARCH,
@@ -89,8 +89,8 @@ public final class TraversalIssues789GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v2_guidance_null_cache", tickLimit = 20)
 	public void resolvedNullLeaderObjectiveCachesByTickRevisionAndWorld(TestContext context) {
 		largeFlatArena(context);
-		AbstractCrossedEntity leader = actor(context, new BlockPos(10, 9, 7));
-		AbstractCrossedEntity follower = actor(context, new BlockPos(10, 9, 9));
+		Crossed leader = actor(context, new BlockPos(10, 9, 7));
+		Crossed follower = actor(context, new BlockPos(10, 9, 9));
 		UUID crew = UUID.randomUUID();
 		leader.makeCrewLeader(crew);
 		follower.assignCrewRole(crew, leader.getUuid(), com.branrod.crossednomad.entity.CrewRole.NORMAL);
@@ -158,7 +158,7 @@ public final class TraversalIssues789GameTests implements FabricGameTest {
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v2_solo_search_lease", tickLimit = 220)
 	public void soloCandidateLivesUntilItsSearchDeadline(TestContext context) {
 		largeFlatArena(context);
-		AbstractCrossedEntity hunter = actor(context, new BlockPos(10, 9, 8));
+		Crossed hunter = actor(context, new BlockPos(10, 9, 8));
 		TraversalObjective raw = new TraversalObjective(
 				TraversalObjective.Kind.SEARCH,
 				null,
@@ -229,7 +229,7 @@ public final class TraversalIssues789GameTests implements FabricGameTest {
 		BlockPos actorLocal = new BlockPos(10, 9, 8);
 		BlockPos objectiveLocal = new BlockPos(11, 12, 8);
 		context.setBlockState(actorLocal, Blocks.BAMBOO);
-		AbstractCrossedEntity hunter = actor(context, actorLocal);
+		Crossed hunter = actor(context, actorLocal);
 
 		BlockPos objective = context.getAbsolutePos(objectiveLocal);
 		var plan = CrossedTerrainPlanner.findExactMutationPlan(
@@ -254,8 +254,8 @@ public final class TraversalIssues789GameTests implements FabricGameTest {
 		context.complete();
 	}
 
-	private static AbstractCrossedEntity actor(TestContext context, BlockPos pos) {
-		AbstractCrossedEntity mob = context.spawnEntity(ModEntities.HUNTER_CROSSED, pos);
+	private static Crossed actor(TestContext context, BlockPos pos) {
+		Crossed mob = context.spawnEntity(ModEntities.HUNTER_CROSSED, pos);
 		GameTestEntityAccess.clearTargetGoals(mob);
 		mob.setPersistent();
 		mob.setAiDisabled(true);

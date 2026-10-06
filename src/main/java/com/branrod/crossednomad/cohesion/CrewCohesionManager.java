@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.branrod.crossednomad.debug.CrossedDebugManager;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -54,7 +54,7 @@ public final class CrewCohesionManager {
 		registered = true;
 		ServerTickEvents.END_SERVER_TICK.register(CrewCohesionManager::tick);
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-			if (entity instanceof AbstractCrossedEntity crossed) {
+			if (entity instanceof Crossed crossed) {
 				onCrossedDeath(crossed);
 			}
 		});
@@ -66,12 +66,12 @@ public final class CrewCohesionManager {
 		ENTITY_GROUPS.clear();
 	}
 
-	public static CohesionState getState(AbstractCrossedEntity crossed) {
+	public static CohesionState getState(Crossed crossed) {
 		CrewCohesionData data = getData(crossed);
 		return effectiveState(data, crossed.getPersistedCohesionValue());
 	}
 
-	public static int getValue(AbstractCrossedEntity crossed) {
+	public static int getValue(Crossed crossed) {
 		CrewCohesionData data = getData(crossed);
 		return effectiveValue(data, crossed.getPersistedCohesionValue());
 	}
@@ -86,7 +86,7 @@ public final class CrewCohesionManager {
 				: data.getCohesionValue();
 	}
 
-	public static void reportPathFailure(AbstractCrossedEntity crossed) {
+	public static void reportPathFailure(Crossed crossed) {
 		adjustFor(crossed, -2, "path failure");
 		CrewCohesionData data = getData(crossed);
 
@@ -95,7 +95,7 @@ public final class CrewCohesionManager {
 		}
 	}
 
-	public static void reportSearchFailed(AbstractCrossedEntity crossed) {
+	public static void reportSearchFailed(Crossed crossed) {
 		adjustFor(crossed, -4, "search failed");
 		CrewCohesionData data = getData(crossed);
 
@@ -104,7 +104,7 @@ public final class CrewCohesionManager {
 		}
 	}
 
-	public static void reportObjectiveReached(AbstractCrossedEntity crossed) {
+	public static void reportObjectiveReached(Crossed crossed) {
 		adjustFor(crossed, 5, "objective reached");
 	}
 
@@ -162,10 +162,10 @@ public final class CrewCohesionManager {
 		}
 
 		long now = server.getOverworld().getTime();
-		Map<GroupKey, List<AbstractCrossedEntity>> grouped = collectGroups(server);
+		Map<GroupKey, List<Crossed>> grouped = collectGroups(server);
 		Set<GroupKey> seenGroups = new HashSet<>(grouped.keySet());
 
-		for (Map.Entry<GroupKey, List<AbstractCrossedEntity>> entry : grouped.entrySet()) {
+		for (Map.Entry<GroupKey, List<Crossed>> entry : grouped.entrySet()) {
 			updateGroup(entry.getKey(), entry.getValue(), now);
 		}
 
@@ -173,21 +173,21 @@ public final class CrewCohesionManager {
 		ENTITY_GROUPS.entrySet().removeIf(entry -> !GROUPS.containsKey(entry.getValue()));
 	}
 
-	private static Map<GroupKey, List<AbstractCrossedEntity>> collectGroups(MinecraftServer server) {
-		List<AbstractCrossedEntity> organized = new ArrayList<>();
+	private static Map<GroupKey, List<Crossed>> collectGroups(MinecraftServer server) {
+		List<Crossed> organized = new ArrayList<>();
 
 		for (ServerWorld world : server.getWorlds()) {
 			for (Entity entity : world.iterateEntities()) {
-				if (entity instanceof AbstractCrossedEntity crossed && crossed.isAlive() && crossed.isOrganizedForCohesion()) {
+				if (entity instanceof Crossed crossed && crossed.isAlive() && crossed.isOrganizedForCohesion()) {
 					organized.add(crossed);
 				}
 			}
 		}
 
-		Map<GroupKey, List<AbstractCrossedEntity>> grouped = new HashMap<>();
+		Map<GroupKey, List<Crossed>> grouped = new HashMap<>();
 		ENTITY_GROUPS.clear();
 
-		for (AbstractCrossedEntity crossed : organized) {
+		for (Crossed crossed : organized) {
 			UUID groupId = resolveGroupId(crossed);
 
 			if (groupId == null) {
@@ -202,19 +202,19 @@ public final class CrewCohesionManager {
 		return grouped;
 	}
 
-	private static void updateGroup(GroupKey key, List<AbstractCrossedEntity> members, long now) {
+	private static void updateGroup(GroupKey key, List<Crossed> members, long now) {
 		if (members.isEmpty()) {
 			return;
 		}
 
-		AbstractCrossedEntity first = members.get(0);
+		Crossed first = members.get(0);
 		UUID leaderUuid = resolveLeaderUuid(members);
 		CrewCohesionData data = GROUPS.get(key);
 
 		if (data == null) {
 			data = new CrewCohesionData(key.groupId(), leaderUuid, key.dimension(), now);
 			int restoredValue = members.stream()
-					.mapToInt(AbstractCrossedEntity::getPersistedCohesionValue)
+					.mapToInt(Crossed::getPersistedCohesionValue)
 					.min()
 					.orElse(CrewCohesionData.MAX_COHESION);
 			data.restoreValue(restoredValue);
@@ -228,14 +228,14 @@ public final class CrewCohesionManager {
 		GroupMetrics metrics = calculateMetrics(data, members, leaderUuid);
 		applyMetrics(data, metrics);
 
-		for (AbstractCrossedEntity member : members) {
+		for (Crossed member : members) {
 			member.setPersistedCohesionValue(data.getCohesionValue());
 		}
 
 		if (data.getState().isBroken() && !data.isBrokenApplied()) {
 			data.setBrokenApplied(true);
 
-			for (AbstractCrossedEntity member : members) {
+			for (Crossed member : members) {
 				member.collapseOrganizedCohesion();
 				ENTITY_GROUPS.remove(member.getUuid());
 			}
@@ -255,8 +255,8 @@ public final class CrewCohesionManager {
 		}
 	}
 
-	private static GroupMetrics calculateMetrics(CrewCohesionData data, List<AbstractCrossedEntity> members, UUID leaderUuid) {
-		AbstractCrossedEntity leader = findLeader(members, leaderUuid);
+	private static GroupMetrics calculateMetrics(CrewCohesionData data, List<Crossed> members, UUID leaderUuid) {
+		Crossed leader = findLeader(members, leaderUuid);
 		boolean leaderAlive = leader != null && leader.isAlive();
 		boolean visibleTarget = false;
 		boolean hasTarget = false;
@@ -276,7 +276,7 @@ public final class CrewCohesionManager {
 		double z = 0.0D;
 		BlockPos objectivePos = null;
 
-		for (AbstractCrossedEntity member : members) {
+		for (Crossed member : members) {
 			x += member.getX();
 			y += member.getY();
 			z += member.getZ();
@@ -349,7 +349,7 @@ public final class CrewCohesionManager {
 			movedTowardObjective = center.getSquaredDistance(objectivePos) + 1.0D < lastCenter.getSquaredDistance(objectivePos);
 		}
 
-		for (AbstractCrossedEntity member : members) {
+		for (Crossed member : members) {
 			if (member.getBlockPos().getSquaredDistance(center) <= CLUSTER_DISTANCE_SQUARED) {
 				closeToCenter++;
 			}
@@ -494,7 +494,7 @@ public final class CrewCohesionManager {
 		data.adjust(delta, reasons.isEmpty() ? "stable" : String.join(", ", reasons));
 	}
 
-	private static void onCrossedDeath(AbstractCrossedEntity crossed) {
+	private static void onCrossedDeath(Crossed crossed) {
 		RegistryKey<World> dimension = crossed.getWorld().getRegistryKey();
 		GroupKey key = selectGroupKey(
 				ENTITY_GROUPS.get(crossed.getUuid()),
@@ -523,7 +523,7 @@ public final class CrewCohesionManager {
 		}
 	}
 
-	private static void adjustFor(AbstractCrossedEntity crossed, int delta, String reason) {
+	private static void adjustFor(Crossed crossed, int delta, String reason) {
 		CrewCohesionData data = getData(crossed);
 
 		if (data != null) {
@@ -531,7 +531,7 @@ public final class CrewCohesionManager {
 		}
 	}
 
-	private static CrewCohesionData getData(AbstractCrossedEntity crossed) {
+	private static CrewCohesionData getData(Crossed crossed) {
 		RegistryKey<World> dimension = crossed.getWorld().getRegistryKey();
 		UUID currentGroupId = resolveGroupId(crossed);
 		if (currentGroupId == null) {
@@ -551,8 +551,8 @@ public final class CrewCohesionManager {
 			return fallbackGroupId == null ? null : new GroupKey(fallbackGroupId, dimension);
 		}
 
-	private static UUID resolveGroupId(AbstractCrossedEntity crossed) {
-		AbstractCrossedEntity huntingLeader = crossed.getHuntingPartyLeader();
+	private static UUID resolveGroupId(Crossed crossed) {
+		Crossed huntingLeader = crossed.getHuntingPartyLeader();
 		if (huntingLeader != null) {
 			return huntingLeader.getCrewId() != null ? huntingLeader.getCrewId() : huntingLeader.getUuid();
 		}
@@ -568,8 +568,8 @@ public final class CrewCohesionManager {
 		return null;
 	}
 
-	private static UUID resolveLeaderUuid(List<AbstractCrossedEntity> members) {
-		for (AbstractCrossedEntity member : members) {
+	private static UUID resolveLeaderUuid(List<Crossed> members) {
+		for (Crossed member : members) {
 			UUID leaderUuid = getLeaderUuid(member);
 
 			if (leaderUuid != null) {
@@ -580,8 +580,8 @@ public final class CrewCohesionManager {
 		return members.isEmpty() ? null : members.get(0).getUuid();
 	}
 
-	private static UUID getLeaderUuid(AbstractCrossedEntity crossed) {
-		AbstractCrossedEntity huntingLeader = crossed.getHuntingPartyLeader();
+	private static UUID getLeaderUuid(Crossed crossed) {
+		Crossed huntingLeader = crossed.getHuntingPartyLeader();
 		if (huntingLeader != null) {
 			return huntingLeader.getUuid();
 		}
@@ -597,12 +597,12 @@ public final class CrewCohesionManager {
 		return crossed.getHuntingPartyLeaderUuid();
 	}
 
-	private static AbstractCrossedEntity findLeader(List<AbstractCrossedEntity> members, UUID leaderUuid) {
+	private static Crossed findLeader(List<Crossed> members, UUID leaderUuid) {
 		if (leaderUuid == null) {
 			return null;
 		}
 
-		for (AbstractCrossedEntity member : members) {
+		for (Crossed member : members) {
 			if (leaderUuid.equals(member.getUuid())) {
 				return member;
 			}
@@ -611,7 +611,7 @@ public final class CrewCohesionManager {
 		return null;
 	}
 
-	private static BlockPos getObjectivePos(AbstractCrossedEntity member) {
+	private static BlockPos getObjectivePos(Crossed member) {
 		LivingEntity target = member.getTarget();
 
 		if (target != null && target.isAlive() && !(target instanceof PlayerEntity player && (player.isCreative() || player.isSpectator()))) {

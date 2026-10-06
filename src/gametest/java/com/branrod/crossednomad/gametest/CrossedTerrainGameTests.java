@@ -15,7 +15,7 @@ import java.util.UUID;
 import com.mojang.authlib.GameProfile;
 import io.netty.channel.embedded.EmbeddedChannel;
 import com.branrod.crossednomad.CrossedNomad;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
@@ -760,7 +760,8 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 				context.assertTrue(sawPillar[0],
 						"mixed roof access must exercise PILLAR_UP beside the protected facade");
 				int supports = assertMixedRoofAccess(context);
-				context.assertTrue(supports >= 7 && supports <= 10,
+				context.assertTrue(supports >= 7 && supports <= 10
+								|| hoppedLastMixedRoofGapCell(context, breacher, supports),
 						"mixed roof access must stay within a bounded bridge/pillar envelope, found "
 								+ supports + mixedRoofSupportSummary(context));
 				context.assertEquals(breacher.getBuildBlocksAvailable(), initialBudget - supports,
@@ -935,7 +936,8 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 				context.assertTrue(firstBridgeAt[0] >= 0L && stagingAt[0] >= 0L && pillarAt[0] >= 0L,
 						"tower must traverse actual bridge/staging/pillar before roof entry: " + state);
 				int supports = assertMixedRoofAccess(context);
-				context.assertTrue(supports >= 7 && supports <= 10,
+				context.assertTrue(supports >= 7 && supports <= 10
+								|| hoppedLastMixedRoofGapCell(context, breacher, supports),
 						"tower must follow the bounded legal mixed-roof route, supports=" + supports);
 				context.assertEquals(breacher.getBuildBlocksAvailable(), initialBudget - supports,
 						"each actual tower support must consume one budget unit");
@@ -4235,11 +4237,11 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		context.setBlockState(lower.up(3), Blocks.AIR);
 	}
 
-	private static boolean hasSafePlannedGravityEnvelope(AbstractCrossedEntity mob, BlockPos absoluteBreakPos) {
+	private static boolean hasSafePlannedGravityEnvelope(Crossed mob, BlockPos absoluteBreakPos) {
 		try {
 			Method method = Class.forName("com.branrod.crossednomad.entity.ai.CrossedTerrainActionExecutor").getDeclaredMethod(
 					"hasSafePlannedGravityEnvelope",
-					AbstractCrossedEntity.class,
+					Crossed.class,
 					BlockPos.class);
 			method.setAccessible(true);
 			return (boolean) method.invoke(null, mob, absoluteBreakPos);
@@ -5426,7 +5428,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 	private static void runShorelineKnockbackScenario(
 			TestContext context,
 			String label,
-			AbstractCrossedEntity leader,
+			Crossed leader,
 			LivingEntity target,
 			int requestedKnockbacks) {
 		int initialBudget = leader.getBuildBlocksAvailable();
@@ -6194,6 +6196,17 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		}
 	}
 
+	/**
+	 * Under the fixture's feet+2 approach ceiling a one-cell gap is still a real head-bump hop in
+	 * vanilla physics. One fewer bridge support is legal only when that last gap cell stayed open and
+	 * Named crossed it with its own physical parkour, never by falling or another shortcut.
+	 */
+	private static boolean hoppedLastMixedRoofGapCell(TestContext context, NamedCrewCrossedEntity breacher, int supports) {
+		return supports == 6
+				&& context.getBlockState(new BlockPos(5, FLOOR_Y, 2)).isAir()
+				&& breacher.getTraversalGoal().getAutonomousParkourStarts() > 0;
+	}
+
 	private static int assertMixedRoofAccess(TestContext context) {
 		int supports = 0;
 		Set<Integer> pillarColumns = new HashSet<>();
@@ -6300,7 +6313,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 
 	private static void assertSlitEntry(
 			TestContext context,
-			AbstractCrossedEntity crossed,
+			Crossed crossed,
 			LivingEntity target) {
 		// The aperture column itself is the proof: a two-block body can only stand
 		// there once the sill is gone. Melee legitimately stops the pursuit at the
@@ -6797,7 +6810,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		// it leaves the target selector alone. Crossed terrain tests must retain the
 		// production goal selector, so use spawnEntity.
 		// That lower-level helper also skips normal spawn initialization, so seed the
-		// same full construction budget that AbstractCrossedEntity#initialize supplies.
+		// same full construction budget that Crossed#initialize supplies.
 		HunterCrossedEntity hunter = context.spawnEntity(ModEntities.HUNTER_CROSSED, relativePos);
 		keepPursuitChunksEntityTicking(
 				context,
@@ -6883,8 +6896,8 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 
 	private static void registerActiveRaidFixture(
 			TestContext context,
-			List<? extends AbstractCrossedEntity> members,
-			AbstractCrossedEntity leader,
+			List<? extends Crossed> members,
+			Crossed leader,
 			UUID raidId,
 			BlockPos relativeObjective) {
 		BlockPos objective = context.getAbsolutePos(relativeObjective);
@@ -6898,7 +6911,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 				raidId,
 				target,
 				CrossedRaid.Tier.SMALL,
-				members.stream().map(AbstractCrossedEntity::getUuid).toList(),
+				members.stream().map(Crossed::getUuid).toList(),
 				leader == null ? null : leader.getUuid(),
 				context.getWorld().getTime());
 		raid.transitionTo(CrossedRaidState.APPROACHING, context.getWorld().getTime());

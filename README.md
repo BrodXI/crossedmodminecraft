@@ -71,6 +71,18 @@ The navigation architecture follows a few core rules:
 - Construction and breaching may not become competing general-purpose pathfinders.
 - Navigation failures are reproduced and regression-tested before production behavior is changed.
 
+## AI / agent project context
+
+This repository also carries the portable project knowledge used by local and cloud coding agents:
+
+- `CLAUDE.md` - repository entrypoint and project-wide AI instructions
+- `HANDOFF.md` - current milestone, validation, deployment state, and active review targets
+- `.claude/skills/crossed-nomad/SKILL.md` - Crossed-specific workflow and safety rules
+- `docs/AGENT_SKILLS.md` - external agent skill packs useful for Crossed and how they fit the repository-native workflow
+- `docs/` - durable architecture, testing, deployment, and AI-workflow documentation
+
+Machine-specific agent settings, caches, runtime worlds/logs, Graphify output, gameplay videos, credentials, and personal memory remain local and are intentionally not committed.
+
 ## Disclaimer
 
 This is an unofficial fan-made project. It is not affiliated with, sponsored by, or endorsed by the creators, publishers, or rights holders of *Crossed*, Minecraft, Mojang Studios, or Microsoft.

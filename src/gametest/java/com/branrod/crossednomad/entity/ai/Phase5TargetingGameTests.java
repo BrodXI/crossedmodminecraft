@@ -4,7 +4,7 @@ import java.util.ArrayDeque;
 import java.util.Comparator;
 import java.util.UUID;
 import com.branrod.crossednomad.CrossedNomad;
-import com.branrod.crossednomad.entity.AbstractCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
@@ -61,7 +61,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_visibility_loss", tickLimit = 60)
     public void visibleAssignedPlayerLosesAdmissionBeforeTraversal(TestContext c) {
         arena(c);
-        AbstractCrossedEntity hunter = hunter(c);
+        Crossed hunter = hunter(c);
         PlayerFixture fixture = player(c, new BlockPos(3, 2, 3));
         ServerPlayerEntity player = fixture.player();
         BlockPos evidence = c.getAbsolutePos(new BlockPos(3, 2, 3));
@@ -98,7 +98,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_target_switch", tickLimit = 80)
 		public void assignedHuntObservationGateAppliesOnlyToAssignedPlayer(TestContext c) {
 		arena(c);
-		AbstractCrossedEntity hunter = hunter(c);
+		Crossed hunter = hunter(c);
 		PlayerFixture assignedFixture = player(c, new BlockPos(3, 2, 3));
 			PlayerFixture alternateFixture = player(c, new BlockPos(6, 2, 3));
 			ServerPlayerEntity assigned = assignedFixture.player();
@@ -140,7 +140,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 		@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_target_switch_loss", tickLimit = 80)
 		public void switchedPlayerCannotRestartPriorPlayersCoordinateBeforeMemory(TestContext c) {
 			arena(c);
-			AbstractCrossedEntity hunter = hunter(c);
+			Crossed hunter = hunter(c);
 			PlayerFixture assignedFixture = player(c, new BlockPos(3, 2, 3));
 			PlayerFixture alternateFixture = player(c, new BlockPos(6, 2, 3));
 			ServerPlayerEntity assigned = assignedFixture.player();
@@ -454,7 +454,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 		    @GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_pathable_assigned", tickLimit = 130)
     public void hiddenPathableAssignedPlayerCannotUsePriorityFallback(TestContext c) {
         arena(c);
-        AbstractCrossedEntity hunter = hunter(c);
+        Crossed hunter = hunter(c);
         PlayerFixture fixture = player(c, new BlockPos(6, 2, 3));
         ServerPlayerEntity player = fixture.player();
         BlockPos evidence = c.getAbsolutePos(new BlockPos(2, 2, 5));
@@ -491,7 +491,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
     @GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_priority_probe")
 	    public void productionPriorityProbePreservesTraversalNavigation(TestContext c) {
         arena(c);
-        AbstractCrossedEntity hunter = hunter(c);
+        Crossed hunter = hunter(c);
         hunter.setVillageWarningInvestigationTarget(c.getAbsolutePos(new BlockPos(2, 2, 6)), 300L);
         hunter.getTraversalGoal().tick();
         var navigation = hunter.getNavigation();
@@ -1271,15 +1271,15 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 		watchdog.putLong("LastActiveWorkTick", protectedUntil);
 	}
 
-	    private static void assertHidden(TestContext c, AbstractCrossedEntity hunter, ServerPlayerEntity player, BlockPos evidence) {
+	    private static void assertHidden(TestContext c, Crossed hunter, ServerPlayerEntity player, BlockPos evidence) {
         c.assertTrue(!hunter.canSee(player) && hunter.getTarget() != player, "hidden assigned player stays inadmissible");
         var objective = hunter.getTraversalGoal().getObjective();
         c.assertTrue(objective == null || objective.kind() != TraversalObjective.Kind.PURSUIT, "hidden position never enters pursuit");
         c.assertEquals(hunter.getLastKnownTargetPos(), evidence, "only legitimate prior memory survives");
     }
 
-	private static AbstractCrossedEntity hunter(TestContext c) {
-        AbstractCrossedEntity mob = c.spawnEntity(ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 3));
+	private static Crossed hunter(TestContext c) {
+        Crossed mob = c.spawnEntity(ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 3));
         mob.setPersistent(); mob.setAiDisabled(true); mob.setOnGround(true);
         // Hold observation geometry fixed while all production selectors and priority ticks run.
         mob.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED).setBaseValue(0.0D);
@@ -1441,7 +1441,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 	    private record PlayerFixture(ServerPlayerEntity player, EmbeddedChannel channel) {
         void close(TestContext c) { c.getWorld().getServer().getPlayerManager().remove(player); channel.finishAndReleaseAll(); }
     }
-	private static void guarded(TestContext c, AbstractCrossedEntity hunter, Runnable assertions, PlayerFixture... fixtures) {
+	private static void guarded(TestContext c, Crossed hunter, Runnable assertions, PlayerFixture... fixtures) {
 		try {
 			assertions.run();
 		} catch (Throwable failure) {
@@ -1464,7 +1464,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
         Vec3d point = Vec3d.ofBottomCenter(c.getAbsolutePos(pos));
 	        player.refreshPositionAndAngles(point.x, point.y, point.z, 0, 0);
 	    }
-	private static GoalSelector goalSelector(AbstractCrossedEntity mob) {
+	private static GoalSelector goalSelector(Crossed mob) {
 		try {
 			var field = MobEntity.class.getDeclaredField("goalSelector");
 			field.setAccessible(true);
@@ -1475,7 +1475,7 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 	}
 	    private static Object field(Object object, String name) {
 	        try {
-	            Class<?> type = object instanceof AbstractCrossedEntity ? AbstractCrossedEntity.class : object.getClass();
+	            Class<?> type = object instanceof Crossed ? Crossed.class : object.getClass();
 	            var field = type.getDeclaredField(name); field.setAccessible(true); return field.get(object);
 	        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
 	    }
@@ -1486,15 +1486,15 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 				declared.set(object, value);
 			} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
 		}
-    private static void invokePriority(AbstractCrossedEntity mob) {
+    private static void invokePriority(Crossed mob) {
         try {
-            var method = AbstractCrossedEntity.class.getDeclaredMethod("tickPriorityTargeting");
+            var method = Crossed.class.getDeclaredMethod("tickPriorityTargeting");
             method.setAccessible(true); method.invoke(mob);
         } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
     }
-	private static void invokeMemory(AbstractCrossedEntity mob) {
+	private static void invokeMemory(Crossed mob) {
 		try {
-			var method = AbstractCrossedEntity.class.getDeclaredMethod("tickPlayerTargetMemory");
+			var method = Crossed.class.getDeclaredMethod("tickPlayerTargetMemory");
 			method.setAccessible(true); method.invoke(mob);
 		} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
 	}

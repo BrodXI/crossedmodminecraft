@@ -20,6 +20,7 @@ import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.registry.ModItems;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
+import com.branrod.crossednomad.util.ParkourTerrainRevision;
 import com.branrod.crossednomad.village.VillagePressureManager;
 
 import net.fabricmc.api.ModInitializer;
@@ -47,6 +48,7 @@ public final class CrossedNomad implements ModInitializer {
 		CrewCohesionManager.register();
 		CrossedRaidManager.register();
 		CrossedTerrainCoordinator.register();
+		ParkourTerrainRevision.register();
 		CrossedDebugManager.register();
 		ModNetworking.registerServer();
 		CrossedNomadCommands.register();
