@@ -565,6 +565,23 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void crowdedPillarRetainsObservedMotionButNotAbruptOrReversedTarget() {
+		BlockPos source = new BlockPos(31, 77, -16);
+		BlockPos planned = new BlockPos(77, 84, 0);
+		TerrainAction pillar = action(ActionType.PILLAR_UP, source, source, source.up());
+		BlockPos previous = planned.east(4);
+		BlockPos next = planned.east(5);
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, next, pillar));
+		assertTrue(CrossedTraversalGoal.crowdPillarDestinationCompatible(planned, previous, next, pillar));
+		assertFalse(CrossedTraversalGoal.crowdPillarDestinationCompatible(planned, previous, next.east(5), pillar));
+		assertFalse(CrossedTraversalGoal.crowdPillarDestinationCompatible(planned, previous, next.down(5), pillar));
+		BlockPos reversed = source.west().up(7);
+		assertFalse(CrossedTraversalGoal.crowdPillarDestinationCompatible(planned, reversed, reversed, pillar));
+		assertFalse(CrossedTraversalGoal.crowdPillarDestinationCompatible(planned, previous, next,
+				action(ActionType.BREAK, source.up(2), source, source.up())));
+	}
+
+	@Test
 	void movingCanopyRunnerDoesNotCancelRelevantExactLateralStep() {
 		// Captured from the 2026-11-07 dark forest: PLACE_STEP reached WINDUP 3/4
 		// at tick 231, then a two-cell runner shift canceled its exact claim.

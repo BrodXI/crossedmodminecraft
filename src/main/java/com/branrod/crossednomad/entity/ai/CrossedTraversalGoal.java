@@ -649,8 +649,6 @@ public final class CrossedTraversalGoal extends Goal {
 				return;
 			}
 		}
-		if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
-				&& tickPillarClearance(clearanceWorld, next, now)) { return; }
 					// Same-player drift may preserve a plateau, but a new pursuit
 					// token/dimension or changed mutation permissions must never inherit it.
 						if (this.elevatedPartialObjective != null) {
@@ -677,6 +675,8 @@ public final class CrossedTraversalGoal extends Goal {
 					// Finish that exact owned local landing before target drift or a fresh
 					// lower partial can replace the command.
 					if (tickDistantBuiltStepCenter(next, now)) { return; }
+					if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
+							&& tickPillarClearance(clearanceWorld, next, now)) { return; }
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
 					if (this.postStepSpurLandedObjective != null
 							&& !sameRetainedPillarObjective(this.postStepSpurLandedObjective, next)) {
@@ -2483,7 +2483,6 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean canRetainDistantVerifiedPillar(TraversalObjective next) {
 		TraversalObjective planned = this.pendingConstructionObjective;
 		if (planned == null || this.pendingAction == null
-				|| !distantPillarDestinationCompatible(planned.position(), next.position(), this.pendingAction)
 				|| !this.plannedRouteReserved
 				|| !(this.mob.getWorld() instanceof ServerWorld world)
 				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
@@ -2492,6 +2491,11 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		long now = world.getTime();
+		boolean ordinaryDrift = distantPillarDestinationCompatible(planned.position(), next.position(), this.pendingAction);
+		boolean crowdDrift = this.construction.isRetainingCrowdedPillar(now)
+				&& this.objective != null && sameRetainedPillarObjective(this.objective, next)
+				&& crowdPillarDestinationCompatible(planned.position(), this.objective.position(), next.position(), this.pendingAction);
+		if (!ordinaryDrift && !crowdDrift) { return false; }
 		if (this.construction.isActiveExactPillar()) {
 			return this.construction.isValid(now);
 		}
@@ -2502,6 +2506,22 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	static boolean distantPillarDestinationCompatible(BlockPos planned, BlockPos current, TerrainAction action) {
+		return planned != null && current != null
+				&& horizontalDistanceSquared(planned, current) <= RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+				&& distantPillarStillRelevant(planned, current, action);
+	}
+
+	static boolean crowdPillarDestinationCompatible(BlockPos planned, BlockPos previous, BlockPos current, TerrainAction action) {
+		// The original source/side/height still decides relevance. Only the
+		// incremental live observation replaces the cumulative drift check, and
+		// only during the executor's one bounded physical crowd wait.
+		return previous != null && current != null
+				&& horizontalDistanceSquared(previous, current) <= RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+				&& Math.abs(previous.getY() - current.getY()) <= 2
+				&& distantPillarStillRelevant(planned, current, action);
+	}
+
+	private static boolean distantPillarStillRelevant(BlockPos planned, BlockPos current, TerrainAction action) {
 		if (planned == null || current == null || action == null
 				|| action.type() != ActionType.PILLAR_UP
 				|| action.sourcePos() == null || action.standPos() == null || action.blockPos() == null
@@ -2509,8 +2529,7 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !action.blockPos().equals(action.sourcePos())
 				|| planned.getY() < action.standPos().getY() + 2
 				|| current.getY() < action.standPos().getY() + 2
-				|| Math.abs(current.getY() - planned.getY()) > 2
-				|| horizontalDistanceSquared(planned, current) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED) {
+				|| Math.abs(current.getY() - planned.getY()) > 2) {
 			return false;
 		}
 		// Do not keep a distant ascent after a reversal across its source.
@@ -2794,7 +2813,7 @@ public final class CrossedTraversalGoal extends Goal {
 			clearPillarClearance();
 			this.pillarClearance = CrossedTerrainCoordinator.findPillarClearance(this.mob);
 			if (this.pillarClearance == null) { return false; }
-			this.pillarClearanceUntil = now + 32L;
+			this.pillarClearanceUntil = now + 45L;
 		}
 		if (now >= this.pillarClearanceUntil) { return false; }
 		BlockPos base = this.pillarClearance.base();
@@ -2804,11 +2823,13 @@ public final class CrossedTraversalGoal extends Goal {
 			// Spread equally blocked followers across the four cardinal exits.
 			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
+			double bestDistance = Double.POSITIVE_INFINITY;
 			for (int i = 0; i < directions.length; i++) {
 				BlockPos candidate = base.offset(directions[(i + offset) % directions.length]);
-				if (certifyPillarClearance(world, candidate, base)) {
+				double distance = this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(candidate));
+				if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
 					this.pillarClearanceDestination = candidate;
-					break;
+					bestDistance = distance;
 				}
 			}
 		}

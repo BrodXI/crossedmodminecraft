@@ -94,6 +94,7 @@ final class CrossedTerrainActionExecutor {
 	private long lastMoveProgressAt;
 	private long lastLocalMoveAssistAt = Long.MIN_VALUE;
 	private long dynamicObstacleWaitExpiresAt;
+	private long pillarCrowdRetentionUntil;
 	private long buildBudgetWaitExpiresAt;
 	private int actionTicks;
 	private int requiredActionTicks;
@@ -236,6 +237,14 @@ final class CrossedTerrainActionExecutor {
 	/** Drift may retain a pillar only after its exact executor has begun the action. */
 	boolean isActiveExactPillar() {
 		return isActiveInitializedConstructionAction(ActionType.PILLAR_UP);
+	}
+
+	/** Only a physically obstructed, already initialized pillar may retain this wait. */
+	boolean isRetainingCrowdedPillar(long now) {
+		return isActiveExactPillar() && this.pillarPhase == PillarPhase.CENTERING
+				&& this.claimedActionIndex == this.actionIndex
+				&& this.pillarCrowdRetentionUntil > 0L && now <= this.pillarCrowdRetentionUntil
+				&& isValid(now);
 	}
 
 	/** A started lateral step has the same exact claim and commit checks as a pillar. */
@@ -2006,10 +2015,14 @@ final class CrossedTerrainActionExecutor {
 	private boolean waitForPillarObstacle(BlockPos base, BlockPos stand, long now) {
 		// Placement checks the complete base volume at the apex. Reserve and
 		// wait before takeoff for those same actual blockers, not merely the stand.
-		return waitForDynamicObstacle(hasCollidableEntityAtStand(stand)
-				|| !this.mob.getWorld().getOtherEntities(this.mob, new Box(base).contract(0.001D),
+		boolean sameTargetCrowd = !this.mob.getWorld().getOtherEntities(this.mob, new Box(base).contract(0.001D),
 						entity -> entity instanceof Crossed other && other.isAlive()
-								&& other.getTarget() != null && other.getTarget() == this.mob.getTarget()).isEmpty(), now);
+								&& other.getTarget() != null && other.getTarget() == this.mob.getTarget()).isEmpty();
+		if (sameTargetCrowd && this.pillarCrowdRetentionUntil == 0L) {
+			// A single non-renewable window. Reentry cannot extend this exception.
+			this.pillarCrowdRetentionUntil = now + ACTION_CLAIM_WAIT_TICKS;
+		}
+		return waitForDynamicObstacle(hasCollidableEntityAtStand(stand) || sameTargetCrowd, now);
 	}
 
 	private boolean waitForDynamicObstacle(boolean occupied, long now) {
@@ -2703,6 +2716,7 @@ final class CrossedTerrainActionExecutor {
 		this.nextMoveAttemptAt = 0L;
 		this.lastMoveProgressAt = 0L;
 		this.dynamicObstacleWaitExpiresAt = 0L;
+		this.pillarCrowdRetentionUntil = 0L;
 		this.buildBudgetWaitExpiresAt = 0L;
 		this.actionTicks = 0;
 		this.requiredActionTicks = 0;
