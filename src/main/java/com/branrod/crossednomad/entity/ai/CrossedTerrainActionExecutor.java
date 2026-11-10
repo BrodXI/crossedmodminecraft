@@ -1720,6 +1720,14 @@ final class CrossedTerrainActionExecutor {
 		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && waitForDynamicObstacle(stand, now)) {
 			return;
 		}
+		// Soft crowd bodies can obstruct vanilla placement even when they are
+		// allowed to overlap a walking mob. Do not commit a doomed jump.
+		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING
+				&& !CrossedWorldModificationPolicy.isPlacementSpaceClearAfterActorMoves(
+						world, base, placement, this.mob)) {
+			yieldPlanForContention(now);
+			return;
+		}
 
 		if (!isPillarBaseReady(base, stand)) {
 			invalidatePlan(ActionInvalidation.TEMPORARY_STAND_INVALID, now);
@@ -1793,7 +1801,9 @@ final class CrossedTerrainActionExecutor {
 					return;
 				}
 
-				if (hasCollidableEntityAtStand(stand)
+				if (!CrossedWorldModificationPolicy.isPlacementSpaceClearAfterActorMoves(
+						world, base, placement, this.mob)
+						|| hasCollidableEntityAtStand(stand)
 						|| !world.getOtherEntities(
 								this.mob,
 								new Box(base).contract(0.001D),
