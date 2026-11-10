@@ -126,6 +126,19 @@ public final class CrossedWorldModificationPolicy {
 		return canPlaceStateAt(world, pos, placementState, actor);
 	}
 
+	/**
+	 * The vanilla placement collision predicate, excluding only the actor that
+	 * will jump clear. Unlike walking occupancy, this includes soft living
+	 * bodies whose intersectionChecked flag prevents block placement.
+	 */
+	public static boolean isPlacementSpaceClearAfterActorMoves(
+			World world, BlockPos pos, BlockState placementState, Entity actor) {
+		ShapeContext context = actor == null ? ShapeContext.absent() : ShapeContext.of(actor);
+		var shape = placementState.getCollisionShape(world, pos, context);
+		return shape.isEmpty() || world.doesNotIntersectEntities(actor,
+				shape.offset(pos.getX(), pos.getY(), pos.getZ()));
+	}
+
 	private static boolean canPlaceStateAt(World world, BlockPos pos, BlockState placementState, Entity actor) {
 		if (!canModifyAt(world, pos, actor) || placementState == null || placementState.isAir()) {
 			return false;
