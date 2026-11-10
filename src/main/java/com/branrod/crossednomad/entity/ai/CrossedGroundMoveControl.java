@@ -110,8 +110,17 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| traversal == null || !traversal.isPhase3AGroundTravel()
 				|| this.state != State.MOVE_TO || !this.mob.isOnGround()
-				|| this.mob.isInFluid() || this.mob.hasVehicle() || this.mob.hurtTime > 0
-				|| !hasLevelRunway() && directGroundBearing(traversal) == null) {
+				|| this.mob.isInFluid() || this.mob.hasVehicle() || this.mob.hurtTime > 0) {
+			this.filteredSpeed = 0.0D;
+			super.tick();
+			return;
+		}
+		boolean levelRunway = hasLevelRunway();
+		// A single live certificate suffices for this synchronous controller tick.
+		// The previous fallback evaluated the same corridor twice when the
+		// waypoint's runway failed but the direct player bearing was safe.
+		Vec3d direct = directGroundBearing(traversal);
+		if (!levelRunway && direct == null) {
 			this.filteredSpeed = 0.0D;
 			super.tick();
 			return;
@@ -121,7 +130,6 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			// exists, steer the one MoveControl toward its LIVE runner instead of
 			// visually weaving to every small grid path node. Never create a Path
 			// or issue startMovingAlong from inside MoveControl.
-			Vec3d direct = directGroundBearing(traversal);
 			if (direct != null) { this.directGroundTicks++; }
 			double originalX = this.targetX;
 			double originalZ = this.targetZ;
@@ -215,8 +223,9 @@ public final class CrossedGroundMoveControl extends MoveControl {
 					for (int sz = -1; sz <= 1; sz += 2) {
 						BlockPos floor = BlockPos.ofFloored(
 								x + sx * half, floorY, z + sz * half);
-						if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
-								|| !world.isChunkLoaded(new ChunkPos(floor.up()).toLong())
+					// Vertical neighbors share the same chunk; one live loaded
+					// check is equivalent and avoids temporary ChunkPos objects.
+					if (!world.isChunkLoaded(ChunkPos.toLong(floor.getX() >> 4, floor.getZ() >> 4))
 								|| !world.getBlockState(floor).isFullCube(world, floor)) {
 								return false;
 						}
