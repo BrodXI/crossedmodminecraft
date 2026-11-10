@@ -380,6 +380,16 @@ final class CrossedTerrainPlanner {
 		}
 
 		capabilities = relaxUnoccupiableExactGoal(terrain, objective, capabilities);
+		// A distant elevated pursuit can have a short, legal pillar beside a wall
+		// even though the player is beyond the local search radius. Prove the
+		// complete loaded top-out before allocating general overlay search work.
+		// Only the bounded pillar prefix is executed; the proof never mutates.
+		if (!naturalFirst && terrain != null && start != null && objective != null
+				&& capabilities != null && capabilities.canPillar()) {
+			Optional<TerrainPlan> topOut = findDistantWallTopOut(
+					terrain, start, objective, capabilities, forbidden, outerWork);
+			if (topOut.isPresent()) { return topOut; }
+		}
 		// A nearby player behind a solid wall can exhaust the general 768-node
 		// construction search on unrelated virtual overlays before it considers
 		// a two-block doorway. Probe a bounded same-level BREAK-only route first.
@@ -991,6 +1001,82 @@ final class CrossedTerrainPlanner {
 			BlockPos objective,
 			Capabilities capabilities) {
 		return isGoal(terrain, Node.start(shore, heuristic(shore, objective)), objective, capabilities);
+	}
+
+	private static Optional<TerrainPlan> findDistantWallTopOut(
+			TerrainView terrain, BlockPos start, BlockPos objective, Capabilities caps,
+			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
+		long dx = (long) objective.getX() - start.getX();
+		long dz = (long) objective.getZ() - start.getZ();
+		int rise = objective.getY() - start.getY();
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		if (rise <= 0 || rise > caps.verticalRange() || rise > caps.maxPlacements()
+				|| rise > caps.maxActions() || Math.max(Math.abs(dx), Math.abs(dz)) <= caps.horizontalRadius()
+				|| exceedsManhattanHorizon(dx, dz, horizon)) {
+			return Optional.empty();
+		}
+		// This shortcut is specifically an exterior wall ascent, not a free-standing
+		// tower. Every pillar and the landing are checked by the existing geometry.
+		boolean besideWall = false;
+		for (Direction direction : HORIZONTAL_DIRECTIONS) {
+			BlockPos wall = start.offset(direction);
+			Cell low = terrain.cell(wall);
+			Cell high = terrain.cell(wall.up());
+			if (low.loaded() && low.solid() && (rise == 1 || high.loaded() && high.solid())) {
+				besideWall = true;
+				break;
+			}
+		}
+		Cell floor = terrain.cell(start.down());
+		Cell feet = terrain.cell(start);
+		Cell head = terrain.cell(start.up());
+		if (!besideWall || !floor.loaded() || !floor.solid() || floor.hazardous()
+				|| !feet.loaded() || !feet.passable() || feet.hazardous()
+				|| !head.loaded() || !head.passable() || head.hazardous() || !terrain.bodyClear(start)) {
+			return Optional.empty();
+		}
+		// The same bounded direct-vertical allowance used by the existing retry.
+		PlannerWorkBudget work = outerWork.slice(Math.min(outerWork.remaining(),
+				Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8))));
+		Capabilities pillar = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+				caps.maxPlacements(), 0, caps.maxSafeDrop(), 0, caps.verticalRange(),
+				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		Node top = Node.start(start, heuristic(start, objective));
+		PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
+		Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
+		SearchBudget generated = new SearchBudget(rise);
+		for (int step = 0; step < rise; step++) {
+			if (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
+					objective, start, pillar, forbidden, generated)) { return Optional.empty(); }
+			top = queue.poll();
+			if (top == null) { return Optional.empty(); }
+		}
+		// Both axis orderings are deterministic witnesses. A route must walk on
+		// real solid support from the pillar top all the way to a valid goal stand.
+		Set<List<Direction>> routes = new LinkedHashSet<>(2);
+		routes.add(axisOrderedRoute(dx, dz, true, horizon));
+		routes.add(axisOrderedRoute(dx, dz, false, horizon));
+		for (List<Direction> route : routes) {
+			BlockPos cursor = top.feet();
+			for (Direction direction : route) {
+				if (!work.tryConsume()) { return Optional.empty(); }
+				BlockPos next = cursor.offset(direction);
+				Cell nextFloor = terrain.cell(next.down());
+				Cell nextFeet = terrain.cell(next);
+				Cell nextHead = terrain.cell(next.up());
+				if (!nextFloor.loaded() || !nextFloor.solid() || nextFloor.hazardous() || nextFloor.openable()
+						|| !nextFeet.loaded() || !nextFeet.passable() || nextFeet.hazardous()
+						|| !nextHead.loaded() || !nextHead.passable() || nextHead.hazardous()
+						|| terrain.occupied(next) || !terrain.bodyClear(next, top.placed(), top.broken(), top.opened())
+						|| !terrain.landTransitionClear(cursor, next, top.placed(), top.broken(), top.opened())
+						|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
+				cursor = next;
+				if (isVirtualGoal(terrain, cursor, objective, caps, top.placed(), top.broken(), top.opened())) {
+					return Optional.of(reconstruct(top, start, objective, outerWork.totalUsed(), false));
+				}
+			}
+		}
+		return Optional.empty();
 	}
 
 	private static Optional<TerrainPlan> findPlanSinglePass(

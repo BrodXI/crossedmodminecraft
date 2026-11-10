@@ -1838,6 +1838,31 @@ final class CrossedTerrainPlannerTest {
 	}
 
 	@Test
+	void distantWallTopOutProvesLoadedDeckBeyondTheLocalPlanningRadius() {
+		GridTerrain terrain = new GridTerrain();
+		BlockPos start = pos(0, 1, 0);
+		BlockPos objective = pos(18, 8, 0);
+		terrain.stand(start);
+		for (int y = 3; y <= 9; y++) { terrain.put(pos(0, y, 0), AIR); }
+		for (int x = 1; x <= 18; x++) {
+			for (int y = 1; y <= 7; y++) { terrain.put(pos(x, y, 0), UNBREAKABLE); }
+			terrain.stand(pos(x, 8, 0));
+		}
+		Capabilities caps = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+				8, 0, 3, 5, 8, 32, 32, 2.25D, 1);
+		TerrainPlan stage = CrossedTerrainPlanner.findExactMutationPlan(
+				terrain, start, objective, caps, Set.of()).orElseThrow();
+		assertEquals(pos(0, 8, 0), stage.endpoint());
+		assertEquals(7, stage.placements());
+		assertTrue(stage.actions().stream().allMatch(action -> action.type() == ActionType.PILLAR_UP));
+		assertFalse(stage.reachesGoal(), "only the local pillar is executable, not the distant proof");
+		// A disconnected deck is not a certificate for speculative construction.
+		for (int y = 1; y <= 9; y++) { terrain.put(pos(10, y, 0), UNLOADED); }
+		assertTrue(CrossedTerrainPlanner.findExactMutationPlan(
+				terrain, start, objective, caps, Set.of()).isEmpty());
+	}
+
+	@Test
 	void verticalRetryKeepsClearanceBreakingInsteadOfExhaustingSidewaysRoutes() {
 		GridTerrain terrain = new GridTerrain();
 		BlockPos start = pos(0, 1, 0);
