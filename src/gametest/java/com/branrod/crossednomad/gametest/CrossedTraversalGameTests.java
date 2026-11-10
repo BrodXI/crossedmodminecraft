@@ -5404,6 +5404,103 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "named_pillar_voluntary_crowd_clearance",
+			tickLimit = 520, required = true)
+	public void namedPillarCrowdPhysicallyClearsExactLiveClaim(TestContext context) {
+		elevatedVoidArena(context);
+		for (int x = 5; x <= 8; x++) {
+			for (int z = 5; z <= 9; z++) {
+				context.setBlockState(new BlockPos(x, 2, z), Blocks.STONE);
+			}
+		}
+		for (int x = 7; x <= 13; x++) {
+			for (int z = 5; z <= 11; z++) {
+				context.setBlockState(new BlockPos(x, 8, z), persistentLeaves());
+			}
+		}
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(
+				context.getAbsolutePos(new BlockPos(8, 9, 7))), 0.0F, 0.0F);
+		player.setOnGround(true);
+		player.setInvulnerable(true);
+		NamedCrewCrossedEntity builder = context.spawnEntity(
+				ModEntities.NAMED_CREW_CROSSED, new BlockPos(6, 3, 7));
+		GameTestEntityAccess.restoreDefaultGoals(builder);
+		GameTestEntityAccess.clearTargetGoals(builder);
+		builder.setPersistent();
+		builder.setOnGround(true);
+		builder.refreshBuildBlockBudget();
+		builder.setTarget(player);
+		CrossedTraversalGoal traversal = builder.getTraversalGoal();
+		BlockPos[] base = {null};
+		Object[] exactAction = {null};
+		int[] budget = {-1};
+		NamedCrewCrossedEntity[] blockers = new NamedCrewCrossedEntity[3];
+		Vec3d[] starts = new Vec3d[3];
+		boolean[] cleared = new boolean[3];
+		context.runAtEveryTick(() -> {
+			if (base[0] == null && traversal.getDebugSummary().startsWith("terrain PILLAR_UP/CENTERING")) {
+				Object action = getTraversalObject(traversal, "pendingAction");
+				exactAction[0] = action;
+				try {
+					var method = action.getClass().getDeclaredMethod("blockPos");
+					method.setAccessible(true);
+					base[0] = (BlockPos) method.invoke(action);
+				} catch (ReflectiveOperationException ex) {
+					throw new AssertionError(ex);
+				}
+				budget[0] = builder.getBuildBlocksAvailable();
+				BlockPos local = BlockPos.ofFloored(context.getRelative(Vec3d.ofBottomCenter(base[0])));
+				for (int i = 0; i < blockers.length; i++) {
+					NamedCrewCrossedEntity blocker = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, local);
+					GameTestEntityAccess.restoreDefaultGoals(blocker);
+					GameTestEntityAccess.clearTargetGoals(blocker);
+					blocker.setPersistent();
+					blocker.setOnGround(true);
+					blocker.setTarget(player);
+					blockers[i] = blocker;
+					starts[i] = blocker.getPos();
+					context.assertTrue(blocker.getBoundingBox().intersects(new Box(base[0])),
+							"each real Named must initially obstruct the reserved base");
+				}
+			}
+			if (base[0] != null) {
+				boolean occupied = false;
+				for (int i = 0; i < blockers.length; i++) {
+					var blocker = blockers[i];
+					context.assertTrue(blocker.isAlive() && blocker.getTarget() == player,
+							"same live target and actor must persist");
+					occupied |= blocker.getBoundingBox().intersects(new Box(base[0]).contract(0.001D));
+					if (blocker.isOnGround() && !blocker.getBoundingBox().intersects(new Box(base[0]))
+							&& blocker.getPos().squaredDistanceTo(starts[i]) > 0.36D) { cleared[i] = true; }
+				}
+				if (occupied && context.getWorld().getBlockState(base[0]).isAir()) {
+					context.assertTrue(builder.isOnGround()
+									&& getTraversalObject(traversal, "pendingAction") == exactAction[0],
+							"original validated pillar must wait grounded with its exact action while bodies obstruct placement");
+					context.assertEquals(builder.getBuildBlocksAvailable(), budget[0],
+							"waiting for the physical crowd must spend no support");
+				}
+				if (context.getWorld().getBlockState(base[0]).isOf(Blocks.COBBLESTONE)
+						&& builder.isOnGround() && builder.getBlockPos().down().equals(base[0])) {
+					context.assertTrue(cleared[0] && cleared[1] && cleared[2],
+							"all three blockers must physically leave the original column");
+					context.assertEquals(builder.getBuildBlocksAvailable(), budget[0] - 1,
+							"one support paid by the original builder");
+					for (var blocker : blockers) { blocker.discard(); }
+					player.discard();
+					builder.discard();
+					context.complete();
+					return;
+				}
+			}
+			if (context.getTick() == 500L) {
+				context.throwGameTestException("No paid original pillar landing after crowd clearance: "
+						+ base[0] + " " + java.util.Arrays.toString(cleared) + " " + traversal.getDebugSummary());
+			}
+		});
+	}
+
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "named_pillar_moving_canopy_target",
 			tickLimit = 520, required = true)
 	public void namedActivePillarRetainsTwoBlockCanopyDriftThroughRealAscent(TestContext context) {
