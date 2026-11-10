@@ -2934,9 +2934,23 @@ public final class CrossedTraversalGoal extends Goal {
 				&& first.getY() < gained.getY() && terminal.getY() > gained.getY();
 	}
 
-	/** Uses at most one additional globally admitted vanilla path probe per eligible fresh partial. */
+	/**
+	 * An adjacent rise may need one lateral step before climbing, so consider
+	 * the neighboring diagonals as well. At most two extra fresh path requests
+	 * can be admitted by the unchanged shared probe budget.
+	 */
 	private boolean tryStartShortUpperWalkAfterBuiltStep(ServerWorld world,
 			TraversalObjective next, Path partial, long now) {
+		boolean recentStand = this.recentlyGainedStand != null
+				&& this.recentlyGainedAt != Long.MIN_VALUE && now >= this.recentlyGainedAt
+				&& now - this.recentlyGainedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& this.recentlyGainedStand.equals(this.mob.getBlockPos());
+		if (recentStand) {
+			CrossedNomad.LOGGER.info("[BuiltStepUpperTrace] stage=ENTRY tick={} actor={} ground={} recent={} objectiveSame={} activeAction={} path={} target={}",
+					now, this.mob.getBlockPos(), this.mob.isOnGround(), this.recentlyGainedStand,
+					sameRetainedPillarObjective(this.recentlyGainedObjective, next),
+					this.pendingAction != null, partial == null ? "null" : partial.getEnd(), next.position());
+		}
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW || next == null
 				|| next.kind() != TraversalObjective.Kind.PURSUIT
 				|| !(next.target() instanceof PlayerEntity player)
@@ -2955,6 +2969,10 @@ public final class CrossedTraversalGoal extends Goal {
 			if (!node.equals(actor)) { first = node; break; }
 		}
 		BlockPos stand = this.recentlyGainedStand;
+		if (recentStand) {
+			CrossedNomad.LOGGER.info("[BuiltStepUpperTrace] stage=PARTIAL tick={} actor={} first={} terminal={} gainAt={}",
+					now, actor, first, partial.getEnd().getBlockPos(), this.recentlyGainedAt);
+		}
 		if (!firstDownHigherPartialAtFreshBuiltStand(stand, actor, next.position(),
 				first, partial.getEnd().getBlockPos(), this.recentlyGainedAt, now)
 				|| !world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
@@ -2963,40 +2981,61 @@ public final class CrossedTraversalGoal extends Goal {
 						|| request.crossedNomad$getRequestRevision() != this.ownedRequest)) {
 			return false;
 		}
-		BlockPos best = null;
-		double bestGap = this.mob.getPos().distanceTo(player.getPos()) - 0.25D;
-		for (Direction direction : new Direction[] {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
-			BlockPos candidate = stand.offset(direction).up();
-			if (!CrossedNavigationHelper.isValidGroundPos(world, candidate)) { continue; }
-			double gap = Vec3d.ofBottomCenter(candidate).distanceTo(player.getPos());
-			if (gap < bestGap) { best = candidate; bestGap = gap; }
+		List<BlockPos> candidates = new java.util.ArrayList<>();
+		double maxGap = this.mob.getPos().distanceTo(player.getPos()) - 0.25D;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				if (dx == 0 && dz == 0) { continue; }
+				BlockPos candidate = stand.add(dx, 1, dz);
+				if (CrossedNavigationHelper.isValidGroundPos(world, candidate)
+						&& Vec3d.ofBottomCenter(candidate).distanceTo(player.getPos()) < maxGap) {
+					candidates.add(candidate);
+				}
+			}
 		}
-		if (best == null || !acquireProbe(world, now, 1, false)) { return false; }
-		Path upper = CrossedNaturalPathProbe.findFreshPathTo(this.mob, best, 0);
-		if (upper == null || !upper.reachesTarget() || upper.getEnd() == null
-				|| !best.equals(upper.getTarget()) || !best.equals(upper.getEnd().getBlockPos())
-				|| upper.getLength() > 4 || !isSafe(upper)) { return false; }
-		for (int i = Math.max(0, upper.getCurrentNodeIndex()); i < upper.getLength(); i++) {
-			if (upper.getNode(i).y < stand.getY()) { return false; }
+		candidates.sort((a, b) -> Double.compare(
+				Vec3d.ofBottomCenter(a).distanceTo(player.getPos()),
+				Vec3d.ofBottomCenter(b).distanceTo(player.getPos())));
+		if (recentStand) {
+			CrossedNomad.LOGGER.info("[BuiltStepUpperTrace] stage=OPTIONS tick={} candidates={} gap={}",
+					now, candidates, maxGap);
 		}
-		stopOwnedPath();
-		if (!this.mob.getNavigation().startMovingAlong(upper, next.speed())) { return false; }
-		Path installed = this.mob.getNavigation().getCurrentPath();
-		if (installed == null || !installed.reachesTarget() || installed.getEnd() == null
-				|| !best.equals(installed.getTarget()) || !best.equals(installed.getEnd().getBlockPos())
-				|| !isSafe(installed)) {
-			// This command came from this Goal just now, so retire any route
-			// vanilla substituted instead of leaving an uncertified walk live.
-			this.mob.getNavigation().stop();
-			return false;
+		for (int attempt = 0; attempt < Math.min(2, candidates.size()); attempt++) {
+			BlockPos candidate = candidates.get(attempt);
+			if (!acquireProbe(world, now, 1, false)) { return false; }
+			Path upper = CrossedNaturalPathProbe.findFreshPathTo(this.mob, candidate, 0);
+			boolean valid = upper != null && upper.reachesTarget() && upper.getEnd() != null
+					&& candidate.equals(upper.getTarget()) && candidate.equals(upper.getEnd().getBlockPos())
+					&& upper.getLength() <= 4 && isSafe(upper);
+			if (valid) {
+				for (int i = Math.max(0, upper.getCurrentNodeIndex()); i < upper.getLength(); i++) {
+					if (upper.getNode(i).y < stand.getY()) { valid = false; break; }
+				}
+			}
+			if (recentStand) {
+				CrossedNomad.LOGGER.info("[BuiltStepUpperTrace] stage=PATH tick={} attempt={} candidate={} valid={} nodes={} reaches={}",
+						now, attempt, candidate, valid, upper == null ? 0 : upper.getLength(),
+						upper != null && upper.reachesTarget());
+			}
+			if (!valid) { continue; }
+			stopOwnedPath();
+			if (!this.mob.getNavigation().startMovingAlong(upper, next.speed())) { return false; }
+			Path installed = this.mob.getNavigation().getCurrentPath();
+			if (installed == null || !installed.reachesTarget() || installed.getEnd() == null
+					|| !candidate.equals(installed.getTarget()) || !candidate.equals(installed.getEnd().getBlockPos())
+					|| !isSafe(installed)) {
+				// This command came from this Goal just now, so retire any route
+				// vanilla substituted instead of leaving an uncertified walk live.
+				this.mob.getNavigation().stop();
+				return false;
+			}
+			rememberOwnedPath(0, false);
+			CrossedNomad.LOGGER.info("[BuiltStepUpperTrace] stage=OWNED tick={} mob={} from={} to={}",
+					now, this.mob.getId(), stand, candidate);
+			resetEscalationEvidence();
+			return true;
 		}
-		rememberOwnedPath(0, false);
-		if (groundPursuitDebugEnabled(next)) {
-			CrossedNomad.LOGGER.info("[GroundPursuitDebug] event=SHORT_BUILT_STEP_UPPER tick={} mob={} from={} to={} player={}",
-					now, this.mob.getId(), stand, best, player.getBlockPos());
-		}
-		resetEscalationEvidence();
-		return true;
+		return false;
 	}
 
 	/** A placed uphill step is real progress only while its player remains above that local crown. */
