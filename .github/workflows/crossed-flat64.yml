@@ -1,0 +1,41 @@
+name: Crossed flat 64 Named matched stress (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crossed-flat64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source-locked-64-named:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Read-only immutable fixture lock preflight
+        run: python3 tools/cloud64/run_flat64.py --verify-only
+      - name: Isolated headless Minecraft with real 64 Named and moving Survival runner
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_flat64.py
+      - name: Save raw server/profile, fixture and qualification receipts (never worlds or passwords)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-flat64-${{ github.run_number }}
+          path: |
+            build/cloud64/**
+            run/logs/latest.log
+            run/debug/**
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
