@@ -1717,7 +1717,7 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 
-		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && waitForDynamicObstacle(stand, now)) {
+		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && waitForPillarObstacle(base, stand, now)) {
 			return;
 		}
 
@@ -1998,7 +1998,20 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private boolean waitForDynamicObstacle(BlockPos stand, long now) {
-		if (!hasCollidableEntityAtStand(stand)) {
+		return waitForDynamicObstacle(hasCollidableEntityAtStand(stand), now);
+	}
+
+	private boolean waitForPillarObstacle(BlockPos base, BlockPos stand, long now) {
+		// Placement checks the complete base volume at the apex. Reserve and
+		// wait before takeoff for those same actual blockers, not merely the stand.
+		return waitForDynamicObstacle(hasCollidableEntityAtStand(stand)
+				|| !this.mob.getWorld().getOtherEntities(this.mob, new Box(base).contract(0.001D),
+						entity -> entity instanceof Crossed other && other.isAlive()
+								&& other.getTarget() != null && other.getTarget() == this.mob.getTarget()).isEmpty(), now);
+	}
+
+	private boolean waitForDynamicObstacle(boolean occupied, long now) {
+		if (!occupied) {
 			this.dynamicObstacleWaitExpiresAt = 0L;
 			return false;
 		}

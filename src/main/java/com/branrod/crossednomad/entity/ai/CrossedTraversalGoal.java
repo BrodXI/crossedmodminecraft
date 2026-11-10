@@ -85,6 +85,9 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final int CROWD_PASSAGE_STALL_TICKS = 10;
 	private static final int CROWD_PASSAGE_YIELD_TICKS = 24;
 	private static final int CROWD_PASSAGE_COOLDOWN_TICKS = 50;
+	private CrossedTerrainCoordinator.PillarClearance pillarClearance;
+	private BlockPos pillarClearanceDestination;
+	private long pillarClearanceUntil;
 	private static final double CROWD_BLOCKER_RADIUS_SQUARED = 2.25D;
 	private static final int TERMINAL_EDGE_HOLD_TICKS = 80;
 	private static final double TERMINAL_EDGE_HOLD_RADIUS_SQUARED = 4.0D;
@@ -518,6 +521,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void stop() {
+		clearPillarClearance();
 		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
@@ -645,6 +649,8 @@ public final class CrossedTraversalGoal extends Goal {
 				return;
 			}
 		}
+		if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
+				&& tickPillarClearance(clearanceWorld, next, now)) { return; }
 					// Same-player drift may preserve a plateau, but a new pursuit
 					// token/dimension or changed mutation permissions must never inherit it.
 						if (this.elevatedPartialObjective != null) {
@@ -2754,6 +2760,98 @@ public final class CrossedTraversalGoal extends Goal {
 	public int getBreachStarts() { return this.breachStarts; }
 	public int getActiveBreakWindupTicks() { return this.breach.activeBreakWindupTicks(); }
 	public boolean isConstructionActive() { return this.construction.isActive(); }
+	/** Called only with a live indexed action claim; a planned corridor is insufficient. */
+	public boolean ownsLivePillarClearance(BlockPos base, UUID token) {
+		return this.construction.isActive() && this.pendingAction != null
+				&& this.pendingAction.type() == ActionType.PILLAR_UP
+				&& this.pendingAction.blockPos().equals(base) && this.objective != null
+				&& token.equals(this.objective.token()) && this.objective.target() == this.mob.getTarget()
+				&& this.mob.isValidLiveTarget(this.mob.getTarget());
+	}
+
+	private void clearPillarClearance() {
+		this.pillarClearance = null;
+		this.pillarClearanceDestination = null;
+	}
+
+	/** Only this Goal commands the follower's own grounded MoveControl. */
+	private boolean tickPillarClearance(ServerWorld world, TraversalObjective next, long now) {
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
+				|| next.target() == null || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.pendingAction != null || this.waterExit.isActive() || this.v3Route != null
+				|| this.parkourReplay.isActive() || this.movementKit.isActive()
+				|| this.ownedTaskApproach || this.ownedRangedReposition
+				|| (live != null && !live.isFinished() && (this.ownedPath == null
+					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
+					|| live.reachesTarget()))) {
+			clearPillarClearance();
+			return false;
+		}
+		if (!CrossedTerrainCoordinator.isLivePillarClearance(this.mob, this.pillarClearance)) {
+			clearPillarClearance();
+			this.pillarClearance = CrossedTerrainCoordinator.findPillarClearance(this.mob);
+			if (this.pillarClearance == null) { return false; }
+			this.pillarClearanceUntil = now + 32L;
+		}
+		if (now >= this.pillarClearanceUntil) { return false; }
+		BlockPos base = this.pillarClearance.base();
+		if (this.pillarClearanceDestination == null
+				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
+			this.pillarClearanceDestination = null;
+			// Spread equally blocked followers across the four cardinal exits.
+			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
+			for (int i = 0; i < directions.length; i++) {
+				BlockPos candidate = base.offset(directions[(i + offset) % directions.length]);
+				if (certifyPillarClearance(world, candidate, base)) {
+					this.pillarClearanceDestination = candidate;
+					break;
+				}
+			}
+		}
+		if (this.pillarClearanceDestination == null) { return false; }
+		stopOwnedPath();
+		Vec3d center = Vec3d.ofBottomCenter(this.pillarClearanceDestination);
+		double dx = center.x - this.mob.getX(), dz = center.z - this.mob.getZ();
+		// Hold only this specific cleared actor until the lease ends or the bounded
+		// window expires; an unrelated pursuit never inherits the old destination.
+		this.mob.getMoveControl().moveTo(center.x, center.y, center.z,
+				dx * dx + dz * dz < 0.04D ? 0.0D : 0.8D);
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {
+		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+			return false;
+		}
+		Vec3d center = Vec3d.ofBottomCenter(destination);
+		Box body = this.mob.getBoundingBox().contract(0.001D);
+		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
+				center.z - this.mob.getZ());
+		if (end.intersects(new Box(base).expand(0.02D))) { return false; }
+		Box swept = body.union(end);
+		// Conservative full-footprint support and empty swept body, including
+		// the starting footprint. No diagonal void shortcuts or unloaded reads.
+		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
+			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
+				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
+				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())) { return false; }
+				BlockState support = world.getBlockState(floor);
+				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
+						|| !support.getFluidState().isEmpty()) { return false; }
+				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
+					BlockState state = world.getBlockState(new BlockPos(x, y, z));
+					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
+				}
+			}
+		}
+		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
+				&& world.getOtherEntities(this.mob, end, entity -> entity.isAlive() && entity.isCollidable()).isEmpty();
+	}
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
 	/**
