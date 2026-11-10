@@ -5477,7 +5477,10 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 				if (occupied && context.getWorld().getBlockState(base[0]).isAir()) {
 					context.assertTrue(builder.isOnGround()
 									&& getTraversalObject(traversal, "pendingAction") == exactAction[0],
-							"original validated pillar must wait grounded with its exact action while bodies obstruct placement");
+							"original validated pillar must wait grounded with its exact action while bodies obstruct placement"
+									+ " tick=" + context.getTick() + " pos=" + builder.getPos() + " grounded=" + builder.isOnGround()
+									+ " base=" + base[0] + " prior=" + exactAction[0] + " current=" + getTraversalObject(traversal, "pendingAction")
+									+ " goal=" + traversal.getDebugSummary());
 					context.assertEquals(builder.getBuildBlocksAvailable(), budget[0],
 							"waiting for the physical crowd must spend no support");
 				}
