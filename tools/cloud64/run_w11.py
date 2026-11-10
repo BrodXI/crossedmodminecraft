@@ -144,6 +144,7 @@ def summarize(runtime, fixture_dir):
     check(travel>=48 and grounded>=math.ceil(.60*TICKS) and sum(v for v in dx if v>0)>=12 and sum(-v for v in dx if v<0)>=12 and int(t[-1]["runner_reversals"])>=1, "Insufficient actual runner motion")
     near6=near10=upper6=upper=0
     per_actor=[{"slot":i,"uuid":r["uuid"],"near6_ticks":0,"near10_ticks":0,"first_near6_tick":None,"first_near10_tick":None} for i,r in enumerate(ids)]
+    per_tick=[{"tick":int(r["tick"]),"near6":0,"near10":0,"upper_ground":0,"upper_ground_near6":0} for r in t]
     for j,r in enumerate(actors):
         f,i=divmod(j,64)
         check(int(r["slot"])==i and int(r["tick"])==ix[f], "Missing/misordered actor frame")
@@ -152,15 +153,18 @@ def summarize(runtime, fixture_dir):
         if f>=TICKS: continue
         up=r["ground"]=="true" and y>=83.9 and 18<=x<=140 and -15<=z<=15
         upper+=up; upper6+=up and d<=6
+        per_tick[f]["upper_ground"]+=up
+        per_tick[f]["upper_ground_near6"]+=up and d<=6
         for radius in (6,10):
             if d<=radius:
+                per_tick[f][f"near{radius}"]+=1
                 a=per_actor[i]; a[f"near{radius}_ticks"]+=1
                 if a[f"first_near{radius}_tick"] is None: a[f"first_near{radius}_tick"]=f
         near6+=d<=6; near10+=d<=10
     work=[int(r["work_ns"])/1e6 for r in t]; heap=[int(r["heap_used"]) for r in t]; alloc=[int(r["server_thread_alloc_bytes"]) for r in t]
     elapsed=int(t[-1]["elapsed_ns"])/1e9
     check(elapsed>0 and all(v>0 for v in work) and min(heap)>=0 and min(alloc)>=0, "Unavailable timing/heap/allocation measurements")
-    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"per_actor":per_actor,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
+    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
 
 
 def run():
@@ -204,7 +208,7 @@ def run():
             metrics["raw_sha256"]={n:cloud.sha((runtime/n).read_bytes()) for n in NAMES}
             metrics["source_lock"]=receipt
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
-            print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","identity_census","source_lock")}),flush=True)
+            print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
         finally:
             if proc and proc.poll() is None:
                 os.killpg(proc.pid,signal.SIGTERM)
@@ -216,7 +220,13 @@ def run():
 
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser(); p.add_argument("--verify-only",action="store_true"); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument("--verify-only",action="store_true"); p.add_argument("--analyze-only",type=Path,help="Read downloaded cloud artifact directory without launching Minecraft"); a=p.parse_args()
     if a.verify_only:
         _,sites=patches(); print("W11_ASSETS_AND_SITES_OK",json.dumps(sites),cloud.git_sha())
+    elif a.analyze_only:
+        root=a.analyze_only.resolve()
+        verdict=json.loads((root/"w11-verdict.json").read_text(encoding="utf8"))
+        check(all(cloud.sha((root/n).read_bytes())==verdict["raw_sha256"][n] for n in NAMES),"Downloaded raw evidence hash mismatch")
+        result=summarize(root,root/"fixture")
+        print(json.dumps(result,indent=2))
     else: run()
