@@ -34,9 +34,18 @@
       "com.branrod.crossednomad.entity.ai.CrossedSearchPriorityGameTests",
       "com.branrod.crossednomad.gametest.CrossedNavigationReliabilityGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewGroundPursuit30GameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewOwnedPartialContinuityGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewCanopyPursuit30GameTests",
       "com.branrod.crossednomad.gametest.NamedCrewBuiltStepHeightRetentionGameTests",
-      "com.branrod.crossednomad.gametest.NamedCrewFirstLowerHigherPartialGameTests"
+      "com.branrod.crossednomad.gametest.NamedCrewFirstLowerHigherPartialGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewFreshProbeSafetyGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewMixedPostStepOwnedDriftGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewP38GroundMatrixGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewP38VerticalMatrixGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewP39StraightGroundGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewP41StraightSprintGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewPostcommitSafetyGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewWorldReturnSafetyGameTests"
     ]
   },
   "mixins": [
