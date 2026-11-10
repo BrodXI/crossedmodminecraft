@@ -17,7 +17,7 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def make_evidence(root):
+def make_evidence(root, runner_z=7.0):
     fixture = root / "fixture"
     fixture.mkdir()
     ticks, actors, identities = [], [], []
@@ -31,13 +31,13 @@ def make_evidence(root):
         tick=1000+frame
         ticks.append(dict(tick=tick, work_ns=10_000_000, elapsed_ns=(frame+1)*50_000_000,
             epoch_ms=10000+frame*50, heap_used=123456, server_thread_alloc_bytes=2048,
-            gc_count=frame//100, gc_ms=frame//100*5, player_x=x, player_y=77, player_z=.5,
+            gc_count=frame//100, gc_ms=frame//100*5, player_x=x, player_y=77, player_z=runner_z,
             player_ground="true", survival="true", runner_reversals=int(frame>=240),
             named_count=64, bad_identity=0, planner_admits=4, probe_units=32,
             ticket_max_age=2, ticket_admit_max_age=3))
         for i in range(64):
-            p=(x+(3 if i==0 else 8 if i==1 else -15),77,.5)
-            actors.append(dict(tick=tick,slot=i,x=p[0],y=p[1],z=p[2],ground="true",dist=math.dist(p,(x,77,.5))))
+            p=(x+(3 if i==0 else 8 if i==1 else -15),77,runner_z)
+            actors.append(dict(tick=tick,slot=i,x=p[0],y=p[1],z=p[2],ground="true",dist=math.dist(p,(x,77,runner_z))))
     for name, rows in zip(w11.NAMES, (ticks,actors,identities)):
         write_csv(root/name, list(rows[0]), rows)
     (root/w11.NAMES[-1]).write_text("480,"+",".join(str((root/n).stat().st_size) for n in w11.NAMES[:-1])+"\n",encoding="utf8")
@@ -69,6 +69,15 @@ class Flat64ContractTests(unittest.TestCase):
             (root/w11.NAMES[-1]).unlink()
             with self.assertRaisesRegex(RuntimeError,"Missing atomic"):
                 w11.closed(root)
+
+    def test_lateral_contact_remains_inside_historical_floor(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); fixture=make_evidence(root,runner_z=7.0)
+            self.assertTrue(w11.summarize(root,fixture)["fixture_qualified"])
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); fixture=make_evidence(root,runner_z=42.1)
+            with self.assertRaisesRegex(RuntimeError,"Runner left flat floor"):
+                w11.summarize(root,fixture)
 
     def test_changed_csv_is_not_accepted_after_close(self):
         with tempfile.TemporaryDirectory() as d:
