@@ -335,13 +335,13 @@ final class CrossedTraversalGoalTest {
 		BlockPos runner = new BlockPos(-298, 72, -295);
 		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 65, -295), 66, 200L, 208L),
-				"dark canopy tick207: after real pillar ascent, lower-only fresh partial must not discard height");
+				"the original built-pillar guard still rejects a lower terminal after a level-first suffix");
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 67, -295), 67, 200L, 208L),
 				"a partial with real onward ascent is still allowed");
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 66, -295), 66, 200L, 208L),
-				"a level route that does not lose height remains eligible");
+				"a level terminal that does not lose height remains eligible");
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner.down(6), new BlockPos(-297, 65, -295), 66, 200L, 208L),
 				"a player descending to the pursuer's height permits natural descent");
@@ -354,6 +354,39 @@ final class CrossedTraversalGoalTest {
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 65, -295), 66, 200L, 241L),
 				"height cannot be locked indefinitely");
+	}
+
+	@Test
+	void ownedUpperSpurRejectsOnlyDownFirstSuffixWithoutHigherRemainingNode() {
+		BlockPos gained = new BlockPos(-300, 66, -292);
+		BlockPos runner = new BlockPos(-298, 72, -295);
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 65, 66, 200L, 208L),
+				"the post-spur partial ends at the current upper height but begins by stepping down");
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"a lower terminal is rejected when the first movement node descends");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 67, -295), 65, 67, 200L, 208L),
+				"a first-down suffix with a later node above the perch has real onward ascent");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 66, 66, 200L, 208L),
+				"a level-first suffix remains eligible");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 67, 67, 200L, 208L),
+				"a genuinely ascending first node remains eligible");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner.down(6), new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"a player descending to the pursuer's height permits natural descent");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner.east(16), new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"the landed upper stand cannot anchor a far-away chase");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained.east(3), runner, new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"after physically leaving the upper stand, ordinary terrain choices resume");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 65, -295), 65, 66, 200L, 241L),
+				"the upper landing witness expires after 40 ticks");
 	}
 
 

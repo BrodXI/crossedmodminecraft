@@ -220,6 +220,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos recentlyGainedStand;
 	private TraversalObjective recentlyGainedObjective;
 	private long recentlyGainedAt = Long.MIN_VALUE;
+	/** A real landing on the separately supported upper spur remains fresh after its Path finishes. */
+	private BlockPos postStepSpurLandedStand;
+	private TraversalObjective postStepSpurLandedObjective;
+	private long postStepSpurLandedAt = Long.MIN_VALUE;
 	/** A complete *world-supported* short ascent, never a synthetic route or mutation grant. */
 	private BlockPos postStepSpurStand;
 	private TraversalObjective postStepSpurObjective;
@@ -494,6 +498,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.pursuitRecoveryPending = false;
 		clearTerminalEdgeHold();
 		clearRetainedPillarContinuity();
+		clearPostStepSpurLanding();
 		this.terminalEdgeLastArmedRequest = -1L;
 		this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 		this.objective = null;
@@ -514,6 +519,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.elevatedPartialObjective = null;
 		this.pursuitRecoveryPending = false;
 		clearTerminalEdgeHold();
+		clearPostStepSpurLanding();
 		this.terminalEdgeLastArmedRequest = -1L;
 		this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 		clearSchedulerPreflight();
@@ -648,6 +654,10 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 						}
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
+					if (this.postStepSpurLandedObjective != null
+							&& !sameRetainedPillarObjective(this.postStepSpurLandedObjective, next)) {
+						clearPostStepSpurLanding();
+					}
 				// Retain one exact obstruction only when target identity and entrance relevance
 				// hold. A certified sealed chamber may justify far-away target movement.
 				boolean targetDrift = next.target() != null && this.objective != null
@@ -3052,35 +3062,50 @@ public final class CrossedTraversalGoal extends Goal {
 		if (path == null || path.getEnd() == null || path.isFinished() || !isSafe(path)) {
 			return false;
 		}
-		// Dark canopy replay: a Named climber completed a real PILLAR_UP,
-		// then the very next vanilla partial led DOWN and it abandoned the
-		// newly gained support. This incomplete route cannot reach the high
-		// player and has no higher node in its remaining suffix. Reject it
-		// only while the same player still circles the nearby crown, with a
-		// short expiry and the actual support still present. Complete safe
-		// vanilla paths and genuinely ascending partials remain authoritative.
+		// A lower-only partial must not pull a climber off a fresh physical
+		// perch. The same rule applies after a separately owned upper spur has
+		// actually landed: its endpoint/support and landing tick outlive the
+		// short Goal-owned Path, but only for this same nearby live player.
+		// Reject strictly down-first incomplete suffixes whose terminal and
+		// every remaining node stay at/below the current height. A complete
+		// route, a level-first route, or any suffix with real upward progress
+		// keeps normal vanilla precedence.
 		if (!path.reachesTarget()
 				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 				&& destination != null && destination.kind() == TraversalObjective.Kind.PURSUIT
 				&& destination.target() instanceof PlayerEntity player
 				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
-				&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
 				&& this.mob.isOnGround() && !this.mob.isInFluid()
-				&& this.recentlyGainedStand != null
-				&& this.mob.getWorld() instanceof ServerWorld world
-				&& world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
-				&& world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE)
-				&& lowerPartialAbandonsFreshAscent(this.recentlyGainedStand,
-						this.mob.getBlockPos(), destination.position(), path.getEnd().getBlockPos(),
-						highestRemainingPathNodeY(path), this.recentlyGainedAt,
-						this.mob.getWorld().getTime())) {
-			if (groundPursuitDebugEnabled(destination)) {
-				CrossedNomad.LOGGER.info(
-						"[GroundPursuitDebug] event=REJECT_DESCENT_FROM_NEW_STEP tick={} mob={} gained={} actor={} pathEnd={} target={}",
-						this.mob.getWorld().getTime(), this.mob.getId(), this.recentlyGainedStand,
-						this.mob.getBlockPos(), path.getEnd().getBlockPos(), destination.position());
+				&& this.mob.getWorld() instanceof ServerWorld world) {
+			BlockPos actor = this.mob.getBlockPos();
+			BlockPos terminal = path.getEnd().getBlockPos();
+			int firstRemainingY = firstRemainingPathNodeY(path, actor);
+			int maxRemainingY = highestRemainingPathNodeY(path);
+			boolean abandonsBuiltStep = this.recentlyGainedStand != null
+					&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
+					&& world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
+					&& world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE)
+					&& lowerPartialAbandonsFreshAscent(this.recentlyGainedStand, actor,
+							destination.position(), terminal, maxRemainingY,
+							this.recentlyGainedAt, this.mob.getWorld().getTime());
+			boolean abandonsOwnedUpperSpur = hasFreshOwnedPostStepSpurLanding(world, destination,
+					this.mob.getWorld().getTime())
+					&& lowerPartialAbandonsFreshUpperSpur(this.postStepSpurLandedStand, actor,
+							destination.position(), terminal, firstRemainingY, maxRemainingY,
+							this.postStepSpurLandedAt, this.mob.getWorld().getTime());
+			if (abandonsBuiltStep || abandonsOwnedUpperSpur) {
+				BlockPos gained = abandonsOwnedUpperSpur
+						? this.postStepSpurLandedStand : this.recentlyGainedStand;
+				long gainedAt = abandonsOwnedUpperSpur
+						? this.postStepSpurLandedAt : this.recentlyGainedAt;
+				if (groundPursuitDebugEnabled(destination)) {
+					CrossedNomad.LOGGER.info(
+							"[GroundPursuitDebug] event=REJECT_DESCENT_FROM_NEW_STEP tick={} mob={} gained={} gainedAt={} actor={} firstY={} maxY={} pathEnd={} target={}",
+							this.mob.getWorld().getTime(), this.mob.getId(), gained, gainedAt,
+							actor, firstRemainingY, maxRemainingY, terminal, destination.position());
+				}
+				return false;
 			}
-			return false;
 		}
 		// Vanilla can return a one-node non-reaching path whose endpoint is the
 		// actor's CURRENT block. Its node center may be >0.5 away from the actor,
@@ -3131,6 +3156,16 @@ public final class CrossedTraversalGoal extends Goal {
 			highest = Math.max(highest, path.getNode(i).y);
 		}
 		return highest;
+	}
+
+	/** First actual movement node after vanilla's root/current actor cell. */
+	private static int firstRemainingPathNodeY(Path path, BlockPos actor) {
+		if (path == null || actor == null) { return Integer.MAX_VALUE; }
+		for (int i = Math.max(0, path.getCurrentNodeIndex()); i < path.getLength(); i++) {
+			var node = path.getNode(i);
+			if (!node.getBlockPos().equals(actor)) { return node.y; }
+		}
+		return Integer.MAX_VALUE;
 	}
 
 	static boolean partialHasDisplacedEndpoint(BlockPos current, BlockPos terminal) {
@@ -3334,7 +3369,23 @@ public final class CrossedTraversalGoal extends Goal {
 				&& actor.getY() == gained.getY() && target.getY() >= gained.getY() + 3
 				&& horizontalDistanceSquared(gained, actor) <= 2.0D
 				&& horizontalDistanceSquared(gained, target) <= 100.0D
-				&& terminal.getY() < actor.getY() && maxRemainingNodeY <= actor.getY();
+				&& terminal.getY() < actor.getY()
+				&& maxRemainingNodeY <= actor.getY();
+	}
+
+	/** An owned upper-spur landing rejects only a genuinely down-first suffix with no higher node. */
+	static boolean lowerPartialAbandonsFreshUpperSpur(BlockPos gained, BlockPos actor,
+			BlockPos target, BlockPos terminal, int firstRemainingNodeY,
+			int maxRemainingNodeY, long landedAt, long now) {
+		return gained != null && actor != null && target != null && terminal != null
+				&& landedAt != Long.MIN_VALUE && now >= landedAt
+				&& now - landedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& actor.getY() == gained.getY() && target.getY() >= gained.getY() + 3
+				&& horizontalDistanceSquared(gained, actor) <= 2.0D
+				&& horizontalDistanceSquared(gained, target) <= 100.0D
+				&& firstRemainingNodeY < actor.getY()
+				&& terminal.getY() <= actor.getY()
+				&& maxRemainingNodeY <= actor.getY();
 	}
 
 	/** A placed uphill step is real progress only while its player remains above that local crown. */
@@ -3428,6 +3479,15 @@ public final class CrossedTraversalGoal extends Goal {
 					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
 					|| (!stillOwnsPostStepSpurRequest() && !tryRebindNativePostStepSpur())) { return false; }
 		Path live = this.mob.getNavigation().getCurrentPath();
+		// Vanilla may mark the exact owned Path finished on the same tick as
+		// physical touchdown. Capture the supported landing before retiring its
+		// short-lived route metadata.
+		if (live == this.ownedPath && live != null && live.isFinished()
+				&& live.reachesTarget() && live.getEnd() != null
+				&& live.getEnd().getBlockPos().equals(this.postStepSpurStand)) {
+			rememberPostStepSpurLanding(world, next, now);
+			return false;
+		}
 		if (live != this.ownedPath || live == null || live.isFinished()
 				|| !live.reachesTarget() || live.getEnd() == null
 				|| !live.getEnd().getBlockPos().equals(this.postStepSpurStand)
@@ -3437,6 +3497,7 @@ public final class CrossedTraversalGoal extends Goal {
 				// when a real supporting block may have changed this tick.
 				|| !CrossedNavigationHelper.isEntireTerrainSafePath(
 						this.mob, live, this.mob.getMaximumPlannedDrop())) { return false; }
+			rememberPostStepSpurLanding(world, next, now);
 		// The original cobblestone is required while the actor is still
 		// physically standing on the newly built step. It is not required
 		// after reaching a separately supported upper stand.
@@ -3453,6 +3514,74 @@ public final class CrossedTraversalGoal extends Goal {
 			this.postStepSpurLastProgressAt = now;
 		}
 		return now - this.postStepSpurLastProgressAt <= 7L;
+	}
+
+	/** Record only a real, supported landing while the exact upper-spur MOVE is still owned. */
+	private void rememberPostStepSpurLanding(ServerWorld world, TraversalObjective next, long now) {
+		if (this.postStepSpurLandedStand != null) {
+			boolean fresh = now >= this.postStepSpurLandedAt
+					&& now - this.postStepSpurLandedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+					&& sameRetainedPillarObjective(this.postStepSpurLandedObjective, next);
+			if (!fresh || this.mob.isOnGround()
+					&& !isGroundedOnSafeStand(world, this.postStepSpurLandedStand)) {
+				clearPostStepSpurLanding();
+			}
+		}
+		if (this.postStepSpurLandedStand == null
+				&& isGroundedOnSafeStand(world, this.postStepSpurStand)) {
+			this.postStepSpurLandedStand = this.postStepSpurStand.toImmutable();
+			this.postStepSpurLandedObjective = next;
+			this.postStepSpurLandedAt = now;
+			if (groundPursuitDebugEnabled(next)) {
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=POST_STEP_SPUR_PHYSICAL_LANDING tick={} stand={} actor={} request={} target={}",
+						now, this.postStepSpurLandedStand, this.mob.getBlockPos(),
+						this.postStepSpurOwnedRequest, next.position());
+			}
+		}
+	}
+
+	/** The witness expires, changes with target identity, or leaves its actual support. */
+	private boolean hasFreshOwnedPostStepSpurLanding(
+			ServerWorld world, TraversalObjective destination, long now) {
+		BlockPos stand = this.postStepSpurLandedStand;
+		if (stand == null) { return false; }
+		if (now < this.postStepSpurLandedAt
+				|| now - this.postStepSpurLandedAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| destination == null || destination.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(destination.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(destination.position())
+				|| !sameRetainedPillarObjective(this.postStepSpurLandedObjective, destination)
+				|| !world.getRegistryKey().equals(destination.dimension())
+				|| destination.position().getY() < stand.getY() + 3
+				|| horizontalDistanceSquared(stand, destination.position()) > 100.0D) {
+			clearPostStepSpurLanding();
+			return false;
+		}
+		if (!this.mob.isOnGround()) { return false; }
+		if (this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.mob.getBlockPos().getSquaredDistance(stand) > 2.0D
+				|| !isGroundedOnSafeStand(world, stand)) {
+			clearPostStepSpurLanding();
+			return false;
+		}
+		return true;
+	}
+
+	private boolean isGroundedOnSafeStand(ServerWorld world, BlockPos stand) {
+		return stand != null && this.mob.isOnGround() && !this.mob.isInFluid()
+				&& !this.mob.hasVehicle() && this.mob.getBlockY() == stand.getY()
+				&& this.mob.getBoundingBox().intersects(new Box(stand))
+				&& world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				&& isSafeParkourStand(world, stand)
+				&& overlapsOriginalTerminalSupport(world, stand);
+	}
+
+	private void clearPostStepSpurLanding() {
+		this.postStepSpurLandedStand = null;
+		this.postStepSpurLandedObjective = null;
+		this.postStepSpurLandedAt = Long.MIN_VALUE;
 	}
 
 	/** Exact path object and command revision, never only an equal endpoint. */
