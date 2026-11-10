@@ -921,6 +921,13 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		return true;
 	}
 
+	/** Called only after the debited material has actually been placed. */
+	public void commitConstructionMaterial() {
+		this.nextBuildBlockRecoveryTick = BuildBlockRecoveryState.afterCommittedPlacement(
+				this.buildBlocksAvailable, this.nextBuildBlockRecoveryTick,
+				this.getWorld().getTime(), PressureSettings.getTerrainBuildBudgetRecoveryTicks());
+	}
+
 	/**
 	 * A terrain executor owns the action even if a nearby crewmate supplies its
 	 * cobblestone. No world action is authorized by this availability check.

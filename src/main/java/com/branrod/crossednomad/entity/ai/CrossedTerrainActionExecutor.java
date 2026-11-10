@@ -1647,6 +1647,7 @@ final class CrossedTerrainActionExecutor {
 			invalidatePlan(ActionInvalidation.EXECUTION_FAILURE, now);
 			return;
 		}
+		materialOwner.commitConstructionMaterial();
 		this.mob.swingHand(Hand.MAIN_HAND);
 		this.mob.playSound(
 				SoundEvents.BLOCK_STONE_PLACE,
@@ -1821,6 +1822,7 @@ final class CrossedTerrainActionExecutor {
 					return;
 				}
 
+				materialOwner.commitConstructionMaterial();
 				this.mob.swingHand(Hand.MAIN_HAND);
 				this.mob.playSound(
 						SoundEvents.BLOCK_STONE_PLACE,
