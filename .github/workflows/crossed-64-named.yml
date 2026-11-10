@@ -15,6 +15,7 @@ on:
           - natural-mountain
           - natural-dark
           - natural-birch
+          - planner-profile-audit
       candidate:
         description: 'Optional exact archived experiment source name (blank = dev branch).'
         required: false
@@ -23,13 +24,33 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: crossed-64-named-${{ github.ref }}-${{ inputs.scenario }}
   cancel-in-progress: false
 
 jobs:
+  planner-profile-audit:
+    if: inputs.scenario == 'planner-profile-audit'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 42923293026
+          github-token: ${{ github.token }}
+          path: profile-input
+      - run: |
+          find profile-input -name server.jfr -print
+          jfr print --json --stack-depth 64 --events jdk.ObjectAllocationSample,jdk.ExecutionSample $(find profile-input -name server.jfr | head -1) > /tmp/w11-events.json
+          python3 tools/cloud64/planner_profile_audit.py /tmp/w11-events.json
   source-locked-64-named:
+    if: inputs.scenario != 'planner-profile-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
