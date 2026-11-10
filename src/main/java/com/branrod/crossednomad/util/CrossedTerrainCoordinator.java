@@ -377,11 +377,9 @@ public final class CrossedTerrainCoordinator {
 				MAX_ROUTE_CORRIDOR_RADIUS)) {
 			if (!route.owner().equals(owner)
 					&& routesShareObjective(route, objective, objectiveToken)
-					&& routesShareCorridor(
-							route,
-							actorPos,
-							actorPos,
-							route.corridorRadius())) {
+					&& (isPrivatePillar(route.actionType())
+							? privatePillarFootprintsOverlap(route, actorPos, actorPos)
+							: routesShareCorridor(route, actorPos, actorPos, route.corridorRadius()))) {
 				return true;
 			}
 		}
@@ -834,11 +832,12 @@ public final class CrossedTerrainCoordinator {
 				claim.standCell(),
 				MAX_ROUTE_CORRIDOR_RADIUS)) {
 			if (route.owner().equals(owner)
-					|| !routesShareCorridor(
+					|| !modificationCorridorsConflict(
 							route,
 							claim.actionBlock(),
 							claim.standCell(),
-							ownedRoute.corridorRadius())
+							ownedRoute.corridorRadius(),
+							ownedRoute.actionType())
 					|| !route.group().equals(ownedRoute.group())
 							&& !routesShareObjective(route, liveObjective, liveToken)) {
 				continue;
@@ -900,6 +899,12 @@ public final class CrossedTerrainCoordinator {
 		ServerState serverState = serverState(world);
 		DimensionState dimensionState = serverState.dimension(dimension);
 		RouteLease ownerRoute = dimensionState.route(owner);
+		// A lone vertical pillar is a private ascent, not a walkable shared
+		// corridor. Its exact claim already serialized the physical placement.
+		// Never publish a 100-tick group-wide handoff for that column.
+		if (ownerRoute != null && isPrivatePillar(ownerRoute.actionType())) {
+			return false;
+		}
 		long sequence = ownerRoute == null
 				? dimensionState.nextRouteSequence()
 				: ownerRoute.sequence();
@@ -1202,7 +1207,8 @@ public final class CrossedTerrainCoordinator {
 			}
 
 			if (routesShareObjective(route, objective, objectiveToken)
-					&& routesShareCorridor(route, actionBlock, standCell, boundedCorridorRadius)) {
+					&& modificationCorridorsConflict(route, actionBlock, standCell,
+							boundedCorridorRadius, actionType)) {
 				return false;
 			}
 		}
@@ -1221,7 +1227,8 @@ public final class CrossedTerrainCoordinator {
 				continue;
 			}
 
-			if (!routesShareCorridor(route, actionBlock, standCell, boundedCorridorRadius)) {
+			if (!modificationCorridorsConflict(route, actionBlock, standCell,
+					boundedCorridorRadius, actionType)) {
 				// Buckets are deliberately a coarse prefilter. Preserve the exact
 				// three-dimensional corridor rule before rejecting a route.
 				continue;
@@ -1344,11 +1351,12 @@ public final class CrossedTerrainCoordinator {
 			}
 
 			if (routesShareObjective(route, currentObjective, objectiveToken)
-					&& routesShareCorridor(
+					&& modificationCorridorsConflict(
 							route,
 							currentRoute.actionBlock(),
 							currentRoute.standCell(),
-							currentRoute.corridorRadius())) {
+							currentRoute.corridorRadius(),
+							currentRoute.actionType())) {
 				return true;
 			}
 		}
@@ -1386,6 +1394,37 @@ public final class CrossedTerrainCoordinator {
 			return objectiveToken != null && objectiveToken.equals(claimObjectiveToken);
 		}
 		return claim.objective().getSquaredDistance(objective) <= SHARED_OBJECTIVE_RADIUS_SQUARED;
+	}
+
+	private static boolean isPrivatePillar(String actionType) {
+		return "PILLAR_UP".equals(actionType);
+	}
+
+	/** Separate vertical columns are not a shared bridge. Preserve a conservative
+	 * physical body/placement neighborhood, while permitting independent pillars
+	 * outside that neighborhood. Exact block and stand claims remain unchanged. */
+	private static boolean privatePillarFootprintsOverlap(
+			RouteLease route, BlockPos actionBlock, BlockPos standCell) {
+		for (BlockPos cell : route.corridorCells()) {
+			if (pillarBodyNeighborhood(cell, actionBlock) || pillarBodyNeighborhood(cell, standCell)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean pillarBodyNeighborhood(BlockPos first, BlockPos second) {
+		return Math.abs((long) first.getX() - second.getX()) <= 1
+				&& Math.abs((long) first.getZ() - second.getZ()) <= 1
+				&& Math.abs((long) first.getY() - second.getY()) <= 2;
+	}
+
+	private static boolean modificationCorridorsConflict(RouteLease route, BlockPos actionBlock,
+			BlockPos standCell, double candidateRadius, String candidateActionType) {
+		if (isPrivatePillar(route.actionType()) && isPrivatePillar(candidateActionType)) {
+			return privatePillarFootprintsOverlap(route, actionBlock, standCell);
+		}
+		return routesShareCorridor(route, actionBlock, standCell, candidateRadius);
 	}
 
 	static boolean routesShareCorridor(

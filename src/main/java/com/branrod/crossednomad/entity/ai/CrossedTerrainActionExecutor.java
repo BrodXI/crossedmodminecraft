@@ -2931,6 +2931,12 @@ final class CrossedTerrainActionExecutor {
 				|| !this.planDimension.equals(this.mob.getWorld().getRegistryKey())) {
 			return false;
 		}
+		// Exact one-block pillar work is not a route that followers can walk.
+		// Release it even if its active claim was already retired at landing.
+		if (this.plan != null && this.plan.actions().size() == 1
+				&& this.plan.actions().get(0).type() == ActionType.PILLAR_UP) {
+			return false;
+		}
 
 		BlockPos objectivePos = this.objective == null
 				? (this.plan == null ? this.planObjectiveSource : this.plan.objective())

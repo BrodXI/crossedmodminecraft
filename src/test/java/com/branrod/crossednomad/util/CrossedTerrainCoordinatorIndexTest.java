@@ -789,6 +789,39 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
+	void separatePrivatePillarsDoNotFreezeTheSameTargetCrowd() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID target = UUID.randomUUID();
+		UUID first = UUID.randomUUID();
+		UUID second = UUID.randomUUID();
+		UUID third = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		CrossedTerrainCoordinator.GroupIdentity otherGroup = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		BlockPos objective = new BlockPos(70, 84, 0);
+		BlockPos a = new BlockPos(20, 77, -16);
+		BlockPos b = a.east(3);
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(state, World.OVERWORLD, group,
+				first, a, a.up(), objective, target, "PILLAR_UP", 18.0D, 81.0D, false, 10L));
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(state, second, b, objective, target),
+				"a distant actor cannot walk up another actor's unfinished pillar");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(state, second, a.east(), objective, target),
+				"adjacent bodies still yield at the active placement footprint");
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(state, World.OVERWORLD, otherGroup,
+				second, b, b.up(), objective, target, "PILLAR_UP", 22.0D, 121.0D, false, 11L));
+		assertFalse(CrossedTerrainCoordinator.acquireRouteLease(state, World.OVERWORLD, group,
+				third, a.east(), a.east().up(), objective, target, "PILLAR_UP", 18.0D, 81.0D, false, 12L),
+				"overlapping adjacent pillar claims remain serialized");
+		assertTrue(CrossedTerrainCoordinator.refreshRouteLease(state, first, group,
+				objective.east(10), target, true, 110L));
+		assertTrue(CrossedTerrainCoordinator.refreshRouteLease(state, second, otherGroup,
+				objective.east(10), target, true, 111L));
+		assertNotNull(state.route(first));
+		assertNotNull(state.route(second));
+	}
+
+	@Test
 	void followersYieldAcrossACompletedConstructionStageButTheOwnerDoesNot() {
 		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
 		UUID routeOwner = UUID.randomUUID();
