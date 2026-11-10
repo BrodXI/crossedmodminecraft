@@ -214,6 +214,7 @@ public final class CrossedTraversalGoal extends Goal {
 	// natural progress, so following it must not discard the confirmed failure evidence.
 	private BlockPos constructionContinuationStand;
 	private BlockPos constructionContinuationSource;
+	private boolean activeCompletedStepReplay;
 	private boolean followingConstructionContinuation;
 	private TraversalObjective constructionContinuationObjective;
 	private long constructionContinuationBuiltAt = Long.MIN_VALUE;
@@ -524,6 +525,7 @@ public final class CrossedTraversalGoal extends Goal {
 		cancelTerrainTask("goal-stopped");
 		this.villageDisruption.cancel();
 		this.parkourReplay.reset();
+		this.activeCompletedStepReplay = false;
 		this.playerMovementObservation.reset();
 		this.playerMovementTrackEpoch = Long.MIN_VALUE;
 		this.movementKit.reset();
@@ -3779,7 +3781,17 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !isConstructionContinuation(step, this.constructionContinuationStand)
 				|| !this.constructionContinuationStand.equals(step.getTarget())
 				|| !completedStepRoutePreservesLocalHeight(step)
-				|| !isSafe(step) || !this.mob.getNavigation().startMovingAlong(step, next.speed())) {
+				|| !isSafe(step)) {
+			clearConstructionContinuation();
+			return false;
+		}
+		// The distant cliff's exact native step path was owned, but vanilla jumped
+		// while turning sideways (t72) and missed the one-block support (t93).
+		// For this already-built adjacent ascent, reuse the physical replay's
+		// live collision prediction, bounded heading alignment and JumpControl.
+		// No new terrain action or mutation permit is granted by this transfer.
+		if (tryStartDistantBuiltStepReplay(world, next, now)) { return true; }
+		if (!this.mob.getNavigation().startMovingAlong(step, next.speed())) {
 			clearConstructionContinuation();
 			return false;
 		}
@@ -3810,6 +3822,30 @@ public final class CrossedTraversalGoal extends Goal {
 					now, this.mob.getId(), this.mob.getBlockPos(), this.constructionContinuationStand,
 					next.position());
 		}
+		return true;
+	}
+
+	private boolean tryStartDistantBuiltStepReplay(ServerWorld world, TraversalObjective next, long now) {
+		BlockPos source = this.constructionContinuationSource;
+		BlockPos stand = this.constructionContinuationStand;
+		if (source == null || stand == null || !this.mob.getBlockPos().equals(source)
+				|| horizontalDistanceSquared(stand, next.position()) <= 100.0D
+				|| !distantCompletedStepStillUseful(source, stand, source,
+						this.constructionContinuationObjective.position(), next.position(),
+						this.constructionContinuationBuiltAt, now)
+				|| !isSafeParkourStand(world, source) || !isSafeParkourStand(world, stand)
+				|| !overlapsOriginalTerminalSupport(world, source)) { return false; }
+		PlayerParkourTrail.Link link = syntheticParkourLink(source, stand, now);
+		// Stop only our existing MOVE request. Face the landing without a jump or
+		// horizontal displacement before asking the model to predict that takeoff.
+		if (!CrossedMotionModel.canMoveControlFaceTargetThisTick(this.mob.getYaw(),
+				stand.getX() + 0.5D, stand.getZ() + 0.5D, this.mob.getX(), this.mob.getZ())) {
+			stopOwnedPath();
+			alignParkourTakeoffHeading(link);
+			return true;
+		}
+		if (!commitParkourReplay(world, link, now, true)) { return false; }
+		this.activeCompletedStepReplay = true;
 		return true;
 	}
 
@@ -4841,6 +4877,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		this.activeParkourAutonomous = autonomous;
+		this.activeCompletedStepReplay = false;
 		this.activeParkourValidationOrigin = validationOrigin;
 		syncParkourSprint();
 		if (autonomous) {
@@ -4888,6 +4925,7 @@ public final class CrossedTraversalGoal extends Goal {
 				stopParkourRunUpMotion();
 			}
 			this.parkourReplay.reset();
+			this.activeCompletedStepReplay = false;
 			this.activeParkourAutonomous = false;
 			this.activeParkourValidationOrigin = null;
 			this.parkourRoute.clear();
@@ -4966,6 +5004,18 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 			case COMPLETE -> {
 				logParkourReplay("COMPLETE", link, world.getTime());
+				if (this.activeCompletedStepReplay) {
+					this.activeCompletedStepReplay = false;
+					// A real supported touchdown retires the jump before residual
+					// horizontal momentum can carry the actor off this narrow step.
+					if (this.mob.isOnGround() && this.mob.getBlockPos().equals(link.landing())
+							&& overlapsOriginalTerminalSupport(world, link.landing())) {
+						stopParkourRunUpMotion();
+						this.recentlyGainedStand = link.landing().toImmutable();
+						this.recentlyGainedObjective = this.objective;
+						this.recentlyGainedAt = now;
+					}
+				}
 			if (autonomous) {
 				this.lastCompletedAutonomousParkour = link;
 				if (player instanceof PlayerEntity) {
@@ -4988,6 +5038,7 @@ public final class CrossedTraversalGoal extends Goal {
 				return false;
 			}
 			case ABORT -> {
+				this.activeCompletedStepReplay = false;
 				logParkourReplay("ABORT", link, world.getTime());
 				if (runningUp) {
 					stopParkourRunUpMotion();

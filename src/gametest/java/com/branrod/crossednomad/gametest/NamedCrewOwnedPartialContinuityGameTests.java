@@ -281,6 +281,16 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
     @GameTest(templateName = ARENA, batchId = "p43_distant_lower_frontier_physical",
             tickLimit = 420, required = true)
     public void distantElevatedRunnerRetiresRepeatedLowerFrontierWithoutIllegalMutation(TestContext c) {
+        runDistantElevatedRunner(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_distant_constructed_step_landing_physical",
+            tickLimit = 140, required = true)
+    public void distantBuiltStepMustLandOnOriginalSupport(TestContext c) {
+        runDistantElevatedRunner(c, true);
+    }
+
+    private void runDistantElevatedRunner(TestContext c, boolean focusedStep) {
         for (int x = 1; x <= 30; x++) {
             for (int z = 2; z <= 13; z++) {
                 c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
@@ -324,6 +334,9 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
         final double[] maxStep = {0};
         final Vec3d[] previousActor = {named.getPos()};
         final Vec3d[] previous = {player.getPos()};
+        final BlockPos[] firstStep = {null};
+        final long[] firstStepPlacedAt = {-1}, firstStepLandedAt = {-1};
+        final double[] firstStepMinY = {Double.POSITIVE_INFINITY};
         c.runAtEveryTick(() -> {
             long tick = c.getTick();
             if (tick > 320) return;
@@ -341,6 +354,43 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
             if (live != null && live.getEnd() != null && !live.reachesTarget()
                     && goalPath(goal) == live) owned[0]++;
             Vec3d a = c.getRelative(named.getPos());
+            if (focusedStep) {
+                BlockPos built = (BlockPos) field(goal, "constructionContinuationStand");
+                BlockPos source = (BlockPos) field(goal, "constructionContinuationSource");
+                if (firstStep[0] == null && built != null && source != null
+                        && built.getY() == source.getY() + 1
+                        && c.getWorld().getBlockState(built.down()).isOf(Blocks.COBBLESTONE)) {
+                    firstStep[0] = built.toImmutable();
+                    firstStepPlacedAt[0] = tick;
+                }
+                if (firstStep[0] != null) {
+                    firstStepMinY[0] = Math.min(firstStepMinY[0], named.getY());
+                    if (named.isOnGround() && named.getBlockPos().equals(firstStep[0])
+                            && Math.abs(named.getY() - firstStep[0].getY()) < 0.05
+                            && c.getWorld().getBlockState(firstStep[0].down()).isOf(Blocks.COBBLESTONE)
+                            && named.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(firstStep[0])) <= 0.35 * 0.35
+                            && firstStepLandedAt[0] < 0) firstStepLandedAt[0] = tick;
+                    CrossedNomad.LOGGER.info("P43_DISTANT_STEP_LANDING tick={} actor={} velocity={} yaw={} ground={} first={} source={} path={} index={} rev={} owned={} replay={} pending={}",
+                            tick, a, named.getVelocity(), named.getYaw(), named.isOnGround(), firstStep[0], source,
+                            live == null || live.getEnd() == null ? null : live.getEnd().getBlockPos(),
+                            live == null ? -1 : live.getCurrentNodeIndex(),
+                            ((CrossedNavigationRequest) named.getNavigation()).crossedNomad$getRequestRevision(),
+                            goalPath(goal) == live && live != null, field(goal, "activeCompletedStepReplay"),
+                            field(goal, "pendingAction"));
+                }
+                if (tick == 110) {
+                    c.assertTrue(firstStepPlacedAt[0] >= 0, "must place the original real uphill step");
+                    c.assertTrue(firstStepLandedAt[0] >= firstStepPlacedAt[0]
+                                    && firstStepLandedAt[0] - firstStepPlacedAt[0] <= 30,
+                            "must land centered on the exact first built support, placed=" + firstStepPlacedAt[0]
+                                    + " landing=" + firstStepLandedAt[0]);
+                    c.assertTrue(firstStepMinY[0] >= firstStep[0].getY() - 1.05,
+                            "must not lose original elevated support after built-step transfer: minY=" + firstStepMinY[0]);
+                    c.assertTrue(maxStep[0] <= 1.2 && goal.getBreachStarts() == 0,
+                            "physical continuity and bedrock protection must hold");
+                    named.discard(); player.discard(); c.complete(); return;
+                }
+            }
             maxStep[0] = Math.max(maxStep[0], named.getPos().distanceTo(previousActor[0]));
             previousActor[0] = named.getPos();
             if (a.y >= 8.95 && named.isOnGround()
