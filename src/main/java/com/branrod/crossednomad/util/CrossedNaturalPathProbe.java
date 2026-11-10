@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.util;
 
 import com.branrod.crossednomad.mixin.EntityNavigationAccessor;
+import com.branrod.crossednomad.entity.Crossed;
 
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.pathing.EntityNavigation;
@@ -68,6 +69,10 @@ public final class CrossedNaturalPathProbe {
 		long liveNodeMs = accessor.crossedNomad$getCurrentNodeMs();
 		double liveNodeTimeout = accessor.crossedNomad$getCurrentNodeTimeout();
 		boolean liveNearPathStart = accessor.crossedNomad$isNearPathStartPos();
+		CrossedNativePathScratch scratch = mob instanceof Crossed
+				&& accessor.crossedNomad$getNodeMaker() instanceof CrossedNativePathScratch scoped
+				? scoped : null;
+		boolean scratchEntered = scratch != null && scratch.crossedNomad$beginProbeScratch();
 
 		try {
 			// Hiding the active route is what forces vanilla past its short-circuit and
@@ -75,13 +80,17 @@ public final class CrossedNaturalPathProbe {
 			accessor.crossedNomad$setCurrentPath(null);
 			return request.find(navigation);
 		} finally {
-			accessor.crossedNomad$setCurrentPath(livePath);
-			accessor.crossedNomad$setCurrentTarget(liveTarget);
-			accessor.crossedNomad$setCurrentDistance(liveDistance);
-			accessor.crossedNomad$setLastNodePosition(liveNodePosition);
-			accessor.crossedNomad$setCurrentNodeMs(liveNodeMs);
-			accessor.crossedNomad$setCurrentNodeTimeout(liveNodeTimeout);
-			accessor.crossedNomad$setNearPathStartPos(liveNearPathStart);
+			try {
+				accessor.crossedNomad$setCurrentPath(livePath);
+				accessor.crossedNomad$setCurrentTarget(liveTarget);
+				accessor.crossedNomad$setCurrentDistance(liveDistance);
+				accessor.crossedNomad$setLastNodePosition(liveNodePosition);
+				accessor.crossedNomad$setCurrentNodeMs(liveNodeMs);
+				accessor.crossedNomad$setCurrentNodeTimeout(liveNodeTimeout);
+				accessor.crossedNomad$setNearPathStartPos(liveNearPathStart);
+			} finally {
+				if (scratchEntered) { scratch.crossedNomad$endProbeScratch(); }
+			}
 		}
 	}
 
