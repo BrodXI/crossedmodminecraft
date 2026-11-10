@@ -2,6 +2,10 @@ name: Crossed flat 64 Named matched stress (manual)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - worker/p43-flat64-20261110
+      - worker/p43-flat64-candidate-20261110
 
 permissions:
   contents: read
@@ -22,7 +26,9 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
       - name: Read-only immutable fixture lock preflight
-        run: python3 tools/cloud64/run_flat64.py --verify-only
+        run: |
+          python3 tools/cloud64/run_flat64.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p test_flat64.py
       - name: Isolated headless Minecraft with real 64 Named and moving Survival runner
         run: |
           chmod +x gradlew

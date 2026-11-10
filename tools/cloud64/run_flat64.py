@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""W11 480-tick observer, ephemeral cloud-only; no production source changes."""
+"""Flat 64-Named 480-tick observer, ephemeral cloud-only; no production AI changes."""
 import argparse
 import csv
 from datetime import datetime
@@ -22,8 +22,8 @@ ROOT = cloud.ROOT
 ASSETS = Path(__file__).parent / "flat64"
 EVIDENCE = cloud.EVIDENCE
 LOCKS = {
-    "historical_fixture.py": "d495ceb91e322eb1185db3db0ced23a5957182f8b0a34a7fc4b519a9c6b2085f",
-    "fixture.py": "988c52ed2e77cc581bd0be775aa754bdbd652d19d627e7612b0d3703d9d679c6",
+    "historical_fixture.py.gz": "8ec9c675cbbf2663bf1ae13ff2872936a55c7755cb81597c778e46054cdbaabf",
+    "fixture.py": "c9a1f219480b87d25e14195d6f949ce9cbe4cf31d1c9e3989ffbb5a7073a6a71",
     "W11PerfTelemetry.java": "e7588af6cd50e7b1b1f02b1bd89b7c9ead141e963a73780db2bb18d32e2cada8",
     "W11PerfTickMixin.java": "164d5fdcdfe01b281d2a46dab36ea7cff8746317541bbe7b8656c86ed7d68e49",
 }

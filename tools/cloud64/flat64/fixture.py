@@ -206,7 +206,7 @@ def main():
         cmd(r,"forceload add -12 -45 143 46")
         base=cmd(r,"fill -8 76 -42 140 76 42 minecraft:stone")
         # Preserve the historical flat floor; remove natural obstructions before running.
-        for y in range(77,91):
+        for y in range(77,89):
             clear=cmd(r,f"fill -8 {y} -42 140 {y} 42 minecraft:air")
             if "Successfully filled" not in clear and "No blocks were filled" not in clear:
                 raise RuntimeError(f"Flat headroom clearing failed: {clear}")
@@ -232,7 +232,7 @@ def main():
                 # no chat/say output needs to echo an arbitrary token over RCON.
                 if re.search(r"(?i)\btime is\s+-?\d+\b",got): pre_blocked.append(i*64+n)
         print("P43_W7_CLEAN_SPAWN_PRE_BLOCKED",pre_blocked,flush=True)
-        for clean_y in range(77,91):
+        for clean_y in range(77,89):
             cleared=cmd(r,f"fill -8 {clean_y} -42 17 {clean_y} 42 minecraft:air")
             if "Successfully filled" not in cleared and "No blocks were filled" not in cleared:
                 raise RuntimeError(f"P43 W7 lower pre-summon clear failed at y={clean_y}: {cleared}")
@@ -305,8 +305,3 @@ def main():
 
 if __name__=="__main__":
     main()
-
-
-
-
-
