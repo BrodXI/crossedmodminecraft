@@ -330,6 +330,30 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void distantAlreadyPlacedStepRetainsOnlyTheAdjacentPhysicalAscent() {
+		BlockPos source = new BlockPos(14, 5, 9);
+		BlockPos stand = new BlockPos(13, 6, 9);
+		BlockPos runner = new BlockPos(27, 9, 8);
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(stand, source, runner, 100, 101));
+		assertTrue(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner.north(), 100, 101), "one exact already placed step is local even when its target is distant");
+		assertTrue(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source.up(),
+				runner, runner.north(), 100, 110), "airborne source cell keeps the local climb");
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source.down(),
+				runner, runner, 100, 101), "falling below source retires the commitment");
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, stand,
+				runner, runner, 100, 101), "arrived stand retires the commitment");
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner.west(5), 100, 101));
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner.down(2), 100, 101));
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner, 100, 141));
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand.west(), source,
+				runner, runner, 100, 101));
+	}
+
+	@Test
 	void freshlyGainedCanopyHeightCannotBeImmediatelyLostToADeadEndLowerPartial() {
 		BlockPos gained = new BlockPos(-300, 66, -292);
 		BlockPos runner = new BlockPos(-298, 72, -295);

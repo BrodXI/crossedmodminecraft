@@ -213,6 +213,7 @@ public final class CrossedTraversalGoal extends Goal {
 	// Vanilla's partial path onto that support is the construction's own continuation, not new
 	// natural progress, so following it must not discard the confirmed failure evidence.
 	private BlockPos constructionContinuationStand;
+	private BlockPos constructionContinuationSource;
 	private boolean followingConstructionContinuation;
 	private TraversalObjective constructionContinuationObjective;
 	private long constructionContinuationBuiltAt = Long.MIN_VALUE;
@@ -2541,6 +2542,9 @@ public final class CrossedTraversalGoal extends Goal {
 				this.constructionContinuationStand = completed && finishedAction != null
 						&& (finishedAction.type() == ActionType.PLACE_BRIDGE || finishedAction.type() == ActionType.PLACE_STEP)
 						? finishedAction.standPos().toImmutable() : null;
+					this.constructionContinuationSource = completed && finishedAction != null
+							&& finishedAction.type() == ActionType.PLACE_STEP
+							? finishedAction.sourcePos().toImmutable() : null;
 				this.followingConstructionContinuation = false;
 				this.constructionContinuationObjective = completed && finishedAction != null
 						&& finishedAction.type() == ActionType.PLACE_STEP ? this.objective : null;
@@ -3351,6 +3355,34 @@ public final class CrossedTraversalGoal extends Goal {
 				&& horizontalDistanceSquared(player, stand) <= 100.0D;
 	}
 
+	/**
+	 * A distant elevated runner can still justify walking onto an already paid-for
+	 * adjacent step. The target's range says nothing about this one-block route.
+	 * Unlike a new construction claim, a step can face away from the target to
+	 * ascend a wall. Never recover it from below the original source or after
+	 * leaving the adjacent source/stand cells.
+	 */
+	static boolean distantCompletedStepStillUseful(BlockPos source, BlockPos stand, BlockPos actor,
+			BlockPos planned, BlockPos player, long builtAt, long now) {
+		if (source == null || stand == null || actor == null || planned == null || player == null
+				|| stand.getY() != source.getY() + 1
+				|| horizontalDistanceSquared(source, stand) != 1.0D
+				|| builtAt == Long.MIN_VALUE || now < builtAt
+				|| now - builtAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| actor.getY() != source.getY() && actor.getY() != stand.getY()
+				|| actor.equals(stand)
+				|| horizontalDistanceSquared(source, actor) > 2.0D
+				|| horizontalDistanceSquared(stand, actor) > 2.0D
+				|| planned.getY() < stand.getY() + 2 || player.getY() < stand.getY() + 2
+				|| horizontalDistanceSquared(planned, player) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+				|| Math.abs(planned.getY() - player.getY()) > 2) {
+			return false;
+		}
+		long px = (long) planned.getX() - source.getX(), pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) player.getX() - source.getX(), cz = (long) player.getZ() - source.getZ();
+		return (double) px * cx + (double) pz * cz > 0.0D;
+	}
+
 	private boolean completedStepTargetValid(TraversalObjective next, long now) {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| next == null || next.kind() != TraversalObjective.Kind.PURSUIT
@@ -3373,7 +3405,12 @@ public final class CrossedTraversalGoal extends Goal {
 			actor = new BlockPos(actor.getX(), this.constructionContinuationStand.getY() - 1, actor.getZ());
 		}
 		return completedStepStillUseful(this.constructionContinuationStand, actor, next.position(),
-				this.constructionContinuationBuiltAt, now);
+				this.constructionContinuationBuiltAt, now)
+				|| distantCompletedStepStillUseful(this.constructionContinuationSource,
+						this.constructionContinuationStand, actor, this.constructionContinuationObjective.position(),
+						next.position(), this.constructionContinuationBuiltAt, now)
+						&& world.isChunkLoaded(new ChunkPos(this.constructionContinuationSource.down()).toLong())
+						&& isSafeParkourStand(world, this.constructionContinuationSource);
 	}
 
 	/** Follow the already-built ascent with the same safe, owned vanilla path contract. */
@@ -3395,7 +3432,21 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean hasInstalledSafeStepPath(Path path, BlockPos stand) {
 		return path != null && stand != null && !path.isFinished() && path.reachesTarget()
 				&& stand.equals(path.getTarget())
-				&& isConstructionContinuation(path, stand) && isSafe(path);
+				&& isConstructionContinuation(path, stand) && isSafe(path)
+				&& completedStepRoutePreservesLocalHeight(path);
+	}
+
+	private boolean completedStepRoutePreservesLocalHeight(Path path) {
+		if (this.constructionContinuationSource == null || this.constructionContinuationObjective == null
+				|| this.constructionContinuationStand == null
+				|| horizontalDistanceSquared(this.constructionContinuationStand,
+						this.constructionContinuationObjective.position()) <= 100.0D) { return true; }
+		for (int i = path.getCurrentNodeIndex(); i < path.getLength(); i++) {
+			BlockPos node = path.getNode(i).getBlockPos();
+			if (node.getY() < this.constructionContinuationSource.getY()
+					|| horizontalDistanceSquared(node, this.constructionContinuationSource) > 2.0D) { return false; }
+		}
+		return true;
 	}
 
 	/**
@@ -3727,6 +3778,7 @@ public final class CrossedTraversalGoal extends Goal {
 		if (step == null || step.getEnd() == null || !step.reachesTarget()
 				|| !isConstructionContinuation(step, this.constructionContinuationStand)
 				|| !this.constructionContinuationStand.equals(step.getTarget())
+				|| !completedStepRoutePreservesLocalHeight(step)
 				|| !isSafe(step) || !this.mob.getNavigation().startMovingAlong(step, next.speed())) {
 			clearConstructionContinuation();
 			return false;
@@ -3772,6 +3824,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private void clearConstructionContinuation() {
 		this.constructionContinuationStand = null;
+		this.constructionContinuationSource = null;
 		this.followingConstructionContinuation = false;
 		this.constructionContinuationObjective = null;
 		this.constructionContinuationBuiltAt = Long.MIN_VALUE;
