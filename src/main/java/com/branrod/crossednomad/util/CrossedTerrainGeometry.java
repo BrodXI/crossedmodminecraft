@@ -42,8 +42,8 @@ public final class CrossedTerrainGeometry {
 			return Double.NaN;
 		}
 
-		var boxes = floorState.getCollisionShape(world, floorPos).getBoundingBoxes();
-		if (boxes.isEmpty()) {
+		var shape = floorState.getCollisionShape(world, floorPos);
+		if (shape.isEmpty()) {
 			return Double.NaN;
 		}
 
@@ -53,6 +53,16 @@ public final class CrossedTerrainGeometry {
 		double minZ = 0.5D - halfWidth;
 		double maxZ = 0.5D + halfWidth;
 		double requiredArea = (maxX - minX) * (maxZ - minZ) * MIN_SUPPORT_COVERAGE;
+		// The canonical full cube is exactly one unit box. Preserve the same
+		// footprint coverage rule, including unusually wide or nonfinite actors,
+		// without decomposing the shape or allocating its box list.
+		if (shape == net.minecraft.util.shape.VoxelShapes.fullCube()) {
+			double overlapX = Math.max(0.0D, Math.min(maxX, 1.0D) - Math.max(minX, 0.0D));
+			double overlapZ = Math.max(0.0D, Math.min(maxZ, 1.0D) - Math.max(minZ, 0.0D));
+			return overlapX * overlapZ + SHAPE_EPSILON >= requiredArea
+					? floorPos.getY() + 1.0D : Double.NaN;
+		}
+		var boxes = shape.getBoundingBoxes();
 		double bestTop = Double.NaN;
 
 		for (Box candidate : boxes) {
