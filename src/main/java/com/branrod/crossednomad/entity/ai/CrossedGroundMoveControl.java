@@ -7,6 +7,7 @@ import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
@@ -23,6 +24,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private boolean customTick;
 	private float customTurnLimit = 90.0F;
 	private int appliedGroundTicks;
+	private int directGroundTicks;
 
 	public CrossedGroundMoveControl(Crossed mob) {
 		super(mob);
@@ -53,15 +55,26 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				|| traversal == null || !traversal.isPhase3AGroundTravel()
 				|| this.state != State.MOVE_TO || !this.mob.isOnGround()
 				|| this.mob.isInFluid() || this.mob.hasVehicle() || this.mob.hurtTime > 0
-				|| !hasLevelRunway()) {
+				|| !hasLevelRunway() && directGroundBearing(traversal) == null) {
 			this.filteredSpeed = 0.0D;
 			super.tick();
 			return;
 		}
-		double dx = this.targetX - this.mob.getX();
-		double dz = this.targetZ - this.mob.getZ();
+			// The Goal still owns the EXACT same complete vanilla MOVE command.
+			// When a genuinely open, loaded and fully supported straight corridor
+			// exists, steer the one MoveControl toward its LIVE runner instead of
+			// visually weaving to every small grid path node. Never create a Path
+			// or issue startMovingAlong from inside MoveControl.
+			Vec3d direct = directGroundBearing(traversal);
+			if (direct != null) { this.directGroundTicks++; }
+			double originalX = this.targetX;
+			double originalZ = this.targetZ;
+			double aimedX = direct == null ? originalX : direct.x;
+			double aimedZ = direct == null ? originalZ : direct.z;
+			double dx = aimedX - this.mob.getX();
+			double dz = aimedZ - this.mob.getZ();
 		double distance = Math.hypot(dx, dz);
-		float desiredYaw = CrossedMotionModel.targetYaw(this.targetX, this.targetZ,
+			float desiredYaw = CrossedMotionModel.targetYaw(aimedX, aimedZ,
 				this.mob.getX(), this.mob.getZ());
 		float headingError = MathHelper.wrapDegrees(desiredYaw - this.mob.getYaw());
 		boolean broad = this.mob.getTarget() instanceof PlayerEntity player
@@ -73,13 +86,97 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		this.speed = this.filteredSpeed;
 		this.customTick = true;
 		try {
+				// Temporarily replace only the controller's aim for this tick. A
+				// later Minecraft navigation update continues its original Path.
+				this.targetX = aimedX;
+				this.targetZ = aimedZ;
 			super.tick();
 			this.appliedGroundTicks++;
 		} finally {
+				this.targetX = originalX;
+				this.targetZ = originalZ;
 			this.customTick = false;
 			this.speed = this.commandedSpeed;
 		}
 	}
+
+		/**
+		 * At most six horizontal blocks of direct steering, with a fresh physical
+		 * check EVERY tick. No synthetic support or stale cache can authorize
+		 * cutting a corner, penetrating a wall or stepping over an unloaded lip.
+		 * Full-footprint stone/dirt-style support is intentionally conservative:
+		 * leaves, slabs, climbs and parkour use the existing certified routes.
+		 */
+		private Vec3d directGroundBearing(CrossedTraversalGoal traversal) {
+			if (traversal == null || !traversal.isPhase3ADirectPlayerBearingAllowed()
+					|| !(this.mob.getWorld() instanceof ServerWorld world)
+					|| !(this.mob.getTarget() instanceof PlayerEntity player)
+					|| !this.mob.isValidLiveTarget(player) || !player.isOnGround()
+					|| player.isInFluid() || player.hasVehicle()
+					|| Math.abs(player.getY() - this.mob.getY()) > 0.14D) {
+				return null;
+			}
+			double dx = player.getX() - this.mob.getX();
+			double dz = player.getZ() - this.mob.getZ();
+			double distance = Math.hypot(dx, dz);
+			if (!Double.isFinite(distance) || distance < 3.0D) { return null; }
+			double range = Math.min(6.0D, distance - 0.75D);
+			double vx = dx * range / distance;
+			double vz = dz * range / distance;
+			Vec3d aim = new Vec3d(this.mob.getX() + vx,
+					this.mob.getY(), this.mob.getZ() + vz);
+			return hasCertifiedLevelGroundCorridorTo(aim) ? aim : null;
+		}
+
+		/**
+		 * A read-only conservative certificate for an entire straight ground line,
+		 * including the actual body footprint, headroom and all loaded chunks.
+		 * The Goal may consult this only to choose between already-complete
+		 * walking routes. It never grants a mutation or issues navigation itself.
+		 */
+		public boolean hasCertifiedLevelGroundCorridorTo(Vec3d end) {
+			if (end == null || !(this.mob.getWorld() instanceof ServerWorld world)
+					|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+					|| Math.abs(end.y - this.mob.getY()) > 0.14D) {
+				return false;
+			}
+			double vx = end.x - this.mob.getX();
+			double vz = end.z - this.mob.getZ();
+			double range = Math.hypot(vx, vz);
+			if (!Double.isFinite(range) || range < 0.15D || range > 20.0D) {
+				return false;
+			}
+			int floorY = MathHelper.floor(this.mob.getY() - 0.06D);
+			double half = this.mob.getWidth() * 0.5D - 0.012D;
+			int checks = Math.min(40, Math.max(1, (int) Math.ceil(range / 0.55D)));
+			for (int i = 0; i <= checks; i++) {
+				double t = i / (double) checks;
+				double x = this.mob.getX() + vx * t;
+				double z = this.mob.getZ() + vz * t;
+				// Every corner of the body's FULL footprint has ordinary solid
+				// support; a centerline-only check would miss diagonal ledges.
+				for (int sx = -1; sx <= 1; sx += 2) {
+					for (int sz = -1; sz <= 1; sz += 2) {
+						BlockPos floor = BlockPos.ofFloored(
+								x + sx * half, floorY, z + sz * half);
+						if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
+								|| !world.isChunkLoaded(new ChunkPos(floor.up()).toLong())
+								|| !world.getBlockState(floor).isFullCube(world, floor)) {
+								return false;
+						}
+					}
+				}
+			}
+			// One conservative swept body AABB covers the whole candidate
+			// corridor. This may reject a viable diagonal near a wall, but
+			// never falsely authorizes cutting through that wall.
+			Box swept = this.mob.getBoundingBox().contract(0.012D)
+					.stretch(vx, 0.0D, vz);
+			if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) {
+				return false;
+			}
+			return true;
+		}
 
 		/** Last-chance physical fence for otherwise uncertified Named player
 		 * pursuit, including the remembered-player search after direct LOS drops.
@@ -169,6 +266,8 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	}
 
 	public int getPhase3AGroundTicks() { return this.appliedGroundTicks; }
+		/** Only genuine physically certified live-player steering ticks. */
+		public int getDirectGroundSteeringTicks() { return this.directGroundTicks; }
 
 	/**
 	 * 3A may shape acceleration only when the loaded, upcoming ground really is
