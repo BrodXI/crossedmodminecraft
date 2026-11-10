@@ -91,12 +91,56 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "named_water_obstacle_detour", tickLimit = 320, required = true)
+    public void namedSwimsAroundSubmergedWallToMovingSurvivalRunner(TestContext c) {
+        pool(c);
+        // The wall spans the full water depth. Its two one-block-wide water
+        // corridors are the only legitimate submerged routes to the runner.
+        for (int z = 4; z <= 8; z++) {
+            for (int y = 2; y <= 5; y++) {
+                c.setBlockState(new BlockPos(11, y, z), Blocks.BEDROCK);
+            }
+        }
+        PlayerEntity runner = runner(c, new Vec3d(15.5, 2.25, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(8.5, 2.25, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        boolean[] passedWall = {false};
+        c.runAtEveryTick(() -> {
+            try {
+                Vec3d r = c.getRelative(runner.getPos());
+                runner.move(MovementType.SELF, new Vec3d(r.x < 19.5 ? 0.035 : -0.025, 0, 0));
+                verifyMotion(c, named, previous, budget);
+                Vec3d n = c.getRelative(named.getPos());
+                if (n.x > 10.7 && n.x < 12.3 && (n.z < 3.8 || n.z > 9.2)
+                        && n.y < 4.2 && named.isTouchingWater()) {
+                    passedWall[0] = true;
+                }
+                if (n.x > 12.5 && n.y < 3.3 && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                    c.assertTrue(passedWall[0], "Named must pass the intact wall through a submerged side corridor");
+                    c.assertTrue(named.getTraversalGoal().getSwimDetourSteeringTicks() > 0,
+                            "physical detour must come from Goal-owned water path steering");
+                    for (int z = 4; z <= 8; z++) {
+                        for (int y = 2; y <= 5; y++) {
+                            c.assertTrue(c.getBlockState(new BlockPos(11, y, z)).isOf(Blocks.BEDROCK),
+                                    "underwater obstacle must remain intact");
+                        }
+                    }
+                    named.discard(); runner.discard(); c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     private static void verifyMotion(TestContext c, NamedCrewCrossedEntity named, Vec3d[] previous, int budget) {
         c.assertTrue(named.getPos().distanceTo(previous[0]) <= 1.1,
                 "Named must move physically, without position jumps");
         previous[0] = named.getPos();
         c.assertEquals(named.getBuildBlocksAvailable(), budget, "water pursuit must not spend construction blocks");
         c.assertTrue(!named.getTraversalGoal().isConstructionActive(), "open water and banks require no construction");
+        c.assertTrue(!named.getTraversalGoal().isBreachActive(), "water pursuit must not mine an available natural route");
     }
 
     private static PlayerEntity runner(TestContext c, Vec3d position) {

@@ -1,7 +1,10 @@
 package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
+import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.SwimNavigation;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
@@ -13,14 +16,15 @@ import net.minecraft.util.math.Vec3d;
 
 /** Local, collision-certified water steering. No pathfinder, mutation or MOVE goal. */
 final class CrossedSwimPursuit {
-    private static final double MAX_LOOKAHEAD = 8.0;
+    private static final double MAX_LOOKAHEAD = 4.0;
 
     private CrossedSwimPursuit() {}
 
     static boolean isWaterTarget(Crossed mob, PlayerEntity player) {
-        return player != null && mob.isValidLiveTarget(player) && !player.hasVehicle()
+        return mob.getArchetype() == CrossedArchetype.NAMED_CREW
+                && player != null && mob.isValidLiveTarget(player) && !player.hasVehicle()
                 && mob.getWorld() instanceof ServerWorld world
-                && world.isChunkLoaded(new ChunkPos(player.getBlockPos()).toLong())
+                && loaded(world, player.getBlockPos())
                 && world.getFluidState(player.getBlockPos()).isIn(FluidTags.WATER);
     }
 
@@ -43,6 +47,7 @@ final class CrossedSwimPursuit {
     /** The last ground fence may admit a real shoreline, never an unsupported
      * air drop. Water must be adjacent at feet level or one block below. */
     static boolean safeShoreEntry(Crossed mob, ServerWorld world, BlockPos probe) {
+        if (mob.getArchetype() != CrossedArchetype.NAMED_CREW) { return false; }
         for (int drop = 0; drop <= 1; drop++) {
             BlockPos wet = probe.down(drop);
             if (!loaded(world, wet) || !world.getFluidState(wet).isIn(FluidTags.WATER)) { continue; }
@@ -62,21 +67,28 @@ final class CrossedSwimPursuit {
     private static boolean safeWaterLine(Crossed mob, ServerWorld world, Vec3d start, Vec3d end) {
         Vec3d delta = end.subtract(start);
         int steps = Math.max(1, (int) Math.ceil(delta.length() / 0.35));
-        Vec3d previous = start;
         for (int i = 1; i <= steps; i++) {
             Vec3d next = start.add(delta.multiply((double) i / steps));
             BlockPos feet = BlockPos.ofFloored(next);
-            if (!loaded(world, feet) || !world.getFluidState(feet).isIn(FluidTags.WATER)
-                    || !clearSweep(mob, world, previous, next)) {
+            if (!loaded(world, feet) || !world.getFluidState(feet).isIn(FluidTags.WATER)) {
                 return false;
             }
+        }
+        // Most open-water lines need only one live collision query. The broad
+        // box is conservative: a diagonal near a wall may pass the exact
+        // short-segment sweeps even if the broad bounding box intersects it.
+        if (clearSweep(mob, world, start, end)) { return true; }
+        Vec3d previous = start;
+        for (int i = 1; i <= steps; i++) {
+            Vec3d next = start.add(delta.multiply((double) i / steps));
+            if (!clearSweep(mob, world, previous, next)) { return false; }
             previous = next;
         }
         return true;
     }
 
     private static boolean loaded(ServerWorld world, BlockPos pos) {
-        return world.isChunkLoaded(new ChunkPos(pos).toLong());
+        return world.isChunkLoaded(ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4));
     }
 
     private static boolean clearSweep(Crossed mob, ServerWorld world, Vec3d start, Vec3d end) {
@@ -86,9 +98,9 @@ final class CrossedSwimPursuit {
         BlockPos.Mutable pos = new BlockPos.Mutable();
         for (int x = MathHelper.floor(box.minX); x <= MathHelper.floor(box.maxX); x++) {
             for (int z = MathHelper.floor(box.minZ); z <= MathHelper.floor(box.maxZ); z++) {
+                if (!world.isChunkLoaded(ChunkPos.toLong(x >> 4, z >> 4))) { return false; }
                 for (int y = MathHelper.floor(box.minY); y <= MathHelper.floor(box.maxY); y++) {
                     pos.set(x, y, z);
-                    if (!loaded(world, pos)) { return false; }
                     var state = world.getBlockState(pos);
                     if (CrossedTerrainGeometry.isHazardous(state)
                             || state.getFluidState().isIn(FluidTags.LAVA)) { return false; }
@@ -96,5 +108,66 @@ final class CrossedSwimPursuit {
             }
         }
         return !world.getBlockCollisions(mob, box).iterator().hasNext();
+    }
+
+    /**
+     * Lazily created, probe-only vanilla water navigator. It is never installed on
+     * the entity, ticked, or issued a MOVE command. The scheduled Goal owns its
+     * route and revalidates the actual body sweep before every steering command.
+     */
+    static final class Detour {
+        private final SwimNavigation probe;
+        private Path path;
+        private PlayerEntity target;
+        private BlockPos targetAnchor;
+        private long expiresAt;
+        private long nextProbeAt;
+        private int cursor;
+
+        Detour(Crossed mob) {
+            this.probe = new SwimNavigation(mob, mob.getWorld());
+        }
+
+        boolean canProbe(long now) { return now >= this.nextProbeAt; }
+        void deferProbe(long retryAt) { this.nextProbeAt = retryAt; }
+
+        Vec3d probe(Crossed mob, PlayerEntity player, long now) {
+            // The caller has acquired one existing global natural-probe unit.
+            this.nextProbeAt = now + 10;
+            this.path = this.probe.findPathTo(player.getBlockPos(), 0);
+            this.target = player;
+            this.targetAnchor = player.getBlockPos();
+            this.expiresAt = now + 100;
+            this.cursor = 0;
+            if (this.path == null || !this.path.reachesTarget()) { this.path = null; }
+            return retainedAim(mob, player, now);
+        }
+
+        Vec3d retainedAim(Crossed mob, PlayerEntity player, long now) {
+            if (this.path == null) { return null; }
+            if (player != this.target || now > this.expiresAt
+                    || this.targetAnchor.getSquaredDistance(player.getBlockPos()) > 9.0
+                    || !(mob.getWorld() instanceof ServerWorld world)) {
+                this.path = null;
+                return null;
+            }
+            Vec3d start = mob.getPos();
+            while (this.cursor < this.path.getLength()
+                    && start.squaredDistanceTo(this.path.getNodePosition(mob, this.cursor)) < 0.25) {
+                this.cursor++;
+            }
+            // The live sweep may shortcut safe water corners, but never skip
+            // through a solid wall or grant movement from a cached certificate.
+            for (int i = Math.min(this.path.getLength() - 1, this.cursor + 4); i >= this.cursor; i--) {
+                Vec3d candidate = this.path.getNodePosition(mob, i);
+                if (start.squaredDistanceTo(candidate) <= MAX_LOOKAHEAD * MAX_LOOKAHEAD
+                        && safeWaterLine(mob, world, start, candidate)) {
+                    this.cursor = i;
+                    return candidate;
+                }
+            }
+            this.path = null;
+            return null;
+        }
     }
 }
