@@ -3598,9 +3598,26 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !world.isChunkLoaded(new ChunkPos(this.postStepSpurStand.down()).toLong())
 				|| !isSafeParkourStand(world, this.postStepSpurStand)
 				|| this.ownedPath == null || this.ownedTaskApproach || this.ownedRangedReposition
-				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
-					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
-					|| (!stillOwnsPostStepSpurRequest() && !tryRebindNativePostStepSpur())) { return false; }
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) { return false; }
+		// Vanilla may clear a just-finished Path and increment its request once
+		// for stop(). Accept only that exact stop revision, with the same stored
+		// finished Path and no replacement MOVE, so touchdown evidence is not
+		// lost when completion and the Goal tick coincide.
+		boolean vanillaFinishedStop = request.crossedNomad$getRequestRevision()
+				== this.postStepSpurOwnedRequest + 1L
+				&& this.mob.getNavigation().getCurrentPath() == null
+				&& this.ownedPath == this.postStepSpurOwnedPath
+				&& this.ownedRequest == this.postStepSpurOwnedRequest
+				&& this.postStepSpurOwnedPath != null && this.postStepSpurOwnedPath.isFinished()
+				&& this.postStepSpurOwnedPath.reachesTarget()
+				&& this.postStepSpurOwnedPath.getEnd() != null
+				&& this.postStepSpurOwnedPath.getEnd().getBlockPos().equals(this.postStepSpurStand);
+		if (vanillaFinishedStop) {
+			rememberPostStepSpurLanding(world, next, now);
+			return false;
+		}
+		if (request.crossedNomad$getRequestRevision() != this.ownedRequest
+				|| (!stillOwnsPostStepSpurRequest() && !tryRebindNativePostStepSpur())) { return false; }
 		Path live = this.mob.getNavigation().getCurrentPath();
 		// Vanilla may mark the exact owned Path finished on the same tick as
 		// physical touchdown. Capture the supported landing before retiring its
