@@ -50,6 +50,29 @@ def make_evidence(root):
 
 
 class W11ContractTests(unittest.TestCase):
+    def test_staging_moves_only_teardown_to_driver(self):
+        source=(w11.ASSETS/"fixture.py").read_text(encoding="utf8")
+        staged=w11.stage_fixture(source)
+        self.assertIn('W11_DRIVER_OWNS_SHUTDOWN',staged)
+        self.assertNotIn('try:cmd(r,"stop")',staged)
+        self.assertIn('W11_OBSERVER_ARTIFACTS_COMPLETE',staged)
+        self.assertIn('w11_original_uuid_witness',staged)
+        compile(staged.encode("utf8"),"staged_fixture.py","exec")
+        with self.assertRaisesRegex(RuntimeError,"Unexpected instrumentation anchor"):
+            w11.stage_fixture(staged)
+
+    def test_only_unique_private_server_jvm_can_be_profiled(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            groups={10:10,11:10,12:12,13:10}
+            for pid,args in ((10,b"gradle"),(11,b"java\0"+w11.SERVER_MARKER),
+                             (12,b"java\0"+w11.SERVER_MARKER),(13,b"java\0unmarked")):
+                p=root/str(pid); p.mkdir(); (p/"cmdline").write_bytes(args+b"\0")
+            self.assertEqual(w11.server_jvm_pid(10,root,groups.__getitem__),11)
+            (root/"13"/"cmdline").write_bytes(w11.SERVER_MARKER+b"\0")
+            with self.assertRaisesRegex(RuntimeError,"Expected one marked"):
+                w11.server_jvm_pid(10,root,groups.__getitem__)
+
     def test_exact_assets_and_all_goal_sites(self):
         _, sites=w11.patches()
         self.assertEqual(sites, {"planner_callsites":6,"probe_callsites":3})
