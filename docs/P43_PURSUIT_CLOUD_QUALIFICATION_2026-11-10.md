@@ -274,3 +274,41 @@ The merged harness-only head `11afe56d` also passed cloud build/JUnit
 The integration branch remains a development/qualification branch, with
 release acceptance blocked by the physical W11 crowd-cliff pursuit result
 and the flat64 sustained-proximity target, irrespective of passing GameTests.
+
+## Verified natural steep-cliff and exact JUnit census
+
+The original integrated build artifact from [42923193003](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923193003)
+was downloaded and its 65 JUnit XML suites independently summed: 662 tests,
+0 failures, 0 errors, 0 skipped. The physical 496/496 receipt is unchanged.
+
+The genuine natural steep-cliff harness from `90d55a7` (route JSON LF-only
+normalization `89d5795`) has been integrated without production changes.
+[42925900525](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925900525)
+ran exact production tree SHA256 `6973ceaf7aa76e6a1a90ba8b788477eaedb83216a94cb71a56b0bc535842c63d`
+(266 files). All nine qualification gates passed. Natural seed 424242,
+36 connected waypoints Y103 to Y119 beside an exposed 11-block cliff;
+50.105 s/1008 ticks, 198.098 player blocks, 178.548 Named blocks,
+37 player jump inputs, 441/453 near10 (97.35%), 365/453 near6 (80.57%),
+202 grounded Named samples at Y>=111, max grounded Named Y117. No terrain
+alteration or post-spawn teleport. Single Named only, not a 64-actor result.
+
+The exact flat diagonal endpoint-reuse candidate `4895778` passed 662/662
+JUnit and 497/497 physical GameTests, including its new equivalence case
+and the unchanged diagonal sampled-sweep test ([42925907083](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925907083)).
+First matched control/candidate [42925847578](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925847578)
+and [42925903060](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925903060):
+allocation 4.901 to 4.448 MB/tick (-9.23%), TPS 18.38 to 19.97, mean MSPT
+44.49 to 44.36, P95 106.35 to 100.87, P99 147.21 to 156.02, mean heap 436
+to 472 MB. All actors caught up; post-catch near10 99.514% to 99.929%.
+One pair alone is not a repeatable overall CPU/heap/latency win.
+
+The continuous same-target overhead-clearance candidate `41c3c70`
+passed all 498 required GameTests [42925976156](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925976156),
+but W11 [42925979910](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925979910)
+again had zero upper/near10. Its diagnostic [42926075048](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42926075048)
+showed 46 plans, 20 reservations, 13 exact ends, none completed. The mean
+crowd position at measured tick 80 was x17.15/z-8.76, y77.26; at tick 200
+x24.95/z-15.29; by tick 240 x26.18/z-15.54 and nearly all remained on the
+lower side through the end. Later pillar attempts therefore do not solve
+the earlier preference for incomplete lower detours. Treat this as a
+separate route-choice problem and keep exact placement collision checks.
