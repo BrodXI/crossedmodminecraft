@@ -17,6 +17,7 @@ import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FenceGateBlock;
 import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.MovementType;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.test.AfterBatch;
 import net.minecraft.test.GameTest;
@@ -396,6 +397,52 @@ public final class Phase4RepairGameTests implements FabricGameTest {
 					g.stop(); h.discard(); c.complete();
 				}
 			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "repair_crowded_pillar", tickLimit = 160)
+	public void crowdedPillarWaitsForActualVanillaPlacementSpace(TestContext c) {
+		HunterCrossedEntity h = actor(c);
+		BlockPos local = new BlockPos(2, 2, 3);
+		BlockPos base = c.getAbsolutePos(local);
+		var blocker = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, local);
+		blocker.setAiDisabled(true);
+		blocker.setOnGround(true);
+		h.setAiDisabled(false);
+		h.clearGoalsAndTasks();
+		TraversalObjective o = objective(c, TraversalObjective.Kind.HUNT, null, new BlockPos(2, 5, 3));
+		CrossedTraversalGoal g = new CrossedTraversalGoal(h, List.of(m -> o));
+		CrossedConstructionService service = (CrossedConstructionService) field(g, "construction");
+		TerrainAction a = new TerrainAction(ActionType.PILLAR_UP, base, base, base.up(), BreakTier.NONE);
+		var cobble = Blocks.COBBLESTONE.getDefaultState();
+		c.assertTrue(CrossedWorldModificationPolicy.canPlaceAfterActorMoves(c.getWorld(), base, cobble, h),
+				"static world and policy permit the support");
+		c.assertTrue(!CrossedWorldModificationPolicy.isPlacementSpaceClearAfterActorMoves(c.getWorld(), base, cobble, h),
+				"Named crowd body blocks the exact vanilla placement volume");
+		int budget = h.getBuildBlocksAvailable();
+		c.assertTrue(service.start(o, a, () -> true), "reserve occupied pillar");
+		service.tick();
+		c.assertTrue(!service.isActive() && !service.isCommittedJumping(),
+				"occupied support must yield before the impossible jump: " + service.debug());
+		c.assertTrue(c.getWorld().getBlockState(base).isAir(), "no placement through a crowd body");
+		c.assertEquals(h.getBuildBlocksAvailable(), budget, "blocked jump consumes no material");
+		c.assertTrue(service.failedActions(c.getWorld().getTime()).isEmpty(), "transient crowd is not a permanently failed edge");
+
+		// Actual entity movement, not a collision-policy exception or teleport.
+		blocker.move(MovementType.SELF, new Vec3d(1.5D, 0.0D, 0.0D));
+		c.assertTrue(CrossedWorldModificationPolicy.isPlacementSpaceClearAfterActorMoves(c.getWorld(), base, cobble, h),
+				"other body has physically cleared the column");
+		c.assertTrue(service.start(o, a, () -> true), "same action can be reserved once crowd clears");
+		c.runAtEveryTick(() -> {
+			if (service.isActive()) {
+				service.tick();
+				return;
+			}
+			c.assertTrue(service.completedExactly() && h.isOnGround()
+							&& c.getWorld().getBlockState(base).isOf(Blocks.COBBLESTONE),
+					"clear column completes real jump, support placement and landing: " + service.debug());
+			c.assertEquals(h.getBuildBlocksAvailable(), budget - 1, "one support spent only after legal commit");
+			g.stop(); h.discard(); blocker.discard(); c.complete();
 		});
 	}
 
