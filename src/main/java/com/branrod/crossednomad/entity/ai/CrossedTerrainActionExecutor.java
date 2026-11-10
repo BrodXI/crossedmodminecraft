@@ -2006,6 +2006,10 @@ final class CrossedTerrainActionExecutor {
 	private boolean waitForPillarObstacle(BlockPos base, BlockPos stand, long now) {
 		// Placement checks the complete base volume at the apex. Reserve and
 		// wait before takeoff for those same actual blockers, not merely the stand.
+		if (Boolean.getBoolean("crossed_nomad.w11_perf") && this.mob.getCommandTags().stream().anyMatch(tag -> tag.startsWith("V7M"))) {
+			var blockers = this.mob.getWorld().getOtherEntities(this.mob, new Box(base).contract(0.001D), entity -> entity instanceof Crossed other && other.isAlive() && other.getTarget() != null && other.getTarget() == this.mob.getTarget());
+			com.branrod.crossednomad.CrossedNomad.LOGGER.info("[W11Clearance] event=BUILDER tick={} mob={} pos={} base={} blockers={} standOccupied={}", now, this.mob.getId(), this.mob.getPos(), base, blockers.stream().map(e -> e.getId() + "@" + e.getPos()).toList(), hasCollidableEntityAtStand(stand));
+		}
 		return waitForDynamicObstacle(hasCollidableEntityAtStand(stand)
 				|| !this.mob.getWorld().getOtherEntities(this.mob, new Box(base).contract(0.001D),
 						entity -> entity instanceof Crossed other && other.isAlive()

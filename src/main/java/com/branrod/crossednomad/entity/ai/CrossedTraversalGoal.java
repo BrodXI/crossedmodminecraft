@@ -2789,6 +2789,11 @@ public final class CrossedTraversalGoal extends Goal {
 	/** Only this Goal commands the follower's own grounded MoveControl. */
 	private boolean tickPillarClearance(ServerWorld world, TraversalObjective next, long now) {
 		Path live = this.mob.getNavigation().getCurrentPath();
+		CrossedTerrainCoordinator.PillarClearance auditClaim = w11ActionAudit()
+				? CrossedTerrainCoordinator.findPillarClearance(this.mob) : null;
+		if (auditClaim != null) {
+			CrossedNomad.LOGGER.info("[W11Clearance] event=OVERLAP tick={} mob={} pos={} claim={} grounded={} kind={} sameTarget={} pending={} water={} v3={} parkour={} kit={} approach={} reposition={} pathFinished={} pathComplete={} pathOwned={}", now, this.mob.getId(), this.mob.getPos(), auditClaim, this.mob.isOnGround(), next.kind(), next.target() == this.mob.getTarget(), this.pendingAction, this.waterExit.isActive(), this.v3Route != null, this.parkourReplay.isActive(), this.movementKit.isActive(), this.ownedTaskApproach, this.ownedRangedReposition, live == null || live.isFinished(), live != null && live.reachesTarget(), this.ownedPath != null && this.mob.getNavigation() instanceof CrossedNavigationRequest request && request.crossedNomad$getRequestRevision() == this.ownedRequest);
+		}
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
 				|| next.target() == null || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
@@ -2824,11 +2829,15 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 			}
 		}
-		if (this.pillarClearanceDestination == null) { return false; }
+		if (this.pillarClearanceDestination == null) {
+			if (w11ActionAudit()) { CrossedNomad.LOGGER.info("[W11Clearance] event=NO_EXIT tick={} mob={} pos={} base={}", now, this.mob.getId(), this.mob.getPos(), base); }
+			return false;
+		}
 		stopOwnedPath();
 		this.objective = next;
 		Vec3d center = Vec3d.ofBottomCenter(this.pillarClearanceDestination);
 		double dx = center.x - this.mob.getX(), dz = center.z - this.mob.getZ();
+		if (w11ActionAudit()) { CrossedNomad.LOGGER.info("[W11Clearance] event=STEER tick={} mob={} pos={} base={} dest={} overlap={}", now, this.mob.getId(), this.mob.getPos(), base, this.pillarClearanceDestination, this.mob.getBoundingBox().intersects(new Box(base).contract(0.001D))); }
 		// Hold only this specific cleared actor until the lease ends or the bounded
 		// window expires; an unrelated pursuit never inherits the old destination.
 		this.mob.getMoveControl().moveTo(center.x, center.y, center.z,
