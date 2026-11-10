@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.UUID;
 
+import com.branrod.crossednomad.entity.CrossedArchetype;
+
 import org.junit.jupiter.api.Test;
 
 import net.minecraft.nbt.NbtCompound;
@@ -18,6 +20,18 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 
 final class CrossedRaidTest {
+	@Test
+	void namedRaidFactionSurvivesSaveAndOldMixedRaidsRemainLoadable() {
+		CrossedRaid legacy = raidAt(1234L);
+		assertEquals("LEGACY_MIXED", CrossedRaid.fromNbt(legacy.writeNbt()).getFactionLabel());
+		CrossedRaid named = new CrossedRaid(legacy.getId(), legacy.getTarget(),
+				CrossedRaid.Tier.LARGE, CrossedArchetype.NAMED_CREW,
+				legacy.getMemberUuids(), legacy.getLeaderUuid(), legacy.getStartedTick());
+		NbtCompound persisted = named.writeNbt();
+		assertEquals("NAMED_CREW", persisted.getString("Faction"));
+		assertEquals(CrossedArchetype.NAMED_CREW, CrossedRaid.fromNbt(persisted).getFaction());
+	}
+
 	@Test
 	void configuredTerrainGraceCoversSlowBreaksButKeepsAnAbsoluteCap() {
 		int grace = CrossedRaidManager.getRaidTerrainAccessGraceTicks();

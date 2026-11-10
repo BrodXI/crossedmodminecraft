@@ -33,6 +33,8 @@ final class CrossedConstructionService implements CrossedExactTerrainService {
 	public boolean completedExactly() { return this.executor.completedExactly(); }
 	public boolean isValid(long now) { return this.executor.isValid(now); }
 	boolean isCommittedJumping() { return this.executor.isConstructionCommittedJumping(); }
+	boolean isActiveExactPillar() { return this.executor.isActiveExactPillar(); }
+	boolean isActiveExactStep() { return this.executor.isActiveExactStep(); }
 	boolean isLanding() { return this.executor.isConstructionLanding(); }
 	public void tick() { this.executor.tick(); }
 	public void cancel() { this.executor.cancel(); }

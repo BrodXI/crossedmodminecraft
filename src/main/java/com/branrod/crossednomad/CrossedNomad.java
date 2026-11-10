@@ -8,11 +8,13 @@ import com.branrod.crossednomad.command.CrossedNomadCommands;
 import com.branrod.crossednomad.config.ConfigManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
+import com.branrod.crossednomad.entity.ai.PlayerMovementRecorderService;
 import com.branrod.crossednomad.network.ModNetworking;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.DisturbanceManager;
 import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.pressure.HuntingPartyManager;
+import com.branrod.crossednomad.pressure.PlayerProgressionManager;
 import com.branrod.crossednomad.pressure.TraceManager;
 import com.branrod.crossednomad.pressure.TraceResidueManager;
 import com.branrod.crossednomad.pressure.VillagerConversionManager;
@@ -45,11 +47,13 @@ public final class CrossedNomad implements ModInitializer {
 		VillagerConversionManager.register();
 		VillagePressureManager.register();
 		HuntingPartyManager.register();
+		PlayerProgressionManager.register();
 		CrewCohesionManager.register();
 		CrossedRaidManager.register();
 		CrossedTerrainCoordinator.register();
 		ParkourTerrainRevision.register();
 		CrossedDebugManager.register();
+		PlayerMovementRecorderService.register();
 		ModNetworking.registerServer();
 		CrossedNomadCommands.register();
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {

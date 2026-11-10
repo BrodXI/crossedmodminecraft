@@ -916,6 +916,42 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
+	void crowdPushPrecheckPreservesAllNecessaryConditionsBeforeTerrainQueries() {
+		UUID first = UUID.randomUUID();
+		UUID unrelated = UUID.randomUUID();
+		UUID[] objectives = {null, first, unrelated};
+		for (UUID firstObjective : objectives) {
+			for (UUID secondObjective : objectives) {
+				for (int flags = 0; flags < 16; flags++) {
+					boolean firstYield = (flags & 1) != 0;
+					boolean secondYield = (flags & 2) != 0;
+					boolean firstTerrain = (flags & 4) != 0;
+					boolean secondTerrain = (flags & 8) != 0;
+					boolean wouldQueryTerrain = firstTerrain || secondTerrain
+							|| CrossedTerrainCoordinator.couldSuppressCrowdPassagePush(
+									firstObjective, firstYield, secondObjective, secondYield);
+					if (!wouldQueryTerrain) {
+						// For every possible real geometry, the old three suppressors
+						// would be false; skipping their block queries is equivalent.
+						for (boolean constricted : new boolean[] {false, true}) {
+							for (boolean unsafe : new boolean[] {false, true}) {
+								assertFalse(CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+										firstObjective, constricted, firstYield, unsafe,
+										secondObjective, constricted, secondYield, unsafe));
+							}
+						}
+						assertFalse(CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+								firstObjective, firstTerrain, secondObjective, secondTerrain));
+						assertFalse(CrossedTerrainCoordinator.shouldSuppressOrganizedTerrainPush(
+								first, first, first, firstTerrain,
+								first, first, first, secondTerrain));
+					}
+				}
+			}
+		}
+	}
+
+	@Test
 	void unfinishedRouteOwnerPreemptsOnlyStaleMoveClaimsForTheSameObjective() {
 		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
 		UUID owner = UUID.randomUUID();

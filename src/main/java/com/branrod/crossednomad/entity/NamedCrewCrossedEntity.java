@@ -11,10 +11,14 @@ import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.SpawnReason;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.item.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.ServerWorldAccess;
@@ -54,7 +58,9 @@ public class NamedCrewCrossedEntity extends Crossed {
 				spawnReason,
 				entityData instanceof NamedCrewSpawnData ? null : entityData);
 
-		if (spawnReason == SpawnReason.EVENT && !(entityData instanceof NamedCrewSpawnData)) {
+		// Spawn eggs and isolated event spawns are skilled Named individuals, not
+		// one-person banner crews. Only an actual natural group assigns a leader.
+		if (spawnReason != SpawnReason.NATURAL && !(entityData instanceof NamedCrewSpawnData)) {
 			return initializedData;
 		}
 
@@ -187,6 +193,38 @@ public class NamedCrewCrossedEntity extends Crossed {
 		return true;
 	}
 
+	/**
+	 * An active Named builder may borrow one cobblestone from a nearby idle
+	 * member of its exact crew. The donor pays its own renewable budget; no
+	 * material is duplicated, and no second actor gains terrain-action ownership.
+	 * Do not drain a crewmate already executing terrain work.
+	 */
+	@Override
+	protected Crossed findConstructionSupplyDonor() {
+		UUID crew = getCrewId();
+		if (crew == null || !this.isAlive() || !(getWorld() instanceof ServerWorld world)) {
+			return null;
+		}
+		NamedCrewCrossedEntity best = null;
+		for (NamedCrewCrossedEntity member : world.getEntitiesByClass(
+				NamedCrewCrossedEntity.class,
+				getBoundingBox().expand(6.0D, 3.0D, 6.0D),
+				other -> other != this && other.isAlive() && !other.isRemoved()
+						&& crew.equals(other.getCrewId()) && other.getBuildBlocksAvailable() > 0
+						&& !other.isTerrainAccessActive())) {
+			if (member.squaredDistanceTo(this) > 36.0D) {
+				continue;
+			}
+			if (best == null
+					|| member.getBuildBlocksAvailable() > best.getBuildBlocksAvailable()
+					|| member.getBuildBlocksAvailable() == best.getBuildBlocksAvailable()
+							&& member.getUuid().compareTo(best.getUuid()) < 0) {
+				best = member;
+			}
+		}
+		return best;
+	}
+
 	@Override
 	public int getMaxBuildBlocks() {
 		return this.getCrewRole() == CrewRole.BREACHER || this.isCrewLeader()
@@ -242,16 +280,68 @@ public class NamedCrewCrossedEntity extends Crossed {
 
 	@Override
 	protected void onCrewRoleAssigned(CrewRole role) {
-		if (this.crewRoleLoadoutApplied) {
-			return;
+		if (!this.crewRoleLoadoutApplied) {
+			applyCrewRoleLoadout(role, this.getRandom());
+			this.crewRoleLoadoutApplied = true;
 		}
+		refreshNamedCrewIdentity();
+	}
 
-		applyCrewRoleLoadout(role, this.getRandom());
-		this.crewRoleLoadoutApplied = true;
+	/** A crew name belongs to every member, but only its leader wears a nameplate. */
+	public String getNamedCrewName() {
+		return NamedCrewNames.crew(this.getCrewId());
+	}
+
+	private void refreshNamedCrewIdentity() {
+		if (this.isCrewLeader()) {
+			if (this.getCustomName() == null) {
+				this.setCustomName(Text.literal(NamedCrewNames.leader(this.getCrewId(), this.getUuid())));
+			}
+			this.setCustomNameVisible(true);
+		} else if (this.getCrewId() != null) {
+			// A promoted/demoted member must never keep another leader's marker.
+			if (this.getEquippedStack(EquipmentSlot.OFFHAND).isOf(Items.RED_BANNER)) {
+				this.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+			}
+			String generated = NamedCrewNames.leader(this.getCrewId(), this.getUuid());
+			if (this.getCustomName() != null && generated.equals(this.getCustomName().getString())) {
+				this.setCustomName(null);
+				this.setCustomNameVisible(false);
+			}
+		}
+	}
+
+	@Override
+	public void readCustomDataFromNbt(NbtCompound nbt) {
+		super.readCustomDataFromNbt(nbt);
+		refreshNamedCrewIdentity();
 	}
 
 	public boolean isHoldingRangedCrewWeapon() {
 		return this.isHoldingRangedWeapon();
+	}
+
+	/** Players just reaching iron face iron-equipped Named rather than surprise diamond weapons. */
+	public void limitEquipmentToIron() {
+		for (EquipmentSlot slot : new EquipmentSlot[] {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+				EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+			var stack = this.getEquippedStack(slot);
+			var item = stack.getItem();
+			var replacement = switch (slot) {
+				case MAINHAND, OFFHAND -> item == Items.DIAMOND_SWORD || item == Items.NETHERITE_SWORD
+						? Items.IRON_SWORD : item == Items.DIAMOND_AXE || item == Items.NETHERITE_AXE
+						? Items.IRON_AXE : item == Items.DIAMOND_PICKAXE || item == Items.NETHERITE_PICKAXE
+						? Items.IRON_PICKAXE : null;
+				case HEAD -> item == Items.DIAMOND_HELMET || item == Items.NETHERITE_HELMET ? Items.IRON_HELMET : null;
+				case CHEST -> item == Items.DIAMOND_CHESTPLATE || item == Items.NETHERITE_CHESTPLATE ? Items.IRON_CHESTPLATE : null;
+				case LEGS -> item == Items.DIAMOND_LEGGINGS || item == Items.NETHERITE_LEGGINGS ? Items.IRON_LEGGINGS : null;
+				case FEET -> item == Items.DIAMOND_BOOTS || item == Items.NETHERITE_BOOTS ? Items.IRON_BOOTS : null;
+				default -> null;
+			};
+			if (replacement != null) {
+				this.equipStack(slot, damagedStack(replacement, this.getRandom()));
+			}
+		}
 	}
 
 	public static void assignHuntingPartyCrewRoles(List<Crossed> spawned, Crossed partyLeader, Random random) {
@@ -286,13 +376,14 @@ public class NamedCrewCrossedEntity extends Crossed {
 		NamedCrewCrossedEntity crewLeader = namedCrew.stream()
 				.filter(Crossed::isHuntLeader)
 				.findFirst()
-				.orElse(namedCrew.size() > 1 || partyLeader == null ? namedCrew.get(0) : null);
+					.orElse(namedCrew.size() > 1 || partyLeader == null ? namedCrew.get(0) : null);
 
-		if (crewLeader == null) {
-			NamedCrewCrossedEntity member = namedCrew.get(0);
-			member.assignCrewRole(crewId, partyLeader.getUuid(), randomRoleForSingleNamedMember(random));
-			return;
-		}
+			if (crewLeader == null) {
+				NamedCrewCrossedEntity member = namedCrew.get(0);
+				member.assignCrewRole(crewId, partyLeader.getUuid(), randomRoleForSingleNamedMember(random));
+				return;
+			}
+
 
 		crewLeader.makeCrewLeader(crewId);
 		int roleIndex = 0;

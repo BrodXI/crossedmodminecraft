@@ -10,6 +10,42 @@ import net.minecraft.util.math.Vec3d;
 
 final class PlayerParkourReplayTest {
 	@Test
+	void phase3CPhysicalReplayTransitionsAreExclusiveAndNeverRepeatLaunchAfterAirborne() {
+		PlayerParkourTrail.Link link = link(new BlockPos(0, 4, 0), new BlockPos(3, 4, 0), 100L, 100L);
+		PlayerParkourReplay replay = new PlayerParkourReplay();
+		assertEquals(PlayerParkourReplay.Phase.IDLE, replay.phase());
+		assertEquals(PlayerParkourReplay.Decision.APPROACH,
+				replay.start(link, 100L, -1.5D, 4.0D, 0.5D, true, true, true));
+		assertEquals(PlayerParkourReplay.Phase.RUN_UP, replay.phase());
+		assertEquals(PlayerParkourReplay.Decision.TAKEOFF,
+				replay.tick(102L, 0.85D, 4.0D, 0.5D, true, true, true));
+		assertEquals(PlayerParkourReplay.Phase.TAKEOFF, replay.phase());
+		assertEquals(PlayerParkourReplay.Decision.STEER,
+				replay.tick(103L, 1.2D, 4.35D, 0.5D, false, true));
+		assertEquals(PlayerParkourReplay.Phase.AIRBORNE, replay.phase());
+		assertEquals(PlayerParkourReplay.Decision.STEER,
+				replay.tick(104L, 1.8D, 4.48D, 0.5D, false, true));
+		assertEquals(PlayerParkourReplay.Decision.COMPLETE,
+				replay.tick(110L, 3.5D, 4.0D, 0.5D, true, true));
+		assertEquals(PlayerParkourReplay.Phase.IDLE, replay.phase(),
+				"FIRST WRONG TRANSITION: completed landing must release the physical replay before any new route action");
+	}
+
+	@Test
+	void phase3CChangedLandingCannotTurnAnAirborneReplayBackIntoTakeoff() {
+		PlayerParkourTrail.Link link = link(new BlockPos(0, 4, 0), new BlockPos(3, 4, 0), 100L, 100L);
+		PlayerParkourReplay replay = new PlayerParkourReplay();
+		assertEquals(PlayerParkourReplay.Decision.TAKEOFF,
+				replay.start(link, 100L, 0.5D, 4.0D, 0.5D, true, true));
+		assertEquals(PlayerParkourReplay.Decision.STEER,
+				replay.tick(101L, 1.4D, 4.3D, 0.5D, false, true));
+		assertEquals(PlayerParkourReplay.Decision.ABORT,
+				replay.tick(102L, 1.5D, 4.25D, 0.5D, false, false));
+		assertEquals(PlayerParkourReplay.Phase.IDLE, replay.phase(),
+				"FIRST WRONG TRANSITION: invalid midair support must retire the link without another jump impulse");
+	}
+
+	@Test
 	void demonstratedLinkCommitsARealTakeoffThenCompletesOnlyAfterLanding() {
 		PlayerParkourTrail.Link link = link(new BlockPos(0, 4, 0), new BlockPos(2, 4, 0), 100L, 104L);
 		PlayerParkourReplay replay = new PlayerParkourReplay();
@@ -71,6 +107,25 @@ final class PlayerParkourReplayTest {
 		assertEquals(PlayerParkourReplay.Decision.NONE,
 				new PlayerParkourReplay().start(fiveCellLevel, 105L, -1.5D, 4.0D, 0.5D, true, true, true, true),
 				"five-cell jumps remain outside the physical replay envelope");
+	}
+
+	@Test
+	void sprintLinkNeedsAnExtendedRunUpAndStaysInsideFourAndAHalfBlocks() {
+		PlayerParkourTrail.Link sprint = link(new BlockPos(0, 4, 0), new BlockPos(4, 4, 2), 100L, 104L);
+		PlayerParkourTrail.Link overlong = link(new BlockPos(0, 4, 0), new BlockPos(4, 4, 3), 100L, 104L);
+
+		assertEquals(PlayerParkourReplay.Decision.APPROACH,
+				new PlayerParkourReplay().start(sprint, 105L, -1.5D, 4.0D, -0.5D, true, true, true, true),
+				"a supported two-cell run-up admits the 4x2 sprint jump");
+		assertEquals(PlayerParkourReplay.Decision.NONE,
+				new PlayerParkourReplay().start(sprint, 105L, 0.5D, 4.0D, 0.5D, true, true, true, false),
+				"without proven approach room the sprint envelope is never borrowed");
+		assertEquals(PlayerParkourReplay.Decision.NONE,
+				new PlayerParkourReplay().start(sprint, 105L, 0.5D, 4.0D, 0.5D, true, true),
+				"a demonstrated standing replay never becomes a sprint jump");
+		assertEquals(PlayerParkourReplay.Decision.NONE,
+				new PlayerParkourReplay().start(overlong, 105L, -1.5D, 4.0D, -1.0D, true, true, true, true),
+				"a five-block 4x3 link stays outside the sprint envelope");
 	}
 
 	@Test
@@ -182,6 +237,20 @@ final class PlayerParkourReplayTest {
 		assertEquals(PlayerParkourReplay.Decision.TAKEOFF,
 						new PlayerParkourReplay().start(link, 100L, 3.1D, 4.0D, 0.5D, true, true, false),
 						"a demonstrated replay without run-up support keeps a standing takeoff when the real jump remains within range");
+	}
+
+	@Test
+	void runUpMayCrossTheTakeoffEdgeWithinTheExistingLaunchRadius() {
+		PlayerParkourTrail.Link link = link(new BlockPos(3, 4, 0), new BlockPos(6, 4, 0), 100L, 100L);
+		PlayerParkourReplay replay = new PlayerParkourReplay();
+
+		assertEquals(PlayerParkourReplay.Decision.APPROACH,
+				replay.start(link, 100L, 0.5D, 4.0D, 0.5D, true, true, true));
+		assertEquals(PlayerParkourReplay.Decision.TAKEOFF,
+				replay.tick(102L, 4.15D, 4.0D, 0.5D, true, true, true),
+					"FIRST WRONG TRANSITION: at 20 Hz a legitimate run-up can cross the nominal edge by several tenths"
+							+ " in one tick; the existing bounded launch radius admits that discrete crossing while the"
+							+ " exact takeoff physics gate decides whether the live pose is still safe");
 	}
 
 	@Test

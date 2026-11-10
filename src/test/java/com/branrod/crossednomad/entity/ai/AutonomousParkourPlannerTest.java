@@ -8,12 +8,41 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.junit.jupiter.api.Test;
 
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 
 final class AutonomousParkourPlannerTest {
+	@Test
+	void prismLiveLoopCannotChooseAProfitableButUnretainableDescendingContinuation() {
+		BlockPos target = new BlockPos(-530, 75, 187);
+		PlayerParkourTrail.Link firstA = logHop(new BlockPos(-519, 73, 193), new BlockPos(-518, 73, 196));
+		PlayerParkourTrail.Link secondA = logHop(new BlockPos(-518, 73, 196), new BlockPos(-519, 71, 196));
+		assertTrue(!AutonomousParkourPlanner.retainedHopsAdmissible(List.of(firstA, secondA), target),
+				"FIRST WRONG TRANSITION: chosen parkour route A is guaranteed REPLAN elevation on its second hop");
+		PlayerParkourTrail.Link firstB = logHop(new BlockPos(-517, 73, 195), new BlockPos(-515, 74, 193));
+		PlayerParkourTrail.Link secondB = logHop(new BlockPos(-515, 74, 193), new BlockPos(-516, 73, 191));
+		assertTrue(!AutonomousParkourPlanner.retainedHopsAdmissible(List.of(firstB, secondB), target),
+				"FIRST WRONG TRANSITION: chosen parkour route B is guaranteed REPLAN elevation on its second hop");
+		assertTrue(AutonomousParkourPlanner.retainedHopsAdmissible(List.of(firstA), target),
+				"a certified single-hop descent remains available as a deliberate fallback");
+		PlayerParkourTrail.Link ascendingContinuation = logHop(new BlockPos(-518, 72, 194),
+				new BlockPos(-524, 73, 193));
+		assertTrue(AutonomousParkourPlanner.retainedHopsAdmissible(
+				List.of(logHop(new BlockPos(-515, 74, 193), new BlockPos(-518, 72, 194)),
+						ascendingContinuation), target),
+				"genuine lower-stand ascent must remain available for real routes");
+	}
+
+	private static PlayerParkourTrail.Link logHop(BlockPos a, BlockPos b) {
+		double dx = b.getX() - a.getX();
+		double dz = b.getZ() - a.getZ();
+		return new PlayerParkourTrail.Link(a, b, 0L, 0L,
+				dx * dx + dz * dz, b.getY() - a.getY());
+	}
+
 	@Test
 	void choosesSafeForwardGapWithoutAnyRecordedPlayerJump() {
 		BlockPos launch = new BlockPos(0, 4, 0);
@@ -41,6 +70,190 @@ final class AutonomousParkourPlannerTest {
 
 		assertEquals(takeoff, link.launch());
 		assertEquals(landing, link.landing());
+	}
+
+	@Test
+	void sprintJumpEdgeIsPlannedOnlyWhenRequestedAndAfterAnExtendedRunUp() {
+		BlockPos stand = new BlockPos(0, 4, 0);
+		BlockPos takeoff = new BlockPos(2, 4, 0);
+		BlockPos landing = new BlockPos(6, 4, 2);
+		BlockPos target = new BlockPos(9, 4, 2);
+		FakeView view = new FakeView(Set.of(stand, new BlockPos(1, 4, 0), takeoff, landing));
+
+		assertTrue(AutonomousParkourPlanner.planRoute(view, AutonomousParkourPlanner.Request.of(stand, target, 230L))
+				.isEmpty(), "the ordinary search must stay exactly as before: no 4x2 edge");
+		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRoute(view,
+				AutonomousParkourPlanner.Request.of(stand, target, 230L).withSprintJumps()).orElseThrow(() ->
+						new AssertionError("FIRST WRONG TRANSITION: a sprint search must consider the 4x2 level edge"));
+		assertEquals(takeoff, route.first().launch());
+		assertEquals(landing, route.first().landing());
+		assertEquals(CrossedMotionModel.JumpKind.SPRINT,
+				CrossedMotionModel.jumpKind(route.first().launch(), route.first().landing()));
+
+		FakeView shortRunUp = new FakeView(Set.of(new BlockPos(1, 4, 0), takeoff, landing));
+		assertTrue(AutonomousParkourPlanner.planRoute(shortRunUp,
+				AutonomousParkourPlanner.Request.of(new BlockPos(1, 4, 0), target, 231L).withSprintJumps()).isEmpty(),
+				"a one-cell run-up cannot borrow the sprint envelope");
+		assertTrue(AutonomousParkourPlanner.hopFrom(view, takeoff, landing, 232L, true).isEmpty(),
+				"the ordinary hop rebuild keeps the four-cell envelope");
+		assertTrue(AutonomousParkourPlanner.hopFrom(view, takeoff, landing, 232L, true, true).isPresent());
+		assertTrue(AutonomousParkourPlanner.hopFrom(view, takeoff, landing, 232L, false, true).isEmpty());
+	}
+
+	@Test
+	void ordinaryRouteWinsOverACloserSprintRouteAndSprintIsOnlyTheFallback() {
+		BlockPos stand = new BlockPos(0, 4, 0);
+		BlockPos takeoff = new BlockPos(2, 4, 0);
+		BlockPos sprintLanding = new BlockPos(6, 4, 2);
+		BlockPos ordinaryLanding = new BlockPos(5, 4, -1);
+		BlockPos target = new BlockPos(9, 4, 2);
+		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(stand, target, 240L);
+		FakeView both = new FakeView(Set.of(stand, new BlockPos(1, 4, 0), takeoff, sprintLanding, ordinaryLanding));
+
+		AutonomousParkourPlanner.Route sprintSearch = AutonomousParkourPlanner.planRoute(both, request.withSprintJumps())
+				.orElseThrow();
+		assertEquals(CrossedMotionModel.JumpKind.SPRINT,
+				CrossedMotionModel.jumpKind(sprintSearch.first().launch(), sprintSearch.first().landing()),
+				"fixture: on its own the sprint search prefers the closer sprint landing");
+		AutonomousParkourPlanner.Route chosen = AutonomousParkourPlanner.planRouteOrdinaryFirst(both, request)
+				.orElseThrow();
+		assertEquals(ordinaryLanding, chosen.first().landing(),
+				"FIRST WRONG TRANSITION: a sprint route preempted a valid ordinary parkour route");
+		assertEquals(CrossedMotionModel.JumpKind.NORMAL,
+				CrossedMotionModel.jumpKind(chosen.first().launch(), chosen.first().landing()));
+
+		FakeView sprintOnly = new FakeView(Set.of(stand, new BlockPos(1, 4, 0), takeoff, sprintLanding));
+		AutonomousParkourPlanner.Route fallback = AutonomousParkourPlanner.planRouteOrdinaryFirst(sprintOnly, request)
+				.orElseThrow(() -> new AssertionError("with no ordinary route the sprint edge is the fallback"));
+		assertEquals(takeoff, fallback.first().launch());
+		assertEquals(sprintLanding, fallback.first().landing());
+	}
+
+	@Test
+	void sprintContinuationPreservesCanopyHeightBeforeOrdinaryDropUnderLevelTarget() {
+		BlockPos stand = new BlockPos(0, 10, 0);
+		BlockPos runUp = new BlockPos(1, 10, 0);
+		BlockPos takeoff = new BlockPos(2, 10, 0);
+		BlockPos sprintLanding = new BlockPos(6, 10, 2);
+		BlockPos sprintContinuation = new BlockPos(9, 10, 2);
+		BlockPos ordinaryDrop = new BlockPos(5, 8, 0);
+		BlockPos target = new BlockPos(12, 10, 2);
+		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(stand, target, 245L);
+		FakeView view = new FakeView(Set.of(
+				stand, runUp, takeoff, sprintLanding, sprintContinuation, ordinaryDrop));
+
+		AutonomousParkourPlanner.Route ordinary = AutonomousParkourPlanner.planRoute(view, request).orElseThrow();
+		assertEquals(ordinaryDrop, ordinary.first().landing(),
+				"fixture: without sprint reach, the ordinary planner has only the lower fallback");
+		AutonomousParkourPlanner.Route sprintSearch = AutonomousParkourPlanner.planRoute(view, request.withSprintJumps())
+				.orElseThrow();
+		assertEquals(List.of(sprintLanding, sprintContinuation),
+				sprintSearch.hops().stream().map(PlayerParkourTrail.Link::landing).toList(),
+				"fixture: sprint reach exposes a bounded same-height canopy continuation");
+
+		AutonomousParkourPlanner.Route chosen = AutonomousParkourPlanner.planRouteOrdinaryFirst(view, request)
+				.orElseThrow();
+		assertEquals(sprintLanding, chosen.first().landing(),
+				"FIRST WRONG TRANSITION: ordinary-first must not authorize a drop before checking whether sprint reach preserves a bounded elevated continuation");
+	}
+
+	@Test
+	void phase4AFiveHopOrdinaryAndSprintFallbackShareServerProbeBudgets() {
+		BlockPos source = new BlockPos(0, 10, 0);
+		BlockPos target = new BlockPos(12, 10, 2);
+		CountingView view = new CountingView(Set.of(
+				source, new BlockPos(1, 10, 0), new BlockPos(2, 10, 0),
+				new BlockPos(5, 8, 0), new BlockPos(6, 10, 2),
+				new BlockPos(9, 10, 2)));
+		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRouteOrdinaryFirst(
+				view, AutonomousParkourPlanner.Request.of(source, target, 245L))
+				.orElseThrow(() -> new AssertionError("the fallback must remain physically certifiable"));
+		assertEquals(new BlockPos(6, 10, 2), route.first().landing(),
+				"bounded shared search must still preserve the certified elevated sprint alternative");
+		assertTrue(view.jumpChecks <= AutonomousParkourPlanner.MAX_COMBINED_JUMP_CHECKS,
+				"FIRST WRONG TRANSITION: two separate search modes must not each spend an entire expensive jump-probe budget");
+		assertTrue(view.standChecks <= AutonomousParkourPlanner.MAX_STAND_CHECKS,
+				"first-hop and rescue searches must share the same maximum terrain-probe budget");
+	}
+
+	@Test
+	void ordinaryAndSprintPassesDoNotRepeatWorldBackedParkourProbes() {
+		BlockPos source = new BlockPos(0, 10, 0);
+		BlockPos sprintLanding = new BlockPos(6, 10, 2);
+		CountingView view = new CountingView(Set.of(
+				source, new BlockPos(1, 10, 0), new BlockPos(2, 10, 0),
+				new BlockPos(5, 8, 0), sprintLanding, new BlockPos(9, 10, 2)));
+
+		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRouteOrdinaryFirst(
+				view, AutonomousParkourPlanner.Request.of(source, new BlockPos(12, 10, 2), 246L))
+				.orElseThrow();
+		assertEquals(sprintLanding, route.first().landing(),
+				"reusing physical evidence must not hide the elevated sprint continuation");
+		assertTrue(view.jumpChecks > 0 && view.standChecks > 0,
+				"the fixture must actually exercise world-backed collision and stand checks");
+		assertEquals(view.uniqueJumpChecks.size(), view.jumpChecks,
+				"FIRST WRONG TRANSITION: repeated jump corridors spent the shared world-probe budget");
+		assertEquals(view.uniqueStandChecks.size(), view.standChecks,
+				"FIRST WRONG TRANSITION: the sprint fallback re-probed stand cells already certified by ordinary search");
+		assertTrue(view.runUpChecks > 0, "the fixture must exercise a supported crown run-up");
+		assertEquals(view.uniqueRunUpChecks.size(), view.runUpChecks,
+				"FIRST WRONG TRANSITION: the same crown approach corridor was recomputed on successive route branches");
+		assertEquals(view.uniqueFirstHopChecks.size(), view.firstHopChecks,
+				"the same physically executable first-hop preflight must not run twice within one decision");
+	}
+
+	@Test
+	void visitedCrownExclusionMatchesTheOriginalThreeDimensionalOneCellRule() {
+		BlockPos visited = new BlockPos(-300, 120, 451);
+		LongOpenHashSet excluded = new LongOpenHashSet();
+		AutonomousParkourPlanner.addLandingNeighborhood(excluded, visited);
+		assertEquals(27, excluded.size(), "exactly the adjacent 3x3x3 landing cells must be excluded");
+		for (int dx = -2; dx <= 2; dx++) {
+			for (int dy = -2; dy <= 2; dy++) {
+				for (int dz = -2; dz <= 2; dz++) {
+					boolean tooClose = Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && Math.abs(dz) <= 1;
+					assertEquals(tooClose, excluded.contains(visited.add(dx, dy, dz).asLong()),
+							"visited-crown exclusion changed for relative offset " + dx + "," + dy + "," + dz);
+				}
+			}
+		}
+	}
+
+	@Test
+	void isolatedSprintLandingDoesNotReplaceOrdinaryDropUnderLevelTarget() {
+		BlockPos stand = new BlockPos(0, 10, 0);
+		BlockPos runUp = new BlockPos(1, 10, 0);
+		BlockPos takeoff = new BlockPos(2, 10, 0);
+		BlockPos sprintLanding = new BlockPos(6, 10, 2);
+		BlockPos ordinaryDrop = new BlockPos(5, 8, 0);
+		BlockPos target = new BlockPos(12, 10, 2);
+		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(stand, target, 246L);
+		FakeView view = new FakeView(Set.of(stand, runUp, takeoff, sprintLanding, ordinaryDrop));
+
+		AutonomousParkourPlanner.Route chosen = AutonomousParkourPlanner.planRouteOrdinaryFirst(view, request)
+				.orElseThrow();
+		assertEquals(ordinaryDrop, chosen.first().landing(),
+				"sprint reach must preserve a bounded canopy continuation, not strand Named on one isolated high landing");
+	}
+
+	@Test
+	void sprintJumpOntoPlayersTreeBeatsBackwardsDescentWithoutSecondJump() {
+		BlockPos stand = new BlockPos(0, 10, 0);
+		BlockPos runUp = new BlockPos(1, 10, 0);
+		BlockPos takeoff = new BlockPos(2, 10, 0);
+		BlockPos nextTree = new BlockPos(6, 10, 2);
+		BlockPos lowerDescent = new BlockPos(5, 8, 0);
+		BlockPos player = new BlockPos(7, 10, 2);
+		FakeView view = new FakeView(Set.of(stand, runUp, takeoff, nextTree, lowerDescent));
+		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(stand, player, 247L);
+		AutonomousParkourPlanner.Route ordinary = AutonomousParkourPlanner.planRoute(view, request).orElseThrow();
+		assertEquals(lowerDescent, ordinary.first().landing(),
+				"fixture: ordinary parkour finds only the lower route");
+		AutonomousParkourPlanner.Route chosen = AutonomousParkourPlanner.planRouteOrdinaryFirst(view, request).orElseThrow();
+		assertEquals(nextTree, chosen.first().landing(),
+				"FIRST WRONG TRANSITION: direct sprint jump onto the player's tree must beat backwards descent even if it ends in one hop");
+		assertEquals(CrossedMotionModel.JumpKind.SPRINT,
+				CrossedMotionModel.jumpKind(chosen.first().launch(), chosen.first().landing()));
 	}
 
 	@Test
@@ -384,6 +597,30 @@ final class AutonomousParkourPlannerTest {
 		for (int i = 1; i < route.hops().size(); i++) {
 			assertEquals(route.hops().get(i - 1).landing(), route.hops().get(i).launch(),
 					"each retained hop launches from the previous hop's landing");
+		}
+	}
+
+	@Test
+	void phase4AFiveConsecutivePhysicalHopsRemainOneBoundedPursuitRoute() {
+		BlockPos launch = new BlockPos(0, 10, 0);
+		List<BlockPos> crowns = List.of(
+				new BlockPos(3, 10, 0),
+				new BlockPos(6, 10, 0),
+				new BlockPos(9, 10, 0),
+				new BlockPos(12, 10, 0),
+				new BlockPos(15, 10, 0));
+		Set<BlockPos> safe = new HashSet<>(crowns);
+		safe.add(launch);
+		FakeView view = new FakeView(safe);
+		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRoute(
+				view, AutonomousParkourPlanner.Request.of(launch, new BlockPos(17, 10, 0), 1470L))
+				.orElseThrow(() -> new AssertionError("five physically feasible canopy hops must remain a single route"));
+		assertEquals(crowns, route.hops().stream().map(PlayerParkourTrail.Link::landing).toList(),
+				"FIRST WRONG TRANSITION: ending lookahead at hop four discards the certified fifth crown "
+						+ "and causes a pointless route-selection reset mid-chase");
+		for (int i = 1; i < route.hops().size(); i++) {
+			assertEquals(route.hops().get(i - 1).landing(), route.hops().get(i).launch(),
+					"no generated hop may teleport from a different previous landing");
 		}
 	}
 
@@ -1091,6 +1328,28 @@ final class AutonomousParkourPlannerTest {
 				"FIRST WRONG TRANSITION: budget exhaustion is unknown geometry, not air; an actually supported first step must never manufacture a gap candidate");
 	}
 
+	@Test
+	void supportedForestRunwaySkipsFarLandingProbesBeforeCheckingForGap() {
+		// On a narrow natural crown or ridge the side cells are air, but along
+		// its supported length there is no gap to jump. It is expensive and
+		// unproductive to certify distant landings before checking the nearest
+		// real support in each candidate heading.
+		BlockPos launch = new BlockPos(0, 10, 0);
+		Set<BlockPos> safe = new HashSet<>();
+		for (int x = -10; x <= 10; x++) {
+			safe.add(new BlockPos(x, 10, 0));
+		}
+		CountingView view = new CountingView(safe);
+		assertTrue(AutonomousParkourPlanner.planRoute(view,
+				AutonomousParkourPlanner.Request.of(launch, new BlockPos(18, 10, 0), 2520L)).isEmpty(),
+				"continuous supported terrain must not invent a jump route toward a distant player");
+		assertEquals(0, view.jumpChecks,
+				"a one-block-wide supported ridge must not simulate a needless lateral jump");
+		assertTrue(view.standChecks < 350,
+				"gap-first rejection must preserve stand-probe headroom for genuine gaps; probes="
+						+ view.standChecks);
+	}
+
 	private static class FakeView implements AutonomousParkourPlanner.View {
 		private final Set<BlockPos> safe;
 		private final Set<BlockPos> blockedLandings = new HashSet<>();
@@ -1126,8 +1385,14 @@ final class AutonomousParkourPlannerTest {
 
 	private static final class CountingView implements AutonomousParkourPlanner.View {
 		private final Set<BlockPos> safe;
+		private final Set<BlockPos> uniqueStandChecks = new HashSet<>();
+		private final Set<JumpKey> uniqueJumpChecks = new HashSet<>();
+		private final Set<JumpKey> uniqueRunUpChecks = new HashSet<>();
+		private final Set<JumpKey> uniqueFirstHopChecks = new HashSet<>();
 		private int standChecks;
 		private int jumpChecks;
+		private int runUpChecks;
+		private int firstHopChecks;
 
 		private CountingView(Set<BlockPos> safe) {
 			this.safe = safe;
@@ -1136,12 +1401,28 @@ final class AutonomousParkourPlannerTest {
 		@Override
 		public boolean safeStand(BlockPos feet) {
 			this.standChecks++;
+			this.uniqueStandChecks.add(feet);
 			return this.safe.contains(feet);
 		}
 
 		@Override
 		public boolean jumpClear(BlockPos source, BlockPos landing) {
 			this.jumpChecks++;
+			this.uniqueJumpChecks.add(new JumpKey(source, landing));
+			return true;
+		}
+
+		@Override
+		public boolean runUpClear(BlockPos from, BlockPos to, java.util.function.Predicate<BlockPos> cachedSafeStand) {
+			this.runUpChecks++;
+			this.uniqueRunUpChecks.add(new JumpKey(from, to));
+			return AutonomousParkourPlanner.View.super.runUpClear(from, to, cachedSafeStand);
+		}
+
+		@Override
+		public boolean firstHopExecutable(BlockPos stand, PlayerParkourTrail.Link planned) {
+			this.firstHopChecks++;
+			this.uniqueFirstHopChecks.add(new JumpKey(planned.launch(), planned.landing()));
 			return true;
 		}
 	}

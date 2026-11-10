@@ -3,7 +3,10 @@ package com.branrod.crossednomad.entity;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
+import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
@@ -65,17 +68,36 @@ public class ScatteredCrossedEntity extends Crossed {
 
 	@Override
 	protected void initEquipment(Random random, LocalDifficulty localDifficulty) {
+		// Wilderness Scattered are the baseline threat: 45% empty-handed,
+		// 35% stick, 20% wooden sword. No stone or iron weapon in this tier.
+		// Vanilla zombies may spawn with iron weapons; remove that default first.
+		for (EquipmentSlot slot : new EquipmentSlot[] {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+				EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+			this.equipStack(slot, ItemStack.EMPTY);
+		}
 		equipMainHand(
 				random,
 				0.035F,
-				gear(Items.STICK, 0.16F),
-				gear(Items.WOODEN_SHOVEL, 0.23F),
-				gear(Items.WOODEN_AXE, 0.30F),
-				gear(Items.WOODEN_SWORD, 0.38F),
-				gear(Items.STONE_SHOVEL, 0.44F),
-				gear(Items.STONE_PICKAXE, 0.50F),
-				gear(Items.STONE_SWORD, 0.56F),
-				gear(Items.STONE_AXE, 0.60F));
-		equipLeatherArmor(random, 0.05F, 0.04F, 0.03F, 0.04F, 0.025F);
+				gear(Items.STICK, 0.35F),
+				gear(Items.WOODEN_SWORD, 0.55F));
+	}
+
+	@Override
+	protected void onCrewRoleAssigned(CrewRole role) {
+		if (role == CrewRole.LEADER) {
+			var health = this.getAttributeInstance(EntityAttributes.GENERIC_MAX_HEALTH);
+			if (health != null) {
+				health.setBaseValue(health.getBaseValue() + 4.0D);
+				this.setHealth(this.getMaxHealth());
+			}
+			// A wilderness leader keeps its initial empty/stick/wood-sword roll.
+			this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.LEATHER_HELMET, this.getRandom()));
+			this.setEquipmentDropChance(EquipmentSlot.HEAD, 0.02F);
+		} else if (role == CrewRole.SCOUT) {
+			var speed = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+			if (speed != null) {
+				speed.setBaseValue(speed.getBaseValue() + 0.015D);
+			}
+		}
 	}
 }

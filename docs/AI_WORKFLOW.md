@@ -4,6 +4,19 @@
 
 The repository should contain enough portable context that a fresh coding agent can clone GitHub and understand the project without receiving a giant chat transcript.
 
+## User-approved quality-first research and implementation policy (2026-10-11)
+
+These are standing user preferences for **Crossed Nomad** and future Chat On Steroids / Claude / coding-agent handoffs. They change the **depth and resource-allocation workflow**, not the navigation architecture or authorization to start another phase.
+
+- **Do not optimize for token consumption at all.** Do not shorten research, reasoning, context, tests, analysis, or independent review to save tokens, model calls, or context cost. Correctness, completeness, runtime quality, and honest verification always take precedence.
+- **Use the strongest appropriate investigation and verification methods.** Inspect current source, relevant existing work, previous receipts, and the actual installed/deployed artifact. Deliberately invest in specialist workers, external skills, adversarial review, decompilation and reverse engineering where they can improve confidence or uncover root causes. Do not impose arbitrary token-driven depth, agent-count, or tool-use caps.
+- **Proactively reverse engineer and, where useful, decompile the exact relevant game/mod code before making consequential movement, AI, or engine-behavior changes.** Work from Minecraft 1.21.1 Yarn/mapped sources and relevant engine bytecode/decompilation (e.g. `javap`, Vineflower, Ghidra as appropriate), Universal Modder and Reverse Engineer Anything (REA), instead of guessing physics constants, event/tick order, movement ownership, collisions, sprint impulse, or hidden engine behavior. For simple changes, use focused evidence rather than a pointless whole-game decompile. If a tool is unavailable, use a documented alternative and be candid.
+- **Differentiate evidence clearly:** reading mapped/decompiled source, Java bytecode analysis, static REA JAR/ZIP integrity inspection, and *empirically testing movement in Minecraft* are different activities. A ZIP inventory does not establish behavioral fidelity; mapped source alone does not prove live results. Record exact inspected methods, versions, tool invocations and findings.
+- **Prove the change with tests and the running game.** Find the first wrong transition, add focused RED regression tests when practical, check safety/neighboring conditions, run the necessary JUnit and required Minecraft GameTests, independently review high-risk changes, then perform actual gameplay or automated in-game acceptance where useful. A pass cannot be claimed for an unfinished test run.
+- **Quality does not mean redundant or unsafe work.** Reuse verified prior findings instead of repeating identical studies that add no evidence; honor machine/CPU constraints, single GameTest-runner discipline, user permissions, installed-game ownership and no-redistribution rules, and preserve all dirty files, saves, backups and deployment checks. The project's one-subphase-at-a-time playable release boundary remains in force.
+
+Practical default for complex Crossed movement work: **inspect current behavior → inspect exact mapped/decompiled vanilla code and existing compiled behavior → construct an explicit shared physics/ownership model → add a reproducible RED regression → implement the smallest correct owner-level change → stress/independently review → full tests → real-game acceptance and safe deploy → document evidence and known limits**.
+
 ## Canonical portable context
 
 Commit these when they change:

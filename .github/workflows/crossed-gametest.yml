@@ -1,0 +1,51 @@
+name: Crossed Fabric GameTests (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: 'Optional exact archive name from research/EXPERIMENT_SNAPSHOT_MANIFEST.json (blank = current dev branch).'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crossed-gametest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gametest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CROSSED_CANDIDATE: ${{ inputs.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Optionally restore one exact isolated source snapshot
+        if: env.CROSSED_CANDIDATE != ''
+        run: python3 tools/restore_experimental_source.py "$CROSSED_CANDIDATE" --ci
+      - name: Launch Fabric headless GameTests (Java 21)
+        run: |
+          chmod +x gradlew
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - name: Keep GameTest reports, metadata, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-gametest-${{ github.run_number }}
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/logs/**
+          if-no-files-found: warn
+          retention-days: 7

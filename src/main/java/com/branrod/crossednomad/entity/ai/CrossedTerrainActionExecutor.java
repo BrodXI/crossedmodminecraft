@@ -233,6 +233,23 @@ final class CrossedTerrainActionExecutor {
 		return this.plan != null && this.pillarPhase == PillarPhase.COMMITTED_JUMPING;
 	}
 
+	/** Drift may retain a pillar only after its exact executor has begun the action. */
+	boolean isActiveExactPillar() {
+		return isActiveInitializedConstructionAction(ActionType.PILLAR_UP);
+	}
+
+	/** A started lateral step has the same exact claim and commit checks as a pillar. */
+	boolean isActiveExactStep() {
+		return isActiveInitializedConstructionAction(ActionType.PLACE_STEP);
+	}
+
+	private boolean isActiveInitializedConstructionAction(ActionType type) {
+		return this.mode == Mode.CONSTRUCTION && this.plan != null
+				&& this.actionIndex >= 0 && this.actionIndex < this.plan.actions().size()
+				&& this.initializedActionIndex == this.actionIndex
+				&& this.plan.actions().get(this.actionIndex).type() == type;
+	}
+
 	boolean isConstructionLanding() {
 		return this.plan != null && this.pillarPhase == PillarPhase.LANDING;
 	}
@@ -1525,7 +1542,7 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 
-		if (this.mob.getBuildBlocksAvailable() <= 0 || this.mob.getMaxBuildBlocks() <= 0) {
+		if (!this.mob.hasConstructionMaterial()) {
 			waitForBuildBudget(now);
 			return;
 		}
@@ -1616,16 +1633,17 @@ final class CrossedTerrainActionExecutor {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
-		if (this.mob.getBuildBlocksAvailable() <= 0 || this.mob.getMaxBuildBlocks() <= 0) {
+		if (!this.mob.hasConstructionMaterial()) {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
-		if (!this.mob.consumeBuildBlock()) {
+		Crossed materialOwner = this.mob.consumeConstructionMaterial();
+		if (materialOwner == null) {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
 		if (!world.setBlockState(action.blockPos(), placement, Block.NOTIFY_ALL)) {
-			this.mob.refundBuildBlock();
+			materialOwner.refundBuildBlock();
 			invalidatePlan(ActionInvalidation.EXECUTION_FAILURE, now);
 			return;
 		}
@@ -1686,7 +1704,7 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 
-		if (this.mob.getBuildBlocksAvailable() <= 0 || this.mob.getMaxBuildBlocks() <= 0) {
+		if (!this.mob.hasConstructionMaterial()) {
 			waitForBuildBudget(now);
 			return;
 		}
@@ -1792,14 +1810,13 @@ final class CrossedTerrainActionExecutor {
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 					return;
 				}
-				if (this.mob.getBuildBlocksAvailable() <= 0
-						|| this.mob.getMaxBuildBlocks() <= 0
-						|| !this.mob.consumeBuildBlock()) {
+				Crossed materialOwner = this.mob.consumeConstructionMaterial();
+				if (materialOwner == null) {
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 					return;
 				}
 				if (!world.setBlockState(base, placement, Block.NOTIFY_ALL)) {
-					this.mob.refundBuildBlock();
+					materialOwner.refundBuildBlock();
 					invalidatePlan(ActionInvalidation.EXECUTION_FAILURE, now);
 					return;
 				}

@@ -12,12 +12,15 @@ import java.util.UUID;
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.CrossedTierGroups;
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.DisturbanceManager;
 import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
+import com.branrod.crossednomad.pressure.PlayerProgressionManager;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedSpawnHelper;
 
@@ -160,6 +163,7 @@ public final class CrossedRaidManager {
 				+ raid.getState()
 				+ " "
 				+ raid.getTier()
+					+ " " + raid.getFactionLabel()
 				+ " at "
 				+ raid.getTarget().center().toShortString()
 				+ " | alive "
@@ -179,7 +183,7 @@ public final class CrossedRaidManager {
 		BlockPos center = raid.getTarget().center();
 		int distance = (int) Math.sqrt(center.getSquaredDistance(player.getBlockPos()));
 		return List.of(
-				"Raid: " + raid.getTier() + " " + raid.getState() + " | alive " + raid.getLastAliveMemberCount() + "/" + raid.getInitialMemberCount() + " | d " + distance,
+					"Raid: " + raid.getFactionLabel() + " " + raid.getTier() + " " + raid.getState() + " | alive " + raid.getLastAliveMemberCount() + "/" + raid.getInitialMemberCount() + " | d " + distance,
 				"Raid target: " + center.toShortString() + " | " + raid.getTarget().source().getLabel());
 	}
 
@@ -197,7 +201,8 @@ public final class CrossedRaidManager {
 		CrossedRaid raid = nearest.get();
 		BlockPos center = raid.getTarget().center();
 		int distance = (int) Math.sqrt(center.getSquaredDistance(player.getBlockPos()));
-		lines.add("Raid: " + shortUuid(raid.getId()) + " | State: " + raid.getState() + " | Tier: " + raid.getTier());
+		lines.add("Raid: " + shortUuid(raid.getId()) + " | State: " + raid.getState()
+				+ " | Faction: " + raid.getFactionLabel() + " | Size: " + raid.getTier());
 		lines.add("Target: " + center.toShortString() + " | Source: " + raid.getTarget().source().getLabel() + " | Distance: " + distance);
 		lines.add("Pressure: Heat " + format(raid.getTarget().heat()) + " | Disturbance " + format(raid.getTarget().disturbance()));
 		lines.add("Raiders loaded: " + raid.getLastAliveMemberCount() + "/" + raid.getInitialMemberCount() + " | Leader: " + (raid.hasLeader() ? shortUuid(raid.getLeaderUuid()) : "none"));
@@ -249,6 +254,17 @@ public final class CrossedRaidManager {
 		if (tier == null) {
 			return 0;
 		}
+			PlayerProgressionManager.Stage progression = forced
+					? PlayerProgressionManager.Stage.ADVANCED : PlayerProgressionManager.getStage(player);
+			if (!forced) {
+				PlayerProgressionManager.Stage stage = progression;
+				if (stage == PlayerProgressionManager.Stage.EARLY) {
+					tier = CrossedRaid.Tier.SMALL;
+				} else if (!stage.atLeast(PlayerProgressionManager.Stage.IRON)
+						&& tier == CrossedRaid.Tier.LARGE) {
+					tier = CrossedRaid.Tier.MEDIUM;
+				}
+			}
 
 		RaidChunkKey targetKey = RaidChunkKey.from(world, target.center());
 
@@ -271,7 +287,9 @@ public final class CrossedRaidManager {
 			return 0;
 		}
 
-		SpawnedRaidGroup group = spawnGroup(world, spawnPos.get(), target.center(), tier, world.getRandom());
+			CrossedArchetype faction = RaidComposition.choose(tier, progression,
+					PressureSettings.isNamedCrewsEnabled(), world.getRandom().nextFloat());
+			SpawnedRaidGroup group = spawnGroup(world, spawnPos.get(), target.center(), faction, progression, world.getRandom());
 
 		if (group.members().isEmpty()) {
 			return 0;
@@ -287,6 +305,7 @@ public final class CrossedRaidManager {
 				raidId,
 				target,
 				tier,
+					faction,
 				group.members().stream().map(Entity::getUuid).toList(),
 				group.leaderUuid(),
 				worldTime);
@@ -302,7 +321,7 @@ public final class CrossedRaidManager {
 		CrossedDebugManager.announce(
 				world,
 				"Raid spawned: "
-						+ tier
+							+ faction + " " + tier
 						+ " "
 						+ group.members().size()
 						+ " raiders -> "
@@ -673,52 +692,54 @@ public final class CrossedRaidManager {
 				&& world.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING);
 	}
 
-	private static SpawnedRaidGroup spawnGroup(ServerWorld world, BlockPos spawnOrigin, BlockPos targetPos, CrossedRaid.Tier tier, Random random) {
-		int count = Math.min(getGroupSize(tier, random), PressureSettings.getRaidMaxGroupSize());
+	static SpawnedRaidGroup spawnGroup(ServerWorld world, BlockPos spawnOrigin, BlockPos targetPos,
+			CrossedArchetype faction, PlayerProgressionManager.Stage progression, Random random) {
+		int progressionCap = switch (progression) {
+			case EARLY -> 4;
+			case STONE -> 6;
+			case IRON -> 9;
+			case ADVANCED -> PressureSettings.getRaidMaxGroupSize();
+		};
+		int count = Math.min(RaidComposition.groupSize(faction, random),
+				Math.min(PressureSettings.getRaidMaxGroupSize(), progressionCap));
 		List<Crossed> members = new ArrayList<>();
-		Crossed leader = null;
-		boolean namedSpawned = false;
-		boolean leaderRequired = PressureSettings.isHuntingPartyLeaderEnabled() && tier == CrossedRaid.Tier.LARGE;
-
-		if (shouldSpawnLeader(tier, random)) {
-			EntityType<? extends Crossed> leaderType = chooseLeaderEntityType(tier, random);
-
-			if (leaderType == ModEntities.NAMED_CREW_CROSSED) {
-				namedSpawned = true;
-			}
-
-			leader = spawnMember(world, leaderType, spawnOrigin, targetPos, random);
-
-			if (leader != null) {
-				leader.makeHuntLeader(random, tier == CrossedRaid.Tier.LARGE);
-				members.add(leader);
-			} else if (leaderRequired) {
-				return new SpawnedRaidGroup(List.of(), null);
-			}
+		if (count < 2) {
+			return new SpawnedRaidGroup(List.of(), null);
 		}
+		EntityType<? extends Crossed> type = entityTypeFor(faction);
+		Crossed leader = spawnMember(world, type, spawnOrigin, targetPos, random);
+		if (leader == null) {
+			return new SpawnedRaidGroup(List.of(), null);
+		}
+		leader.makeHuntLeader(random, faction == CrossedArchetype.NAMED_CREW);
+		members.add(leader);
 
-		for (int i = members.size(); i < count; i++) {
-			EntityType<? extends Crossed> type = chooseEntityType(tier, random, namedSpawned);
-
-			if (type == ModEntities.NAMED_CREW_CROSSED) {
-				namedSpawned = true;
-			}
-
+		for (int i = 1; i < count; i++) {
 			Crossed member = spawnMember(world, type, spawnOrigin, targetPos, random);
 
 			if (member == null) {
 				continue;
 			}
 
-			if (leader != null) {
-				member.setHuntingPartyLeader(leader);
-			}
+			member.setHuntingPartyLeader(leader);
 
 			members.add(member);
 		}
 
+		if (members.size() < 2) {
+			leader.discard();
+			return new SpawnedRaidGroup(List.of(), null);
+		}
+		CrossedTierGroups.assignOrganizedGroup(members);
 		NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(members, leader, random);
-		return new SpawnedRaidGroup(members, leader == null ? null : leader.getUuid());
+		if (progression == PlayerProgressionManager.Stage.IRON) {
+			for (Crossed member : members) {
+				if (member instanceof NamedCrewCrossedEntity named) {
+					named.limitEquipmentToIron();
+				}
+			}
+		}
+		return new SpawnedRaidGroup(members, leader.getUuid());
 	}
 
 	private static Crossed spawnMember(
@@ -732,49 +753,12 @@ public final class CrossedRaidManager {
 		return memberPos.map(pos -> CrossedSpawnHelper.spawnCrossed(world, type, pos, targetPos, random, durationTicks)).orElse(null);
 	}
 
-	private static boolean shouldSpawnLeader(CrossedRaid.Tier tier, Random random) {
-		if (!PressureSettings.isHuntingPartyLeaderEnabled()) {
-			return false;
-		}
-
-		return switch (tier) {
-			case SMALL -> random.nextFloat() < 0.18F;
-			case MEDIUM -> random.nextFloat() < 0.55F;
-			case LARGE -> true;
-		};
-	}
-
-	private static EntityType<? extends Crossed> chooseLeaderEntityType(CrossedRaid.Tier tier, Random random) {
-		float roll = random.nextFloat();
-
-		return switch (tier) {
-			case SMALL -> ModEntities.PACK_CROSSED;
-			case MEDIUM -> roll < 0.55F ? ModEntities.HUNTER_CROSSED : ModEntities.PACK_CROSSED;
-			case LARGE -> PressureSettings.isNamedCrewsEnabled() && roll < 0.22F ? ModEntities.NAMED_CREW_CROSSED : ModEntities.HUNTER_CROSSED;
-		};
-	}
-
-	private static EntityType<? extends Crossed> chooseEntityType(CrossedRaid.Tier tier, Random random, boolean namedAlreadySpawned) {
-		float roll = random.nextFloat();
-
-		return switch (tier) {
-			case SMALL -> roll < 0.70F ? ModEntities.SCATTERED_CROSSED : ModEntities.PACK_CROSSED;
-			case MEDIUM -> roll < 0.28F ? ModEntities.HUNTER_CROSSED : ModEntities.PACK_CROSSED;
-			case LARGE -> {
-				if (PressureSettings.isNamedCrewsEnabled() && !namedAlreadySpawned && roll < 0.14F) {
-					yield ModEntities.NAMED_CREW_CROSSED;
-				}
-
-				yield roll < 0.55F ? ModEntities.HUNTER_CROSSED : ModEntities.PACK_CROSSED;
-			}
-		};
-	}
-
-	private static int getGroupSize(CrossedRaid.Tier tier, Random random) {
-		return switch (tier) {
-			case SMALL -> random.nextBetween(3, 6);
-			case MEDIUM -> random.nextBetween(6, 10);
-			case LARGE -> random.nextBetween(10, 16);
+	private static EntityType<? extends Crossed> entityTypeFor(CrossedArchetype faction) {
+		return switch (faction) {
+			case SCATTERED -> ModEntities.SCATTERED_CROSSED;
+			case PACK -> ModEntities.PACK_CROSSED;
+			case HUNTER -> ModEntities.HUNTER_CROSSED;
+			case NAMED_CREW -> ModEntities.NAMED_CREW_CROSSED;
 		};
 	}
 
@@ -898,7 +882,7 @@ public final class CrossedRaidManager {
 	private record TargetCandidate(CrossedRaidTarget target, CrossedRaid.Tier tier, double score) {
 	}
 
-	private record SpawnedRaidGroup(List<Crossed> members, UUID leaderUuid) {
+	static record SpawnedRaidGroup(List<Crossed> members, UUID leaderUuid) {
 	}
 
 	private record RaidChunkKey(String dimension, long chunkPos) {

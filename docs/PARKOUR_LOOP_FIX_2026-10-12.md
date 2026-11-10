@@ -1,0 +1,15 @@
+# Named Crew real gameplay loop fix, October 12, 2026
+
+Status: code fixed, full automated regression passed, updated Prism JAR verified. Exact user-world post-fix playtest is not yet verified.
+
+Prism latest.log around ticks 6694-6745 showed Named mob 49 and stationary player near (-530,75,187). The Named jumped (-519,73,193) to (-518,73,196), then (-517,73,195) to (-515,74,193), then toward the earlier area (-518,72,194). The planner chose routes based on their profitable *final* endpoints, but ParkourRouteCommitment rejected the intermediate descending continuation under a level/higher target, and the planner replanned from scratch. Its prior reverse-jump preference only detected immediate reversals, not longer cycles.
+
+Fix: Added ParkourCycleGuard, a per-Named 18-stand/80-tick history of genuinely completed launches, landings and physical supported positions. Returning near recent ground without a new best approach is rejected, while useful closer detours, target replacements/relocations, expiration and existing safe terrain fallback remain. Added AutonomousParkourPlanner.retainedHopsAdmissible to reject multi-hop route continuations which ParkourRouteCommitment will categorically replan due to a later downward hop under a level/higher target. A deliberate single-hop safe descent remains allowed. Integrated into CrossedTraversalGoal without adding another MOVE owner or altering cliff physics.
+
+New JUnit cases: four ParkourCycleGuardTest regressions with exact log positions plus one planner continuation compatibility test. Completed full Gradle build/GameTest: 577/577 JUnit, 53 suites, zero failures or skips; 329/329 required Minecraft GameTests; BUILD SUCCESSFUL in 3m 13s. Log: build/parkour-cycle-20261012-final-full.log; isolated GameTest workspace: build/run/gameTestParkourCycleV2. Source git diff --check passed.
+
+Guarded deployment performed after Minecraft closed, preserving all worlds, backups and unrelated files. Previous installed 858102-byte JAR SHA256 1CE7C0E5B946AFB0328003C9B650E3B3B817422990D4880EA16090404F90C4EE backed up and verified at C:/Users/Brandon/AppData/Roaming/PrismLauncher/instances/crossed/crossed-nomad-backups/20261012-115609086-crossed-nomad-0.1.0.jar.
+
+New active JAR C:/Users/Brandon/AppData/Roaming/PrismLauncher/instances/crossed/minecraft/mods/crossed-nomad-0.1.0.jar: 862049 bytes, SHA256 0C88306F834FCF81203406E61A7A99A7195E8C16222C162B01086B69BECA91C5. Exactly one active Crossed JAR was verified. JAR ZIP comparison: two added ParkourCycleGuard class entries, no removed entries, changed contents limited to compiler-generated classes for AutonomousParkourPlanner and CrossedTraversalGoal.
+
+Limit: the original user-world terrain geometry has NOT been replayed in-game with this specific post-fix JAR. Logged-coordinate regression and broad GameTests are green, but perfect all-world navigation is not proven. Next real-world playtest should verify the A-B-C-A oscillation no longer occurs and report the first incorrect logged transition if it still does.

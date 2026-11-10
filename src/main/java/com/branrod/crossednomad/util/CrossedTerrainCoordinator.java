@@ -1088,6 +1088,17 @@ public final class CrossedTerrainCoordinator {
 				&& firstObjectiveToken.equals(secondObjectiveToken);
 	}
 
+	/** Geometry-free necessary condition before querying expensive neighboring terrain. */
+	public static boolean couldSuppressCrowdPassagePush(
+			UUID firstObjectiveToken,
+			boolean firstYielding,
+			UUID secondObjectiveToken,
+			boolean secondYielding) {
+		return (firstYielding || secondYielding)
+				&& firstObjectiveToken != null
+				&& firstObjectiveToken.equals(secondObjectiveToken);
+	}
+
 	/**
 	 * Makes a deterministic narrow-passage yield safe beside an unsupported edge.
 	 * Solid-walled corridors deliberately keep ordinary separation: suppressing it
@@ -1104,12 +1115,10 @@ public final class CrossedTerrainCoordinator {
 			boolean secondConstricted,
 			boolean secondYielding,
 			boolean secondUnsafeEdge) {
-		return firstConstricted
-				&& secondConstricted
-				&& (firstUnsafeEdge || secondUnsafeEdge)
-				&& (firstYielding || secondYielding)
-				&& firstObjectiveToken != null
-				&& firstObjectiveToken.equals(secondObjectiveToken);
+		return couldSuppressCrowdPassagePush(firstObjectiveToken, firstYielding,
+				secondObjectiveToken, secondYielding)
+				&& firstConstricted && secondConstricted
+				&& (firstUnsafeEdge || secondUnsafeEdge);
 	}
 
 	private static boolean acquireRouteLease(

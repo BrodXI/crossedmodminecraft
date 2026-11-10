@@ -54,6 +54,10 @@ public final class GameTestEntityAccess {
 		selector.add(priority, goal);
 	}
 
+	public static void addGoal(Crossed mob, int priority, Goal goal) {
+		goalSelector(mob).add(priority, goal);
+	}
+
 	public static void tickGoalSelector(Crossed mob) {
 		goalSelector(mob).tick();
 	}

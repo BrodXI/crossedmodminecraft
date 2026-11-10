@@ -1,0 +1,649 @@
+{
+  "description": "Exact source-only snapshots from isolated research candidate directories. No caches, worlds, binaries, server configs or installed JARs. Not release-qualified.",
+  "duplicates": [
+    {
+      "archive": "experimental-sources/carpet-parkour-20261105.tar.gz",
+      "duplicate_of": "carpet-parkour-20261105",
+      "name": "carpet-parkour-deep-20261105",
+      "origin_relative": "build/carpet-parkour-deep-20261105",
+      "source_files": 242,
+      "tree_sha256": "5c1817c216fae4bf23445ae48bd8f7193e4b77f7f394d4d5f99aa225ba6dc07f",
+      "uncompressed_bytes": 3734229
+    },
+    {
+      "archive": "experimental-sources/dense-64-cardinal-baseline-20261103.tar.gz",
+      "duplicate_of": "dense-64-cardinal-baseline-20261103",
+      "name": "dense-64-optimized-20261103",
+      "origin_relative": "build/dense-64-optimized-20261103",
+      "source_files": 242,
+      "tree_sha256": "1ecc97791890dd6e968b0f74764d43f0c62967a79c8275442c9ee7dbddc61375",
+      "uncompressed_bytes": 3721858
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-reserve1-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-fair-reserve1-20261109",
+      "name": "pursuit43-r4c-fair-reserve1-retest-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-reserve1-retest-20261109",
+      "source_files": 269,
+      "tree_sha256": "80e975e213147f00d66e3be979b82ea1fe75253a31863adfe8c23317e4e52d12",
+      "uncompressed_bytes": 6255439
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "pursuit43-r4c-measured-control-20261109",
+      "origin_relative": "build/pursuit43-r4c-measured-control-20261109",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    }
+  ],
+  "excluded_secret_like_evidence": [],
+  "p43_evidence": {
+    "archive": "p43-research-evidence-text-20261109.tar.gz",
+    "archive_bytes": 3485580,
+    "archive_sha256": "d3420ce4d1333a7de8def4dc203c9ad6baa9e44f3fd62a10e4c50b494b214f47",
+    "excluded_secret_like": [],
+    "files": 1255
+  },
+  "p43_logs": {
+    "archive": "p43-research-logs-20261109.tar.gz",
+    "archive_bytes": 3591664,
+    "archive_sha256": "62d70200f13ab5315a61395b2670c4f8bb130a1e2cbb226dced3625c0f1d93dc",
+    "excluded_secret_like": [],
+    "files": 107
+  },
+  "schema": 1,
+  "snapshots": [
+    {
+      "archive": "experimental-sources/carpet-parkour-20261105.tar.gz",
+      "archive_bytes": 685456,
+      "archive_sha256": "45d6bbe890d7c31ea4be193ef4dfac8a608a804ce2dc22ef805d373eced4db9f",
+      "name": "carpet-parkour-20261105",
+      "origin_relative": "build/carpet-parkour-20261105",
+      "source_files": 242,
+      "tree_sha256": "5c1817c216fae4bf23445ae48bd8f7193e4b77f7f394d4d5f99aa225ba6dc07f",
+      "uncompressed_bytes": 3734229
+    },
+    {
+      "archive": "experimental-sources/dense-64-cardinal-baseline-20261103.tar.gz",
+      "archive_bytes": 682289,
+      "archive_sha256": "3b69f4b03cca4655eb3857403af104dac0f757809d4be54a7b303fa9f1c162e0",
+      "name": "dense-64-cardinal-baseline-20261103",
+      "origin_relative": "build/dense-64-cardinal-baseline-20261103",
+      "source_files": 242,
+      "tree_sha256": "1ecc97791890dd6e968b0f74764d43f0c62967a79c8275442c9ee7dbddc61375",
+      "uncompressed_bytes": 3721858
+    },
+    {
+      "archive": "experimental-sources/dense-64-cardinal-candidate-20261103.tar.gz",
+      "archive_bytes": 682842,
+      "archive_sha256": "db99c4ae6b5f8753e820284367e4b61de1f86bf447dbb264444ba70ac6fcb318",
+      "name": "dense-64-cardinal-candidate-20261103",
+      "origin_relative": "build/dense-64-cardinal-candidate-20261103",
+      "source_files": 242,
+      "tree_sha256": "d238822dcc8e794245ed4092500572a67d570b19ef80d535911b5f18f6f77a28",
+      "uncompressed_bytes": 3723272
+    },
+    {
+      "archive": "experimental-sources/dense-64-forward-hold-candidate-20261103.tar.gz",
+      "archive_bytes": 683413,
+      "archive_sha256": "e0d6f87fa7e5f49ccb7b72d05ffad686f91370ad70875b3a238c5a6c561a2417",
+      "name": "dense-64-forward-hold-candidate-20261103",
+      "origin_relative": "build/dense-64-forward-hold-candidate-20261103",
+      "source_files": 242,
+      "tree_sha256": "4e01e846a56191519c0d345496959febb3b632082286a98557fecf1b3e87672d",
+      "uncompressed_bytes": 3726334
+    },
+    {
+      "archive": "experimental-sources/movement-v2-snapshot.tar.gz",
+      "archive_bytes": 656984,
+      "archive_sha256": "9f5b3bed6a644ee3ea4c1da9a323b22301b7a0a339b3087c294e0a674914eb75",
+      "name": "movement-v2-snapshot",
+      "origin_relative": "build/movement-v2-snapshot",
+      "source_files": 223,
+      "tree_sha256": "03ae8863ee4643c1eb8b7bbe9aeb862ef116b2b9f9e16939483d2cb004fbfb43",
+      "uncompressed_bytes": 3614006
+    },
+    {
+      "archive": "experimental-sources/natural-forest-five-seeds-isolated-20261105.tar.gz",
+      "archive_bytes": 778495,
+      "archive_sha256": "b438f4ba6b59550acf64fd4901d67521919e3275e5ffb41d24fd79c1d259b51d",
+      "name": "natural-forest-five-seeds-isolated-20261105",
+      "origin_relative": "build/natural-forest-five-seeds-isolated-20261105",
+      "source_files": 246,
+      "tree_sha256": "cd4a34033e4803336e92ca8adcd4620f9c12e96677b4da4ec80f6429960d1804",
+      "uncompressed_bytes": 4168244
+    },
+    {
+      "archive": "experimental-sources/pursuit-localhost-server-20261107.tar.gz",
+      "archive_bytes": 331646,
+      "archive_sha256": "079716b266b804efcdab346d2d55e71f482f96cf21164466efa41872d17f1fc2",
+      "name": "pursuit-localhost-server-20261107",
+      "origin_relative": "build/pursuit-localhost-server-20261107",
+      "source_files": 146,
+      "tree_sha256": "5242e1ff64000100266bd609a256a4abc6f6dcd3d22c9ff1a510e9e759e2e28b",
+      "uncompressed_bytes": 1521770
+    },
+    {
+      "archive": "experimental-sources/pursuit-optimization-live-20261105.tar.gz",
+      "archive_bytes": 1065338,
+      "archive_sha256": "c57c6784c2061196888315ced06935a3f9feca65bdbc7572403fa81ab0971e5c",
+      "name": "pursuit-optimization-live-20261105",
+      "origin_relative": "build/pursuit-optimization-live-20261105",
+      "source_files": 254,
+      "tree_sha256": "2318293924661d8ffda39c0e5f0dde97f272fb90d01166b5f42f894efb11bcb9",
+      "uncompressed_bytes": 5448019
+    },
+    {
+      "archive": "experimental-sources/pursuit-stress-20261103.tar.gz",
+      "archive_bytes": 674205,
+      "archive_sha256": "9a33b1624bc277a1eee0edf87da1e64cc2fe37dfe900b0216a63ed814c08976a",
+      "name": "pursuit-stress-20261103",
+      "origin_relative": "build/pursuit-stress-20261103",
+      "source_files": 240,
+      "tree_sha256": "baebfd96ce4d54409c7e4abe4657e7796f636d1c3e0c717d311adcfb7e765184",
+      "uncompressed_bytes": 3688697
+    },
+    {
+      "archive": "experimental-sources/pursuit30-step-centering-r4c-20261107.tar.gz",
+      "archive_bytes": 1063747,
+      "archive_sha256": "16ebe4290933eb9f82583a127382227dfd96b5138188a9b5562d7c399ed2d68a",
+      "name": "pursuit30-step-centering-r4c-20261107",
+      "origin_relative": "build/pursuit30-step-centering-r4c-20261107",
+      "source_files": 254,
+      "tree_sha256": "3f01c0cc98183aaf7baa718dff9912049d67221106f06865d3956cffd16984c7",
+      "uncompressed_bytes": 5442080
+    },
+    {
+      "archive": "experimental-sources/pursuit31-airborne-hop-r4c-20261107.tar.gz",
+      "archive_bytes": 1064879,
+      "archive_sha256": "f4c7b0807214ffef5feaf9cb449355143391a98518333bb2af3b077cb37404cc",
+      "name": "pursuit31-airborne-hop-r4c-20261107",
+      "origin_relative": "build/pursuit31-airborne-hop-r4c-20261107",
+      "source_files": 254,
+      "tree_sha256": "43f70d9fee2697bd39d4aee83c82a0a4e0a3e2c02cf75b2db1ed8abc84538d42",
+      "uncompressed_bytes": 5449220
+    },
+    {
+      "archive": "experimental-sources/pursuit31-budget-diag-exact-r4c-20261108.tar.gz",
+      "archive_bytes": 1121055,
+      "archive_sha256": "3a87b8787f9b267cef664ce7aa433da54c1f0e2a303982a52659bdb038d92d98",
+      "name": "pursuit31-budget-diag-exact-r4c-20261108",
+      "origin_relative": "build/pursuit31-budget-diag-exact-r4c-20261108",
+      "source_files": 258,
+      "tree_sha256": "33ba6a77c9873ab5909ed9938d0687b8ef58e2bcb84d145de023edf1274e55ea",
+      "uncompressed_bytes": 5697914
+    },
+    {
+      "archive": "experimental-sources/pursuit31-mixed-downup-commit-r4c-20261108.tar.gz",
+      "archive_bytes": 1132352,
+      "archive_sha256": "4da8783070aa03d9387547f702d964d000998c2006482a4cee6bff2111a85180",
+      "name": "pursuit31-mixed-downup-commit-r4c-20261108",
+      "origin_relative": "build/pursuit31-mixed-downup-commit-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "85c863e3e32bfd407fd378932c7e49ff4e84cac093209969d662c7bb741cf26f",
+      "uncompressed_bytes": 5756374
+    },
+    {
+      "archive": "experimental-sources/pursuit31-r4c-fresh-paired-20261107.tar.gz",
+      "archive_bytes": 1120247,
+      "archive_sha256": "b988e845e20a1cd96885dadaf852eec21533b675327c419b324ef6f2ae2ab336",
+      "name": "pursuit31-r4c-fresh-paired-20261107",
+      "origin_relative": "build/pursuit31-r4c-fresh-paired-20261107",
+      "source_files": 258,
+      "tree_sha256": "1279a4be6496bb3799992e6bced563074f2746fd0b084c11ebe6eccf351672c9",
+      "uncompressed_bytes": 5695043
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-authority-r4c-20261108.tar.gz",
+      "archive_bytes": 1165279,
+      "archive_sha256": "aaeade49aad0b8da9bbb99117c056abfa904dc10499cd32483b880fb3082debf",
+      "name": "pursuit31-safety-authority-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-authority-r4c-20261108",
+      "source_files": 261,
+      "tree_sha256": "92b796b4ab204460cc6cdd2c75cf507a0e9a56a61d062dbcc5f913d43333ed9b",
+      "uncompressed_bytes": 5963077
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-expansion-upper-r4c-20261108.tar.gz",
+      "archive_bytes": 1148277,
+      "archive_sha256": "b988e968cf2f3437f8bff6e760ad49008da619b7d75fc02b31d67d4f66ccb69a",
+      "name": "pursuit31-safety-expansion-upper-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-expansion-upper-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "76053e9a21e6c46a71a080670afc08c50bee82d9133a5d5206be32154360cb2b",
+      "uncompressed_bytes": 5873733
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-final-matrix-r4c-20261108.tar.gz",
+      "archive_bytes": 1168722,
+      "archive_sha256": "adecf82de5eb48a095a567aab4a35f5342c153b318ce2bec1469cdb0e11cf555",
+      "name": "pursuit31-safety-final-matrix-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-final-matrix-r4c-20261108",
+      "source_files": 262,
+      "tree_sha256": "e683a03f55bc0420aff17d85b895fe70f920564af3c9ffb68c6f8a17b24a1b2f",
+      "uncompressed_bytes": 5994793
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-lifecycle-r4c-20261108.tar.gz",
+      "archive_bytes": 1152432,
+      "archive_sha256": "1f5567aa392416beb1fe9bf19f3a5e95301b9e473e8e8bac8a185b1c4158f7f7",
+      "name": "pursuit31-safety-lifecycle-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-lifecycle-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "05c84dd2cf8763de46d7c4afa453aee14e46f8bb8c1ce6df7bb0ff0d0186e809",
+      "uncompressed_bytes": 5894870
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-matrix-upper-r4c-20261108.tar.gz",
+      "archive_bytes": 1144409,
+      "archive_sha256": "375f9041205e5d2f1f9023ca624bb4ff3abbfccbebd499b1d9080cb6282975a7",
+      "name": "pursuit31-safety-matrix-upper-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-matrix-upper-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "5b527e5dd89dce2e0b8ef16be8693faa02c4f6fe288387bc3dff278956916f06",
+      "uncompressed_bytes": 5836536
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-observed-aba-r4c-20261108.tar.gz",
+      "archive_bytes": 1169143,
+      "archive_sha256": "7e5e6e7ac227e52bf2acad01f3d478fb915160d3d6f8f6e7b6e5c29383944dd5",
+      "name": "pursuit31-safety-observed-aba-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-observed-aba-r4c-20261108",
+      "source_files": 262,
+      "tree_sha256": "9a13218538199575381396bb1f87ffd1266f067900e95ca7d836fffc19053f92",
+      "uncompressed_bytes": 5999349
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-postcommit-extra-r4c-20261108.tar.gz",
+      "archive_bytes": 1160809,
+      "archive_sha256": "37e09eda20ad48ed0a0b7076fb846f1507c4d234e2863e9df1d58f13c2c36b4b",
+      "name": "pursuit31-safety-postcommit-extra-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-postcommit-extra-r4c-20261108",
+      "source_files": 260,
+      "tree_sha256": "4ab811e811d0e468b73b220b340a80807ff176aa020e6df09a047ba29cc9f04d",
+      "uncompressed_bytes": 5936248
+    },
+    {
+      "archive": "experimental-sources/pursuit31-safety-postcommit-r4c-20261108.tar.gz",
+      "archive_bytes": 1154877,
+      "archive_sha256": "46055042e0fac66caddb35ebbb75e1124957cc20e37e29ab306e017e3d43aed0",
+      "name": "pursuit31-safety-postcommit-r4c-20261108",
+      "origin_relative": "build/pursuit31-safety-postcommit-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "39da259573bb3dbd2d841aa4463e83db510d4b54223d91363c951752b067daee",
+      "uncompressed_bytes": 5906867
+    },
+    {
+      "archive": "experimental-sources/pursuit31-upper-bridge-diagnostic-r4c-20261108.tar.gz",
+      "archive_bytes": 1139789,
+      "archive_sha256": "f05a84d8013512132abed7a40524a1e52d797cb2f6e2ee72b3fa11d6b6488f27",
+      "name": "pursuit31-upper-bridge-diagnostic-r4c-20261108",
+      "origin_relative": "build/pursuit31-upper-bridge-diagnostic-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "0be194219eb69f5f8a73e20845f3337bcaed4beb1ac399c2586cde1469aeabfe",
+      "uncompressed_bytes": 5796862
+    },
+    {
+      "archive": "experimental-sources/pursuit31-upper-bridge-r4c-20261108.tar.gz",
+      "archive_bytes": 1138452,
+      "archive_sha256": "10aced73820f825b7fa29550277dc71cfc11f32c4aaa421eba0b830678fdba3e",
+      "name": "pursuit31-upper-bridge-r4c-20261108",
+      "origin_relative": "build/pursuit31-upper-bridge-r4c-20261108",
+      "source_files": 259,
+      "tree_sha256": "d50f2e4534eeca2cc9cf7a037fa353ff2d4d1230ab840db8fbeb969777f3d92b",
+      "uncompressed_bytes": 5791770
+    },
+    {
+      "archive": "experimental-sources/pursuit31-upper-stand-choice-r4c-20261107.tar.gz",
+      "archive_bytes": 1112725,
+      "archive_sha256": "5267500443af24b6813558b8ca4be8a17b51f9e8295eeb33b64a7404a75e530d",
+      "name": "pursuit31-upper-stand-choice-r4c-20261107",
+      "origin_relative": "build/pursuit31-upper-stand-choice-r4c-20261107",
+      "source_files": 258,
+      "tree_sha256": "f8d26a95f3ba713650bcb535425685dac291de4a3856e095a0367e4e94f51c20",
+      "uncompressed_bytes": 5666190
+    },
+    {
+      "archive": "experimental-sources/pursuit31-upper3d-stand-r4c-20261107.tar.gz",
+      "archive_bytes": 1122873,
+      "archive_sha256": "6021a44f86a1879f8d554f9623bb200829e652276281868cf56b3a0051d64c71",
+      "name": "pursuit31-upper3d-stand-r4c-20261107",
+      "origin_relative": "build/pursuit31-upper3d-stand-r4c-20261107",
+      "source_files": 258,
+      "tree_sha256": "7579b35b368fb9f952c4b3d7e4465f4183ee2116d9607f796b2e7225ad892c3d",
+      "uncompressed_bytes": 5707603
+    },
+    {
+      "archive": "experimental-sources/pursuit32-owned-path-reissue-green-r4c-20261108.tar.gz",
+      "archive_bytes": 1168863,
+      "archive_sha256": "7b4030cbe76c255758c77089b81093be929c89e403eb3075f92b9e7021c1d0d5",
+      "name": "pursuit32-owned-path-reissue-green-r4c-20261108",
+      "origin_relative": "build/pursuit32-owned-path-reissue-green-r4c-20261108",
+      "source_files": 263,
+      "tree_sha256": "8a7c8e4ab9745daae13845bc1b8b6f854f3ebffcb2bb6b86d574686b0d4e5002",
+      "uncompressed_bytes": 5995639
+    },
+    {
+      "archive": "experimental-sources/pursuit32-owned-path-reissue-r4c-20261108.tar.gz",
+      "archive_bytes": 1169325,
+      "archive_sha256": "98b21f6f2ec1fc8f03887efc9b407f1b5ca50324247ec9addf3211db9d0b6849",
+      "name": "pursuit32-owned-path-reissue-r4c-20261108",
+      "origin_relative": "build/pursuit32-owned-path-reissue-r4c-20261108",
+      "source_files": 263,
+      "tree_sha256": "748f127e8ec2fff7c629556ca143e72020304e07b25b6e6d2e2d61c23d544eb2",
+      "uncompressed_bytes": 5998698
+    },
+    {
+      "archive": "experimental-sources/pursuit33-r4c-standcenter-20261108.tar.gz",
+      "archive_bytes": 1171255,
+      "archive_sha256": "a3417dc3a90ff670320bac0ed190cb66553b860f4c695b4aa11d8e7c71d6dedd",
+      "name": "pursuit33-r4c-standcenter-20261108",
+      "origin_relative": "build/pursuit33-r4c-standcenter-20261108",
+      "source_files": 263,
+      "tree_sha256": "b550b1aac27bb797ceba540060edee6e6f8cbea7edad0d7ae5941c55bcde813d",
+      "uncompressed_bytes": 6008226
+    },
+    {
+      "archive": "experimental-sources/pursuit34-r4c-poststep-upward-20261108.tar.gz",
+      "archive_bytes": 1176437,
+      "archive_sha256": "7addf6aee0a024a26c2579d84ee7053f5f758b8bf95404df11f01be47e902695",
+      "name": "pursuit34-r4c-poststep-upward-20261108",
+      "origin_relative": "build/pursuit34-r4c-poststep-upward-20261108",
+      "source_files": 263,
+      "tree_sha256": "5f09561a8c9a76cc849a8384275d4a105a9d1e641ecf01083f6c48a32c0711eb",
+      "uncompressed_bytes": 6035075
+    },
+    {
+      "archive": "experimental-sources/pursuit35-r4c-poststep-stabilized-20261108.tar.gz",
+      "archive_bytes": 1177449,
+      "archive_sha256": "80eeffe5e2913bf780c78bc698c8b7b243d6b2fa2a70d8b6eb4607fb2ee5091e",
+      "name": "pursuit35-r4c-poststep-stabilized-20261108",
+      "origin_relative": "build/pursuit35-r4c-poststep-stabilized-20261108",
+      "source_files": 263,
+      "tree_sha256": "81a9ab31480fd451073123299b8648ce1fd4f72d4e278e070ea5c713b454c6ae",
+      "uncompressed_bytes": 6041873
+    },
+    {
+      "archive": "experimental-sources/pursuit36-r4c-owned-spur-continuity-20261108.tar.gz",
+      "archive_bytes": 1179350,
+      "archive_sha256": "11d2db175fa4f0776af1bd41546f47e5213e5d72807c1b3e088fb4c25b9e662b",
+      "name": "pursuit36-r4c-owned-spur-continuity-20261108",
+      "origin_relative": "build/pursuit36-r4c-owned-spur-continuity-20261108",
+      "source_files": 263,
+      "tree_sha256": "444b5bac58915b9c84ed189b409122c9fa9246262afd16469821827ed73ab811",
+      "uncompressed_bytes": 6051480
+    },
+    {
+      "archive": "experimental-sources/pursuit37-r4c-native-recalc-command-20261108.tar.gz",
+      "archive_bytes": 1182456,
+      "archive_sha256": "0ac7f1d05de2b8a52402113359fd5abca395ce11abe60441ca7b13173a556715",
+      "name": "pursuit37-r4c-native-recalc-command-20261108",
+      "origin_relative": "build/pursuit37-r4c-native-recalc-command-20261108",
+      "source_files": 263,
+      "tree_sha256": "06a61c129405fba4db77be9531d37e89684f7cd430acb366fa6c9addb2cd0ac6",
+      "uncompressed_bytes": 6066042
+    },
+    {
+      "archive": "experimental-sources/pursuit38-r4c-physical-matrix-20261108.tar.gz",
+      "archive_bytes": 1211394,
+      "archive_sha256": "ca29299d316160b90714f19019a1a7edb3b41e0ccaa7264d37d5ef682385368f",
+      "name": "pursuit38-r4c-physical-matrix-20261108",
+      "origin_relative": "build/pursuit38-r4c-physical-matrix-20261108",
+      "source_files": 265,
+      "tree_sha256": "05a96d0a6502e5a38dfae9fd77f58b41865fd6dac66714ec4d697f9e35420164",
+      "uncompressed_bytes": 6201820
+    },
+    {
+      "archive": "experimental-sources/pursuit39-r4c-straight-ground-20261108.tar.gz",
+      "archive_bytes": 1216611,
+      "archive_sha256": "513707ac87f2c92f2262a142c49480910001674e0347f3d5b53fc5b7b3bccbc8",
+      "name": "pursuit39-r4c-straight-ground-20261108",
+      "origin_relative": "build/pursuit39-r4c-straight-ground-20261108",
+      "source_files": 266,
+      "tree_sha256": "24793f5572ca87ff35aca13c4e08ee28abbdf09891ef063b7487c24d1dca8c13",
+      "uncompressed_bytes": 6220199
+    },
+    {
+      "archive": "experimental-sources/pursuit40-r4c-early-v3-gate-20261108.tar.gz",
+      "archive_bytes": 1217751,
+      "archive_sha256": "3d3dead5e33a5aa2c1f08cb76ef147cd2e533ae4a77a2ef06375f1ce2cc62984",
+      "name": "pursuit40-r4c-early-v3-gate-20261108",
+      "origin_relative": "build/pursuit40-r4c-early-v3-gate-20261108",
+      "source_files": 267,
+      "tree_sha256": "b33860039626f6224ea7843b30c57a491c330e33e68f0fce2d561e0d8bff2166",
+      "uncompressed_bytes": 6226697
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "archive_bytes": 1218088,
+      "archive_sha256": "9529bf3d75143b9594548854b748417205ad60bcaa25e59724d7f6afc8c0e097",
+      "name": "pursuit41-r4c-straight-sprint-20261108",
+      "origin_relative": "build/pursuit41-r4c-straight-sprint-20261108",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "experimental-sources/pursuit42-r4c-planner-admission-20261108.tar.gz",
+      "archive_bytes": 1220281,
+      "archive_sha256": "40ef14e14d5ec03396fca60db5e04657edb551649f122d1fd053eef1ef55f0ed",
+      "name": "pursuit42-r4c-planner-admission-20261108",
+      "origin_relative": "build/pursuit42-r4c-planner-admission-20261108",
+      "source_files": 268,
+      "tree_sha256": "1a62b98f9eb4a0c8a937ac0f196d975f3b9f35ad2501ef27e3ac2b8603879049",
+      "uncompressed_bytes": 6238597
+    },
+    {
+      "archive": "experimental-sources/pursuit42-r4c-planner-admission-RED-20261108.tar.gz",
+      "archive_bytes": 1219914,
+      "archive_sha256": "1e078742ddd9f6e4512b4ee927f791fefcf7187858d29697f9e5f32d26bbe2d9",
+      "name": "pursuit42-r4c-planner-admission-RED-20261108",
+      "origin_relative": "build/pursuit42-r4c-planner-admission-RED-20261108",
+      "source_files": 268,
+      "tree_sha256": "490d63fbc240e8d22b4a0e91920896d22bb858b3540b7d0cbe1db5641c1a29fd",
+      "uncompressed_bytes": 6234001
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-control-strong-physical-gate-20261109.tar.gz",
+      "archive_bytes": 1227270,
+      "archive_sha256": "989053dfc735392aefa1dff70f0394b482a7eb79c8bb03c4fe8013821d6010bb",
+      "name": "pursuit43-r4c-control-strong-physical-gate-20261109",
+      "origin_relative": "build/pursuit43-r4c-control-strong-physical-gate-20261109",
+      "source_files": 268,
+      "tree_sha256": "fa273572d18a9caf6024a2260da59f561840042160dde1c5e897a9e9e759d6fe",
+      "uncompressed_bytes": 6271693
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-physical-gate-20261109.tar.gz",
+      "archive_bytes": 1230523,
+      "archive_sha256": "2fb678bb1c883c69d14711f7f140186dc937a9f7d1afdba87f4eb169d15dca4f",
+      "name": "pursuit43-r4c-fair-physical-gate-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-physical-gate-20261109",
+      "source_files": 270,
+      "tree_sha256": "26e3a951c91ed288dc706b6a473d8db8102fd7cf639c85169b9d4641a27c26fd",
+      "uncompressed_bytes": 6284777
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-physical-gate-support-absolute-fix-20261109.tar.gz",
+      "archive_bytes": 1230672,
+      "archive_sha256": "4c5f4370b67f5c2c775d3eae2791351b86cf96bd7ce7938de3fc4d2d5b463cfa",
+      "name": "pursuit43-r4c-fair-physical-gate-support-absolute-fix-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-physical-gate-support-absolute-fix-20261109",
+      "source_files": 270,
+      "tree_sha256": "8bed17bf7ae2ae35b3723cff5af412f4caabcdbd08faa0af8d20d693d2f75aba",
+      "uncompressed_bytes": 6285438
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-planner-20261109.tar.gz",
+      "archive_bytes": 1222883,
+      "archive_sha256": "7729b05a4c91dbcec0a123e686dd8e7625c7547785ec30eb71db474a55386fcb",
+      "name": "pursuit43-r4c-fair-planner-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-planner-20261109",
+      "source_files": 269,
+      "tree_sha256": "5b80ce716bcc2c4260d0b7d2d54267d08e3327a317c3e331a1a8b6c4c532247a",
+      "uncompressed_bytes": 6248294
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-profiler-20261109.tar.gz",
+      "archive_bytes": 1229073,
+      "archive_sha256": "6037d9e0fde0f88bdde610828afcfb43b5e9880daa1a014524ec0bad74881785",
+      "name": "pursuit43-r4c-fair-profiler-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-profiler-20261109",
+      "source_files": 270,
+      "tree_sha256": "b4bc0d76e1c4e4637c24de6a682d8713e248d8b595c11176e89b3e1f2237d85e",
+      "uncompressed_bytes": 6274531
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-reserve1-20261109.tar.gz",
+      "archive_bytes": 1224804,
+      "archive_sha256": "3c07151b6691007989397a33b07e10c8b7ff42daaa44e4462fc33a63b7828929",
+      "name": "pursuit43-r4c-fair-reserve1-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-reserve1-20261109",
+      "source_files": 269,
+      "tree_sha256": "80e975e213147f00d66e3be979b82ea1fe75253a31863adfe8c23317e4e52d12",
+      "uncompressed_bytes": 6255439
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-reserve1-physical485-20261109.tar.gz",
+      "archive_bytes": 1232285,
+      "archive_sha256": "2602b2f0948566ab64a70a68752e215142362a793c19629df3242fac2f551295",
+      "name": "pursuit43-r4c-fair-reserve1-physical485-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-reserve1-physical485-20261109",
+      "source_files": 270,
+      "tree_sha256": "0f9aa73c8337adf5333bab90b71aa185308bd210ea23dafdf85559332ff5d440",
+      "uncompressed_bytes": 6292583
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-strong-physical-gate-20261109.tar.gz",
+      "archive_bytes": 1232489,
+      "archive_sha256": "e143daa7bc3256f7e751415b699ce5b6b7aa61339b64d6cba54b3586fb9b0a46",
+      "name": "pursuit43-r4c-fair-strong-physical-gate-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-strong-physical-gate-20261109",
+      "source_files": 270,
+      "tree_sha256": "1667918861c3d8d5d70f79293ffc3fdcd70f6cf527b12387440c37c34dd2d8b3",
+      "uncompressed_bytes": 6293897
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-ticktrace-20261109.tar.gz",
+      "archive_bytes": 1232686,
+      "archive_sha256": "4fc50c7f2b657281bd62574272ff880bc571bfed2d7e2a2965163d575cbf9f86",
+      "name": "pursuit43-r4c-fair-ticktrace-20261109",
+      "origin_relative": "build/pursuit43-r4c-fair-ticktrace-20261109",
+      "source_files": 271,
+      "tree_sha256": "dda6f0057c61a2aec4bc6548b27a7232f490416ea8b161c00edbfee22ee472bc",
+      "uncompressed_bytes": 6290652
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-instrumented-diag-20261109.tar.gz",
+      "archive_bytes": 1221901,
+      "archive_sha256": "aec672a4597b0f479cd47058fd1321cb23bc26af2e431b2de9b2239c974ccf2a",
+      "name": "pursuit43-r4c-instrumented-diag-20261109",
+      "origin_relative": "build/pursuit43-r4c-instrumented-diag-20261109",
+      "source_files": 268,
+      "tree_sha256": "210cbfa5c7629a68c024bf35a93e432a4b82bf7c7b4e6b3c14fbf2a52cf13320",
+      "uncompressed_bytes": 6245225
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-physical-gate-20261109.tar.gz",
+      "archive_bytes": 1225140,
+      "archive_sha256": "57731cec4741d187d275ad3011e52492c8322bbe2ceaa7714f26fa2dfdd740db",
+      "name": "pursuit43-r4c-physical-gate-20261109",
+      "origin_relative": "build/pursuit43-r4c-physical-gate-20261109",
+      "source_files": 268,
+      "tree_sha256": "1be6d35dc6a90c2954e6d35d13a1cc2564985df5ac161a33a8f1e64dea969ba8",
+      "uncompressed_bytes": 6262573
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-physical-gate-support-absolute-fix-20261109.tar.gz",
+      "archive_bytes": 1225291,
+      "archive_sha256": "5b66949ed5e9e377ca45df83b41e40ad6aff20db15cc9a6cb2c8eea2f5f8e85b",
+      "name": "pursuit43-r4c-physical-gate-support-absolute-fix-20261109",
+      "origin_relative": "build/pursuit43-r4c-physical-gate-support-absolute-fix-20261109",
+      "source_files": 268,
+      "tree_sha256": "5f9c072f603913955494ae29e013d4a9cf19a0a4002fa60e893539eb1abfbf91",
+      "uncompressed_bytes": 6263234
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-primitive-overlays-20261109.tar.gz",
+      "archive_bytes": 1219745,
+      "archive_sha256": "2616b431c6ea09d8579c35b5c59c95edb1d86cd4d2ff73f3725d27eef7a4dd57",
+      "name": "pursuit43-r4c-primitive-overlays-20261109",
+      "origin_relative": "build/pursuit43-r4c-primitive-overlays-20261109",
+      "source_files": 268,
+      "tree_sha256": "7dceb253648ba9bc4904d6f81b88db107aba91a65baca0541947e120743bf18b",
+      "uncompressed_bytes": 6233949
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-search-reuse-20261109.tar.gz",
+      "archive_bytes": 1219557,
+      "archive_sha256": "719b0b64bee38ac0a023281f78c0a250bcc9c21aa1d7dfa66f5c8097f8ade786",
+      "name": "pursuit43-r4c-search-reuse-20261109",
+      "origin_relative": "build/pursuit43-r4c-search-reuse-20261109",
+      "source_files": 268,
+      "tree_sha256": "0ae540f45c02c58a23596fe0fa91777633df676812bfbad99579fa650cabc1ed",
+      "uncompressed_bytes": 6233494
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-search-reuse-gametest-observable-v2-20261109.tar.gz",
+      "archive_bytes": 1223902,
+      "archive_sha256": "0d7035db32edcee3db2a20f91ebfa4ba3a4015fa0c6bbfc705b449a6e59705fc",
+      "name": "pursuit43-r4c-search-reuse-gametest-observable-v2-20261109",
+      "origin_relative": "build/pursuit43-r4c-search-reuse-gametest-observable-v2-20261109",
+      "source_files": 269,
+      "tree_sha256": "8de83e8eac673df93ad29fc2e3d2e64a6f5f2c2ea0555eb46e0cae0a18a2c44d",
+      "uncompressed_bytes": 6252144
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-search-reuse-gametest-only-20261109.tar.gz",
+      "archive_bytes": 1222672,
+      "archive_sha256": "b470fc74906621080f1da6f90ee29e8ce74e4be75dcae9a6e106c697736c0bc4",
+      "name": "pursuit43-r4c-search-reuse-gametest-only-20261109",
+      "origin_relative": "build/pursuit43-r4c-search-reuse-gametest-only-20261109",
+      "source_files": 269,
+      "tree_sha256": "8447c91516c269a2f164e6b19d0ae6424ddfc704f36dfa718a40dd11867ca90b",
+      "uncompressed_bytes": 6247432
+    },
+    {
+      "archive": "experimental-sources/stage2-focused-20261103.tar.gz",
+      "archive_bytes": 678564,
+      "archive_sha256": "026e4a3f5fae8a4072d3525dadde020ca1d0899c839e95efc4cc50e0319a5c05",
+      "name": "stage2-focused-20261103",
+      "origin_relative": "build/stage2-focused-20261103",
+      "source_files": 241,
+      "tree_sha256": "eb1f9e216df284a5bc3b062e221372c5c5dcc80830785ec0b6c7c1ad12cc7857",
+      "uncompressed_bytes": 3706135
+    },
+    {
+      "archive": "experimental-sources/stage3-optimized-20261103.tar.gz",
+      "archive_bytes": 679801,
+      "archive_sha256": "b58f0358d00d69becb00a14ec48727fece4610d56cfd36399a2fb0af7ae621f5",
+      "name": "stage3-optimized-20261103",
+      "origin_relative": "build/stage3-optimized-20261103",
+      "source_files": 242,
+      "tree_sha256": "8bd5d89e3e321799ba381b89439746304beccf6815918953091e9ccbb4521457",
+      "uncompressed_bytes": 3712318
+    },
+    {
+      "archive": "experimental-sources/stage3-profile-20261103.tar.gz",
+      "archive_bytes": 679581,
+      "archive_sha256": "aebec4f34c0af2d6ab8fa5f1b7272e55a4def806fa768319df3417016b5403ba",
+      "name": "stage3-profile-20261103",
+      "origin_relative": "build/stage3-profile-20261103",
+      "source_files": 242,
+      "tree_sha256": "96595e2fc42307b0ceb2b2b4c93a59b5c66b825577fe1d6fd130e50cb253c02d",
+      "uncompressed_bytes": 3710695
+    },
+    {
+      "archive": "experimental-sources/stage4-carpet-20261103.tar.gz",
+      "archive_bytes": 678733,
+      "archive_sha256": "35e4469bee239665751dc8738d767896ac7be07208b9695980bc0e5a9cabb6b3",
+      "name": "stage4-carpet-20261103",
+      "origin_relative": "build/stage4-carpet-20261103",
+      "source_files": 241,
+      "tree_sha256": "dd4ad81eb377c895511ff0ba8f74b720d847e1476711214ad23e37fdb9120ea0",
+      "uncompressed_bytes": 3707447
+    }
+  ]
+}

@@ -32,10 +32,15 @@ public final class ModEntities {
 	}
 
 	public static void register() {
-		registerArchetype(SCATTERED_CROSSED, ScatteredCrossedEntity.createAttributes(), PressureSettings.getScatteredSpawnWeight(), 1, PressureSettings.getMaxScatteredGroupSize());
-		registerArchetype(PACK_CROSSED, PackCrossedEntity.createAttributes(), PressureSettings.getPackSpawnWeight(), 2, PressureSettings.getMaxPackGroupSize());
-		registerArchetype(HUNTER_CROSSED, HunterCrossedEntity.createAttributes(), PressureSettings.getHunterSpawnWeight(), 3, PressureSettings.getMaxHunterGroupSize());
-		registerArchetype(NAMED_CREW_CROSSED, NamedCrewCrossedEntity.createAttributes(), PressureSettings.getNamedCrewSpawnWeight(), 4, PressureSettings.getMaxNamedCrewGroupSize());
+		// Wilderness encounters stay rare relative to vanilla monsters. Default
+		// group-size-adjusted weights yield about 90% Scattered individual mobs.
+		int wildWeight = PressureSettings.getWildCrossedSpawnWeight();
+		int packWeight = wildWeight == 0 ? 0 : Math.max(1, Math.round(wildWeight / 19.0F));
+		int scatteredWeight = Math.max(0, wildWeight - packWeight);
+		registerArchetype(SCATTERED_CROSSED, ScatteredCrossedEntity.createAttributes(), scatteredWeight, 1, PressureSettings.getMaxScatteredGroupSize());
+		registerArchetype(PACK_CROSSED, PackCrossedEntity.createAttributes(), packWeight, 2, PressureSettings.getMaxPackGroupSize());
+		registerArchetype(HUNTER_CROSSED, HunterCrossedEntity.createAttributes(), 0, 3, PressureSettings.getMaxHunterGroupSize());
+		registerArchetype(NAMED_CREW_CROSSED, NamedCrewCrossedEntity.createAttributes(), 0, 4, PressureSettings.getMaxNamedCrewGroupSize());
 	}
 
 	private static <T extends Crossed> EntityType<T> registerType(String name, EntityType.EntityFactory<T> factory) {
@@ -60,7 +65,7 @@ public final class ModEntities {
 				entityType,
 				SpawnLocationTypes.ON_GROUND,
 				Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,
-				HostileEntity::canSpawnIgnoreLightLevel);
+					HostileEntity::canSpawnInDark);
 		if (spawnWeight <= 0 || maxGroupSize <= 0) {
 			return;
 		}

@@ -205,6 +205,19 @@ public final class CrossedObjectiveProviders {
 		if (leader == null || leader == mob) {
 			return null;
 		}
+		if (mob.hasRecentDirectPlayerSearchEvidence(Long.MAX_VALUE)) {
+			// The active search lifetime already bounds this firsthand observation.
+			// Do not replace a personally witnessed player position with a leader's
+			// older operation or copied search waypoint. The local SEARCH provider follows.
+			return null;
+		}
+		if (leader.hasActiveLastKnownTargetSearch()) {
+			// The leader's own SEARCH precedes its still-active HUNT. Followers must
+			// investigate the same recent evidence rather than splitting off toward
+			// the operation's older travel waypoint. Keep the shared null token.
+			return coordinate(mob, TraversalObjective.Kind.SEARCH, null, leader.getLastKnownTargetPos(), 4.0D,
+					false, mob.getEffectiveHuntingPartyInvestigateSpeed());
+		}
 		if (leader.hasActiveHuntingPartyInvestigation()) {
 			if (leader.hasMarkedHuntingPartyInvestigationReached()) {
 				return null;
@@ -214,13 +227,6 @@ public final class CrossedObjectiveProviders {
 					raid == null ? mob.getHuntingPartyId() : raid, leader.getHuntingPartyInvestigationTarget(), 4.0D,
 					raid != null, mob.getEffectiveHuntingPartyInvestigateSpeed());
 		}
-			if (leader.hasActiveLastKnownTargetSearch()) {
-				// Preserve the source objective identity. The leader's own SEARCH uses a
-				// null token; inventing the leader UUID here makes otherwise-identical
-				// leader/follower keys diverge and disables route/sector sharing.
-				return coordinate(mob, TraversalObjective.Kind.SEARCH, null, leader.getLastKnownTargetPos(), 4.0D,
-						false, mob.getEffectiveHuntingPartyInvestigateSpeed());
-			}
 			if (leader.hasActiveVillageWarningInvestigation()) {
 				// INVESTIGATION likewise has no source token. Group/scope validation is
 				// what authorizes the copied evidence, not a synthetic objective UUID.

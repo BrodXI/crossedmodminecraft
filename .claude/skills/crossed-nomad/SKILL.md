@@ -9,6 +9,13 @@ Operational rules for this repo. `HANDOFF.md` is the history/state reference; re
 
 **Source of truth:** `HANDOFF.md` records known state, but it can go stale. When it conflicts with the working tree, git state, source, test results, or live deployment evidence, investigate the discrepancy. Once verified, current evidence is authoritative.
 
+## Standing quality-first / reverse-engineering requirement (2026-10-11)
+
+- The user explicitly chose **maximum quality regardless of token consumption**. Do not cut analysis, decompilation, relevant agents/skills, code review or tests to save tokens. Use the depth that materially improves the result; avoid only redundant work that adds no evidence.
+- Before significant physics, parkour, AI or Minecraft movement changes, proactively inspect the **exact installed-version mapped/decompiled vanilla implementation and relevant mod bytecode** when helpful, with Universal Modder, REA, `javap`, Vineflower or Ghidra as appropriate. Verify physics constants, call/tick order and existing execution/prediction parity rather than assuming.
+- Differentiate (1) mapped source/decompilation, (2) bytecode/static reverse engineering, (3) artifact-integrity inspection, and (4) actual GameTest/live Minecraft outcomes. Do not claim a tool performed a deeper analysis than it did. Record useful evidence/method names in the durable docs and test the first wrong state transition.
+- Do not weaken existing world-physics, safety, single MOVE owner, no duplicate GameTest runner, authorized sub-phase, saved-world or guarded backup/deployment requirements. Full policy: `docs/AI_WORKFLOW.md`; available external skills: `docs/AGENT_SKILLS.md`.
+
 ## Before meaningful edits
 
 1. `git status --short --branch` and `git diff --stat`. Dirty and untracked files may be the user's in-progress work.
@@ -85,6 +92,7 @@ After a substantial **validated** milestone, update the affected factual parts o
 
 ## Tool routing
 
-- IntelliJ MCP (`mcp__idea__*`): symbols, `analyze_calls`, `rename_refactoring`, inspections, and `xdebug_*` on the Minecraft Client / Gametest run configs.
+- JDTLS LSP and Serena: Java symbols, references, diagnostics and navigation when the tools are available. Activate the Crossed project in Serena before making project-specific symbol calls.
+- IntelliJ MCP (`mcp__idea__*`): IDE inspections, call analysis, refactoring and debugger/run configurations when IntelliJ is open and its local MCP endpoint is reachable. An offline IDE endpoint is not a blocker for the other tools.
 - Gradle MCP: builds, tests, and vanilla/Yarn sources (`read_dependency_sources`).
-- Context7 `/websites/fabricmc_net_1_21_1` or `/fabricmc/fabric-api` for Fabric docs. Graphify for architecture and impact.
+- Context7 `/websites/fabricmc_net_1_21_1` or `/fabricmc/fabric-api` for Fabric docs. Graphify for architecture and impact; run `graphify update .` if the code graph predates major source changes. See `docs/AGENT_SKILLS.md` for verified integrations and known limitations.

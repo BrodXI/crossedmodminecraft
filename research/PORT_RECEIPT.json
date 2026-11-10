@@ -1,0 +1,30 @@
+{
+  "current_worktree_goal_sha256": "e7011de111729f44d0aa76e2492ee394c7491610e7573cc57f96686e50dc8119",
+  "migration_exclusions": [
+    "Minecraft worlds",
+    "Prism instances",
+    "production server",
+    "server.properties",
+    "RCON passwords",
+    "build outputs",
+    "Gradle caches",
+    "local agent state"
+  ],
+  "schema": 1,
+  "snapshot_origin_branch": "feature/parkour-pursuit",
+  "source_copy_byte_identical": true,
+  "source_file_counts": {
+    ".claude/skills": 1,
+    "docs": 37,
+    "src": 248,
+    "tools": 2
+  },
+  "source_head_before_migration": "a374ee4",
+  "source_tree_sha256": {
+    ".claude/skills": "fd34cd1e6179e4bb71bfc75069b471376454f3ab48a3447f8b7fdd6f1b37b268",
+    "docs": "81132c564ec2075063268a066d81cacdbf3f6caa092984d2247763b63733a024",
+    "src": "93c63858efa573e2d531ae15ebd6782e228f21191e5e178d7888573949cf6851",
+    "tools": "2ac9a6aee26f33402ab762e92a3af43af9d4ce213ccf091a1bd5b658dc3de9c4"
+  },
+  "status": "SOURCE_MIGRATION_ONLY_NOT_RELEASE_QUALIFIED"
+}

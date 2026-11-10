@@ -92,3 +92,14 @@ This is an unofficial fan-made project. It is not affiliated with, sponsored by,
 ## License
 
 No open-source license is granted for this repository at this time. The project metadata currently marks the mod as **All Rights Reserved**.
+
+## Private GitHub cloud development (November 2026 migration)
+
+The active cloud-development branch is `cloud/full-port-20261109`, created in a separate Git worktree so the original working directory, experimental worlds, installed Prism mod and normal Minecraft server are untouched.
+
+- **Actions → Crossed build and JUnit** builds the Fabric mod and runs JUnit on source changes. A downloadable JAR and test reports appear in each workflow's artifact list.
+- **Actions → Crossed Fabric GameTests (manual)** starts a headless Fabric GameTest runner only on explicit request to conserve private-repository compute. It accepts an optional archived experiment name from `research/EXPERIMENT_SNAPSHOT_MANIFEST.json`.
+- **Code → Codespaces → Create codespace** creates a Linux/Java 21 development environment from `.devcontainer/` if Codespaces is enabled on the account.
+- **Research archives** under `research/` preserve source-only snapshots of experiments and P43 structured evidence; inspect `research/README.md` and the manifest before restoring.
+
+This Git migration does **not** deploy a mod, change the protected local Minecraft server, or establish that the latest experimental pursuit code passes its full physical release gate. It excludes worlds, local secrets and Gradle caches; selected P43 experiment logs are preserved in a separate research archive, not as loose files.

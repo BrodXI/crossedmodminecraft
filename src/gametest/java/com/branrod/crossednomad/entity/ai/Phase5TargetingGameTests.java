@@ -55,6 +55,59 @@ import net.minecraft.world.World;
 /** Real player-list and priority-targeting paths, with no target-selector disabling helper. */
 public final class Phase5TargetingGameTests implements FabricGameTest {
 	private static final String LARGE_EMPTY_STRUCTURE = "crossed_nomad_gametest:large_empty";
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "named_hidden_forest_canopy_acquisition", tickLimit = 90, required = true)
+	public void nearbyHiddenPlayerOnRealLeavesTriggersNamedPursuitWithoutWallVision(TestContext c) {
+		for (int x = 5; x <= 20; x++) {
+			for (int z = 5; z <= 13; z++) {
+				c.setBlockState(new BlockPos(x, 7, z), Blocks.STONE);
+			}
+		}
+		for (int y = 8; y <= 13; y++) {
+			c.setBlockState(new BlockPos(15, y, 9), Blocks.OAK_LOG);
+		}
+		for (int x = 12; x <= 18; x++) {
+			for (int z = 7; z <= 11; z++) {
+				c.setBlockState(new BlockPos(x, 13, z), Blocks.OAK_LEAVES);
+			}
+		}
+		// A leaves-filled line of sight must not be replaced by a successful
+		// natural vanilla route: the only admission here is the new close foliage
+		// cue. The tree is six blocks above the actor, not merely a level obstacle.
+		for (int y = 10; y <= 12; y++) {
+			for (int z = 7; z <= 11; z++) {
+				c.setBlockState(new BlockPos(12, y, z), Blocks.OAK_LEAVES);
+			}
+		}
+		NamedCrewCrossedEntity named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
+				new BlockPos(7, 8, 9));
+		named.setPersistent();
+		named.setAiDisabled(true);
+		named.setOnGround(true);
+		PlayerFixture fixture = player(c, new BlockPos(17, 14, 9));
+		ServerPlayerEntity canopyPlayer = fixture.player();
+		guarded(c, named, () -> {
+			c.assertTrue(!named.canSee(canopyPlayer),
+					"fixture must really hide the player behind solid leaves");
+			c.assertTrue(c.getBlockState(new BlockPos(17, 13, 9)).isOf(Blocks.OAK_LEAVES)
+						&& !canopyPlayer.isSneaking()
+						&& canopyPlayer.getY() - named.getY() >= 2.5D,
+					"fixture requires a nonsneaking elevated player on actual foliage");
+			named.age = Math.floorMod(-named.getId(), 10);
+			invokePriority(named);
+			c.assertTrue(named.getTarget() == canopyPlayer
+					&& named.isValidLiveTarget(canopyPlayer),
+					"FIRST WRONG TRANSITION: locally hidden canopy player must start Named pursuit");
+			TraversalObjective objective = named.getTraversalGoal().rawObjective();
+			c.assertTrue(objective != null && objective.kind() == TraversalObjective.Kind.PURSUIT
+					&& objective.target() == canopyPlayer,
+					"the detected canopy presence must become real route ownership, not a phantom goal");
+		}, fixture);
+		fixture.close(c);
+		named.discard();
+		c.complete();
+	}
     private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("crossed_phase5_targeting",
             Comparator.comparingLong(ChunkPos::toLong), 400);
 
@@ -331,14 +384,17 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 						c.assertTrue(hunter.getTarget() == player,
 								"fixture must establish an observable assigned V2 player before the full entity tick");
 
-								// Force this tick onto the 10-tick priority-target cadence without also
-								// landing on Hunter's independent 40-tick activity-trace LOS sample.
-								hunter.age = 10 + Math.floorMod(-hunter.getId(), 10);
+								// Hit both the priority-target and pursuit-audio cadence, while
+								// avoiding the independent 40-tick activity-trace sample. The audio
+								// must reuse the already admitted assigned-player observation.
+								hunter.age = 20 + Math.floorMod(-hunter.getId(), 40);
 							hunter.resetAssignedLosChecks();
 							hunter.tick();
 
 						c.assertEquals(Math.floorMod(hunter.age + hunter.getId(), 10), 0,
 								"fixture must exercise the periodic priority-target phase inside this full entity tick");
+						c.assertEquals(Math.floorMod(hunter.age + hunter.getId(), 40), 20,
+								"fixture must also exercise pursuit-audio cadence without the activity LOS sample");
 							c.assertEquals(hunter.rawAssignedLosChecks, 1,
 									"post-super tickAssigned, player-memory getTarget, and priority targeting must discard the pre-super cache then share one fresh LOS admission");
 						c.assertTrue(hunter.getTarget() == player,

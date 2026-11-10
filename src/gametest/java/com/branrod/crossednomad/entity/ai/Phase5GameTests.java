@@ -21,8 +21,11 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.MovementType;
 import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.ai.pathing.PathNodeType;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameMode;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.server.world.ChunkTicketType;
@@ -36,6 +39,311 @@ public final class Phase5GameTests implements FabricGameTest {
 	private static final String LARGE_EMPTY_STRUCTURE = "crossed_nomad_gametest:large_empty";
 	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("crossed_phase5",
 				Comparator.comparingLong(ChunkPos::toLong), 600);
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "named_sustained_same_height_crowd_cliff", tickLimit = 260, required = true)
+	public void crowdedNamedMustNotWalkOffWhenPlayerIsBeyondUnsupportedCrown(TestContext c) {
+		for (int x = 4; x <= 16; x++) {
+			for (int z = 3; z <= 10; z++) {
+				c.setBlockState(new BlockPos(x, 7, z),
+						Blocks.OAK_LEAVES.getDefaultState().with(net.minecraft.block.LeavesBlock.PERSISTENT, true));
+			}
+		}
+		var player = c.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(8.5D, 8.0D, 13.5D)), 0, 0);
+		player.setInvulnerable(true);
+		player.setNoGravity(true);
+		player.setOnGround(false);
+		List<Crossed> pursuers = new java.util.ArrayList<>();
+		for (int i = 0; i < 8; i++) {
+			Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
+					new BlockPos(7 + i % 4, 8, 5 + i / 4));
+			GameTestEntityAccess.restoreDefaultGoals(named);
+			GameTestEntityAccess.clearTargetGoals(named);
+			named.setOnGround(true);
+			named.setPersistent();
+			named.setTarget(player);
+			pursuers.add(named);
+		}
+		boolean[] approachedLip = {false};
+		c.runAtEveryTick(() -> {
+			for (Crossed named : pursuers) {
+				Vec3d relative = c.getRelative(named.getPos());
+				c.assertTrue(named.isAlive() && relative.y >= 7.7D
+						&& named.fallDistance <= named.getMaximumPlannedDrop() + 0.75F,
+						"FIRST WRONG TRANSITION: a crowded Named walked off the unsupported player-side rim: "
+								+ relative + " tick=" + c.getTick() + " " + named.getTraversalGoal().getDebugSummary());
+				approachedLip[0] |= relative.z >= 9.0D;
+			}
+			if (c.getTick() >= 210L) {
+				c.assertTrue(approachedLip[0],
+						"fixture must actually bring the crowd to the live unsupported-target rim");
+				pursuers.forEach(Crossed::discard);
+				player.discard();
+				c.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "named_same_height_side_cliff_brake", required = true)
+	public void sameHeightPlayerBeyondCanopyRimCannotCommandUncertifiedFall(TestContext c) {
+		for (int x = 6; x <= 11; x++) {
+			for (int z = 6; z <= 9; z++) {
+				c.setBlockState(new BlockPos(x, 7, z), Blocks.OAK_LEAVES);
+			}
+		}
+		var player = c.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(8.5D, 8.0D, 13.5D)), 0, 0);
+		player.setInvulnerable(true);
+		player.setOnGround(true);
+		Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 8, 9));
+		GameTestEntityAccess.clearTargetGoals(named);
+		BlockPos rim = c.getAbsolutePos(new BlockPos(8, 8, 9));
+		named.refreshPositionAndAngles(rim.getX() + 0.5D, rim.getY(), rim.getZ() + 0.55D, 0, 0);
+		named.setOnGround(true);
+		named.setTarget(player);
+		c.assertTrue(named.getY() == player.getY(),
+				"regression requires a same-height player, not the previously handled low target");
+		CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+		control.moveTo(named.getX(), named.getY(), named.getZ() + 3.0D, 1.2D);
+		c.assertTrue(control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+				"FIRST WRONG TRANSITION: a same-height player outside the leaf edge is not a certified landing");
+		named.setVelocity(0.0D, 0.0D, 0.18D);
+		control.tick();
+		c.assertTrue(named.getVelocity().horizontalLengthSquared() < 1.0E-12D,
+				"an unsafe uncommitted MOVE_TO must remove its outward horizontal impulse");
+		double rimZ = named.getZ();
+		named.move(MovementType.SELF, new Vec3d(0.0D, 0.0D, 1.1D));
+		c.assertTrue(Math.abs(named.getZ() - rimZ) < 1.0E-6D,
+				"FIRST WRONG TRANSITION: actual physics must reject accumulated outward travel");
+
+		// The next stand is now genuinely supported: no blanket player-position ban.
+		c.setBlockState(new BlockPos(8, 7, 10), Blocks.OAK_LEAVES);
+		named.move(MovementType.SELF, new Vec3d(0.0D, 0.0D, 0.2D));
+		c.assertTrue(named.getZ() > rimZ + 0.15D,
+				"supported physical movement must remain permitted after the edge changes");
+		control.moveTo(named.getX(), named.getY(), named.getZ() + 3.0D, 1.2D);
+		c.assertTrue(!control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+				"a real, loaded adjacent stand permits ordinary supported pursuit");
+		named.discard();
+		player.discard();
+		c.complete();
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "named_rim_approach_predictive_guard", required = true)
+	public void playerApproachingCanopyLipCannotDrawNamedOverLastSupport(TestContext c) {
+		for (int x = 6; x <= 11; x++) {
+			for (int z = 6; z <= 9; z++) {
+				c.setBlockState(new BlockPos(x, 7, z), Blocks.OAK_LEAVES);
+			}
+		}
+		var player = c.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(8.5D, 8.0D, 9.7D)), 0, 0);
+		player.setInvulnerable(true);
+		player.setOnGround(true);
+		Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 8, 9));
+		GameTestEntityAccess.clearTargetGoals(named);
+		BlockPos rim = c.getAbsolutePos(new BlockPos(8, 8, 9));
+		named.refreshPositionAndAngles(rim.getX() + 0.5D, rim.getY(), rim.getZ() + 0.55D, 0, 0);
+		named.setOnGround(true);
+		named.setTarget(player);
+		c.assertTrue(CrossedMotionModel.isSafeParkourStand(c.getWorld(), player.getBlockPos(), named.getWidth()),
+				"fixture requires player center still within the supported outer leaf block");
+		CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+		control.moveTo(named.getX(), named.getY(), named.getZ() + 3.0D, 1.2D);
+		c.assertTrue(control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+				"FIRST WRONG TRANSITION: near-lip target must not authorize next unsupported ground step");
+		double rimZ = named.getZ();
+		named.move(MovementType.SELF, new Vec3d(0.0D, 0.0D, 0.8D));
+		c.assertTrue(Math.abs(named.getZ() - rimZ) < 1.0E-6D,
+				"final physics must reject outgoing travel before player center fully leaves leaf block");
+		c.setBlockState(new BlockPos(8, 7, 10), Blocks.OAK_LEAVES);
+		c.assertTrue(!control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+				"newly supported ground must immediately restore ordinary movement");
+		named.move(MovementType.SELF, new Vec3d(0.0D, 0.0D, 0.2D));
+		c.assertTrue(named.getZ() > rimZ + 0.15D,
+				"new support must allow actual physics movement");
+		named.discard();
+		player.discard();
+		c.complete();
+	}
+
+		@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+				batchId = "named_elevated_tree_step_edge_guard", required = true)
+		public void solidOneBlockTreeApproachStepDoesNotLookLikeUnsupportedCliff(TestContext c) {
+			// Reproduced on a real server: a Named on a newly placed pillar support
+			// was unable to walk onto a single adjacent cobblestone step toward a
+			// player up in an oak canopy. Its ground guard only probed y and below.
+			BlockPos actorFeet = new BlockPos(7, 8, 7);
+			BlockPos stepBlock = actorFeet.east();
+			c.setBlockState(actorFeet.down(), Blocks.STONE);
+			c.setBlockState(stepBlock, Blocks.COBBLESTONE);
+			c.setBlockState(new BlockPos(11, 12, 7), Blocks.OAK_LEAVES);
+			var player = c.createMockPlayer(GameMode.SURVIVAL);
+			player.refreshPositionAndAngles(
+					Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(11, 13, 7))), 0, 0);
+			player.setInvulnerable(true);
+			player.setOnGround(true);
+			Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, actorFeet);
+			GameTestEntityAccess.clearTargetGoals(named);
+			named.setOnGround(true);
+			named.setTarget(player);
+			CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+			BlockPos highStand = stepBlock.up();
+			c.assertTrue(CrossedMotionModel.isSafeParkourStand(c.getWorld(),
+					c.getAbsolutePos(highStand), named.getWidth()),
+					"fixture requires a real body-clear, one-block elevated step");
+			control.moveTo(c.getAbsolutePos(highStand).getX() + 0.5D,
+					c.getAbsolutePos(highStand).getY(),
+					c.getAbsolutePos(highStand).getZ() + 0.5D, 1.2D);
+			c.assertTrue(!control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+					"FIRST WRONG TRANSITION: a solid adjacent step with safe upper stand must not be treated as a canopy void");
+			c.assertTrue(!control.mustBrakeUncertifiedPhysicalStep(new Vec3d(0.13D, 0, 0)),
+					"the physical collision guard must also permit a real adjacent ascent");
+
+			// The same elevated player must NOT license an unsupported sideways
+			// run out over the adjacent leaf edge. One safe high block never proves
+			// that a far gap or a diagonal skip can be walked.
+			control.moveTo(named.getX(), named.getY(), named.getZ() + 3.0D, 1.2D);
+			c.assertTrue(control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+					"high target must not weaken the adjacent unsupported-rim brake");
+			c.assertTrue(control.mustBrakeUncertifiedPhysicalStep(new Vec3d(0.0D, 0.0D, 0.13D)),
+					"final physics must still refuse unsupported lateral motion");
+			named.discard();
+			player.discard();
+			c.complete();
+		}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "named_targetless_crown_search_brake", required = true)
+	public void namedWithoutLiveTargetCannotWalkOffWhileSearchingLastKnownCrown(TestContext c) {
+		for (int x = 6; x <= 11; x++) {
+			for (int z = 6; z <= 9; z++) {
+				c.setBlockState(new BlockPos(x, 7, z), Blocks.OAK_LEAVES);
+			}
+		}
+		Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 8, 9));
+		GameTestEntityAccess.clearTargetGoals(named);
+		BlockPos rim = c.getAbsolutePos(new BlockPos(8, 8, 9));
+		named.refreshPositionAndAngles(rim.getX() + 0.5D, rim.getY(), rim.getZ() + 0.55D, 0, 0);
+		named.setOnGround(true);
+		c.assertTrue(named.getTarget() == null,
+				"fixture must reproduce target=null rather than an active player chase");
+		named.startLastKnownTargetSearch(c.getAbsolutePos(new BlockPos(8, 8, 13)));
+		c.assertTrue(named.hasActiveLastKnownTargetSearch(),
+				"fixture must carry actual player-position search evidence after direct target loss");
+		CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+		control.moveTo(named.getX(), named.getY(), named.getZ() + 3.0D, 1.2D);
+		c.assertTrue(control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+				"FIRST WRONG TRANSITION: targetless search cannot disable physical edge safety");
+		double rimZ = named.getZ();
+		named.move(MovementType.SELF, new Vec3d(0.0D, 0.0D, 1.1D));
+		c.assertTrue(Math.abs(named.getZ() - rimZ) < 1.0E-6D,
+				"targetless Named physical move must not cross unsupported canopy rim");
+		c.setBlockState(new BlockPos(8, 7, 10), Blocks.OAK_LEAVES);
+		c.assertTrue(!control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal()),
+				"supported adjacent stand immediately restores movement without a live target");
+		named.move(MovementType.SELF, new Vec3d(0.0D, 0.0D, 0.2D));
+		c.assertTrue(named.getZ() > rimZ + 0.15D,
+				"physical search movement stays functional after support is placed");
+		named.discard();
+		c.complete();
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "route_v3_wall_is_not_a_gap", required = true)
+	public void solidTallWallCannotBePlannedAsAnAirborneJump(TestContext c) {
+		BlockPos from = new BlockPos(5, 8, 8);
+		BlockPos middle = from.east();
+		BlockPos landing = middle.east();
+		c.setBlockState(from.down(), Blocks.STONE);
+		c.setBlockState(landing.down(), Blocks.STONE);
+		c.setBlockState(middle.down(), Blocks.STONE);
+		c.setBlockState(middle, Blocks.OAK_PLANKS);
+		c.setBlockState(middle.up(), Blocks.OAK_PLANKS);
+		c.setBlockState(middle.up(2), Blocks.OAK_PLANKS);
+		Crossed mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, from);
+		mob.setOnGround(true);
+		BlockPos start = c.getAbsolutePos(from);
+		BlockPos destination = c.getAbsolutePos(landing);
+		CrossedRouteWorldView blocked = new CrossedRouteWorldView(
+				c.getWorld(), mob, destination, 1.27D, c.getWorld().getTime());
+		c.assertTrue(!blocked.jumpIntermediateHeadroom(start, destination),
+				"FIRST WRONG TRANSITION: full-height wall must never be treated as an open parkour gap");
+		c.assertTrue(blocked.neighbors(start).stream().noneMatch(edge ->
+				edge.to().equals(destination) && (edge.action() == CrossedRoutePlanner.Action.JUMP
+						|| edge.action() == CrossedRoutePlanner.Action.SPRINT_JUMP)),
+				"wall-to-wall V3 shortcuts must not repeatedly preempt a valid physical mining plan");
+		// A freshly opened but UNSUPPORTED middle cell must remain eligible for
+		// the existing collision-aware jump simulation; this filter is not a
+		// blanket ban on jumps across real gaps.
+		c.setBlockState(middle, Blocks.AIR);
+		c.setBlockState(middle.up(), Blocks.AIR);
+		c.setBlockState(middle.up(2), Blocks.AIR);
+		c.setBlockState(middle.down(), Blocks.AIR);
+		CrossedRouteWorldView open = new CrossedRouteWorldView(
+				c.getWorld(), mob, destination, 1.27D, c.getWorld().getTime());
+		c.assertTrue(open.jumpIntermediateHeadroom(start, destination),
+				"one-block unsupported air gap must still admit real jump physics");
+		mob.discard();
+		c.complete();
+	}
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "nearby_player_cage_exact_breach", required = true)
+	public void nearbyPlayerBehindFourHighOakWallGetsCompleteTwoBlockBreach(TestContext c) {
+		for (int x = 4; x <= 14; x++) {
+			for (int z = 3; z <= 12; z++) {
+				c.setBlockState(new BlockPos(x, 7, z), Blocks.STONE);
+			}
+		}
+		for (int x = 6; x <= 11; x++) {
+			for (int z = 5; z <= 11; z++) {
+				for (int y = 8; y <= 11; y++) {
+					boolean shell = x == 6 || x == 11 || z == 5 || z == 11 || y == 11;
+					c.setBlockState(new BlockPos(x, y, z), shell ? Blocks.OAK_PLANKS : Blocks.AIR);
+				}
+			}
+		}
+		BlockPos actorLocal = new BlockPos(12, 8, 8);
+		BlockPos playerLocal = new BlockPos(10, 8, 8);
+		BlockPos entrance = new BlockPos(11, 8, 8);
+		var player = c.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(c.getAbsolute(Vec3d.ofBottomCenter(playerLocal)), 0, 0);
+		player.setInvulnerable(true);
+		player.setOnGround(true);
+		Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, actorLocal);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.setAiDisabled(true);
+		named.setOnGround(true);
+		named.setTarget(player);
+		BlockPos entranceAbsolute = c.getAbsolutePos(entrance);
+		c.assertTrue(!named.canSee(player)
+				&& c.getBlockState(entrance).isOf(Blocks.OAK_PLANKS)
+				&& c.getBlockState(entrance.up()).isOf(Blocks.OAK_PLANKS),
+				"fixture must enclose the player behind a real two-high solid wall");
+		var route = CrossedTerrainPlanner.findExactMutationPlan(named,
+				c.getAbsolutePos(playerLocal), true, true, false,
+				Set.of(), 1.0D, 1).orElse(null);
+		c.assertTrue(route != null && route.reachesGoal(),
+				"FIRST WRONG TRANSITION: a nearby player behind breakable oak needs a complete, bounded approach route");
+		List<TerrainAction> breaks = route.actions().stream()
+				.filter(action -> action.type() == ActionType.BREAK).toList();
+		c.assertTrue(breaks.size() == 2
+				&& breaks.get(0).blockPos().equals(entranceAbsolute.up())
+				&& breaks.get(1).blockPos().equals(entranceAbsolute)
+				&& breaks.stream().allMatch(action -> action.sourcePos().equals(c.getAbsolutePos(actorLocal)))
+				&& route.endpoint().equals(entranceAbsolute),
+				"bounded exact planner must certify only the actual two-block east-wall aperture: " + route);
+		c.assertTrue(c.getBlockState(entrance).isOf(Blocks.OAK_PLANKS)
+				&& c.getBlockState(entrance.up()).isOf(Blocks.OAK_PLANKS),
+				"planning is read-only; real executor alone may change the wall");
+		named.discard();
+		player.discard();
+		c.complete();
+	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_reuse")
 	public void followerReusesIndependentRouteAfterFreshFailure(TestContext c) {

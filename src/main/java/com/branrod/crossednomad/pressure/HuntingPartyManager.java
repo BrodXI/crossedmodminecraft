@@ -13,6 +13,7 @@ import java.util.UUID;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.CrossedTierGroups;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedSpawnHelper;
 
@@ -201,7 +202,12 @@ public final class HuntingPartyManager {
 			return 0;
 		}
 
-		PressureBand band = forced && profile.band() == PressureBand.NONE ? PressureBand.MEDIUM : profile.band();
+			PlayerProgressionManager.Stage progression = forced
+					? PlayerProgressionManager.Stage.ADVANCED : PlayerProgressionManager.getStage(player);
+			PressureBand band = forced && profile.band() == PressureBand.NONE ? PressureBand.MEDIUM : profile.band();
+			if (!forced) {
+				band = capForProgression(band, progression);
+			}
 		BlockPos targetPos = getTargetAreaPos(world, targetChunk, player.getBlockY());
 		Optional<BlockPos> spawnPos = CrossedSpawnHelper.findHuntingPartySpawn(world, player, targetPos, random);
 
@@ -209,7 +215,7 @@ public final class HuntingPartyManager {
 			return 0;
 		}
 
-		int spawned = spawnGroup(world, spawnPos.get(), targetPos, band, player, random);
+			int spawned = spawnGroup(world, spawnPos.get(), targetPos, band, progression, player, random);
 
 		if (spawned > 0) {
 			long cooldownUntil = worldTime + getCooldownTicks(profile, band, random);
@@ -244,12 +250,19 @@ public final class HuntingPartyManager {
 			BlockPos spawnOrigin,
 			BlockPos targetPos,
 			PressureBand band,
+			PlayerProgressionManager.Stage progression,
 			ServerPlayerEntity huntedPlayer,
 			Random random) {
 		UUID partyId = UUID.randomUUID();
 		int targetSize = getGroupSize(band, random);
 		int maxGroupSize = PressureSettings.getHuntingPartyMaxGroupSize();
-		int count = Math.min(targetSize, maxGroupSize);
+			int progressionCap = switch (progression) {
+				case EARLY -> 3;
+				case STONE -> 4;
+				case IRON -> 6;
+				case ADVANCED -> maxGroupSize;
+			};
+			int count = Math.min(targetSize, Math.min(maxGroupSize, progressionCap));
 		int spawned = 0;
 		boolean namedSpawned = false;
 		boolean leaderRequired = PressureSettings.isHuntingPartyLeaderEnabled() && (band == PressureBand.HIGH || band == PressureBand.EXTREME);
@@ -296,7 +309,15 @@ public final class HuntingPartyManager {
 			}
 		}
 
-		NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(members, leader, random);
+			CrossedTierGroups.assignOrganizedGroup(members);
+			NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(members, leader, random);
+			if (progression == PlayerProgressionManager.Stage.IRON) {
+				for (Crossed member : members) {
+					if (member instanceof NamedCrewCrossedEntity named) {
+						named.limitEquipmentToIron();
+					}
+				}
+			}
 
 		for (Crossed member : members) {
 			member.assignHuntingPartyPlayerTarget(huntedPlayer);
@@ -466,6 +487,14 @@ public final class HuntingPartyManager {
 		MEDIUM,
 		HIGH,
 		EXTREME
+	}
+
+	private static PressureBand capForProgression(PressureBand band, PlayerProgressionManager.Stage stage) {
+		return switch (stage) {
+			case EARLY -> band.ordinal() > PressureBand.LOW.ordinal() ? PressureBand.LOW : band;
+			case STONE -> band.ordinal() > PressureBand.MEDIUM.ordinal() ? PressureBand.MEDIUM : band;
+			case IRON, ADVANCED -> band;
+		};
 	}
 
 	private record PressureProfile(double heat, double disturbance, HeatLevel heatLevel, DisturbanceLevel disturbanceLevel, PressureBand band) {

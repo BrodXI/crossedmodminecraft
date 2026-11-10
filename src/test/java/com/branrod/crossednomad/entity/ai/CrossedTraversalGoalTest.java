@@ -10,6 +10,7 @@ import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
@@ -21,6 +22,43 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void farWorldCoordinateClippingDoesNotInventFlushRunUpObstacle() {
+		double t = 0.79D;
+		double ulp = Math.ulp(14_368_953.5D);
+		double precision = 8.0D * ulp;
+		List<double[]> supporting = List.of(new double[] {0.0D, Math.nextDown(t), -52.0D});
+		Box flush = new Box(0, -52.5D, 0, 1, -52.0D, 1);
+		assertFalse(CrossedTraversalGoal.runUpCollisionIntersectsAtSupportHeight(
+				t, 1.8D, flush, supporting, precision),
+				"near-identical diagonal support and obstacle endpoints must not invent a collision");
+		assertTrue(CrossedTraversalGoal.runUpCollisionIntersectsAtSupportHeight(
+				t, 1.8D, new Box(0, -52.5D, 0, 1, -51.5D, 1), supporting, precision),
+				"actual obstacles extending above the current floor remain blocked");
+		assertTrue(CrossedTraversalGoal.runUpCollisionIntersectsAtSupportHeight(
+				t + 0.01D, 1.8D, flush, supporting, precision),
+				"real unbacked gaps must never be forgiven as numerical rounding");
+	}
+	@Test
+	void directlyObservedRecentPlayerSearchCanKeepConstructingUpward() {
+		BlockPos lastSeen = new BlockPos(19, 82, -47);
+		TraversalObjective search = new TraversalObjective(
+				TraversalObjective.Kind.SEARCH, null, net.minecraft.world.World.OVERWORLD,
+				lastSeen, null, 1.0D, 4.0D, false);
+		assertTrue(CrossedTraversalGoal.allowsRecentSearchConstruction(
+				search, CrossedArchetype.NAMED_CREW, lastSeen, true),
+				"FIRST WRONG TRANSITION: recently lost player pursuit should retain a bounded physical build route");
+		assertFalse(CrossedTraversalGoal.allowsRecentSearchConstruction(
+				search, CrossedArchetype.NAMED_CREW, lastSeen, false),
+				"copied or stale search evidence never authorizes construction");
+		assertFalse(CrossedTraversalGoal.allowsRecentSearchConstruction(
+				search, CrossedArchetype.HUNTER, lastSeen, true),
+				"this new recovery policy only applies to Named Crew");
+		assertFalse(CrossedTraversalGoal.allowsRecentSearchConstruction(
+				search, CrossedArchetype.NAMED_CREW, lastSeen.east(), true),
+				"unrelated search coordinates cannot inherit construction authority");
+	}
+
+	@Test
 	void blockedRunUpImmediateTakeoffValidatesFromActorsActualPosition() {
 		PlayerParkourTrail.Link link = new PlayerParkourTrail.Link(
 				new BlockPos(0, 10, 0), new BlockPos(-2, 10, 0), 100L, 100L, 2.7D * 2.7D, 0);
@@ -28,6 +66,22 @@ final class CrossedTraversalGoalTest {
 
 		assertEquals(actor, CrossedTraversalGoal.parkourValidationOrigin(link, true, false, actor),
 				"FIRST WRONG TRANSITION: when a blocked run-up falls back to immediate TAKEOFF, physical validation must use the actor's real off-center pose rather than the unreachable takeoff edge");
+	}
+
+	@Test
+	void clearRunUpKeepsNominalAdmissionOriginUntilExactTakeoffSelection() {
+		PlayerParkourTrail.Link link = new PlayerParkourTrail.Link(
+				new BlockPos(3, 10, 0), new BlockPos(6, 10, 0), 100L, 100L, 9.0D, 0);
+		Vec3d approaching = new Vec3d(1.5D, 10.0D, 0.5D);
+		Vec3d atEdge = new Vec3d(3.8D, 10.0D, 0.5D);
+		Vec3d nominal = PlayerParkourReplay.takeoffEdge(link);
+
+		assertEquals(nominal,
+				CrossedTraversalGoal.parkourValidationOrigin(link, true, true, approaching),
+				"while the run-up is still approaching, validate the future jump from its nominal edge");
+		assertEquals(nominal, CrossedTraversalGoal.parkourValidationOrigin(link, true, true, atEdge),
+					"FIRST WRONG TRANSITION: run-up admission stays anchored to the already-proven nominal edge; the exact"
+							+ " live pose and velocity are revalidated by CrossedMotionModel.selectTakeoff at the actual jump tick");
 	}
 
 	@Test
@@ -251,6 +305,60 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void completedAscendingStepRemainsAUsefulShortCommitmentBelowMovingCanopyPlayer() {
+		BlockPos builtStand = new BlockPos(-301, 66, -300);
+		BlockPos actor = new BlockPos(-300, 65, -299);
+		BlockPos runner = new BlockPos(-299, 72, -302);
+		assertTrue(CrossedTraversalGoal.completedStepStillUseful(builtStand, actor, runner, 100L, 107L),
+				"newly built safe ascent should be used before another lower horizontal detour");
+		assertTrue(CrossedTraversalGoal.completedStepStillUseful(builtStand, actor, runner.east(2), 100L, 110L),
+				"a moving player within the same crown does not invalidate an already-built step");
+		assertTrue(CrossedTraversalGoal.completedStepStillUseful(builtStand, builtStand.south(), runner, 100L, 107L),
+				"landing at the constructed height in the adjacent cell must preserve the exact stand approach");
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(builtStand, builtStand.south(2), runner, 100L, 107L),
+				"a same-height commitment is only justified in the immediately neighboring cells");
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(builtStand, builtStand, runner, 100L, 107L),
+				"never hold a step commitment after physically entering the built stand");
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(builtStand, actor, runner.down(6), 100L, 107L),
+				"player descending to that level removes the reason to climb");
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(builtStand, actor, runner.east(12), 100L, 107L),
+				"a player escaping the canopy region must trigger fresh pursuit");
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(builtStand, actor, runner, 100L, 141L),
+				"the ascent commitment has a hard 40-tick expiry");
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(builtStand, actor, runner, 100L, 99L),
+				"time going backward must retire the old commitment");
+	}
+
+	@Test
+	void freshlyGainedCanopyHeightCannotBeImmediatelyLostToADeadEndLowerPartial() {
+		BlockPos gained = new BlockPos(-300, 66, -292);
+		BlockPos runner = new BlockPos(-298, 72, -295);
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained, runner, new BlockPos(-297, 65, -295), 66, 200L, 208L),
+				"dark canopy tick207: after real pillar ascent, lower-only fresh partial must not discard height");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained, runner, new BlockPos(-297, 67, -295), 67, 200L, 208L),
+				"a partial with real onward ascent is still allowed");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 66, 200L, 208L),
+				"a level route that does not lose height remains eligible");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained, runner.down(6), new BlockPos(-297, 65, -295), 66, 200L, 208L),
+				"a player descending to the pursuer's height permits natural descent");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained, runner.east(16), new BlockPos(-297, 65, -295), 66, 200L, 208L),
+				"the old support cannot anchor a far-away chase");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained.east(3), runner, new BlockPos(-297, 65, -295), 66, 200L, 208L),
+				"after physically leaving the support, ordinary terrain choices resume");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
+				gained, gained, runner, new BlockPos(-297, 65, -295), 66, 200L, 241L),
+				"height cannot be locked indefinitely");
+	}
+
+
+
+	@Test
 		void provenDeadEndPartialCannotPullAClimberBackDown() {
 		BlockPos belowDeck = new BlockPos(11, 9, 7);
 		var exhausted = java.util.Set.of(belowDeck);
@@ -343,6 +451,75 @@ final class CrossedTraversalGoalTest {
 		assertFalse(CrossedTraversalGoal.locallyRelevantConstructionDestination(
 				planned, planned.south(), action(ActionType.BREAK, stand, source, stand)),
 				"construction retention never applies to breach work");
+	}
+
+	@Test
+	void oneGroundedNamedPillarStepMaySurviveBoundedElevatedPlayerDrift() {
+		BlockPos source = new BlockPos(2, 64, 3);
+		BlockPos stand = source.up();
+		TerrainAction pillar = action(ActionType.PILLAR_UP, source, source, stand);
+		BlockPos planned = new BlockPos(2, 72, 3);
+
+		assertFalse(CrossedTraversalGoal.locallyRelevantConstructionDestination(
+				planned, planned.south(2), pillar),
+				"ordinary construction must retain its preexisting one-block drift limit");
+		assertTrue(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.south(2), pillar),
+				"two-block canopy runner drift must not abort the exact vertical step during centering");
+		assertTrue(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.south(4), pillar),
+				"one bounded vertical step remains relevant for at most four blocks of canopy drift");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.south(5), pillar),
+				"a five-block shift is not justified by the observed two-block centering drift");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.south(9), pillar), "a player leaving the canopy region retires the pillar");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, new BlockPos(2, 66, 5), pillar), "descent to ground cannot justify climbing");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.up(3), pillar), "large vertical target relocation retires the old objective");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.south(2),
+						action(ActionType.PLACE_STEP, source, source, stand)),
+				"lateral bridge/step work must not inherit the vertical-drift exception");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				planned, planned.south(2),
+						action(ActionType.PILLAR_UP, source, source, source.east().up())),
+				"nonvertical or malformed pillar geometry is never retained");
+	}
+
+	@Test
+	void movingCanopyRunnerDoesNotCancelRelevantExactLateralStep() {
+		// Captured from the 2026-11-07 dark forest: PLACE_STEP reached WINDUP 3/4
+		// at tick 231, then a two-cell runner shift canceled its exact claim.
+		BlockPos source = new BlockPos(-301, 65, -299);
+		BlockPos support = source.north();
+		TerrainAction step = action(ActionType.PLACE_STEP, support, source, support.up());
+		BlockPos planned = new BlockPos(-299, 71, -300);
+		BlockPos moved = new BlockPos(-299, 72, -302);
+		assertFalse(CrossedTraversalGoal.locallyRelevantConstructionDestination(planned, moved, step),
+				"ordinary construction retention correctly rejects more than one cell of target drift");
+		assertTrue(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(planned, moved, step),
+				"same-player canopy movement must not erase a still-useful initialized step windup");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(
+				planned, planned.north(5), step), "runner outside the bounded region retires the step");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(
+				planned, new BlockPos(-301, 66, -301), step), "a player descending to the step retires it");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(
+				new BlockPos(-300, 68, -299), new BlockPos(-300, 68, -297), step),
+				"a step no closer to the remaining runner position must be abandoned");
+		BlockPos eastSource = new BlockPos(0, 64, 0);
+		TerrainAction eastStep = action(ActionType.PLACE_STEP, eastSource.east(),
+				eastSource, eastSource.east().up());
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(
+				new BlockPos(2, 70, 0), new BlockPos(-2, 70, 0), eastStep),
+				"height gain alone cannot justify a step after the runner reverses behind its source");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(
+				planned, moved, action(ActionType.PLACE_BRIDGE, support, source, support.up())),
+				"bridge actions cannot inherit the lateral step rule");
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerStepDestination(
+				planned, moved, action(ActionType.PLACE_STEP, support, source, source.east().up())),
+				"a malformed action must not retain exact terrain authority");
 	}
 
 	@Test

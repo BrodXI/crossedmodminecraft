@@ -12,6 +12,10 @@ This repository is the canonical source for Crossed Nomad code and portable proj
 
 Current source/tests/runtime evidence outrank stale documentation. User instructions outrank all repository guidance.
 
+## Standing research and quality preference
+
+**Quality is unconstrained by token usage.** Do not reduce research depth, reverse engineering, specialist-worker use, tests, or independent review merely to preserve tokens, model calls or context cost. Prioritize the best verified solution. For substantive engine/physics/parkour/AI changes, **proactively inspect and, when helpful, decompile or reverse engineer the exact relevant Minecraft 1.21.1 code** using mapped sources, compiled bytecode, Universal Modder, REA and suitable decompilers. Name the tools and exact engine methods examined; do not equate REA ZIP inventory with behavioral decompilation or live physics verification. Follow evidence with RED tests, complete JUnit/GameTests and meaningful in-game checks. Reuse valid research to avoid redundant work, preserve machine/safety constraints and keep the independently playable phase boundary. The detailed persistent policy is in `docs/AI_WORKFLOW.md`.
+
 ## Core behavioral invariants
 
 - `CrossedTraversalGoal` is the sole purposeful MOVE owner unless an explicit architecture change says otherwise and is covered by regressions.

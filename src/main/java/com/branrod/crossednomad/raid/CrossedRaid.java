@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.entity.CrossedArchetype;
+
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
@@ -25,6 +27,7 @@ public final class CrossedRaid {
 	private final UUID id;
 	private final CrossedRaidTarget target;
 	private final Tier tier;
+	private final CrossedArchetype faction;
 	private final List<UUID> memberUuids;
 	private final UUID leaderUuid;
 	private final long startedTick;
@@ -44,9 +47,15 @@ public final class CrossedRaid {
 	private String endReason = "active";
 
 	public CrossedRaid(UUID id, CrossedRaidTarget target, Tier tier, List<UUID> memberUuids, UUID leaderUuid, long startedTick) {
+		this(id, target, tier, null, memberUuids, leaderUuid, startedTick);
+	}
+
+	public CrossedRaid(UUID id, CrossedRaidTarget target, Tier tier, CrossedArchetype faction,
+			List<UUID> memberUuids, UUID leaderUuid, long startedTick) {
 		this.id = id;
 		this.target = target;
 		this.tier = tier;
+		this.faction = faction;
 		this.memberUuids = new ArrayList<>(memberUuids);
 		this.leaderUuid = leaderUuid;
 		this.startedTick = startedTick;
@@ -69,6 +78,15 @@ public final class CrossedRaid {
 
 	public Tier getTier() {
 		return this.tier;
+	}
+
+	/** Null marks a pre-upgrade raid which may contain multiple archetypes. */
+	public CrossedArchetype getFaction() {
+		return this.faction;
+	}
+
+	public String getFactionLabel() {
+		return this.faction == null ? "LEGACY_MIXED" : this.faction.name();
 	}
 
 	public CrossedRaidState getState() {
@@ -226,6 +244,9 @@ public final class CrossedRaid {
 		nbt.putDouble("Heat", this.target.heat());
 		nbt.putDouble("Disturbance", this.target.disturbance());
 		nbt.putString("Tier", this.tier.name());
+		if (this.faction != null) {
+			nbt.putString("Faction", this.faction.name());
+		}
 		nbt.putString("State", this.state.name());
 		nbt.putLong("StartedTick", this.startedTick);
 		nbt.putLong("StateStartedTick", this.stateStartedTick);
@@ -273,6 +294,8 @@ public final class CrossedRaid {
 			CrossedRaidTarget.Source source = readEnum(CrossedRaidTarget.Source.class, nbt.getString("Source"), CrossedRaidTarget.Source.HIGH_HEAT);
 			CrossedRaidTarget target = new CrossedRaidTarget(dimension, center, source, nbt.getDouble("Heat"), nbt.getDouble("Disturbance"));
 			Tier tier = readEnum(Tier.class, nbt.getString("Tier"), Tier.SMALL);
+			CrossedArchetype faction = nbt.contains("Faction")
+					? readEnum(CrossedArchetype.class, nbt.getString("Faction"), null) : null;
 			NbtList memberList = nbt.getList("Members", NbtElement.COMPOUND_TYPE);
 			List<UUID> memberUuids = new ArrayList<>();
 
@@ -287,6 +310,7 @@ public final class CrossedRaid {
 					nbt.getUuid("Id"),
 					target,
 					tier,
+					faction,
 					memberUuids,
 					nbt.containsUuid("Leader") ? nbt.getUuid("Leader") : null,
 					nbt.getLong("StartedTick"));

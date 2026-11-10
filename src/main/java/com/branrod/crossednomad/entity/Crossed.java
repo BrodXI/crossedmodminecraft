@@ -25,12 +25,12 @@ import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
 import net.minecraft.block.BlockState;
-import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.MovementType;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.ai.RangedAttackMob;
 import net.minecraft.entity.ai.goal.ActiveTargetGoal;
@@ -62,16 +62,20 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.ServerWorldAccess;
 import net.minecraft.world.World;
+
+import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 
 		public abstract class Crossed extends HostileEntity implements RangedAttackMob {
 			private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
@@ -88,6 +92,11 @@ import net.minecraft.world.World;
 	private static final int LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS = 40;
 	private static final int PRIORITY_TARGET_RECHECK_TICKS = 10;
 	private static final int PRIORITY_PLAYER_PATH_RECHECK_TICKS = 40;
+	private static final int THREAT_AUDIO_CHECK_TICKS = 20;
+	private static final double THREAT_AUDIO_RADIUS_SQUARED = 144.0D;
+	/** One sound per nearby player rather than one sound per Crossed in a large raiding party. */
+	private static final CrossedThreatAudioGate<PlayerEntity> THREAT_AUDIO_GATE =
+			new CrossedThreatAudioGate<>(110);
 	private static final int GOLEM_THREAT_SCAN_RECHECK_TICKS = 40;
 	private static final int PRIORITY_CIVILIAN_COMMITMENT_TICKS = 600;
 	private static final int PRIORITY_CIVILIAN_UNSEEN_TICKS = 200;
@@ -179,6 +188,10 @@ import net.minecraft.world.World;
 
 		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
 			super(entityType, world);
+		// All other archetypes keep the original vanilla controller and allocations.
+		if (getArchetype() == CrossedArchetype.NAMED_CREW) {
+			this.moveControl = new CrossedGroundMoveControl(this);
+		}
 		this.coordinateObjectiveDimension = world.getRegistryKey().getValue().toString();
 		this.experiencePoints = experiencePoints;
 	}
@@ -255,8 +268,43 @@ import net.minecraft.world.World;
 			tickAssignedHuntingPlayer();
 			tickPlayerTargetMemory();
 			tickPriorityTargeting();
+				tickThreatAudio();
 			tickTerrainDebugLogging();
 		}
+	}
+
+	/** Rare spatial cues accompany real, locally witnessed pursuit and last-known searches. */
+	private void tickThreatAudio() {
+		if (!(this.getWorld() instanceof ServerWorld world)
+				|| Math.floorMod(this.age + this.getId(), THREAT_AUDIO_CHECK_TICKS) != 0) {
+			return;
+		}
+		LivingEntity target = this.getTarget();
+		boolean chasing = target instanceof PlayerEntity player
+				&& isValidLiveTarget(player)
+				&& this.squaredDistanceTo(player) <= THREAT_AUDIO_RADIUS_SQUARED
+				// Assigned hunts have a strict one-observation-per-position/tick contract.
+				// Calling visibilityCache directly here adds a second LOS admission on
+				// sound ticks and can race the existing target/search transition.
+				&& (requiresFreshAssignedPlayerObservation(player)
+						? canObserveAssignedPlayer(player)
+						: this.getVisibilityCache().canSee(player));
+		PlayerEntity listener;
+		if (chasing) {
+			listener = (PlayerEntity) target;
+		} else if (target == null && hasActiveLastKnownTargetSearch()) {
+			// The Crossed is already searching the last witnessed position. A nearby
+			// player may overhear its muttering, but cannot be discovered by this cue.
+			listener = world.getClosestPlayer(this, Math.sqrt(THREAT_AUDIO_RADIUS_SQUARED));
+			if (!isValidLiveTarget(listener)) { return; }
+		} else {
+			return;
+		}
+		long now = world.getServer().getOverworld().getTime();
+		if (!THREAT_AUDIO_GATE.admit(listener, now)) { return; }
+		this.playSound(chasing ? SoundEvents.ENTITY_VINDICATOR_AMBIENT : SoundEvents.ENTITY_PILLAGER_AMBIENT,
+				chasing ? 0.85F : 0.55F,
+				0.78F + this.getRandom().nextFloat() * 0.24F);
 	}
 
 		private void tickTerrainDebugLogging() {
@@ -302,12 +350,14 @@ import net.minecraft.world.World;
 		public EntityData initialize(ServerWorldAccess world, LocalDifficulty difficulty, SpawnReason spawnReason, EntityData entityData) {
 			EntityData initializedData = super.initialize(world, difficulty, spawnReason, entityData);
 			Random random = world.getRandom();
-			this.setCanPickUpLoot(random.nextFloat() < 0.55F * difficulty.getClampedLocalDifficulty());
+				// Scattered never upgrade past their wooden sword by picking up dropped gear.
+				this.setCanPickUpLoot(getArchetype() != CrossedArchetype.SCATTERED
+						&& random.nextFloat() < 0.55F * difficulty.getClampedLocalDifficulty());
 			this.setBaby(false);
 			this.initEquipment(random, difficulty);
 			this.updateEnchantments(world, random, difficulty);
 			refreshBuildBlockBudget();
-			return initializedData;
+				return CrossedTierGroups.onNaturalSpawn(this, spawnReason, entityData == null ? initializedData : entityData);
 		}
 
 	protected double getMeleeSpeed() {
@@ -322,7 +372,7 @@ import net.minecraft.world.World;
 	/**
 	 * Live player-pursuit speed policy. The faster tier is deliberately narrow: it only applies
 	 * while a player is actually sprinting across broad, supported ground. Chokepoints, unsafe
-	 * edges, active terrain work and canopy supports keep the archetype's ordinary pursuit speed.
+	 * edges and active terrain work keep the archetype's ordinary pursuit speed.
 	 */
 	public double getTraversalPursuitSpeed(LivingEntity target) {
 		double ordinary = getTraversalPursuitSpeed();
@@ -347,10 +397,19 @@ import net.minecraft.world.World;
 			return false;
 		}
 
-		// A broad crown can otherwise look locally safe. Canopy traversal is intentionally
-		// separate from the open-ground pace contract and must not inherit this speed boost.
-		BlockState support = world.getBlockState(this.getBlockPos().down());
-		return !support.isIn(BlockTags.LEAVES) && !support.isIn(BlockTags.LOGS);
+		// A wide, continuously supported canopy is safe ground for running: rejecting
+		// leaves/logs solely by material slows the chase even with room on all sides.
+		// The loaded-neighbor support checks above still deny the boost on an edge,
+		// narrow crown or incomplete bridge, where sprinting could cause a fall.
+		return true;
+	}
+
+	/** Physical support/width gate reused by the Phase 3A fast-ground controller. */
+	public boolean isPhase3ASafeFastGround(PlayerEntity player) {
+		return this.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& player != null && this.getTarget() == player && this.isOnGround()
+				&& !this.isInFluid() && !this.hasVehicle()
+				&& canUseOpenGroundSprintPace(player);
 	}
 
 	protected double getWanderSpeed() {
@@ -602,6 +661,23 @@ import net.minecraft.world.World;
 		return isTerrainAccessActive();
 	}
 
+	/** Last physical fence for a grounded Named chasing a player beyond unsupported
+	 * terrain. Vanilla travel can contain sideways impulses from several crewmates
+	 * even after MoveControl has stopped its own outward command. A certified jump,
+	 * climb or exact terrain edit remains owned by its normal executor. */
+	@Override
+	public void move(MovementType movementType, Vec3d movement) {
+		if (movementType == MovementType.SELF
+				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
+				&& control.mustBrakeUncertifiedPhysicalStep(movement)) {
+			Vec3d velocity = this.getVelocity();
+			this.setVelocity(0.0D, velocity.y, 0.0D);
+			super.move(movementType, new Vec3d(0.0D, movement.y, 0.0D));
+			return;
+		}
+		super.move(movementType, movement);
+	}
+
 	@Override
 	public void pushAwayFrom(Entity entity) {
 		if (entity instanceof Crossed other) {
@@ -638,28 +714,68 @@ import net.minecraft.world.World;
 					return;
 				}
 			}
+			java.util.UUID thisObjectiveId = thisTarget == null ? null : thisTarget.getUuid();
+			java.util.UUID otherObjectiveId = otherTarget == null ? null : otherTarget.getUuid();
+			boolean thisYielding = this.isCrowdPassageYielding();
+			boolean otherYielding = other.isCrowdPassageYielding();
+			boolean possibleCrowdSuppression = CrossedTerrainCoordinator.couldSuppressCrowdPassagePush(
+					thisObjectiveId, thisYielding, otherObjectiveId, otherYielding);
+			// Limit this fast path to the Named-vs-Named workload that was profiled.
+			// Hunters, Pack and Scattered retain their existing bridge/crowd query
+			// sequencing, including the strict paced-construction regressions.
+			boolean optimizedPair = this.getArchetype() == CrossedArchetype.NAMED_CREW
+					&& other.getArchetype() == CrossedArchetype.NAMED_CREW;
+				// The physically certified jump arc can be defeated by another pursuer's
+				// vanilla lateral push midair, even though the terrain and takeoff remain
+				// safe. Protect only the brief airborne commitment, not run-ups, safe
+				// grounded lanes or collisions with the player. Both actors resume
+				// ordinary separation immediately after touchdown.
+				if (CrossedPursuitSafetyPolicy.shouldSuppressNamedAirborneParkourPush(optimizedPair,
+						this.traversalGoal != null && this.traversalGoal.isCommittedParkourAirborne(),
+						other.traversalGoal != null && other.traversalGoal.isCommittedParkourAirborne())) {
+					return;
+				}
+				// A completed jump onto a safe canopy can still end in a fatal side
+				// shove near the exposed perimeter. Vanilla separation would push
+				// *both* actors, so reject this pair impulse only if a grounded
+				// Named's projected outward cell has no safe support. Central
+				// ground and inward pushes keep normal crowd separation. The
+				// cheap fractional-cell filter avoids world scans for interior
+				// pairs, unlike the old near-edge check on every collision.
+				if (optimizedPair && (wouldNamedCrowdPushOffSupport(other)
+						|| other.wouldNamedCrowdPushOffSupport(this))) {
+					return;
+				}
+			// A packed set of independently spawned pursuers can collide in hundreds of
+			// pairs per tick. When neither actor has an unfinished terrain action and
+			// nobody is yielding in a shared objective, none of the downstream terrain
+			// suppression rules can apply. Keep the unsafe-terminal-edge brake above,
+			// but let ordinary collision separation proceed without block/chunk scans.
+			if (optimizedPair && !thisTerrainActive && !otherTerrainActive && !possibleCrowdSuppression) {
+				super.pushAwayFrom(entity);
+				return;
+			}
+			boolean sharedObjectiveTerrainWork = CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
+					thisObjectiveId, thisTerrainActive, otherObjectiveId, otherTerrainActive);
+			if (optimizedPair && (organizedTerrainWork || sharedObjectiveTerrainWork)) {
+				return;
+			}
 			boolean thisUnsafeEdge = this.isNearUnsafeTerrainEdge();
 			boolean otherUnsafeEdge = other.isNearUnsafeTerrainEdge();
-			boolean crowdPassageYield = CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
-					thisTarget == null ? null : thisTarget.getUuid(),
+			boolean crowdPassageYield = (!optimizedPair || possibleCrowdSuppression)
+					&& CrossedTerrainCoordinator.shouldSuppressCrowdPassagePush(
+					thisObjectiveId,
 					thisTarget != null && this.isInConstrictedPassageToward(thisTarget),
-					this.isCrowdPassageYielding(),
+					thisYielding,
 					thisUnsafeEdge,
-					otherTarget == null ? null : otherTarget.getUuid(),
+					otherObjectiveId,
 					otherTarget != null && other.isInConstrictedPassageToward(otherTarget),
-					other.isCrowdPassageYielding(),
+					otherYielding,
 					otherUnsafeEdge);
-			boolean sharedObjectiveTerrainWork = CrossedTerrainCoordinator.shouldSuppressSharedObjectiveTerrainPush(
-					thisTarget == null ? null : thisTarget.getUuid(),
-					thisTerrainActive,
-					otherTarget == null ? null : otherTarget.getUuid(),
-					otherTerrainActive);
 			boolean unsafeEdgeDuringTerrainWork = (thisTerrainActive || otherTerrainActive)
 					&& (thisUnsafeEdge || otherUnsafeEdge);
-			if (organizedTerrainWork
-					|| crowdPassageYield
-					|| sharedObjectiveTerrainWork
-					|| unsafeEdgeDuringTerrainWork) {
+			if (organizedTerrainWork || crowdPassageYield
+					|| sharedObjectiveTerrainWork || unsafeEdgeDuringTerrainWork) {
 				// Organized members avoid construction fights only while their elected route
 				// still has an unfinished mutation. Once it becomes pure traversal, vanilla separation
 				// resumes so a large group can drain through the completed choke. A narrow
@@ -673,6 +789,34 @@ import net.minecraft.world.World;
 
 		super.pushAwayFrom(entity);
 	}
+
+	private boolean wouldNamedCrowdPushOffSupport(Crossed other) {
+		if (!this.isOnGround() || this.isInFluid()
+				|| !(this.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+		double dx = this.getX() - other.getX();
+		double dz = this.getZ() - other.getZ();
+		double squared = dx * dx + dz * dz;
+		if (squared < 1.0E-6D) {
+			return false;
+		}
+		double probe = 0.52D / Math.sqrt(squared);
+		BlockPos current = this.getBlockPos();
+		BlockPos projected = BlockPos.ofFloored(
+				this.getX() + dx * probe, this.getY(), this.getZ() + dz * probe);
+		if (projected.getX() == current.getX() && projected.getZ() == current.getZ()) {
+			return false;
+		}
+		BlockPos projectedFloor = projected.down();
+		if (!world.isChunkLoaded(new ChunkPos(projectedFloor).toLong())) {
+			return true;
+		}
+		BlockState floor = world.getBlockState(projectedFloor);
+		return CrossedTerrainGeometry.isHazardous(floor)
+				|| !CrossedTerrainGeometry.hasUsableSupport(world, projectedFloor, this.getWidth());
+	}
+
 
 	/**
 	 * Returns whether the current one-block lane is physically pinched on both
@@ -766,6 +910,35 @@ import net.minecraft.world.World;
 					+ PressureSettings.getTerrainBuildBudgetRecoveryTicks();
 		}
 		return true;
+	}
+
+	/**
+	 * A terrain executor owns the action even if a nearby crewmate supplies its
+	 * cobblestone. No world action is authorized by this availability check.
+	 */
+	public boolean hasConstructionMaterial() {
+		return getMaxBuildBlocks() > 0
+				&& (getBuildBlocksAvailable() > 0 || findConstructionSupplyDonor() != null);
+	}
+
+	/**
+	 * Debits exactly one physical crew budget at the final validated placement.
+	 * The returned actor owns that debit and must receive any failed-place refund.
+	 */
+	public Crossed consumeConstructionMaterial() {
+		if (getMaxBuildBlocks() <= 0) {
+			return null;
+		}
+		if (consumeBuildBlock()) {
+			return this;
+		}
+		Crossed donor = findConstructionSupplyDonor();
+		return donor != null && donor.consumeBuildBlock() ? donor : null;
+	}
+
+	/** Only archetypes with explicit supply coordination may borrow materials. */
+	protected Crossed findConstructionSupplyDonor() {
+		return null;
 	}
 
 	public void refundBuildBlock() {
@@ -1067,6 +1240,17 @@ import net.minecraft.world.World;
 		return this.lastKnownTargetPos;
 	}
 
+	/** Only a recently witnessed player pursuit may justify construction during last-known search. */
+	public boolean hasRecentDirectPlayerSearchEvidence(long maxAgeTicks) {
+		if (maxAgeTicks < 0L || this.lastKnownTargetPlayerUuid == null
+				|| this.lastKnownTargetPlayerRevision < 0L || this.lastKnownTargetSeenAt < 0L
+				|| !hasActiveLastKnownTargetSearch()) {
+			return false;
+		}
+		long age = this.getWorld().getTime() - this.lastKnownTargetSeenAt;
+		return age >= 0L && age <= maxAgeTicks;
+	}
+
 	public BlockPos getActiveBreachGoalPos() {
 		LivingEntity target = this.getTarget();
 
@@ -1355,7 +1539,7 @@ import net.minecraft.world.World;
 
 		return hasAmmo
 				&& this.isHoldingRangedWeapon()
-				&& (this.getArchetype() == CrossedArchetype.HUNTER || canUseCrewRanged || canUseLeaderSupport);
+					&& (this.getArchetype() == CrossedArchetype.HUNTER || canUseCrewRanged || canUseLeaderSupport);
 	}
 
 	public boolean shouldUseRangedAttack(LivingEntity target) {
@@ -2315,6 +2499,8 @@ import net.minecraft.world.World;
 		double noticeRange = getPlayerNoticeRange();
 		PlayerEntity closestVisible = null;
 		double closestVisibleDistance = noticeRange * noticeRange;
+		PlayerEntity closestRunning = null;
+		double closestRunningDistance = Double.POSITIVE_INFINITY;
 		List<PlayerEntity> hiddenPathCandidates = new ArrayList<>();
 
 		for (PlayerEntity player : this.getWorld().getPlayers()) {
@@ -2337,11 +2523,34 @@ import net.minecraft.world.World;
 				continue;
 			}
 
+			// A skilled Named can hear a nearby, unsneaking runner even behind a
+			// wall that vanilla cannot path through yet. Otherwise the hidden
+			// candidate's COMPLETE-path admission denies the AI any pursuit
+			// objective, so its certified dig/build/bridge recovery never starts.
+			// Preserve visible priority and the old rotating path probe for quiet
+				// players. A *nearby* standing canopy player can still rustle real
+				// leaves despite LOS blocked by foliage; this cue does not grant
+				// all-range vision through walls or change any terrain permissions.
+			if (this.getArchetype() == CrossedArchetype.NAMED_CREW
+						&& (CrossedPursuitSafetyPolicy.canHearHiddenNamedRunner(
+								player.isSneaking(), player.isSprinting(), distance, noticeRange)
+							|| CrossedPursuitSafetyPolicy.canNoticeHiddenCanopyPlayer(
+								player.isSneaking(),
+								this.getWorld().getBlockState(player.getBlockPos().down()).isIn(BlockTags.LEAVES),
+								player.getY() - this.getY(), distance, noticeRange))
+						&& distance < closestRunningDistance) {
+				closestRunning = player;
+				closestRunningDistance = distance;
+			}
+
 			hiddenPathCandidates.add(player);
 		}
 
 		if (closestVisible != null) {
 			return closestVisible;
+		}
+		if (closestRunning != null) {
+			return closestRunning;
 		}
 
 		long worldTime = this.getWorld().getTime();
@@ -2372,6 +2581,7 @@ import net.minecraft.world.World;
 
 		return null;
 	}
+
 
 	private LivingEntity findClosestPriorityCivilian() {
 		double range = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
@@ -2623,8 +2833,9 @@ import net.minecraft.world.World;
 			return;
 		}
 
-		addAttributeBase(EntityAttributes.GENERIC_MAX_HEALTH, extremePressure ? 12.0D : 8.0D);
-		addAttributeBase(EntityAttributes.GENERIC_ARMOR, extremePressure ? 3.0D : 2.0D);
+			boolean earlyLeader = this.getArchetype() == CrossedArchetype.SCATTERED;
+			addAttributeBase(EntityAttributes.GENERIC_MAX_HEALTH, earlyLeader ? 4.0D : extremePressure ? 12.0D : 8.0D);
+			addAttributeBase(EntityAttributes.GENERIC_ARMOR, earlyLeader ? 0.0D : extremePressure ? 3.0D : 2.0D);
 		addAttributeBase(EntityAttributes.GENERIC_ARMOR_TOUGHNESS, extremePressure ? 1.5D : 1.0D);
 		addAttributeBase(EntityAttributes.GENERIC_FOLLOW_RANGE, 8.0D);
 		addAttributeBase(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE, extremePressure ? 0.12D : 0.08D);
@@ -2649,7 +2860,21 @@ import net.minecraft.world.World;
 	}
 
 	private void equipHuntLeaderGear(Random random, boolean extremePressure) {
-		if (extremePressure) {
+			if (this.getArchetype() == CrossedArchetype.SCATTERED) {
+				this.equipStack(EquipmentSlot.MAINHAND, damagedStack(Items.WOODEN_SWORD, random));
+				this.setEquipmentDropChance(EquipmentSlot.MAINHAND, 0.02F);
+				this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.LEATHER_HELMET, random));
+				this.setEquipmentDropChance(EquipmentSlot.HEAD, 0.02F);
+				return;
+			}
+			if (this.getArchetype() == CrossedArchetype.PACK) {
+				this.equipStack(EquipmentSlot.MAINHAND, damagedStack(Items.STONE_SWORD, random));
+				this.setEquipmentDropChance(EquipmentSlot.MAINHAND, 0.02F);
+				this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.LEATHER_HELMET, random));
+				this.setEquipmentDropChance(EquipmentSlot.HEAD, 0.02F);
+				return;
+			}
+			if (extremePressure && this.getArchetype() == CrossedArchetype.NAMED_CREW) {
 			equipMainHand(
 					random,
 					0.012F,
@@ -2669,7 +2894,7 @@ import net.minecraft.world.World;
 			equipChainArmor(random, 0.20F, 0.16F, 0.14F, 0.16F, 0.012F);
 		}
 
-		equipHuntLeaderMarker(random);
+			equipHuntLeaderMarker(random);
 	}
 
 	private void equipHuntLeaderMarker(Random random) {

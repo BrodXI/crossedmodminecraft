@@ -29,8 +29,8 @@ final class PlayerParkourReplay {
 
 	private PlayerParkourTrail.Link activeLink;
 	private long expiresAt = Long.MIN_VALUE;
-	private boolean airborneSeen;
-	private boolean runningUp;
+	/** Phase 3C: one explicit, mutually exclusive movement phase for the active physical link. */
+	private Phase phase = Phase.IDLE;
 	private double runUpFloorY = Double.NaN;
 	private double launchStandY = Double.NaN;
 	private double landingStandY = Double.NaN;
@@ -100,8 +100,7 @@ final class PlayerParkourReplay {
 				&& (!runUpClear || atTakeoffEdge(link, actorX, actorZ))) {
 			this.activeLink = link;
 			this.expiresAt = now + MAX_REPLAY_TICKS;
-			this.airborneSeen = false;
-			this.runningUp = false;
+			this.phase = Phase.TAKEOFF;
 			this.launchStandY = launchStandY;
 			this.landingStandY = landingStandY;
 			return Decision.TAKEOFF;
@@ -114,8 +113,7 @@ final class PlayerParkourReplay {
 				&& horizontallyNear(link.launch(), actorX, actorZ, MAX_RUN_UP_DISTANCE_SQUARED)) {
 			this.activeLink = link;
 			this.expiresAt = now + MAX_RUN_UP_TICKS;
-			this.airborneSeen = false;
-			this.runningUp = true;
+			this.phase = Phase.RUN_UP;
 			this.runUpFloorY = actorY;
 			this.launchStandY = launchStandY;
 			this.landingStandY = landingStandY;
@@ -216,7 +214,7 @@ final class PlayerParkourReplay {
 			reset();
 			return Decision.ABORT;
 		}
-		boolean safeGroundedTouchdown = this.airborneSeen
+		boolean safeGroundedTouchdown = this.phase == Phase.AIRBORNE
 				&& onGround
 				&& Double.isFinite(actualGroundedStandY)
 				&& logicallyAdjacent(actualGroundedStand, link.landing());
@@ -231,7 +229,7 @@ final class PlayerParkourReplay {
 			this.landingStandY = liveLandingStandY;
 		}
 
-		if (this.runningUp) {
+		if (this.phase == Phase.RUN_UP) {
 			if (onGround && runUpClear) {
 				this.runUpFloorY = actorY;
 			}
@@ -246,7 +244,7 @@ final class PlayerParkourReplay {
 			if (onGround
 					&& near(link.launch(), this.launchStandY, actorX, actorY, actorZ, LAUNCH_RADIUS_SQUARED)
 					&& atTakeoffEdge(link, actorX, actorZ)) {
-				this.runningUp = false;
+				this.phase = Phase.TAKEOFF;
 				this.expiresAt = now + MAX_REPLAY_TICKS;
 				return Decision.TAKEOFF;
 			}
@@ -258,11 +256,11 @@ final class PlayerParkourReplay {
 		}
 
 		if (!onGround) {
-			this.airborneSeen = true;
+			this.phase = Phase.AIRBORNE;
 			return Decision.STEER;
 		}
 
-		if (!this.airborneSeen) {
+		if (this.phase == Phase.TAKEOFF) {
 			if (!near(link.launch(), this.launchStandY, actorX, actorY, actorZ, LAUNCH_RADIUS_SQUARED)) {
 				reset();
 				return Decision.ABORT;
@@ -283,7 +281,7 @@ final class PlayerParkourReplay {
 	 * neighbouring stand actually carrying Named.
 	 */
 	static boolean touchdownCompletes(
-				PlayerParkourTrail.Link link,
+			PlayerParkourTrail.Link link,
 			double landingStandY,
 			BlockPos actualStand,
 			double actualStandY,
@@ -295,13 +293,13 @@ final class PlayerParkourReplay {
 	}
 
 	static boolean touchdownCompletes(
-				BlockPos landing,
-				double landingStandY,
-				BlockPos actualStand,
-				double actualStandY,
-				double actorX,
-				double actorY,
-				double actorZ) {
+			BlockPos landing,
+			double landingStandY,
+			BlockPos actualStand,
+			double actualStandY,
+			double actorX,
+			double actorY,
+			double actorZ) {
 		if (landing == null) {
 			return false;
 		}
@@ -326,14 +324,17 @@ final class PlayerParkourReplay {
 	}
 
 	boolean isRunningUp() {
-		return this.runningUp;
+		return this.phase == Phase.RUN_UP;
+	}
+
+	Phase phase() {
+		return this.phase;
 	}
 
 	void reset() {
 		this.activeLink = null;
 		this.expiresAt = Long.MIN_VALUE;
-		this.airborneSeen = false;
-		this.runningUp = false;
+		this.phase = Phase.IDLE;
 		this.runUpFloorY = Double.NaN;
 		this.launchStandY = Double.NaN;
 		this.landingStandY = Double.NaN;
@@ -349,8 +350,11 @@ final class PlayerParkourReplay {
 			boolean linkValid,
 			boolean extendedRunUp,
 			double launchStandY) {
+		// Only a SPRINT-band link behind a proven extended run-up may borrow the sprint envelope.
 		double maxHorizontalDistanceSquared = maxHorizontalDistanceSquared(
-				link == null ? 0 : link.verticalDelta(), extendedRunUp);
+				link == null ? 0 : link.verticalDelta(), extendedRunUp,
+				link != null && CrossedMotionModel.jumpKind(link.launch(), link.landing())
+						== CrossedMotionModel.JumpKind.SPRINT);
 		return link != null
 				&& onGround
 				&& linkValid
@@ -372,8 +376,12 @@ final class PlayerParkourReplay {
 		return CrossedMotionModel.maxHorizontalDistanceSquared(verticalDelta, extendedRunUp);
 	}
 
-	/** At the forward-edge target, with only a small longitudinal lag and bounded side error. */
-	private static boolean atTakeoffEdge(PlayerParkourTrail.Link link, double actorX, double actorZ) {
+	static double maxHorizontalDistanceSquared(int verticalDelta, boolean extendedRunUp, boolean sprintJumps) {
+		return CrossedMotionModel.maxHorizontalDistanceSquared(verticalDelta, extendedRunUp, sprintJumps);
+	}
+
+	/** At the forward-edge target, with only small longitudinal and cross-track error. */
+	static boolean atTakeoffEdge(PlayerParkourTrail.Link link, double actorX, double actorZ) {
 		double jumpX = link.landing().getX() - link.launch().getX();
 		double jumpZ = link.landing().getZ() - link.launch().getZ();
 		double length = Math.sqrt(jumpX * jumpX + jumpZ * jumpZ);
@@ -440,6 +448,10 @@ final class PlayerParkourReplay {
 			double actorZ,
 			double horizontalRadiusSquared) {
 		return near(feet, feet.getY(), actorX, actorY, actorZ, horizontalRadiusSquared);
+	}
+
+	enum Phase {
+		IDLE, RUN_UP, TAKEOFF, AIRBORNE
 	}
 
 	enum Decision {

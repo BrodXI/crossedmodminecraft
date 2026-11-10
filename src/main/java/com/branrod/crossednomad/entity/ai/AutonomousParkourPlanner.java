@@ -42,7 +42,8 @@ final class AutonomousParkourPlanner {
 	private static final int MAX_DEMONSTRATED_BONUS_HOPS = 2;
 	private static final double SCORE_EPSILON = 1.0E-9D;
 
-	private static final int MAX_ROUTE_HOPS = 4;
+	/** Phase 4A: one additional physically certified continuation across irregular crown chains. */
+	private static final int MAX_ROUTE_HOPS = 5;
 	private static final int MAX_FIRST_HOP_CHECKS = 24;
 	private static final int BEAM_WIDTH = 6;
 	private static final int MAX_BEAM_ROUTES_PER_FIRST_HOP = 2;
@@ -55,6 +56,8 @@ final class AutonomousParkourPlanner {
 	static final int MAX_JUMP_CHECKS = MAX_FIRST_HOP_CHECKS
 			+ MAX_FIRST_HOP_CONTINUATION_CHECKS
 			+ (MAX_ROUTE_HOPS - 2) * BEAM_WIDTH * MAX_DEEP_CHECKS_PER_NODE;
+	/** Phase 4A: ordinary-first + sprint-fallback share one bounded CPU envelope. */
+	static final int MAX_COMBINED_JUMP_CHECKS = MAX_JUMP_CHECKS + MAX_FIRST_HOP_CONTINUATION_CHECKS;
 	/** Hard cap on distinct safe-stand probes for one plan; results are memoized within the plan. */
 	static final int MAX_STAND_CHECKS = 2048;
 
@@ -85,10 +88,14 @@ final class AutonomousParkourPlanner {
 	}
 
 	static Optional<Route> planRoute(View view, Request request) {
+		return planRoute(view, request, new SharedProbeBudget(MAX_JUMP_CHECKS, MAX_STAND_CHECKS));
+	}
+
+	private static Optional<Route> planRoute(View view, Request request, SharedProbeBudget shared) {
 		if (view == null || request == null || request.launch() == null || request.target() == null) {
 			return Optional.empty();
 		}
-		Search search = new Search(view, request);
+		Search search = new Search(view, request, shared);
 		if (!search.safeStand(request.launch())) {
 			return Optional.empty();
 		}
@@ -111,6 +118,34 @@ final class AutonomousParkourPlanner {
 		return search.choose(routes);
 	}
 
+		/**
+		 * Sprint jumps extend reach without displacing a good ordinary route. The one exception is the
+		 * existing canopy-continuity invariant: under a level/higher target, an ordinary descent cannot
+		 * be authorized before checking whether sprint reach exposes a bounded elevated continuation or
+		 * one direct landing on the target crown. An isolated high landing elsewhere is insufficient.
+		 */
+		static Optional<Route> planRouteOrdinaryFirst(View view, Request request) {
+			SharedProbeBudget shared = new SharedProbeBudget(
+					MAX_COMBINED_JUMP_CHECKS, MAX_STAND_CHECKS);
+			Optional<Route> ordinary = planRoute(view, request, shared);
+			if (request == null || ordinary.isEmpty()) {
+				return request == null ? ordinary : planRoute(view, request.withSprintJumps(), shared);
+			}
+			int launchY = request.launch().getY();
+			Route ordinaryRoute = ordinary.get();
+			boolean ordinaryDescends = request.target().getY() >= launchY
+					&& ordinaryRoute.hops().stream().anyMatch(link -> link.landing().getY() < launchY);
+			if (!ordinaryDescends) {
+				return ordinary;
+			}
+			Optional<Route> sprint = planRoute(view, request.withSprintJumps(), shared);
+		return sprint.filter(route -> (route.hops().size() >= 2
+					|| route.hops().size() == 1
+							&& distance(route.first().landing(), request.target()) <= 1.5D)
+				&& route.hops().stream().allMatch(link -> link.landing().getY() >= launchY))
+					.or(() -> ordinary);
+		}
+
 	/** Revalidates one hop's jump from a concrete takeoff; nothing is assumed from planning time. */
 	static Optional<PlayerParkourTrail.Link> hopFrom(View view, BlockPos source, BlockPos landing, long now) {
 		return hopFrom(view, source, landing, now, false);
@@ -118,6 +153,11 @@ final class AutonomousParkourPlanner {
 
 	static Optional<PlayerParkourTrail.Link> hopFrom(
 			View view, BlockPos source, BlockPos landing, long now, boolean extendedRunUp) {
+		return hopFrom(view, source, landing, now, extendedRunUp, false);
+	}
+
+	static Optional<PlayerParkourTrail.Link> hopFrom(
+			View view, BlockPos source, BlockPos landing, long now, boolean extendedRunUp, boolean sprintJumps) {
 		if (view == null || source == null || landing == null) {
 			return Optional.empty();
 		}
@@ -126,7 +166,8 @@ final class AutonomousParkourPlanner {
 		int dz = landing.getZ() - source.getZ();
 		double horizontalDistanceSquared = dx * dx + dz * dz;
 		if (horizontalDistanceSquared < MIN_HORIZONTAL_DISTANCE_SQUARED
-				|| horizontalDistanceSquared > PlayerParkourReplay.maxHorizontalDistanceSquared(dy, extendedRunUp)
+				|| horizontalDistanceSquared
+						> PlayerParkourReplay.maxHorizontalDistanceSquared(dy, extendedRunUp, sprintJumps)
 				|| dy < MIN_VERTICAL_DELTA || dy > MAX_VERTICAL_DELTA
 				|| !view.safeStand(source)
 				|| !view.safeStand(landing)
@@ -141,6 +182,26 @@ final class AutonomousParkourPlanner {
 	/** Real-block pursuit gain of reaching {@code end} from {@code from} in {@code hops} jumps. */
 	static double routeProgress(BlockPos from, BlockPos end, BlockPos target, int hops) {
 		return distance(from, target) - distance(end, target) - HOP_COST * Math.max(0, hops - 1);
+	}
+
+	/**
+	 * A multi-hop candidate must agree with ParkourRouteCommitment.retain's elevation rule.
+	 * A first-hop descent is a valid independently decided fallback, but a *later* descending
+	 * hop under a level/higher target is guaranteed to trigger REPLAN before it can execute.
+	 * Choosing that route on its unachievable endpoint is a source of A-B-C-A oscillation.
+	 */
+	static boolean retainedHopsAdmissible(List<PlayerParkourTrail.Link> hops, BlockPos target) {
+		if (hops == null || target == null || hops.isEmpty()) {
+			return false;
+		}
+		for (int i = 1; i < hops.size(); i++) {
+			BlockPos previousLanding = hops.get(i - 1).landing();
+			if (hops.get(i).landing().getY() < previousLanding.getY()
+					&& target.getY() >= previousLanding.getY()) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** A run-up stays on one level and every stand cell actually entered by its center path is safe. */
@@ -253,6 +314,17 @@ final class AutonomousParkourPlanner {
 				&& Math.abs(first.getZ() - second.getZ()) <= 1;
 	}
 
+	/** Exclude a visited crown and every adjacent landing, including one block above or below. */
+	static void addLandingNeighborhood(LongOpenHashSet excluded, BlockPos cell) {
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				for (int dz = -1; dz <= 1; dz++) {
+					excluded.add(BlockPos.asLong(cell.getX() + dx, cell.getY() + dy, cell.getZ() + dz));
+				}
+			}
+		}
+	}
+
 	/** 0 when consecutive hops keep heading within 90 degrees, up to REVERSAL_COST for a full reversal. */
 	private static double reversalCost(PlayerParkourTrail.Link previous, int dx, int dz) {
 		if (previous == null) {
@@ -301,7 +373,8 @@ final class AutonomousParkourPlanner {
 			long now,
 			Predicate<PlayerParkourTrail.Link> rejected,
 			Predicate<PlayerParkourTrail.Link> discouraged,
-			Set<BlockPos> demonstratedStands) {
+			Set<BlockPos> demonstratedStands,
+			boolean sprintJumps) {
 		Request {
 			rejected = rejected == null ? ignored -> false : rejected;
 			discouraged = discouraged == null ? ignored -> false : discouraged;
@@ -309,24 +382,34 @@ final class AutonomousParkourPlanner {
 		}
 
 		static Request of(BlockPos launch, BlockPos target, long now) {
-			return new Request(launch, target, now, null, null, null);
+			return new Request(launch, target, now, null, null, null, false);
 		}
 
 		Request withRejected(Predicate<PlayerParkourTrail.Link> value) {
-			return new Request(this.launch, this.target, this.now, value, this.discouraged, this.demonstratedStands);
+			return new Request(this.launch, this.target, this.now, value, this.discouraged, this.demonstratedStands,
+					this.sprintJumps);
 		}
 
 		/** Soft preference: discouraged first hops are used only when no other eligible route exists. */
 		Request withDiscouraged(Predicate<PlayerParkourTrail.Link> value) {
-			return new Request(this.launch, this.target, this.now, this.rejected, value, this.demonstratedStands);
+			return new Request(this.launch, this.target, this.now, this.rejected, value, this.demonstratedStands,
+					this.sprintJumps);
 		}
 
 		Request withDemonstratedStands(Set<BlockPos> value) {
-			return new Request(this.launch, this.target, this.now, this.rejected, this.discouraged, value);
+			return new Request(this.launch, this.target, this.now, this.rejected, this.discouraged, value,
+					this.sprintJumps);
+		}
+
+		/** Also consider SPRINT-band hops, which only an extended run-up may take. */
+		Request withSprintJumps() {
+			return new Request(this.launch, this.target, this.now, this.rejected, this.discouraged,
+					this.demonstratedStands, true);
 		}
 	}
 
-	/** Each hop's launch is its takeoff edge; reaching it from the previous landing is a run-up. */
+	/** Each hop's launch is its takeoff edge; reaching it from the previous landing is a run-up.
+	 * Probe counts cover the whole decision, including any ordinary-first sprint fallback. */
 	record Route(
 			List<PlayerParkourTrail.Link> hops,
 			double value,
@@ -398,6 +481,18 @@ final class AutonomousParkourPlanner {
 	private record Candidate(BlockPos takeoff, BlockPos landing, int dx, int dz, int runUp, double rank) {
 	}
 
+	private record JumpKey(long source, long landing) {
+		private JumpKey(BlockPos source, BlockPos landing) {
+			this(source.asLong(), landing.asLong());
+		}
+	}
+
+	private record FirstHopKey(long stand, long source, long landing) {
+		private FirstHopKey(BlockPos stand, PlayerParkourTrail.Link hop) {
+			this(stand.asLong(), hop.launch().asLong(), hop.landing().asLong());
+		}
+	}
+
 	private record CandidateCursor(int groupIndex, int retryRound, Candidate candidate) {
 	}
 
@@ -407,29 +502,51 @@ final class AutonomousParkourPlanner {
 		UNKNOWN
 	}
 
+	private static final class SharedProbeBudget {
+		private final int jumpLimit;
+		private final int standLimit;
+		// Both search modes run synchronously against one immutable planning snapshot. Share
+		// their physical evidence, not just their budgets; never retain it across ticks.
+		private final Map<BlockPos, Boolean> stands = new HashMap<>();
+		private final Map<JumpKey, Boolean> jumpCorridors = new HashMap<>();
+		private final Map<FirstHopKey, Boolean> firstHopPreflights = new HashMap<>();
+		private final Map<BlockPos, List<BlockPos>> walkableAreas = new HashMap<>();
+		private final Map<BlockPos, List<Takeoff>> takeoffEdges = new HashMap<>();
+		private int jumpChecks;
+		private int standChecks;
+
+		private SharedProbeBudget(int jumpLimit, int standLimit) {
+			this.jumpLimit = jumpLimit;
+			this.standLimit = standLimit;
+		}
+	}
+
 	private static final class Search {
 		private final View view;
 		private final Request request;
-		private final Map<BlockPos, Boolean> stands = new HashMap<>();
+		private final SharedProbeBudget shared;
 		private int standChecks;
 		private int jumpChecks;
 
-		private Search(View view, Request request) {
+		private Search(View view, Request request, SharedProbeBudget shared) {
 			this.view = view;
 			this.request = request;
+			this.shared = shared;
 		}
 
 			private StandState standState(BlockPos feet) {
-				Boolean cached = this.stands.get(feet);
+				Boolean cached = this.shared.stands.get(feet);
 				if (cached != null) {
 					return cached ? StandState.SAFE : StandState.UNSAFE;
 				}
-				if (this.standChecks >= MAX_STAND_CHECKS) {
+				if (this.standChecks >= MAX_STAND_CHECKS
+						|| this.shared.standChecks >= this.shared.standLimit) {
 					return StandState.UNKNOWN;
 				}
 				this.standChecks++;
+				this.shared.standChecks++;
 				boolean safe = this.view.safeStand(feet);
-				this.stands.put(feet.toImmutable(), safe);
+				this.shared.stands.put(feet.toImmutable(), safe);
 				return safe ? StandState.SAFE : StandState.UNSAFE;
 			}
 
@@ -438,11 +555,31 @@ final class AutonomousParkourPlanner {
 			}
 
 		private boolean jumpClear(BlockPos source, BlockPos landing) {
-			if (this.jumpChecks >= MAX_JUMP_CHECKS) {
+			JumpKey key = new JumpKey(source, landing);
+			Boolean cached = this.shared.jumpCorridors.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			if (this.jumpChecks >= MAX_JUMP_CHECKS
+					|| this.shared.jumpChecks >= this.shared.jumpLimit) {
 				return false;
 			}
 			this.jumpChecks++;
-			return this.view.jumpClear(source, landing);
+			this.shared.jumpChecks++;
+			boolean clear = this.view.jumpClear(source, landing);
+			this.shared.jumpCorridors.put(key, clear);
+			return clear;
+		}
+
+		private boolean firstHopExecutable(BlockPos stand, PlayerParkourTrail.Link hop) {
+			FirstHopKey key = new FirstHopKey(stand, hop);
+			Boolean cached = this.shared.firstHopPreflights.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			boolean executable = this.view.firstHopExecutable(stand, hop);
+			this.shared.firstHopPreflights.put(key, executable);
+			return executable;
 		}
 
 		private final class Expansion {
@@ -505,7 +642,7 @@ final class AutonomousParkourPlanner {
 				PlayerParkourTrail.Link hop = link(
 						candidate.takeoff(), candidate.landing(), Search.this.request.now());
 				this.checks++;
-				if (this.node.depth == 0 && !Search.this.view.firstHopExecutable(this.node.pos, hop)
+				if (this.node.depth == 0 && !Search.this.firstHopExecutable(this.node.pos, hop)
 						|| !Search.this.jumpClear(candidate.takeoff(), candidate.landing())) {
 					List<Candidate> group = this.candidateGroups.get(cursor.groupIndex());
 					Candidate alternate = Search.this.nextAcceptedCandidate(
@@ -654,10 +791,10 @@ final class AutonomousParkourPlanner {
 			node.area = walkableArea(node.pos);
 			// Every stand walkable from anywhere already on this route, including here. Landing
 			// beside one of them means the jumps only reached somewhere Named could walk to.
-			LongOpenHashSet occupied = new LongOpenHashSet();
+			LongOpenHashSet excludedLandings = new LongOpenHashSet();
 			for (Node visited = node; visited != null; visited = visited.parent) {
 				for (BlockPos cell : visited.area) {
-					occupied.add(cell.asLong());
+					addLandingNeighborhood(excludedLandings, cell);
 				}
 			}
 
@@ -670,13 +807,21 @@ final class AutonomousParkourPlanner {
 							double horizontalDistanceSquared = dx * dx + dz * dz;
 								boolean extendedRunUp = takeoff.runUp() >= MIN_EXTENDED_RUN_UP;
 								if (horizontalDistanceSquared < MIN_HORIZONTAL_DISTANCE_SQUARED
-										|| horizontalDistanceSquared > PlayerParkourReplay.maxHorizontalDistanceSquared(dy, extendedRunUp)) {
+										|| horizontalDistanceSquared > PlayerParkourReplay.maxHorizontalDistanceSquared(
+												dy, extendedRunUp, this.request.sprintJumps())) {
 								continue;
 							}
 							BlockPos landing = source.add(dx, dy, dz);
-								if (nearAny(landing, occupied)
-										|| !safeStand(landing)
-										|| !startsAcrossKnownGap(source, landing)) {
+								// Reject ordinary supported movement before probing a distant landing.
+								// A first-step stand check is cached across every hypothetical landing
+								// in that heading; verifying all landing stands first was consuming
+								// the world-probe budget on candidates that cannot cross any gap.
+								// UNKNOWN must remain UNKNOWN, never evidence of a gap. The exact
+								// landing still needs its independently certified safe stand and
+								// physical jump corridor before a candidate can be published.
+								if (excludedLandings.contains(landing.asLong())
+										|| !startsAcrossKnownGap(source, landing)
+										|| !safeStand(landing)) {
 								continue;
 							}
 							Candidate candidate = new Candidate(source, landing.toImmutable(), dx, dz, takeoff.runUp(),
@@ -725,6 +870,10 @@ final class AutonomousParkourPlanner {
 
 		/** Same-level crown-top stands connected to {@code start} within the run-up radius. */
 		private List<BlockPos> walkableArea(BlockPos start) {
+			List<BlockPos> cached = this.shared.walkableAreas.get(start);
+			if (cached != null) {
+				return cached;
+			}
 			List<BlockPos> area = new ArrayList<>();
 			Set<BlockPos> seen = new HashSet<>();
 			ArrayDeque<BlockPos> queue = new ArrayDeque<>();
@@ -739,11 +888,17 @@ final class AutonomousParkourPlanner {
 					}
 				}
 			}
-			return area;
+			List<BlockPos> result = List.copyOf(area);
+			this.shared.walkableAreas.put(start.toImmutable(), result);
+			return result;
 		}
 
 		/** The stand itself plus the best few crown edges reachable by a straight supported run-up. */
 		private List<Takeoff> takeoffs(Node node) {
+			List<Takeoff> cached = this.shared.takeoffEdges.get(node.pos);
+			if (cached != null) {
+				return cached;
+			}
 			List<Takeoff> edges = new ArrayList<>();
 			for (BlockPos cell : node.area) {
 				if (!cell.equals(node.pos) && isEdge(cell) && this.view.runUpClear(node.pos, cell, this::safeStand)) {
@@ -761,7 +916,9 @@ final class AutonomousParkourPlanner {
 			// validations. Preselecting only the target-nearest edges can erase the only useful
 			// sideways takeoff on an irregular crown before physical candidate ranking even begins.
 			takeoffs.addAll(edges);
-			return takeoffs;
+			List<Takeoff> result = List.copyOf(takeoffs);
+			this.shared.takeoffEdges.put(node.pos.toImmutable(), result);
+			return result;
 		}
 
 		/** Only a stand with an unsupported neighbour can start a hop that crosses a gap. */
@@ -788,19 +945,6 @@ final class AutonomousParkourPlanner {
 				}
 				return !first.equals(landing) && standState(first) == StandState.UNSAFE;
 			}
-
-		private static boolean nearAny(BlockPos landing, LongOpenHashSet cells) {
-			for (int dx = -1; dx <= 1; dx++) {
-				for (int dy = -1; dy <= 1; dy++) {
-					for (int dz = -1; dz <= 1; dz++) {
-						if (cells.contains(BlockPos.asLong(landing.getX() + dx, landing.getY() + dy, landing.getZ() + dz))) {
-							return true;
-						}
-					}
-				}
-			}
-			return false;
-		}
 
 		/** Better candidate first: lower rank, shorter run-up, then coordinates. */
 		private static int compareCandidates(Candidate first, Candidate second) {
@@ -919,6 +1063,9 @@ final class AutonomousParkourPlanner {
 					// manufacture the minimum real pursuit gain required to jump at all.
 					.filter(node -> pursuitValue(node.pos, node.depth, node.reversalPenalty)
 							+ SCORE_EPSILON >= MIN_ROUTE_PROGRESS)
+					// Do not value a future hop the executor will categorically reject under
+					// a level/higher target. Replan from a real landed stand instead.
+					.filter(node -> retainedHopsAdmissible(node.hops(), this.request.target()))
 					.toList();
 			// An elevated chase descends only when no bounded elevated continuation exists. The
 			// check spans every eligible route so a soft first-hop preference cannot hide the only
@@ -937,7 +1084,7 @@ final class AutonomousParkourPlanner {
 			}
 
 			return pool.stream().min(Search::compareRoutes).map(node -> new Route(
-					node.hops(), node.value, this.request.target(), this.standChecks, this.jumpChecks));
+					node.hops(), node.value, this.request.target(), this.shared.standChecks, this.shared.jumpChecks));
 		}
 
 		/** Total order: higher value, fewer hops, shorter run-ups, then coordinates from the first hop on. */

@@ -380,6 +380,34 @@ final class CrossedTerrainPlanner {
 		}
 
 		capabilities = relaxUnoccupiableExactGoal(terrain, objective, capabilities);
+		// A nearby player behind a solid wall can exhaust the general 768-node
+		// construction search on unrelated virtual overlays before it considers
+		// a two-block doorway. Probe a bounded same-level BREAK-only route first.
+		// A result is usable only if the normal planner proves the entire route to
+		// a real approach stand; this never authorizes a speculative partial breach.
+		int nearbyGoalDistance = start == null || objective == null ? Integer.MAX_VALUE
+				: Math.max(Math.abs(start.getX() - objective.getX()),
+						Math.abs(start.getZ() - objective.getZ()));
+		if (!naturalFirst && capabilities != null && capabilities.canBreak()
+				&& nearbyGoalDistance >= 1 && nearbyGoalDistance <= 3
+				&& Math.abs(start.getY() - objective.getY()) <= 1) {
+			Capabilities nearbyBreach = new Capabilities(
+					false, false, false, true, capabilities.maxBreakTier(), false,
+					0, Math.min(4, capabilities.maxBreaks()), 0,
+					Math.min(capabilities.horizontalRadius(), nearbyGoalDistance + 1), 1,
+					Math.min(capabilities.maxExpandedNodes(), 192),
+					Math.min(capabilities.maxActions(), 12),
+					capabilities.goalRangeSquared(), capabilities.goalVerticalRange());
+			Optional<TerrainPlan> nearbyPlan = findPlanSinglePass(
+					terrain, start, objective, nearbyBreach, forbidden,
+					new PlannerWorkBudget(plannerSinglePassWorkLimit(nearbyBreach)),
+					true, committedPillarBaseY);
+			if (nearbyPlan.isPresent() && nearbyPlan.orElseThrow().reachesGoal()
+					&& nearbyPlan.orElseThrow().actions().stream()
+							.anyMatch(action -> action.type() == ActionType.BREAK)) {
+				return nearbyPlan;
+			}
+		}
 		int singlePassWorkLimit = plannerSinglePassWorkLimit(capabilities);
 
 		if (naturalFirst

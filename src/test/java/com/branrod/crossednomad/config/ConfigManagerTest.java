@@ -27,6 +27,7 @@ final class ConfigManagerTest {
 		ConfigManager.load(configPath);
 
 		assertEquals(99, ConfigManager.get().spawning.scatteredSpawnWeight);
+		assertEquals(19, ConfigManager.get().spawning.wildCrossedSpawnWeight);
 		assertArrayEquals(customized, Files.readAllBytes(configPath));
 	}
 
@@ -37,6 +38,7 @@ final class ConfigManagerTest {
 		ConfigManager.load(configPath);
 
 		assertEquals(42, ConfigManager.get().spawning.scatteredSpawnWeight);
+		assertEquals(19, ConfigManager.get().spawning.wildCrossedSpawnWeight);
 		assertTrue(Files.exists(configPath));
 	}
 

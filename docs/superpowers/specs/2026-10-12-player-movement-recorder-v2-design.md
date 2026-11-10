@@ -1,6 +1,6 @@
 # Crossed Nomad: Shared Player Movement Recorder V2
 
-**Status:** Architecture design for user review. No implementation or deployment authorized by this document alone.
+**Status:** Historical approved architecture; V2 implementation, independent player-route planning, full validation and guarded Prism deployment completed 2026-10-12. Actual delivered scope, test evidence, hashes and known limitations: `docs/PLAYER_MOVEMENT_RECORDER_V2_CARPET_RELEASE_2026-10-12.md`. This design alone did not authorize deployment; the user subsequently explicitly requested full implementation and live verification.
 **Date:** 2026-10-12
 **Target:** Minecraft Java 1.21.1 / Fabric; Named Crew first.
 **Requested outcome:** Record more useful player motion at low server cost, so Crossed recognizes jumps, sprinting, landings, reversals and other traversal while **planning its own physically achievable routes, not repeating the player's exact path**.

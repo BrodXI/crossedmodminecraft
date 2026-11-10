@@ -109,6 +109,8 @@ public final class CrossedNomadConfig {
 
 	public static final class Spawning {
 		public boolean crossedSpawningEnabled = true;
+		/** Total wilderness Crossed spawn weight, split 90% Scattered / 10% Pack. */
+		public int wildCrossedSpawnWeight = 19;
 		public int scatteredSpawnWeight = 42;
 		public int packSpawnWeight = 24;
 		public int hunterSpawnWeight = 7;
@@ -119,6 +121,7 @@ public final class CrossedNomadConfig {
 		public int maxNamedCrewGroupSize = 7;
 
 		private void validate() {
+			this.wildCrossedSpawnWeight = clampInt(this.wildCrossedSpawnWeight, 19, 0, 100);
 			this.scatteredSpawnWeight = clampInt(this.scatteredSpawnWeight, 42, 0, 200);
 			this.packSpawnWeight = clampInt(this.packSpawnWeight, 24, 0, 200);
 			this.hunterSpawnWeight = clampInt(this.hunterSpawnWeight, 7, 0, 100);

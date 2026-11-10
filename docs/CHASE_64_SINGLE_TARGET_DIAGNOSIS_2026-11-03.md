@@ -1,0 +1,22 @@
+# Dense 64-Named chase: server-side tick lag (2026-11-03)
+
+## User reproduction from actual Prism client
+
+The player manually summoned 64 `crossed_nomad:named_crew_crossed` using an exponential summon command, spread all 64 within a roughly 30-block radius, and switched to Survival in the Prism instance `crossed`. `latest.log` at 17:09:03, 17:09:55 and 17:10:16 recorded vanilla `Can't keep up!` warnings of **41, 41 and 114 ticks behind** (the last was a 5709-ms overrun). The user reports that the **entities' pursuit visibly lags, not the displayed FPS**. The integrated server is demonstrably losing tick time. This is different from previously completed 64-Named tests that used four fake players and four spatially separated 16-Named groups.
+
+## Independent isolated confirmation
+
+Reused the hash-identical Stage 3 optimized source snapshot under `build/stage3-optimized-20261103`, changing **only the isolated run script and isolated server properties**, not the canonical source, user's worlds or Prism mod. Created one fake Survival player, a flat supported runway, 64 persistent Named Crossed in a compact 8x8 grid chasing that **one** moving player. All sampled actors stayed present and grounded during the timed chase. JFR `jdk.ExecutionSample` instrumentation was enabled for the chase.
+
+- No-Crossed settling/control: 190 ticks/9.007 s, computed **21.094 observed TPS** (catch-up included); tick-query average 10.5 ms at end.
+- 64/one chase: 168 ticks/11.063 s, **15.186 observed TPS**, at end average **31.3 ms MSPT**, **P95 83.2 ms**, **P99 136.4 ms** (100-tick sample). The stress harness correctly failed its minimum 19 TPS assertion; server nevertheless shut down cleanly and saved all dimensions.
+- JFR: 394 total sampled events, 266 server-thread execution samples; 48 had block collision methods, 20 involved `CrossedRouteWorldView`, 11 involved `CrossedTraversalGoal.tick`, six `CrossedRoutePlanner.plan`, and just one `Crossed.pushAwayFrom`. The top leaf was `PalettedContainer.get` (50 samples), reflecting block-state access across many caller paths. These are **sampling counts**, not exact CPU percentages or proof of a unique root cause. The collision-push fast path is therefore not yet established as the leading optimization.
+- The original four-target trace and JSON/sample files were backed up inside the snapshot before new generated output was written. New receipt: `build/stage3-optimized-20261103/run/one-target-profile-console.log`, `stage3-chase.jfr`, `stage3-exec.json`, `summary.json` and `samples.json`.
+
+## Likely contributors and safe next work
+
+Manual individual Named summons do **not** guarantee real coordinated crews: `NamedCrewCrossedEntity.initialize` with non-NATURAL spawn reason does not assign an isolated mob a real crew leader. Sixty independent pursuers may therefore repeat expensive vanilla/V3 path requests toward the same moving target, with near-synchronous target drift and close-range crowding. `CrossedTraversalGoal` admits up to 32 fresh vanilla probes per server tick and up to four V3 plans, so bursts need inspection before retuning; lowering these caps could make reactions worse if it simply defers movement decisions. The previous one-swept-AABB Stage 3 improvement is already deployed and remains present in this trace.
+
+Independent read-only review also identified avoidable collision-pair geometry in `Crossed.pushAwayFrom`: when neither participant has active terrain work and neither is crowd-yielding, the only remaining special suppression is the early unsafe-terminal-edge guard; later world geometry scans are then provably unnecessary. However this path was only **one of 266** server samples in this chase JFR. Do not assert that optimizing it alone will solve the lag. Better prioritize targeted instrumentation of per-tick fresh-path admissions, target-drift invalidations, route-planner expansion counts and `getBlockCollisions` callers, plus matched nonprofiled 16/32/64-single-target runs with similar host load and real integrated-server checks.
+
+**No production source changed, no new build deployed, no existing Prism worlds changed** as part of this diagnosis. The player's current Stage 3 deployed JAR remains as previously verified. In the interim, 16-24 Named attacking one player is a more reasonable functional test; 64 on one target is a stress test, not an established smooth-performance guarantee.

@@ -22,6 +22,10 @@ public final class PressureSettings {
 		return config().spawning.crossedSpawningEnabled;
 	}
 
+	public static int getWildCrossedSpawnWeight() {
+		return isCrossedSpawningEnabled() ? config().spawning.wildCrossedSpawnWeight : 0;
+	}
+
 	public static int getScatteredSpawnWeight() {
 		return isCrossedSpawningEnabled() ? config().spawning.scatteredSpawnWeight : 0;
 	}
@@ -402,7 +406,7 @@ public final class PressureSettings {
 	}
 
 	public static boolean areCrewRolesEnabled() {
-		return isNamedCrewsEnabled() && config().namedCrews.crewRolesEnabled;
+		return config().namedCrews.crewRolesEnabled;
 	}
 
 	public static boolean isCrewLeaderEnabled() {

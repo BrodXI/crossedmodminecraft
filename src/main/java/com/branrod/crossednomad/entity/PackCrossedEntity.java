@@ -4,7 +4,9 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 
 import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
@@ -97,5 +99,36 @@ public class PackCrossedEntity extends Crossed {
 		equipOffHand(random, Items.SHIELD, 0.10F, 0.018F);
 		equipLeatherArmor(random, 0.16F, 0.14F, 0.11F, 0.12F, 0.022F);
 		equipChainArmor(random, 0.06F, 0.05F, 0.04F, 0.05F, 0.018F);
+	}
+
+	@Override
+	protected void onCrewRoleAssigned(CrewRole role) {
+		Random random = this.getRandom();
+		switch (role) {
+			case LEADER -> {
+				var health = this.getAttributeInstance(EntityAttributes.GENERIC_MAX_HEALTH);
+				if (health != null) {
+					health.setBaseValue(health.getBaseValue() + 5.0D);
+					this.setHealth(this.getMaxHealth());
+				}
+				this.equipStack(EquipmentSlot.MAINHAND, damagedStack(Items.STONE_SWORD, random));
+				this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.LEATHER_HELMET, random));
+			}
+			case RANGED -> {
+				if (PressureSettings.isRangedCrossedEnabled()) {
+					this.equipStack(EquipmentSlot.MAINHAND, damagedStack(Items.BOW, random));
+					setRangedShotsRemaining(random.nextBetween(4, 6));
+				}
+			}
+			case SCOUT -> {
+				var speed = this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+				if (speed != null) {
+					speed.setBaseValue(speed.getBaseValue() + 0.015D);
+				}
+			}
+			case GUARD -> equipOffHand(random, Items.SHIELD, 0.45F, 0.01F);
+			default -> {
+			}
+		}
 	}
 }
