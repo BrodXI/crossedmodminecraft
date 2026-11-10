@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - worker/p43-flat64-20261110
-      - worker/p43-flat64-candidate-20261110
+      - worker/p43-flat-exact-allocation-20261110
+      - worker/p43-flat-exact-allocation-candidate-20261110
 
 permissions:
   contents: read
@@ -33,6 +33,12 @@ jobs:
         run: |
           chmod +x gradlew
           python3 -u tools/cloud64/run_flat64.py
+      - name: Extract exact JFR allocation and execution samples
+        if: always()
+        run: |
+          if [ -f build/cloud64/server.jfr ]; then
+            jfr print --json --events jdk.ObjectAllocationSample,jdk.ExecutionSample build/cloud64/server.jfr > build/cloud64/jfr-hotspots.json
+          fi
       - name: Save raw server/profile, fixture and qualification receipts (never worlds or passwords)
         if: always()
         uses: actions/upload-artifact@v4
