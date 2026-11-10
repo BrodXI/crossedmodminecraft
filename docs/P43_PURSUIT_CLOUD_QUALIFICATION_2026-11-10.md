@@ -246,3 +246,31 @@ are [42925210178](https://github.com/BrodXI/crossedmodminecraft/actions/runs/429
 not integrated or release-qualified at this writing. The CoS desktop tunnel
 became unavailable during this continuation; GitHub direct access remained
 functional and the exact-source cloud runs continued independently.
+
+### Additional isolated candidates
+
+The exact native-probe repeat control [42923753811](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923753811)
+qualified at 9.887 TPS, allocation 29.065 MB/tick, heap 621.121 MB, and
+zero near10/upper. Its candidate [42923757404](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923757404)
+failed clean shutdown (Gradle runServer process did not exit within the
+90-second timeout). This is not a second qualified A/B receipt; no production
+promotion. The original matched pair remains evidence of a promising result,
+not a repeatable improvement. Do not silently accept incomplete shutdown or
+relax fixture qualification to get a performance win.
+
+The separate bounded overhead-break drift candidate `31e35fc` preserves an
+initialized exact overhead clearance only for the same elevated player, on
+the same side of the source, same destination Y, displacement within four
+blocks, exact source/stand geometry, live reservation and valid breach
+context. A fresh failed-pursuit probe and all mutation policy checks remain
+required. It adds a focused JUnit geometry test and a real headless GameTest
+with a single-block elevated mock-player drift during the active break
+windup. Exact-source verification: [42925328392](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925328392)
+and [42925351373](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925351373).
+Not integrated pending evidence.
+
+The merged harness-only head `11afe56d` also passed cloud build/JUnit
+[42925318684](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925318684).
+The integration branch remains a development/qualification branch, with
+release acceptance blocked by the physical W11 crowd-cliff pursuit result
+and the flat64 sustained-proximity target, irrespective of passing GameTests.
