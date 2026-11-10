@@ -80,4 +80,30 @@ final class CrossedExhaustedFrontierWatchTest {
 		assertFalse(watch.observe(PLAYER,ACTOR,player,END,3,77,300));
 		assertFalse(watch.observe(UUID.randomUUID(),ACTOR,player,END,3,77,340));
 	}
+
+	@Test void certifiedLongSuffixNeedsContinuousNearTerminalPhysicalEvidence() {
+		var continuous = new CrossedExhaustedFrontierWatch();
+		var sparse = new CrossedExhaustedFrontierWatch();
+		var player = new Vec3d(82,84,0);
+		for (long tick = 0; tick <= 90; tick++) {
+			continuous.observePhysicalTick(PLAYER,ACTOR,player,true,tick);
+			if (tick % 30 != 0) continue;
+			assertEquals(tick == 90, continuous.observeCertifiedSuffix(
+					PLAYER,ACTOR,player,END,20,77,tick));
+			assertFalse(sparse.observeCertifiedSuffix(PLAYER,ACTOR,player,END,20,77,tick));
+		}
+		assertTrue(continuous.consumeNewExhaustion());
+		continuous.observePhysicalTick(PLAYER,ACTOR,player,true,92);
+		assertFalse(continuous.suppressesHorizontalProgress(PLAYER,ACTOR,player,true,92));
+	}
+
+	@Test void certifiedLengthDoesNotOverrideActualRiseOrTerminalDistance() {
+		var watch = new CrossedExhaustedFrontierWatch();
+		var player = new Vec3d(82,84,0);
+		for (long tick = 0; tick <= 100; tick++) {
+			watch.observePhysicalTick(PLAYER,ACTOR,player,true,tick);
+			assertFalse(watch.observeCertifiedSuffix(PLAYER,ACTOR,player,END.add(8,0,0),20,77,tick));
+			assertFalse(watch.observeCertifiedSuffix(PLAYER,ACTOR,player,END,20,80,tick));
+		}
+	}
 }

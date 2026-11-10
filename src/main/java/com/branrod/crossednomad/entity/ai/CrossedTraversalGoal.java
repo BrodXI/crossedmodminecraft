@@ -803,6 +803,7 @@ public final class CrossedTraversalGoal extends Goal {
 				live = null;
 			}
 					boolean liveComplete = safeLive && isCompleteAfterSafetyCheck(live, next);
+					if (liveComplete) { this.exhaustedFrontierWatch.clear(); }
 					if (liveComplete
 							|| next.kind() != TraversalObjective.Kind.PURSUIT
 							|| !(next.target() instanceof PlayerEntity)
@@ -958,25 +959,8 @@ public final class CrossedTraversalGoal extends Goal {
 					boolean usefulPartial = this.pendingAction == null
 						&& next.kind() != TraversalObjective.Kind.STRUCTURE_SEARCH
 						&& isUsefulPartial(fresh, next);
-						boolean exhaustedFrontier = false;
-						if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
-								&& fresh != null && fresh.getEnd() != null && !fresh.reachesTarget()
-								&& isSafe(fresh)
-								&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
-								&& next.kind() == TraversalObjective.Kind.PURSUIT
-								&& next.target() instanceof PlayerEntity frontierPlayer
-								&& this.mob.getTarget() == frontierPlayer && this.mob.isValidLiveTarget(frontierPlayer)
-								&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()) {
-							exhaustedFrontier = this.exhaustedFrontierWatch.observe(frontierPlayer.getUuid(),
-									this.mob.getPos(), frontierPlayer.getPos(), fresh.getEnd().getBlockPos(),
-									fresh.getLength() - Math.max(0, fresh.getCurrentNodeIndex()),
-									highestRemainingPathNodeY(fresh), now);
-							if (exhaustedFrontier && this.exhaustedFrontierWatch.consumeNewExhaustion()) {
-								resetEscalationEvidence();
-							}
-						} else {
-							this.exhaustedFrontierWatch.clear();
-						}
+							boolean exhaustedFrontier = observeExhaustedFrontier(fresh, next,
+									complete, liveComplete, now);
 					// A runner moving across a high crown can generate endlessly fresh
 					// horizontal partial paths several blocks below their feet. Give the
 					// natural approach time to gain real height. Only after sustained
@@ -1041,6 +1025,12 @@ public final class CrossedTraversalGoal extends Goal {
 							this.exhaustedFrontierWatch.clear();
 							exhaustedFrontier = false;
 						}
+							if (exhaustedFrontier && this.exhaustedFrontierWatch.consumeNewExhaustion()) {
+								// Do not clear a verified construction continuation before
+								// it has had its independent precedence check above.
+								resetEscalationEvidence();
+								continuationPartial = false;
+							}
 					boolean sharedRouteConflict = usefulPartial
 							&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 									this.mob, next.position(), next.token());
@@ -2254,7 +2244,8 @@ public final class CrossedTraversalGoal extends Goal {
 								|| this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 										&& next.target() instanceof PlayerEntity
 										&& this.mob.getTarget() == next.target()
-									&& ((this.construction.isActiveExactPillar()
+									&& (canRetainDistantVerifiedPillar(next)
+										|| (this.construction.isActiveExactPillar()
 											|| canRetainVerifiedConstructionSourceApproach())
 											&& locallyRelevantMovingPlayerPillarDestination(
 													planned.position(), next.position(), this.pendingAction)
@@ -2379,6 +2370,57 @@ public final class CrossedTraversalGoal extends Goal {
 				|| pos.equals(action.sourcePos().down())
 				|| pos.equals(action.standPos()) || pos.equals(action.standPos().up())
 				|| pos.equals(action.standPos().down());
+	}
+
+	/**
+	 * The natural-cliff trace shows a short complete owned approach to a local
+	 * pillar canceled when the same distant elevated runner moves two blocks.
+	 * The near-crown radius is not a measure of source reachability. Preserve
+	 * one independently authorized exact pillar, never a remote mining task.
+	 * The original task snapshot, lease, expiry and live mutation permit still
+	 * govern approachOrExecute and tickExactTask.
+	 */
+	private boolean canRetainDistantVerifiedPillar(TraversalObjective next) {
+		TraversalObjective planned = this.pendingConstructionObjective;
+		if (planned == null || this.pendingAction == null
+				|| !distantPillarDestinationCompatible(planned.position(), next.position(), this.pendingAction)
+				|| !this.plannedRouteReserved
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()) {
+			return false;
+		}
+		long now = world.getTime();
+		if (this.construction.isActiveExactPillar()) {
+			return this.construction.isValid(now);
+		}
+		return now <= this.taskExpiresAt
+				&& this.mob.getBlockPos().getSquaredDistance(this.pendingAction.sourcePos()) <= 16.0D
+				&& canRetainVerifiedConstructionSourceApproach()
+				&& terrainContextValid(now);
+	}
+
+	static boolean distantPillarDestinationCompatible(BlockPos planned, BlockPos current, TerrainAction action) {
+		if (planned == null || current == null || action == null
+				|| action.type() != ActionType.PILLAR_UP
+				|| action.sourcePos() == null || action.standPos() == null || action.blockPos() == null
+				|| !action.standPos().equals(action.sourcePos().up())
+				|| !action.blockPos().equals(action.sourcePos())
+				|| planned.getY() < action.standPos().getY() + 2
+				|| current.getY() < action.standPos().getY() + 2
+				|| Math.abs(current.getY() - planned.getY()) > 2
+				|| horizontalDistanceSquared(planned, current) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED) {
+			return false;
+		}
+		// Do not keep a distant ascent after a reversal across its source.
+		long px = (long) planned.getX() - action.sourcePos().getX();
+		long pz = (long) planned.getZ() - action.sourcePos().getZ();
+		long cx = (long) current.getX() - action.sourcePos().getX();
+		long cz = (long) current.getZ() - action.sourcePos().getZ();
+		return (double) px * cx + (double) pz * cz > 0.0D
+				&& action.standPos().getSquaredDistance(current)
+					< action.sourcePos().getSquaredDistance(current);
 	}
 
 	static boolean allowsConstruction(TraversalObjective objective) {
@@ -3057,13 +3099,33 @@ public final class CrossedTraversalGoal extends Goal {
 				&& end.squaredDistanceTo(goal) + 1.0D < this.mob.getPos().squaredDistanceTo(goal);
 	}
 
-	/** Only the near-term path frontier is relevant to a bounded plateau witness. */
+	/**
+	 * A lower suffix is evidence only after full terrain certification and
+	 * repeated physical stagnation near its actual terminal. Keep the original
+	 * complete/live-complete and exact-task precedence even for long suffixes.
+	 */
+	private boolean observeExhaustedFrontier(Path fresh, TraversalObjective next,
+			boolean complete, boolean liveComplete, long now) {
+		if (complete || liveComplete || this.arrived || this.pendingAction != null
+				|| fresh == null || fresh.getEnd() == null || fresh.reachesTarget()
+				|| !isSafe(fresh) || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity frontierPlayer)
+				|| this.mob.getTarget() != frontierPlayer || !this.mob.isValidLiveTarget(frontierPlayer)
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
+			this.exhaustedFrontierWatch.clear();
+			return false;
+		}
+		return this.exhaustedFrontierWatch.observeCertifiedSuffix(frontierPlayer.getUuid(),
+				this.mob.getPos(), frontierPlayer.getPos(), fresh.getEnd().getBlockPos(),
+				fresh.getLength() - Math.max(0, fresh.getCurrentNodeIndex()),
+				highestRemainingPathNodeY(fresh), now);
+	}
+
+	/** Real maximum of the complete remaining suffix; length is not height. */
 	private static int highestRemainingPathNodeY(Path path) {
 		if (path == null) { return Integer.MIN_VALUE; }
 		int index = Math.max(0, path.getCurrentNodeIndex());
-		if (path.getLength() - index > CrossedElevatedPartialStallWatch.MAX_NEAR_PARTIAL_NODES) {
-			return Integer.MAX_VALUE;
-		}
 		int highest = Integer.MIN_VALUE;
 		for (int i = index; i < path.getLength(); i++) {
 			highest = Math.max(highest, path.getNode(i).y);

@@ -489,6 +489,25 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void recordedDistantPillarApproachRetainsOnlyBoundedCompatibleTarget() {
+		BlockPos source = new BlockPos(31, 77, -16);
+		BlockPos planned = new BlockPos(87, 84, 0);
+		TerrainAction pillar = action(ActionType.PILLAR_UP, source, source, source.up());
+		BlockPos drift = new BlockPos(85, 84, 0);
+		assertFalse(CrossedTraversalGoal.locallyRelevantConstructionDestination(planned, drift, pillar));
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(planned, drift, pillar));
+		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift, pillar));
+		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(4), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(5), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.down(5), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, source.west().up(7), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift,
+				action(ActionType.BREAK, source.up(2), source, source.up())));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift,
+				action(ActionType.PILLAR_UP, source, source, source.up().east())));
+	}
+
+	@Test
 	void movingCanopyRunnerDoesNotCancelRelevantExactLateralStep() {
 		// Captured from the 2026-11-07 dark forest: PLACE_STEP reached WINDUP 3/4
 		// at tick 231, then a two-cell runner shift canceled its exact claim.

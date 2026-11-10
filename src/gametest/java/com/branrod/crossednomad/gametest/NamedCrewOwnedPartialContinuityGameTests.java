@@ -1,10 +1,14 @@
 package com.branrod.crossednomad.gametest;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
+import com.branrod.crossednomad.entity.ai.TraversalObjective;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNavigationRequest;
 
@@ -12,6 +16,8 @@ import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.PathNode;
+import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -394,6 +400,182 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
             }
         }
         return true;
+    }
+
+    /**
+     * Controlled Goal-level discriminator using the a3 lower-floor/elevated-player
+     * geometry. The candidate suffix is an explicit world-backed Path, not a
+     * fabricated scheduler grant. Isolate the Goal decision from automatic
+     * navigation, while real entities/physics and world time drive the same
+     * production safety, eligibility and physical-observation methods.
+     * The existing a3 test above remains the independent full autonomous chase.
+     */
+    @GameTest(templateName = ARENA, batchId = "p43_long_suffix_near_terminal_physical",
+            tickLimit = 180, required = true)
+    public void certifiedLongLowerSuffixRequiresRealTerminalStagnation(TestContext c) {
+        runLongSuffixGoalFixture(c, true);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_long_suffix_preserves_routes_physical",
+            tickLimit = 180, required = true)
+    public void longSuffixLengthAloneCannotRetireSafeRoutes(TestContext c) {
+        runLongSuffixGoalFixture(c, false);
+    }
+
+    private static void runLongSuffixGoalFixture(TestContext c, boolean nearStagnant) {
+        for (int x = 1; x <= 30; x++) {
+            for (int z = 2; z <= 13; z++) {
+                c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+                if (x >= 15) {
+                    for (int y = 2; y <= 8; y++) {
+                        c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+                    }
+                }
+            }
+        }
+        // A real, two-block rise beyond the first twelve nodes; it is not
+        // allowed to disappear from the suffix height measurement.
+        c.setBlockState(new BlockPos(5, 2, 11), Blocks.STONE);
+        c.setBlockState(new BlockPos(5, 2, 12), Blocks.STONE);
+        c.setBlockState(new BlockPos(5, 3, 12), Blocks.STONE);
+        c.setBlockState(new BlockPos(6, 2, 12), Blocks.STONE);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5, 9.0, 7.5)), 0, 0);
+        player.setOnGround(true);
+        player.setInvulnerable(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
+                new BlockPos(11, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.refreshPositionAndAngles(c.getAbsolute(new Vec3d(11.5, 2, 7.5)), 0, 0);
+        named.setOnGround(true);
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        // Do not install a synthetic path, mutate its index or teleport the
+        // actor. Exercise the real Goal gate with controlled candidate inputs.
+        for (var configured : GameTestEntityAccess.configuredGoals(named)) {
+            GameTestEntityAccess.removeGoal(named, configured);
+        }
+        TraversalObjective objective = new TraversalObjective(TraversalObjective.Kind.PURSUIT,
+                player.getUuid(), c.getWorld().getRegistryKey(), player.getBlockPos(), player,
+                1.0D, 1.0D, true);
+        setGoalField(goal, "objective", objective);
+        final Vec3d actorStart = named.getPos();
+        final Vec3d[] previousRunner = {player.getPos()};
+        final double[] runnerTravel = {0.0D};
+        final long[] first = {-1};
+        final int[] observations = {0};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            if (tick < 5 || tick > 105) return;
+            player.move(MovementType.SELF, new Vec3d(0, -0.1, tick < 55 ? 0.06 : -0.06));
+            runnerTravel[0] += player.getPos().distanceTo(previousRunner[0]);
+            previousRunner[0] = player.getPos();
+            c.assertTrue(named.isAlive() && named.isOnGround() && player.isOnGround()
+                            && named.getTarget() == player,
+                    "INVALID_P43_LONG_SUFFIX: real grounded actor/player and target required");
+            long now = c.getWorld().getTime();
+            invokeGoal(goal, "observeProgress", new Class<?>[]{long.class, Path.class}, now, null);
+            if (tick == 5 || tick == 35 || tick == 65 || tick == 95) {
+                Path path = longLowerCandidate(c, player, nearStagnant, false, false);
+                c.assertTrue(path.getLength() > 12 && (boolean) invokeGoal(goal, "isSafe",
+                                new Class<?>[]{Path.class}, path),
+                        "INVALID_P43_LONG_SUFFIX: candidate must be a fully world-safe long suffix");
+                int maxY = (int) invokeGoal(goal, "highestRemainingPathNodeY",
+                        new Class<?>[]{Path.class}, path);
+                c.assertTrue(maxY == c.getAbsolutePos(new BlockPos(11, 2, 7)).getY(),
+                        "actual complete lower suffix maximum required, not a length sentinel: " + maxY);
+                boolean exhausted = (boolean) invokeGoal(goal, "observeExhaustedFrontier",
+                        new Class<?>[]{Path.class, TraversalObjective.class, boolean.class, boolean.class, long.class},
+                        path, objective, false, false, now);
+                if (first[0] < 0) first[0] = now;
+                observations[0]++;
+                c.assertTrue(exhausted == (nearStagnant && tick == 95),
+                        "P43_LONG_SUFFIX_RED: incorrect frontier decision tick=" + tick
+                                + " observations=" + observations[0] + " exhausted=" + exhausted);
+            }
+            if (tick == 100) {
+                c.assertTrue(observations[0] == 4 && now - first[0] >= 80
+                                && named.getPos().distanceTo(actorStart) < 0.25D
+                                && runnerTravel[0] >= 5.0D,
+                        "INVALID_P43_LONG_SUFFIX: actual continuous physical observations missing");
+                // A complete candidate must retain precedence even after the
+                // lower witness; a later upward node must be included in maxY.
+                Path complete = longLowerCandidate(c, player, true, true, false);
+                c.assertTrue(!(boolean) invokeGoal(goal, "observeExhaustedFrontier",
+                                new Class<?>[]{Path.class, TraversalObjective.class, boolean.class, boolean.class, long.class},
+                                complete, objective, true, false, now),
+                        "complete route must never become lower-frontier evidence");
+                Path rising = longLowerCandidate(c, player, true, false, true);
+                c.assertTrue((boolean) invokeGoal(goal, "isSafe", new Class<?>[]{Path.class}, rising),
+                        "INVALID_P43_LONG_SUFFIX: rising candidate must be world-safe");
+                c.assertTrue((int) invokeGoal(goal, "highestRemainingPathNodeY",
+                                new Class<?>[]{Path.class}, rising)
+                                == c.getAbsolutePos(new BlockPos(5, 4, 12)).getY(),
+                        "a late rising node must remain visible in the full suffix");
+                c.assertTrue(!(boolean) invokeGoal(goal, "observeExhaustedFrontier",
+                                new Class<?>[]{Path.class, TraversalObjective.class, boolean.class, boolean.class, long.class},
+                                rising, objective, false, false, now),
+                        "a safe rising route must remain eligible for natural progress");
+                named.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    private static Path longLowerCandidate(TestContext c, PlayerEntity player,
+            boolean near, boolean complete, boolean rising) {
+        List<PathNode> nodes = new ArrayList<>();
+        for (int x = 11; x >= 4; x--) addCandidateNode(c, nodes, x, 2, 7);
+        for (int z = 8; z <= 10; z++) addCandidateNode(c, nodes, 4, 2, z);
+        addCandidateNode(c, nodes, 5, 2, 10);
+        if (rising) {
+            addCandidateNode(c, nodes, 5, 3, 11);
+            addCandidateNode(c, nodes, 5, 4, 12);
+            addCandidateNode(c, nodes, 6, 3, 12);
+            addCandidateNode(c, nodes, 7, 2, 12);
+            for (int x = 8; x <= 12; x++) addCandidateNode(c, nodes, x, 2, 12);
+            for (int z = 11; z >= 7; z--) addCandidateNode(c, nodes, 12, 2, z);
+        } else if (near) {
+            for (int x = 6; x <= 12; x++) addCandidateNode(c, nodes, x, 2, 10);
+            for (int z = 9; z >= 7; z--) addCandidateNode(c, nodes, 12, 2, z);
+        } else {
+            for (int x = 4; x >= 2; x--) addCandidateNode(c, nodes, x, 2, 10);
+            for (int z = 11; z <= 13; z++) addCandidateNode(c, nodes, 2, 2, z);
+        }
+        return new Path(nodes, player.getBlockPos(), complete);
+    }
+
+    private static void addCandidateNode(TestContext c, List<PathNode> nodes, int x, int y, int z) {
+        BlockPos p = c.getAbsolutePos(new BlockPos(x, y, z));
+        PathNode n = new PathNode(p.getX(), p.getY(), p.getZ());
+        n.type = PathNodeType.WALKABLE;
+        nodes.add(n);
+    }
+
+    private static Object invokeGoal(CrossedTraversalGoal goal, String name,
+            Class<?>[] types, Object... args) {
+        try {
+            Method method = CrossedTraversalGoal.class.getDeclaredMethod(name, types);
+            method.setAccessible(true);
+            return method.invoke(goal, args);
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError("Real Goal decision introspection unavailable: " + name, ex);
+        }
+    }
+
+    private static void setGoalField(CrossedTraversalGoal goal, String name, Object value) {
+        try {
+            Field field = CrossedTraversalGoal.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(goal, value);
+        } catch (ReflectiveOperationException ex) {
+            throw new AssertionError("Real Goal fixture setup unavailable: " + name, ex);
+        }
     }
 
     private static long goalOwnedRequest(CrossedTraversalGoal goal) {
