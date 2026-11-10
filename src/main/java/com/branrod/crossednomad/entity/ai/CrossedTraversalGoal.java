@@ -242,6 +242,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private final CrossedBreachService breach;
 	private final CrossedOpeningService opening;
 	private final CrossedWaterExitService waterExit;
+	private CrossedSwimPursuit.Detour swimDetour;
+	private int swimDetourSteeringTicks;
 	private final CrossedVillageDisruptionService villageDisruption;
 	private int breachStarts;
 	private int openingStarts;
@@ -483,6 +485,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void start() {
+		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
@@ -504,6 +507,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void stop() {
+		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
@@ -1884,11 +1888,15 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean tryNamedSwimPursuit(TraversalObjective next) {
-		if (next.kind() != TraversalObjective.Kind.PURSUIT
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
 				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
 				|| !(this.mob.getMoveControl() instanceof CrossedGroundMoveControl control)
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !this.mob.isTouchingWater() || !CrossedSwimPursuit.isWaterTarget(this.mob, player)
 				|| this.pendingAction != null || isCommittedPhysicalEdgeTransition()
 				|| this.parkourRoute.isActive() || isTerrainServiceSteering()) {
+			this.swimDetour = null;
 			return false;
 		}
 		// Do not revoke a foreign navigation command. Only this Goal's owned
@@ -1900,13 +1908,40 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		Vec3d aim = CrossedSwimPursuit.aim(this.mob, player);
+		long now = world.getTime();
+		boolean detouring = false;
+		// A complete live water corridor wins. Otherwise retain the certified
+		// local waypoint of an existing detour, rather than repeatedly steering
+		// back toward the obstruction just beyond our local lookahead.
+		if (this.swimDetour != null && (aim == null
+				|| this.mob.squaredDistanceTo(player) > 16.0)) {
+			Vec3d retained = this.swimDetour.retainedAim(this.mob, player, now);
+			if (retained != null) { aim = retained; detouring = true; }
+		}
+		if (aim == null) {
+			if (this.swimDetour == null) { this.swimDetour = new CrossedSwimPursuit.Detour(this.mob); }
+			if (this.swimDetour.canProbe(now)) {
+				if (acquireProbe(world, now, 1, false)) {
+					this.freshProbeCount++;
+					this.lastFreshProbeAt = now;
+					aim = this.swimDetour.probe(this.mob, player, now);
+					detouring = aim != null;
+				} else {
+					this.swimDetour.deferProbe(probeRetryAt(now, this.mob.getId()));
+				}
+			}
+		}
 		if (aim == null) { return false; }
+		if (detouring) { this.swimDetourSteeringTicks++; }
+		else if (this.mob.squaredDistanceTo(player) <= 16.0) { this.swimDetour = null; }
 		if (this.waterExit.isActive()) { this.waterExit.cancel(); }
 		if (this.ownedPath != null) { stopOwnedPath(); }
 		resetEscalationEvidence();
 		control.steerSwimming(player, aim, next.speed());
 		return true;
 	}
+
+	public int getSwimDetourSteeringTicks() { return this.swimDetourSteeringTicks; }
 
 	static TerrainPlan waterExitPrefix(TerrainPlan plan) {
 		if (plan == null || plan.actions().isEmpty() || plan.actions().get(0).type() != ActionType.WATER_EXIT) {
@@ -6151,6 +6186,15 @@ public final class CrossedTraversalGoal extends Goal {
 			return CrossedFairPlannerBudget.Readiness.REVOKED;
 		}
 		long now = this.mob.getWorld().getTime();
+		if (this.objective.target() instanceof PlayerEntity swimmer
+				&& CrossedSwimPursuit.isWaterTarget(this.mob, swimmer)
+				&& (site == PlannerSite.WATER
+				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+				&& control.hasRecentSwimCommandFor(swimmer))) {
+			// A wet target cannot justify a dry-bank exit. A recent certified swim
+			// also makes prior land/terrain planner reservations obsolete.
+			return CrossedFairPlannerBudget.Readiness.REVOKED;
+		}
 		if (site == PlannerSite.WATER) {
 			if (!this.waterExit.isAtWaterSource()) {
 				return CrossedFairPlannerBudget.Readiness.REVOKED;

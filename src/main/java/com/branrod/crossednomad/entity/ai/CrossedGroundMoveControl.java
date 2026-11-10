@@ -40,10 +40,15 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	}
 
 	public boolean isSwimPursuitActive() {
+		return this.swimTarget != null && hasRecentSwimCommandFor(this.swimTarget)
+				&& this.mob.getTarget() == this.swimTarget
+				&& CrossedSwimPursuit.isWaterTarget(this.mob, this.swimTarget);
+	}
+
+	boolean hasRecentSwimCommandFor(PlayerEntity player) {
 		long now = this.mob.getWorld().getTime();
 		return this.swimAim != null && now >= this.swimCommandAt && now - this.swimCommandAt <= 1
-				&& this.mob.isTouchingWater() && this.mob.getTarget() == this.swimTarget
-				&& CrossedSwimPursuit.isWaterTarget(this.mob, this.swimTarget);
+				&& this.mob.isTouchingWater() && player == this.swimTarget;
 	}
 
 	private void tickSwimming() {
