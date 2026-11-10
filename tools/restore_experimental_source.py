@@ -23,13 +23,13 @@ def main():
     root=Path(__file__).resolve().parent.parent
     if not (root/'.git').exists(): p.error('Expected checked-out Git repository')
     manifest=json.loads((root/'research/EXPERIMENT_SNAPSHOT_MANIFEST.json').read_text('utf-8'))
-    choices=manifest['snapshots']+manifest['duplicates']
+    choices=manifest['snapshots']+manifest['duplicates']+manifest.get('nested_snapshots',[])+manifest.get('nested_duplicates',[])
     item=next((x for x in choices if x['name']==args.candidate),None)
     if item is None: p.error('Unknown candidate name; see research manifest')
     archive=root/'research'/item['archive']
     if not archive.resolve().is_relative_to((root/'research').resolve()): p.error('Invalid archive path')
     archive_sha=hashlib.sha256(archive.read_bytes()).hexdigest()
-    original=next(x for x in manifest['snapshots'] if x['archive']==item['archive'])
+    original=next(x for x in manifest['snapshots']+manifest.get('nested_snapshots',[]) if x['archive']==item['archive'])
     if archive_sha!=original['archive_sha256']: p.error('Archive checksum mismatch')
     with tarfile.open(archive,mode='r:gz') as tf:
         members=tf.getmembers()

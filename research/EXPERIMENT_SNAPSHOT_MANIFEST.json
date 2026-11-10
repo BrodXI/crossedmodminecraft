@@ -39,6 +39,406 @@
     }
   ],
   "excluded_secret_like_evidence": [],
+  "nested_duplicates": [
+    {
+      "archive": "nested-experimental-sources/p43-observer-48c215439b1e.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-a1-20261109/observer",
+      "name": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-v2-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-v2-20261109/observer",
+      "source_files": 269,
+      "tree_sha256": "17d5fa0a5a2376e9525c93747d03bfb4b8129afd851953b43635e9f6b7f52caf",
+      "uncompressed_bytes": 6255485
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-48c215439b1e.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-a1-20261109/observer",
+      "name": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-v4-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-v4-20261109/observer",
+      "source_files": 269,
+      "tree_sha256": "17d5fa0a5a2376e9525c93747d03bfb4b8129afd851953b43635e9f6b7f52caf",
+      "uncompressed_bytes": 6255485
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-48c215439b1e.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-a1-20261109/observer",
+      "name": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-long480-diag-v1-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-long480-diag-v1-20261109/observer",
+      "source_files": 269,
+      "tree_sha256": "17d5fa0a5a2376e9525c93747d03bfb4b8129afd851953b43635e9f6b7f52caf",
+      "uncompressed_bytes": 6255485
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-4f2982b3b0e5.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43-w9-actualevent-cleanv4-long480-a1-20261109/observer",
+      "name": "p43-engineering-20261109/campaigns/p43-w9-exteriorflank-ab480-a1-20261109/control",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w9-exteriorflank-ab480-a1-20261109/control",
+      "source_files": 270,
+      "tree_sha256": "a88cb0715cc6dbe570a5ea74751ce345ea1f83b8ccd9b2c210ed6898c14fcb13",
+      "uncompressed_bytes": 6262323
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-4f2982b3b0e5.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43-w9-actualevent-cleanv4-long480-a1-20261109/observer",
+      "name": "p43-engineering-20261109/campaigns/p43-w9-exteriorflank-ab480-a1-20261109/exterior",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w9-exteriorflank-ab480-a1-20261109/exterior",
+      "source_files": 270,
+      "tree_sha256": "a88cb0715cc6dbe570a5ea74751ce345ea1f83b8ccd9b2c210ed6898c14fcb13",
+      "uncompressed_bytes": 6262323
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/campaigns/p43diag-first-20261109/control",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43diag-first-20261109/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/campaigns/p43fair-abbaab-20261109/control",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43fair-abbaab-20261109/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "nested-experimental-sources/p43-diagnostic-6b7961ecf813.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43diag-first-20261109/diagnostic",
+      "name": "p43-engineering-20261109/campaigns/p43fair-abbaab-20261109/diagnostic",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43fair-abbaab-20261109/diagnostic",
+      "source_files": 268,
+      "tree_sha256": "e1d19b4604a34eb221e28f5f6680075b1e8618a2d9d38a17b65e47455c4e5f8c",
+      "uncompressed_bytes": 6245436
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-planner-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-fair-planner-20261109",
+      "name": "p43-engineering-20261109/campaigns/p43fair-abbaab-20261109/optimized",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43fair-abbaab-20261109/optimized",
+      "source_files": 269,
+      "tree_sha256": "5b80ce716bcc2c4260d0b7d2d54267d08e3327a317c3e331a1a8b6c4c532247a",
+      "uncompressed_bytes": 6248294
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/campaigns/p43fair-profiler-20261109/control",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43fair-profiler-20261109/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/campaigns/p43primitive-abbaab-20261109/control",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43primitive-abbaab-20261109/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "nested-experimental-sources/p43-diagnostic-6b7961ecf813.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43diag-first-20261109/diagnostic",
+      "name": "p43-engineering-20261109/campaigns/p43primitive-abbaab-20261109/diagnostic",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43primitive-abbaab-20261109/diagnostic",
+      "source_files": 268,
+      "tree_sha256": "e1d19b4604a34eb221e28f5f6680075b1e8618a2d9d38a17b65e47455c4e5f8c",
+      "uncompressed_bytes": 6245436
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-primitive-overlays-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-primitive-overlays-20261109",
+      "name": "p43-engineering-20261109/campaigns/p43primitive-abbaab-20261109/optimized",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43primitive-abbaab-20261109/optimized",
+      "source_files": 268,
+      "tree_sha256": "7dceb253648ba9bc4904d6f81b88db107aba91a65baca0541947e120743bf18b",
+      "uncompressed_bytes": 6233949
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/campaigns/p43reuse-abbaab-20261109/control",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43reuse-abbaab-20261109/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "nested-experimental-sources/p43-diagnostic-6b7961ecf813.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/campaigns/p43diag-first-20261109/diagnostic",
+      "name": "p43-engineering-20261109/campaigns/p43reuse-abbaab-20261109/diagnostic",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43reuse-abbaab-20261109/diagnostic",
+      "source_files": 268,
+      "tree_sha256": "e1d19b4604a34eb221e28f5f6680075b1e8618a2d9d38a17b65e47455c4e5f8c",
+      "uncompressed_bytes": 6245436
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-search-reuse-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-search-reuse-20261109",
+      "name": "p43-engineering-20261109/campaigns/p43reuse-abbaab-20261109/optimized",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43reuse-abbaab-20261109/optimized",
+      "source_files": 268,
+      "tree_sha256": "0ae540f45c02c58a23596fe0fa91777633df676812bfbad99579fa650cabc1ed",
+      "uncompressed_bytes": 6233494
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-fair-planner-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-fair-planner-20261109",
+      "name": "p43-engineering-20261109/natural/sessions/p43fairnat-20261109/arms/candidate",
+      "origin_relative": "build/p43-engineering-20261109/natural/sessions/p43fairnat-20261109/arms/candidate",
+      "source_files": 269,
+      "tree_sha256": "5b80ce716bcc2c4260d0b7d2d54267d08e3327a317c3e331a1a8b6c4c532247a",
+      "uncompressed_bytes": 6248294
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/natural/sessions/p43fairnat-20261109/arms/control",
+      "origin_relative": "build/p43-engineering-20261109/natural/sessions/p43fairnat-20261109/arms/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-primitive-overlays-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-primitive-overlays-20261109",
+      "name": "p43-engineering-20261109/natural/sessions/p43primnat-20261109/arms/candidate",
+      "origin_relative": "build/p43-engineering-20261109/natural/sessions/p43primnat-20261109/arms/candidate",
+      "source_files": 268,
+      "tree_sha256": "7dceb253648ba9bc4904d6f81b88db107aba91a65baca0541947e120743bf18b",
+      "uncompressed_bytes": 6233949
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/natural/sessions/p43primnat-20261109/arms/control",
+      "origin_relative": "build/p43-engineering-20261109/natural/sessions/p43primnat-20261109/arms/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "experimental-sources/pursuit43-r4c-search-reuse-20261109.tar.gz",
+      "duplicate_of": "pursuit43-r4c-search-reuse-20261109",
+      "name": "p43-engineering-20261109/natural/sessions/p43reusenat-20261109/arms/candidate",
+      "origin_relative": "build/p43-engineering-20261109/natural/sessions/p43reusenat-20261109/arms/candidate",
+      "source_files": 268,
+      "tree_sha256": "0ae540f45c02c58a23596fe0fa91777633df676812bfbad99579fa650cabc1ed",
+      "uncompressed_bytes": 6233494
+    },
+    {
+      "archive": "experimental-sources/pursuit41-r4c-straight-sprint-20261108.tar.gz",
+      "duplicate_of": "pursuit41-r4c-straight-sprint-20261108",
+      "name": "p43-engineering-20261109/natural/sessions/p43reusenat-20261109/arms/control",
+      "origin_relative": "build/p43-engineering-20261109/natural/sessions/p43reusenat-20261109/arms/control",
+      "source_files": 267,
+      "tree_sha256": "55da3876f5be2f7e4053473195cdf83bbd24f7ab7252733a03fb09636fac43cf",
+      "uncompressed_bytes": 6226915
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-terrace-retention-fixturev3-worker6-20261109-98a794fecf7f.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/p43-terrace-retention-fixturev3-worker6-20261109",
+      "name": "p43-engineering-20261109/p43-terrace-retention-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-terrace-retention-worker6-20261109",
+      "source_files": 269,
+      "tree_sha256": "422e89c94ab16bd61e17f00ea6f9f40e86abaeb643768e8e87c228ca24f55cce",
+      "uncompressed_bytes": 6255355
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-upper-sevenrise-long760-descent340-v5-worker6-202611-7cd04a475cbc.tar.gz",
+      "duplicate_of": "p43-engineering-20261109/p43-upper-sevenrise-long760-descent340-v5-worker6-20261109",
+      "name": "p43-engineering-20261109/p43-upper-sevenrise-long760-widez80-v4-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-upper-sevenrise-long760-widez80-v4-worker6-20261109",
+      "source_files": 270,
+      "tree_sha256": "452deffe2226ac32d1625479d091d08bd286a23277513706ac81e2439e780bf3",
+      "uncompressed_bytes": 6267227
+    }
+  ],
+  "nested_snapshots": [
+    {
+      "archive": "nested-experimental-sources/p43-observer-48c215439b1e.tar.gz",
+      "archive_bytes": 1224757,
+      "archive_sha256": "f0d5d9e218ae51b11ec6f24d0146dfed48d7c462d60c4050b10a6efc0dfb68c9",
+      "name": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-a1-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w7-sourceguard-clean-spawn-cliff-diag-a1-20261109/observer",
+      "source_files": 269,
+      "tree_sha256": "17d5fa0a5a2376e9525c93747d03bfb4b8129afd851953b43635e9f6b7f52caf",
+      "uncompressed_bytes": 6255485
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-641ff41f6fd2.tar.gz",
+      "archive_bytes": 1222642,
+      "archive_sha256": "a3e00a98e18987c252e7774ec7edf594a035ec9d97c6cb8750eef6d1f8593fd0",
+      "name": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-cliff-control-a1-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w7-sourceguard-cliff-control-a1-20261109/observer",
+      "source_files": 269,
+      "tree_sha256": "6b4edb46807f6826464145b956bb136e778a84bb53e370b54bd49fa374c645cf",
+      "uncompressed_bytes": 6248073
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-c8cec9b9f554.tar.gz",
+      "archive_bytes": 1224762,
+      "archive_sha256": "2a836b2c05387271640763ef8a61b0cd2b84ad260c9f307c99e888f21a2bf8ba",
+      "name": "p43-engineering-20261109/campaigns/p43-w7-sourceguard-cliff-diag-a1-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w7-sourceguard-cliff-diag-a1-20261109/observer",
+      "source_files": 269,
+      "tree_sha256": "0e34a1cc2d2b8309a7ff6fc60bd0b3916bb6a7be8e0e240614bca4dcb1f02882",
+      "uncompressed_bytes": 6255529
+    },
+    {
+      "archive": "nested-experimental-sources/p43-observer-4f2982b3b0e5.tar.gz",
+      "archive_bytes": 1226165,
+      "archive_sha256": "f8d068ff65b613052c1da36f414a723723b56114242e8fc1422241a8b1e03289",
+      "name": "p43-engineering-20261109/campaigns/p43-w9-actualevent-cleanv4-long480-a1-20261109/observer",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43-w9-actualevent-cleanv4-long480-a1-20261109/observer",
+      "source_files": 270,
+      "tree_sha256": "a88cb0715cc6dbe570a5ea74751ce345ea1f83b8ccd9b2c210ed6898c14fcb13",
+      "uncompressed_bytes": 6262323
+    },
+    {
+      "archive": "nested-experimental-sources/p43-diagnostic-6b7961ecf813.tar.gz",
+      "archive_bytes": 1221993,
+      "archive_sha256": "7fcbfd2e0c9a2dfe9f777089caf6f4e26576b990f6c50a1c8a7db7b06fcacf6e",
+      "name": "p43-engineering-20261109/campaigns/p43diag-first-20261109/diagnostic",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43diag-first-20261109/diagnostic",
+      "source_files": 268,
+      "tree_sha256": "e1d19b4604a34eb221e28f5f6680075b1e8618a2d9d38a17b65e47455c4e5f8c",
+      "uncompressed_bytes": 6245436
+    },
+    {
+      "archive": "nested-experimental-sources/p43-diagnostic-558d4afa1a60.tar.gz",
+      "archive_bytes": 1229157,
+      "archive_sha256": "c9a40b5ffabf59a828d7b83f95498d24e5a79c3a571064557b9394b44e4d96f7",
+      "name": "p43-engineering-20261109/campaigns/p43fair-profiler-20261109/diagnostic",
+      "origin_relative": "build/p43-engineering-20261109/campaigns/p43fair-profiler-20261109/diagnostic",
+      "source_files": 270,
+      "tree_sha256": "763bbed5732d9ceef256732923eeec5c85b5db130fe111f1fe47aad8c20918cb",
+      "uncompressed_bytes": 6274742
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-fairness-witness-corrected-worker8-20261109-646d62240663.tar.gz",
+      "archive_bytes": 1238872,
+      "archive_sha256": "c97791125995ca94dc922b4777b2ddb5bf80c5bee87723e1108c6a53e8869f3b",
+      "name": "p43-engineering-20261109/p43-fairness-witness-corrected-worker8-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-fairness-witness-corrected-worker8-20261109",
+      "source_files": 271,
+      "tree_sha256": "271511a50cc5d5237fa361c982e8b400e93f1a6469ebc8d906d93b562e230031",
+      "uncompressed_bytes": 6322969
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-reserve1-real-request-trace-worker8-20261109-16e93b728ac3.tar.gz",
+      "archive_bytes": 1234550,
+      "archive_sha256": "a42d0cb480f9c2bb3a3e7ec0b3bcd46f5de630058d12e3b605e195ce347618a8",
+      "name": "p43-engineering-20261109/p43-reserve1-real-request-trace-worker8-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-reserve1-real-request-trace-worker8-20261109",
+      "source_files": 270,
+      "tree_sha256": "51aafb03bb3f4191ab037249270b7bee9a7edb7dd1225d33d65f1d3f86c95467",
+      "uncompressed_bytes": 6303853
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-terrace-retention-fixturev3-worker6-20261109-98a794fecf7f.tar.gz",
+      "archive_bytes": 1224548,
+      "archive_sha256": "07b95ea2bf3fd83ad1a331b60854715e27cb4fc3ea765dadf1800ba5566a7495",
+      "name": "p43-engineering-20261109/p43-terrace-retention-fixturev3-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-terrace-retention-fixturev3-worker6-20261109",
+      "source_files": 269,
+      "tree_sha256": "422e89c94ab16bd61e17f00ea6f9f40e86abaeb643768e8e87c228ca24f55cce",
+      "uncompressed_bytes": 6255355
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-upper-sevenrise-long760-descent340-v5-worker6-202611-7cd04a475cbc.tar.gz",
+      "archive_bytes": 1227143,
+      "archive_sha256": "ab810e381ad7a28b82771c2e744726bb2ecf8826f2b9ae2e18b25ecdc416c756",
+      "name": "p43-engineering-20261109/p43-upper-sevenrise-long760-descent340-v5-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-upper-sevenrise-long760-descent340-v5-worker6-20261109",
+      "source_files": 270,
+      "tree_sha256": "452deffe2226ac32d1625479d091d08bd286a23277513706ac81e2439e780bf3",
+      "uncompressed_bytes": 6267227
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-upper-sevenrise-tolerancev2-worker6-20261109-1b2074d0e52a.tar.gz",
+      "archive_bytes": 1227139,
+      "archive_sha256": "441dd25d975be2d2ec90ea5f6d31e3c907ad68c16933617afd10be0d9ba494dd",
+      "name": "p43-engineering-20261109/p43-upper-sevenrise-tolerancev2-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-upper-sevenrise-tolerancev2-worker6-20261109",
+      "source_files": 270,
+      "tree_sha256": "5138604b7e657d2a7b3287822176ff33128dc83df0b383e8d3954ca7f4b9bcfc",
+      "uncompressed_bytes": 6267227
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-upper-sevenrise-widez-v3-worker6-20261109-f45d2fba8dea.tar.gz",
+      "archive_bytes": 1227131,
+      "archive_sha256": "34c467f041c64692e07d8c2785ee48e041962f605e504e14ae101355d07c1f65",
+      "name": "p43-engineering-20261109/p43-upper-sevenrise-widez-v3-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-upper-sevenrise-widez-v3-worker6-20261109",
+      "source_files": 270,
+      "tree_sha256": "1c519ed1b8b67a9620d346a169a6b62904836b8ce2856ebfecfbe31af13f08bc",
+      "uncompressed_bytes": 6267227
+    },
+    {
+      "archive": "nested-experimental-sources/p43-p43-upper-sevenrise-worker6-20261109-bd26de7cee42.tar.gz",
+      "archive_bytes": 1227028,
+      "archive_sha256": "6b8dc19f4a12deb8a813e04a63f19c3178447d96ce76ec3ffcf63e80051f0695",
+      "name": "p43-engineering-20261109/p43-upper-sevenrise-worker6-20261109",
+      "origin_relative": "build/p43-engineering-20261109/p43-upper-sevenrise-worker6-20261109",
+      "source_files": 270,
+      "tree_sha256": "6904c4b7f4397d7f0a810b6563e3514bf6c04733c913861b241c80017c7b7a1c",
+      "uncompressed_bytes": 6266851
+    },
+    {
+      "archive": "nested-experimental-sources/p43-worker7-p43-cliff-approach-testonly-20261109-b45ec173c50a.tar.gz",
+      "archive_bytes": 1220203,
+      "archive_sha256": "400cdf4b0fa29538e2321e93199a64c62a66aca16eaba37c58e6000f798b72a1",
+      "name": "p43-engineering-20261109/worker7-p43-cliff-approach-testonly-20261109",
+      "origin_relative": "build/p43-engineering-20261109/worker7-p43-cliff-approach-testonly-20261109",
+      "source_files": 268,
+      "tree_sha256": "aa48cad79f14e0eee1d0692d49c9941cf1195ad563cedee3dc4f642b1102aa15",
+      "uncompressed_bytes": 6237888
+    },
+    {
+      "archive": "nested-experimental-sources/p43-worker7-p43-cliff-placement-witness-v1-20261109-02bd6b881f87.tar.gz",
+      "archive_bytes": 1220535,
+      "archive_sha256": "a33b927bcddaf6499614498f0f431050a3d994ec2b6e80d2319bdbebfe4349f4",
+      "name": "p43-engineering-20261109/worker7-p43-cliff-placement-witness-v1-20261109",
+      "origin_relative": "build/p43-engineering-20261109/worker7-p43-cliff-placement-witness-v1-20261109",
+      "source_files": 268,
+      "tree_sha256": "bf527a3d210c399f7ad0b382595746dbdcc8329dc067409c2f449f32af8036a7",
+      "uncompressed_bytes": 6239529
+    },
+    {
+      "archive": "nested-experimental-sources/p43-worker7-p43-sourceguard-control-v1-20261109-568ec43d3e1d.tar.gz",
+      "archive_bytes": 1222588,
+      "archive_sha256": "d5adf0742daed88fb44c0acd5da0dcb7aafeec47f1dbe2fd5821f39d7b9f5a04",
+      "name": "p43-engineering-20261109/worker7-p43-sourceguard-control-v1-20261109",
+      "origin_relative": "build/p43-engineering-20261109/worker7-p43-sourceguard-control-v1-20261109",
+      "source_files": 269,
+      "tree_sha256": "6264056fedef3b974117de2f14fcdf4df9d48b9e6ac171278a0afde3404ffff6",
+      "uncompressed_bytes": 6247945
+    },
+    {
+      "archive": "nested-experimental-sources/p43-worker7-p43-sourceguard-diag-v1-20261109-f87c714829ed.tar.gz",
+      "archive_bytes": 1224719,
+      "archive_sha256": "5cb8b3d0d8961264015e1c1ccd3038af0425e0070fcd52a1aae440192df28474",
+      "name": "p43-engineering-20261109/worker7-p43-sourceguard-diag-v1-20261109",
+      "origin_relative": "build/p43-engineering-20261109/worker7-p43-sourceguard-diag-v1-20261109",
+      "source_files": 269,
+      "tree_sha256": "92583acc25e223976a358956eb6e8232e99def6dfd5e17c83b555230080456ef",
+      "uncompressed_bytes": 6255350
+    },
+    {
+      "archive": "nested-experimental-sources/p43-worker9-p43-observe-action-v1-20261109-5196e4a3c923.tar.gz",
+      "archive_bytes": 1226105,
+      "archive_sha256": "4eb93bd1a1a89feb9b09328a4bd22a6dfde91513cf9a80aa87d1efbde633763b",
+      "name": "p43-engineering-20261109/worker9-p43-observe-action-v1-20261109",
+      "origin_relative": "build/p43-engineering-20261109/worker9-p43-observe-action-v1-20261109",
+      "source_files": 270,
+      "tree_sha256": "7801138fb62633728b25d017fc71cbd72d53bf1c46cbe6e522c478113eec6098",
+      "uncompressed_bytes": 6262129
+    }
+  ],
   "p43_evidence": {
     "archive": "p43-research-evidence-text-20261109.tar.gz",
     "archive_bytes": 3485580,
@@ -52,6 +452,13 @@
     "archive_sha256": "62d70200f13ab5315a61395b2670c4f8bb130a1e2cbb226dced3625c0f1d93dc",
     "excluded_secret_like": [],
     "files": 107
+  },
+  "p43_standalone_code": {
+    "archive": "p43-standalone-code-and-patches-20261109.tar.gz",
+    "archive_bytes": 16898,
+    "archive_sha256": "0973530d1444283b3985d12664c0b7445e1ad16ebcfd55412390295ef29e4ef7",
+    "excluded_secret_like": [],
+    "files": 93
   },
   "schema": 1,
   "snapshots": [

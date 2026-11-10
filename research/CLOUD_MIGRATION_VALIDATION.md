@@ -1,0 +1,7 @@
+# November 9, 2026 private GitHub migration validation
+
+- Source migration branch: `cloud/full-port-20261109` (initial commit `9e59da58d4697f432621b050570a33e4ca814bb1`). The original main branch and divergent local-main backup remain intact.
+- First GitHub Actions workflow run `42735423983`: the Java 21 environment, Gradle setup, main Java compilation, mod remap, and GameTest compilation succeeded. The originally configured `gradlew build` also started the full Fabric GameTest suite unexpectedly.
+- The GameTest suite returned one real `LOWER_FIRST_HIGHER_FAIL RED_FIRST_WRONG_TRANSITION` in `NamedCrewFirstLowerHigherPartialGameTests`, reporting that a newly built step did not recover the required supported +1Y height. The full build therefore failed. This is **not** a successful acceptance gate, and the source/test has not been weakened or changed.
+- The automated fast workflow is corrected to `./gradlew test remapJar`, keeping JUnit and playable JAR output while running the expensive `runGameTest` only through its separately named manual workflow. The manual physical failure remains actionable evidence, not ignored or silently marked green.
+- Cloud 64-Named moving-player performance campaigns still need separate VM/runner work. The code and immutable source evidence archives are available, but no ordinary workflow claims to reproduce all physical performance experiments or replace the protected player server.
