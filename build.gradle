@@ -37,7 +37,7 @@ tasks.named("runGameTest").configure {
 		runDirectory.mkdirs()
 		new File(runDirectory, "eula.txt").setText("eula=true\n", "UTF-8")
 		new File(runDirectory, "server.properties").setText(
-				"online-mode=false\nlevel-name=world\ngenerate-structures=false\nspawn-protection=0\n",
+				"online-mode=false\nserver-ip=127.0.0.1\nserver-port=25672\nenable-rcon=false\nlevel-name=world\ngenerate-structures=false\nspawn-protection=0\n",
 				"UTF-8")
 	}
 }

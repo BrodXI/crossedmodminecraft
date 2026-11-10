@@ -32,10 +32,14 @@ jobs:
       - name: Optionally restore one exact isolated source snapshot
         if: env.CROSSED_CANDIDATE != ''
         run: python3 tools/restore_experimental_source.py "$CROSSED_CANDIDATE" --ci
-      - name: Launch Fabric headless GameTests (Java 21)
+      - name: Fail closed on missing, disabled, or unregistered Java/Fabric tests
+        run: python3 tools/verify_cloud_test_registration.py
+      - name: Run Java 21 JUnit for the exact active source (including archived candidates)
         run: |
           chmod +x gradlew
-          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+          ./gradlew test --no-daemon --console=plain --stacktrace
+      - name: Launch complete Fabric headless GameTests (Java 21)
+        run: ./gradlew runGameTest --no-daemon --console=plain --stacktrace
       - name: Keep GameTest reports, metadata, and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -47,5 +51,6 @@ jobs:
             build/run/gameTest/logs/**
             build/run/gameTest/crash-reports/**
             build/logs/**
+            build/ci-physical/**
           if-no-files-found: warn
           retention-days: 7
