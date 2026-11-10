@@ -63,6 +63,34 @@ def git_sha() -> str:
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
 
+def active_source_receipt() -> dict:
+    """Lock actual source bytes, including restored isolated candidate trees."""
+    tree = hashlib.sha256()
+    files = 0
+    for path in sorted((ROOT / "src").rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(ROOT).as_posix()
+        tree.update(rel.encode("utf8") + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+        files += 1
+    candidate = os.environ.get("CROSSED64_CANDIDATE", "").strip()
+    details = {"active_source_tree_sha256": tree.hexdigest(), "active_source_files": files,
+               "active_candidate_name": candidate or None}
+    if candidate:
+        manifest = json.loads((ROOT / "research" / "EXPERIMENT_SNAPSHOT_MANIFEST.json").read_text("utf8"))
+        entries = manifest["snapshots"] + manifest["duplicates"] + manifest.get("nested_snapshots", []) + manifest.get("nested_duplicates", [])
+        item = next((item for item in entries if item["name"] == candidate), None)
+        if item is None:
+            raise RuntimeError("Unknown source-locked candidate")
+        canonical = next(v for v in (manifest["snapshots"] + manifest.get("nested_snapshots", [])) if v["archive"] == item["archive"])
+        archive = ROOT / "research" / item["archive"]
+        if sha(archive.read_bytes()) != canonical["archive_sha256"]:
+            raise RuntimeError("Archive source SHA256 mismatch after restore")
+        details["candidate_archive_sha256"] = canonical["archive_sha256"]
+        details["candidate_source_tree_SHA256_archive_scheme"] = item["tree_sha256"]
+    return details
+
+
 def server_properties(password: str) -> str:
     # Server bound to localhost on an isolated GitHub-hosted runner. Not for user servers.
     props = {
@@ -186,6 +214,7 @@ def summarize_fixture(scenario: str, fixture_dir: Path, source: str):
         assertions["runner_eastward_motion_50_blocks"] = perf.get("player_x_progress_blocks", 0) >= 50.0
     proof = {
         "schema": 1, "status": "PASS" if all(assertions.values()) else "FAILED_REAL_OR_INCOMPLETE",
+        **active_source_receipt(),
         "github_source_commit_sha": source, "scenario": scenario,
         "minecraft_version": "1.21.1", "fabric_carpet_sha256": CARPET_SHA256,
         "fixture_sha256": SCENARIOS[scenario][1],
@@ -217,6 +246,7 @@ def run_scenario(scenario: str):
     fixture_path.write_bytes(fixture_bytes(scenario))
     shutil.copy2(ROOT / "tools" / "cloud64" / "rcon_client.py", fixture_dir / "rcon_client.py")
     (EVIDENCE / "source-lock.json").write_text(json.dumps({"source_commit": source,
+        **active_source_receipt(),
         "scenario": scenario, "fixture_path": SCENARIOS[scenario][0],
         "fixture_sha256": SCENARIOS[scenario][1], "carpet_sha256": CARPET_SHA256}, indent=2) + "\n", encoding="utf8")
     env = os.environ.copy()
