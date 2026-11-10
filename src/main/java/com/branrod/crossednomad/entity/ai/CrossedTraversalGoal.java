@@ -2304,8 +2304,48 @@ public final class CrossedTraversalGoal extends Goal {
 					// remains inside its certified enclosure and the target remains outside.
 					// An arbitrary started wall break is not a license to mine after relocation.
 					&& (locallyRelevantBreachDestination(planned.position(), next.position(), this.pendingAction)
+							|| canRetainActiveOverheadBreach(planned, next)
 							|| this.breach.activeBreakWindupTicks() > 0 && this.breachEnclosure != null
 									&& this.breachEnclosure.remainsRelevant(this.mob, next.position()));
+	}
+
+	/**
+	 * An initialized one-block pillar clearance is not a horizontal wall breach.
+	 * Preserve its paid windup only for the same bounded elevated runner while
+	 * the actor is still on the exact source and owns the live action claim.
+	 * The ordinary terrain-context snapshot, live FAILED permit, expected state,
+	 * work reach and commit policy checks still run before every mutation.
+	 */
+	private boolean canRetainActiveOverheadBreach(TraversalObjective planned, TraversalObjective next) {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next.target() instanceof PlayerEntity && this.mob.getTarget() == next.target()
+				&& !planned.position().equals(next.position())
+				&& this.breach.activeBreakWindupTicks() > 0 && this.plannedRouteReserved
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& locallyRelevantOverheadBreachDestination(planned.position(), next.position(), this.pendingAction)
+				&& this.mob.getBlockPos().equals(this.pendingAction.sourcePos())
+				&& this.breach.atSource(this.pendingAction)
+				&& this.breach.isValid(this.mob.getWorld().getTime());
+	}
+
+	static boolean locallyRelevantOverheadBreachDestination(BlockPos planned, BlockPos current,
+			TerrainAction action) {
+		if (planned == null || current == null || action == null || action.type() != ActionType.BREAK
+				|| action.sourcePos() == null || action.blockPos() == null || action.standPos() == null
+				|| !action.blockPos().equals(action.sourcePos().up(2))
+				|| !action.standPos().equals(action.sourcePos().up())
+				|| planned.getY() != current.getY() || current.getY() <= action.blockPos().getY()
+				|| planned.getSquaredDistance(current) > 16.0D) {
+			return false;
+		}
+		// Keep the same local ascent relevant; a runner returning across the
+		// source is not permission to finish an obsolete overhead break.
+		BlockPos source = action.sourcePos();
+		long px = (long) planned.getX() - source.getX();
+		long pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) current.getX() - source.getX();
+		long cz = (long) current.getZ() - source.getZ();
+		return px * cx + pz * cz > 0L;
 	}
 
 		static boolean locallyRelevantBreachDestination(BlockPos planned, BlockPos current, TerrainAction action) {
