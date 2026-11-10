@@ -43,8 +43,8 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
             batchId = "named_real_connected_target_nether_observed_and_back_precommit_aba",
             tickLimit = 660, required = true)
     public void realConnectedSurvivalTargetReturnsFromNetherDuringOldWindup(TestContext c) {
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareOakCanopy(c);
+        NamedCrewP41FixtureCompat.prepareArena(c);
+        NamedCrewP41FixtureCompat.prepareOakCanopy(c);
         ServerWorld overworld = c.getWorld();
         ServerWorld nether = overworld.getServer().getWorld(World.NETHER);
         c.assertTrue(nether != null, "Nether must be genuinely present");
@@ -95,14 +95,14 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
                                     && named.isValidLiveTarget(connected),
                             "real registered Survival player must be original exact target");
                     if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
-                        Object action = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                        Object action = NamedCrewP41FixtureCompat.field(
                                 goal, "pendingAction");
                         c.assertTrue(action != null, "actual selected action required");
-                        BlockPos block = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos block = NamedCrewP41FixtureCompat.actionPos(
                                 action, "blockPos");
-                        BlockPos stand = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos stand = NamedCrewP41FixtureCompat.actionPos(
                                 action, "standPos");
-                        BlockPos source = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos source = NamedCrewP41FixtureCompat.actionPos(
                                 action, "sourcePos");
                         if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
                                 && overworld.getBlockState(block).isAir()
@@ -110,12 +110,12 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
                                 && NamedCrewBuiltStepHeightRetentionGameTests
                                         .hasFootSupport(c, named)) {
                             TraversalObjective task = (TraversalObjective)
-                                    NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                    NamedCrewP41FixtureCompat.field(
                                             goal, "pendingConstructionObjective");
                             c.assertTrue(task != null && task.target() == connected
                                             && task.token() != null
                                             && Boolean.TRUE.equals(
-                                                    NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                                    NamedCrewP41FixtureCompat.field(
                                                             goal, "plannedRouteReserved")),
                                     "old live target must have real pending task and lease");
                             String old = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
@@ -213,16 +213,16 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
                         "same UUID player must remain truly registered at original Overworld spot");
 
                 if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
-                    Object freshAction = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                    Object freshAction = NamedCrewP41FixtureCompat.field(
                             goal, "pendingAction");
                     TraversalObjective freshTask = (TraversalObjective)
-                            NamedCrewBuiltStepHeightRetentionGameTests.field(
+                            NamedCrewP41FixtureCompat.field(
                                     goal, "pendingConstructionObjective");
                     if (freshAction != null && freshAction != oldSelectedAction[0]
                             && freshTask != null && freshTask.target() == returned[0]
-                            && Boolean.TRUE.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(
+                            && Boolean.TRUE.equals(NamedCrewP41FixtureCompat.field(
                                     goal, "plannedRouteReserved"))) {
-                        BlockPos newBlock = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos newBlock = NamedCrewP41FixtureCompat.actionPos(
                                 freshAction, "blockPos");
                         String actualLease = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
                                 named, freshTask.position(), freshTask.token());

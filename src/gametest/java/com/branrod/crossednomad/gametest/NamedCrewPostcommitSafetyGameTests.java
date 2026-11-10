@@ -136,8 +136,8 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
     }
 
     private static void runPostcommitWorldBoundary(TestContext c, Boundary boundary) {
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareOakCanopy(c);
+        NamedCrewP41FixtureCompat.prepareArena(c);
+        NamedCrewP41FixtureCompat.prepareOakCanopy(c);
         ServerWorld overworld = c.getWorld();
         ServerWorld nether = overworld.getServer().getWorld(World.NETHER);
         boolean connected = boundary == Boundary.CREATIVE_PLAYER
@@ -205,30 +205,30 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                                     && named.isValidLiveTarget(player),
                             "actual initial target and builder must remain valid before placement");
                     if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
-                        Object action = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                        Object action = NamedCrewP41FixtureCompat.field(
                                 goal, "pendingAction");
                         c.assertTrue(action != null, "natural Goal must select exact real action");
-                        BlockPos source = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos source = NamedCrewP41FixtureCompat.actionPos(
                                 action, "sourcePos");
-                        BlockPos mutation = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos mutation = NamedCrewP41FixtureCompat.actionPos(
                                 action, "blockPos");
-                        BlockPos destination = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos destination = NamedCrewP41FixtureCompat.actionPos(
                                 action, "standPos");
                         if (destination.equals(mutation.up())
                                 && destination.getY() == source.getY() + 1
                                 && overworld.getBlockState(mutation).isAir()
                                 && overworld.getBlockState(destination).isAir()
                                 && named.isOnGround()
-                                && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(
+                                && NamedCrewP41FixtureCompat.hasFootSupport(
                                         c, named)) {
                             TraversalObjective objective = (TraversalObjective)
-                                    NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                    NamedCrewP41FixtureCompat.field(
                                             goal, "pendingConstructionObjective");
                             c.assertTrue(objective != null && objective.target() == player
                                             && objective.token() != null
                                             && objective.kind() == TraversalObjective.Kind.PURSUIT
                                             && Boolean.TRUE.equals(
-                                                    NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                                    NamedCrewP41FixtureCompat.field(
                                                             goal, "plannedRouteReserved")),
                                     "real authorized construction must own current exact player task");
                             String realLease = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
@@ -467,7 +467,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                             "postcommit permission unexpectedly restored during test");
                     case LANDING_COLLISION -> c.assertTrue(
                             overworld.getBlockState(stand[0]).isOf(Blocks.BEDROCK)
-                                    && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, named),
+                                    && !NamedCrewP41FixtureCompat.insideSolid(c, named),
                             "already-built step pushed actor into newly solid stand body");
                     case REAL_PLAYER_LOGOUT -> c.assertTrue(
                             overworld.getServer().getPlayerManager()
@@ -535,8 +535,8 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
     @GameTest(templateName = ARENA, batchId = "named_postcommit_destroy_occupied_built_step_support",
             tickLimit = 690, required = true)
     public void physicallyLandedNamedFallsAfterItsBuiltSupportIsDestroyed(TestContext c) {
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareOakCanopy(c);
+        NamedCrewP41FixtureCompat.prepareArena(c);
+        NamedCrewP41FixtureCompat.prepareOakCanopy(c);
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(
                 Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
@@ -561,29 +561,29 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
             long tick = c.getTick();
             c.assertTrue(named.isAlive() && player.isAlive()
                             && named.getTarget() == player
-                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, named),
+                            && !NamedCrewP41FixtureCompat.insideSolid(c, named),
                     "real builder and target must stay live with no solid-body clipping");
             if (selectedAt[0] < 0) {
                 if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
-                    Object action = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                    Object action = NamedCrewP41FixtureCompat.field(
                             goal, "pendingAction");
                     c.assertTrue(action != null, "must naturally select the real build action");
-                    BlockPos support = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                    BlockPos support = NamedCrewP41FixtureCompat.actionPos(
                             action, "blockPos");
-                    BlockPos landing = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                    BlockPos landing = NamedCrewP41FixtureCompat.actionPos(
                             action, "standPos");
-                    BlockPos source = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                    BlockPos source = NamedCrewP41FixtureCompat.actionPos(
                             action, "sourcePos");
                     if (landing.equals(support.up()) && landing.getY() == source.getY() + 1
                             && c.getWorld().getBlockState(support).isAir()
                             && named.isOnGround()
-                            && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, named)) {
+                            && NamedCrewP41FixtureCompat.hasFootSupport(c, named)) {
                         TraversalObjective task = (TraversalObjective)
-                                NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                NamedCrewP41FixtureCompat.field(
                                         goal, "pendingConstructionObjective");
                         c.assertTrue(task != null && task.target() == player && task.token() != null
                                         && Boolean.TRUE.equals(
-                                                NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                                NamedCrewP41FixtureCompat.field(
                                                         goal, "plannedRouteReserved")),
                                 "only a REAL task-owned step may start the physical fixture");
                         String lease = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
@@ -626,7 +626,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                         && body.maxZ <= stand[0].getZ() + 0.975D;
                 if (named.isOnGround() && tookOff[0] && centered
                         && named.getBlockPos().equals(stand[0])
-                        && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, named)) {
+                        && NamedCrewP41FixtureCompat.hasFootSupport(c, named)) {
                     originalStandY[0] = named.getY();
                     // The real arena has its bedrock two blocks BELOW the
                     // selected cobblestone, with a genuine air cell between.
@@ -658,14 +658,14 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                         "actual built step was never physically reached and supported by Named");
                 return;
             }
-            c.assertTrue(!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, named),
+            c.assertTrue(!NamedCrewP41FixtureCompat.insideSolid(c, named),
                     "physically removed support caused body clipping");
             LOGGER.info("NEW_POSTCOMMIT_SUPPORT_TRACE tick={} destroyedAt={} "
                             + "actorPos={} actorVel={} onGround={} support={} "
                             + "belowBlock={} belowState={} bounding={} goal={}",
                     tick, destroyedAt[0], named.getPos(), named.getVelocity(),
                     named.isOnGround(),
-                    NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, named),
+                    NamedCrewP41FixtureCompat.hasFootSupport(c, named),
                     named.getBlockPos().down(),
                     c.getWorld().getBlockState(named.getBlockPos().down()),
                     named.getBoundingBox(), goal.getDebugSummary());
@@ -675,7 +675,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                     "destroying an already-charged support erroneously refunded/debited material");
             fell[0] |= !named.isOnGround() && named.getY() < originalStandY[0] - 0.05D;
             lowerLanded[0] |= fell[0] && named.isOnGround()
-                    && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, named)
+                    && NamedCrewP41FixtureCompat.hasFootSupport(c, named)
                     && named.getY() <= originalStandY[0] - 1.80D
                     && named.getY() >= originalStandY[0] - 2.20D;
             c.assertTrue(named.getY() >= originalStandY[0] - 2.20D,

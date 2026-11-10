@@ -97,8 +97,8 @@ public final class NamedCrewFreshProbeSafetyGameTests implements FabricGameTest 
     }
 
     private static void runAuthenticStepBoundary(TestContext c, Boundary mode) {
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
-        NamedCrewBuiltStepHeightRetentionGameTests.prepareOakCanopy(c);
+        NamedCrewP41FixtureCompat.prepareArena(c);
+        NamedCrewP41FixtureCompat.prepareOakCanopy(c);
         PlayerEntity target = c.createMockPlayer(GameMode.SURVIVAL);
         target.refreshPositionAndAngles(
                 Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
@@ -128,27 +128,27 @@ public final class NamedCrewFreshProbeSafetyGameTests implements FabricGameTest 
                     "real original Goal and Survival player must remain live throughout scenario");
             if (selectedAt[0] < 0) {
                 if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
-                    Object original = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                    Object original = NamedCrewP41FixtureCompat.field(
                             goal, "pendingAction");
                     c.assertTrue(original != null, "actual AI-selected action cannot be synthetic");
-                    BlockPos block = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                    BlockPos block = NamedCrewP41FixtureCompat.actionPos(
                             original, "blockPos");
-                    BlockPos source = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                    BlockPos source = NamedCrewP41FixtureCompat.actionPos(
                             original, "sourcePos");
-                    BlockPos stand = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                    BlockPos stand = NamedCrewP41FixtureCompat.actionPos(
                             original, "standPos");
                     if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
                             && c.getWorld().getBlockState(block).isAir()
                             && named.isOnGround()
-                            && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, named)) {
+                            && NamedCrewP41FixtureCompat.hasFootSupport(c, named)) {
                         TraversalObjective task = (TraversalObjective)
-                                NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                NamedCrewP41FixtureCompat.field(
                                         goal, "pendingConstructionObjective");
                         c.assertTrue(task != null && task.target() == target
                                         && task.kind() == TraversalObjective.Kind.PURSUIT
                                         && task.token() != null
                                         && Boolean.TRUE.equals(
-                                                NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                                NamedCrewP41FixtureCompat.field(
                                                         goal, "plannedRouteReserved")),
                                 "real exact pursuit task and route lease are required before scenario");
                         String owned = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
@@ -293,18 +293,18 @@ public final class NamedCrewFreshProbeSafetyGameTests implements FabricGameTest 
                         "reauthorization must remain genuinely enabled");
                 if (newAction[0] == null
                         && goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
-                    Object selected = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                    Object selected = NamedCrewP41FixtureCompat.field(
                             goal, "pendingAction");
                     if (selected != null && selected != firstAction[0]) {
                         TraversalObjective task = (TraversalObjective)
-                                NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                NamedCrewP41FixtureCompat.field(
                                         goal, "pendingConstructionObjective");
-                        BlockPos cell = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(
+                        BlockPos cell = NamedCrewP41FixtureCompat.actionPos(
                                 selected, "blockPos");
                         c.assertTrue(task != null && task.target() == target
                                         && task.token() != null
                                         && Boolean.TRUE.equals(
-                                                NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                                NamedCrewP41FixtureCompat.field(
                                                         goal, "plannedRouteReserved")),
                                 "restored mutation must use FRESH independently selected "
                                         + "task/route, not stale old action");
@@ -349,9 +349,9 @@ public final class NamedCrewFreshProbeSafetyGameTests implements FabricGameTest 
                             "real first cobblestone must have exact single-material debit");
                     placedAt[0] = tick;
                     if (mode == Boundary.ACTUAL_FRESH_FAILED) {
-                        Object at = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                        Object at = NamedCrewP41FixtureCompat.field(
                                 goal, "lastFreshProbeAt");
-                        Object probe = NamedCrewBuiltStepHeightRetentionGameTests.field(
+                        Object probe = NamedCrewP41FixtureCompat.field(
                                 goal, "lastProbe");
                         long last = ((Number) at).longValue();
                         long now = c.getWorld().getTime();
