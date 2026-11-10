@@ -59,6 +59,7 @@ public final class NamedCrewP39StraightGroundGameTests implements FabricGameTest
     }
 
     private static void run(TestContext c, String caseId, int finish, boolean blocked) {
+        if (!NamedCrewP41FixtureCompat.requireP39GroundApis(c)) return;
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(
                 blocked ? 23.5D : 23.5D, 2.0D, blocked ? 7.5D : 10.5D)), 0, 0);

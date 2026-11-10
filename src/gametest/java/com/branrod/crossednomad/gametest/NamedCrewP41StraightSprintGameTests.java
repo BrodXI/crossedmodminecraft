@@ -54,6 +54,7 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
     }
 
     private static void run(TestContext c, String id, int finish, int wallTick) {
+        if (!NamedCrewP41FixtureCompat.requireP41SprintApis(c)) return;
         boolean blockedAtStart = id.equals("S41_02");
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(23.5D, 2.0D, blockedAtStart ? 7.5D : 10.5D)), 0, 0);

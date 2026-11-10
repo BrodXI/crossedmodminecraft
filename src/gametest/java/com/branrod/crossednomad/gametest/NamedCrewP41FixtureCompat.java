@@ -71,6 +71,48 @@ final class NamedCrewP41FixtureCompat {
         return count;
     }
 
+    /** Guard contract mismatches as required GameTest failures, not server crashes. */
+    static boolean requireUpperBridgeFields(TestContext c) {
+        for (String field : new String[] {
+                "upperBridgeObjective", "upperBridgeOwnedRequest", "upperBridgeStand",
+                "upperBridgeStartedAt", "upperBridgeTargetId"}) {
+            try {
+                CrossedTraversalGoal.class.getDeclaredField(field);
+            } catch (NoSuchFieldException missing) {
+                return failRequiredTest(c, "MIXED_UPPER_BRIDGE_REQUIRED_FIELD_MISSING: " + field);
+            }
+        }
+        return true;
+    }
+
+    static boolean requireP39GroundApis(TestContext c) {
+        try {
+            CrossedGroundMoveControl.class.getMethod("getDirectGroundSteeringTicks");
+            CrossedTraversalGoal.class.getMethod("isPhase3ADirectPlayerBearingAllowed");
+            return true;
+        } catch (NoSuchMethodException missing) {
+            return failRequiredTest(c, "P39_REQUIRED_PRODUCTION_API_MISSING: " + missing.getMessage());
+        }
+    }
+
+    static boolean requireP41SprintApis(TestContext c) {
+        try {
+            CrossedTraversalGoal.class.getMethod("getStraightSprintTicks");
+            CrossedGroundMoveControl.class.getMethod("hasCertifiedLevelGroundCorridorTo", Vec3d.class);
+            return true;
+        } catch (NoSuchMethodException missing) {
+            return failRequiredTest(c, "P41_REQUIRED_PRODUCTION_API_MISSING: " + missing.getMessage());
+        }
+    }
+
+    private static boolean failRequiredTest(TestContext c, String reason) {
+        // The original GameTest callback must report this contract RED through
+        // Minecraft's test failure channel. An unchecked Error would crash the
+        // entire server and prevent other required tests from being evaluated.
+        c.runAtEveryTick(() -> c.throwGameTestException(reason));
+        return false;
+    }
+
     /**
      * These methods are deliberately strict. P39/P41 production APIs do not
      * yet exist in the older cloud Goal/controller. A missing method must

@@ -102,6 +102,10 @@ public final class NamedCrewMixedPostStepOwnedDriftGameTests implements FabricGa
             batchId = "named_real_upper_bridge_offcenter_owned_drift_physics",
             tickLimit = 790, required = true)
     public void physicalOffcentreStepTakesCompleteUpperRouteThroughLivePlayerDrift(TestContext c) {
+        // The archived experimental owner contract is absent from cloud Goal.
+        // A missing real field must be a required GameTest failure, not an
+        // unchecked reflection error that terminates the whole test server.
+        if (!NamedCrewP41FixtureCompat.requireUpperBridgeFields(c)) return;
         prepareArena(c);
         prepareOakCanopy(c);
 
