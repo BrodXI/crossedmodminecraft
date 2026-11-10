@@ -489,6 +489,24 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void activeOverheadClearanceRelevanceUsesExactPillarGeometryAndExistingDriftBound() {
+		BlockPos source = new BlockPos(33, 77, -16);
+		TerrainAction roof = action(ActionType.BREAK, source.up(2), source, source.up());
+		BlockPos original = new BlockPos(72, 84, 0);
+		assertFalse(CrossedTraversalGoal.locallyRelevantBreachDestination(original, original.east(), roof));
+		assertTrue(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(), roof));
+		assertTrue(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(4), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(5), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.up(), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(source.up(2), source.up(2).east(), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(source.up(6).east(), source.up(6).west(), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(),
+				action(ActionType.BREAK, source.up(2).east(), source, source.up())));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(),
+				action(ActionType.BREAK, source.up(2), source, source.up(2))));
+	}
+
+	@Test
 	void constructionRetentionRequiresBoundedDriftThatStillAdvancesTowardTarget() {
 		BlockPos source = new BlockPos(2, 2, 3);
 		BlockPos stand = new BlockPos(3, 3, 3);
