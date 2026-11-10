@@ -38,6 +38,9 @@ final class CrossedRouteWorldView implements CrossedRoutePlanner.View {
 	private final Map<BlockPos, Boolean> straightSprintChecks = new HashMap<>();
 	private record StandPair(BlockPos from, BlockPos to) { }
 	private final Map<StandPair, Boolean> walkChecks = new HashMap<>();
+	// Level-diagonal endpoints share the exact same centered body box across
+	// edges in this one synchronous search. Interior samples never use this cache.
+	private final Map<BlockPos, Boolean> diagonalEndpointClear = new HashMap<>();
 	private final Map<StandPair, Optional<CrossedMotionModel.JumpPrediction>> jumpChecks = new HashMap<>();
 	private int collisionQueries;
 
@@ -310,11 +313,23 @@ final class CrossedRouteWorldView implements CrossedRoutePlanner.View {
 			double y = fromY + (toY - fromY) * t;
 			BlockPos position = BlockPos.ofFloored(x, y + 0.02D, z);
 			if (!loaded(position) || !loaded(position.up())) { return false; }
+			// Keep every original loaded-cell check and all interior collision samples.
+			// Equal-height diagonal endpoints have identical exact X/Y/Z and body
+			// dimensions for the same immutable stand within this view.
+			BlockPos endpoint = fromY == toY && dx != 0 && dz != 0
+					? step == 0 ? from : step == 5 ? to : null : null;
+			Boolean cached = endpoint == null ? null : this.diagonalEndpointClear.get(endpoint);
+			if (cached != null) {
+				if (!cached) { return false; }
+				continue;
+			}
 			double width = this.mob.getWidth() * 0.5D - 0.015D;
 			Box body = new Box(x - width, y + 0.02D, z - width,
 					x + width, y + this.mob.getHeight() - 0.02D, z + width);
 			this.collisionQueries++;
-			if (this.world.getBlockCollisions(this.mob, body).iterator().hasNext()) { return false; }
+			boolean clear = !this.world.getBlockCollisions(this.mob, body).iterator().hasNext();
+			if (endpoint != null) { this.diagonalEndpointClear.put(endpoint, clear); }
+			if (!clear) { return false; }
 		}
 		return true;
 	}

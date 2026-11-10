@@ -96,6 +96,36 @@ public final class CrossedRouteCollisionGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "p43_diagonal_endpoint_exact_reuse", required = true)
+	public void sharedDiagonalEndpointsReuseOnlyIdenticalBodySamples(TestContext context) {
+		floor(context);
+		BlockPos source = new BlockPos(3, 8, 3);
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, source);
+		named.setAiDisabled(true);
+		BlockPos a = context.getAbsolutePos(source);
+		BlockPos b = a.east().south();
+		BlockPos c = b.east().south();
+		CrossedRouteWorldView view = view(context, named, c);
+		CrossedRoutePlanner.Edge ab = new CrossedRoutePlanner.Edge(a, b, CrossedRoutePlanner.Action.WALK, 5.0D);
+		CrossedRoutePlanner.Edge bc = new CrossedRoutePlanner.Edge(b, c, CrossedRoutePlanner.Action.WALK, 5.0D);
+		CrossedRoutePlanner.Edge ba = new CrossedRoutePlanner.Edge(b, a, CrossedRoutePlanner.Action.WALK, 5.0D);
+		context.assertTrue(originalSixSampleDecision(context, named, view, a, b)
+				&& view.stillValid(ab) && view.collisionQueries() == 6,
+				"first diagonal must still execute all six original samples");
+		context.assertTrue(originalSixSampleDecision(context, named, view, b, c)
+				&& view.stillValid(bc) && view.collisionQueries() == 11,
+				"only the identical shared endpoint may skip its repeated query");
+		context.assertTrue(originalSixSampleDecision(context, named, view, b, a)
+				&& view.stillValid(ba) && view.collisionQueries() == 15,
+				"reverse diagonal must still perform all four interior samples");
+		context.getWorld().setBlockState(b, Blocks.STONE.getDefaultState());
+		CrossedRouteWorldView changed = view(context, named, c);
+		context.assertTrue(!changed.stillValid(bc),
+				"fresh search must reject a newly blocked shared endpoint");
+		named.discard();
+		context.complete();
+	}
+
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "stage3_cardinal_original_oracle", required = true)
 	public void fourDirectionsMatchTheOriginalSixCollisionSamples(TestContext context) {
 		floor(context);
