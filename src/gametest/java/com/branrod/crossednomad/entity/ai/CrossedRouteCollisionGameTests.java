@@ -220,6 +220,32 @@ public final class CrossedRouteCollisionGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "stage3_full_cube_support", required = true)
+	public void fullCubeSupportRetainsExactFootprintThreshold(TestContext context) {
+		floor(context);
+		BlockPos feet = context.getAbsolutePos(new BlockPos(4, 8, 4));
+		var world = context.getWorld();
+		for (var block : new net.minecraft.block.Block[]{Blocks.STONE, Blocks.BEDROCK, Blocks.GLASS}) {
+			world.setBlockState(feet.down(), block.getDefaultState());
+			context.assertTrue(CrossedTerrainGeometry.findStandY(world, feet, 0.6D) == feet.getY(),
+					"ordinary actor must retain full-height support");
+			context.assertTrue(CrossedTerrainGeometry.findStandY(world, feet, 1.69D) == feet.getY(),
+					"footprint just inside the 35 percent support threshold must be accepted");
+			context.assertTrue(Double.isNaN(CrossedTerrainGeometry.findStandY(world, feet, 1.70D)),
+					"footprint beyond the support threshold must be rejected");
+			context.assertTrue(Double.isNaN(CrossedTerrainGeometry.findStandY(world, feet, Double.NaN))
+						&& Double.isNaN(CrossedTerrainGeometry.findStandY(world, feet, Double.POSITIVE_INFINITY)),
+					"nonfinite widths must not produce valid support");
+		}
+		world.setBlockState(feet.down(), Blocks.STONE_SLAB.getDefaultState());
+		context.assertTrue(CrossedTerrainGeometry.findStandY(world, feet, 0.6D) == feet.getY() - 0.5D,
+				"partial shape must retain its real top height");
+		world.setBlockState(feet.down(), Blocks.AIR.getDefaultState());
+		context.assertTrue(Double.isNaN(CrossedTerrainGeometry.findStandY(world, feet, 0.6D)),
+				"removed support must be rejected immediately");
+		context.complete();
+	}
+
 	private static CrossedRouteWorldView view(TestContext context, NamedCrewCrossedEntity named, BlockPos goal) {
 		return new CrossedRouteWorldView(context.getWorld(), named, goal, 1.16D, context.getWorld().getTime());
 	}
