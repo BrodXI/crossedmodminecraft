@@ -4,6 +4,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 class TraversalProbeBudgetTest {
+	@Test void justBuiltStepUpperRouteChecksMustShareOneAtomicAdmission() {
+		TraversalProbeBudget budget = new TraversalProbeBudget(4);
+		assertTrue(budget.acquire(31, 100L, 3, false),
+				"one player probe and two possible local upper probes require one combined admission");
+		assertFalse(budget.acquire(31, 100L, 1, false),
+				"a second acquire by the same Named in this tick would silently prevent height recovery");
+		assertTrue(budget.acquire(32, 100L, 1, false),
+				"another actor still receives the remaining shared capacity");
+		assertFalse(budget.acquire(33, 100L, 1, false),
+				"the three reserved probes count toward the hard server tick budget");
+	}
+
 	@Test void invalidatedSameTickReacquisitionConsumesCapacityAndRespectsWaiters() {
 		TraversalProbeBudget budget = new TraversalProbeBudget(3);
 		assertTrue(budget.acquire(1, 0, 1));

@@ -673,9 +673,16 @@ public final class CrossedTraversalGoal extends Goal {
 				boolean interiorChanged = this.pendingAction != null && this.breachEnclosure != null
 						&& this.breachEnclosure.hasPotentialInteriorEscapeChange(this.mob, now);
 				boolean potentialExit = shellOpened || interiorChanged;
+					// A fresh, grounded, just-built Named stand may need two nearby
+					// coordinate probes to compare a shorter upward continuation
+					// against the live player's first-down partial. Reserve their
+					// total cost atomically with the target probe: the per-actor
+					// admission gate intentionally forbids a second acquire this tick.
+					boolean upperStepProbesReserved = canReserveShortUpperProbes(next, now);
 				int probeCost = freshProbeAdmissionCost(
 						this.sourceProbeReserved, next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH,
-						arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0);
+							arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0)
+							+ (upperStepProbesReserved ? 2 : 0);
 				if (!(this.mob.getWorld() instanceof ServerWorld world)
 						|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor)
 						|| !this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
@@ -932,7 +939,8 @@ public final class CrossedTraversalGoal extends Goal {
 				// eventually climbing higher. Before following that detour, ask
 				// vanilla whether a nearby, already-supported +1 step is a
 				// complete and safer way to keep the gained height.
-				if (usefulPartial && tryStartShortUpperWalkAfterBuiltStep(world, next, fresh, now)) {
+				if (usefulPartial && upperStepProbesReserved
+						&& tryStartShortUpperWalkAfterBuiltStep(world, next, fresh, now)) {
 					return;
 				}
 				if (usefulPartial && tryStartCustomClimb(world, next, now)) {
@@ -2934,6 +2942,28 @@ public final class CrossedTraversalGoal extends Goal {
 				&& first.getY() < gained.getY() && terminal.getY() > gained.getY();
 	}
 
+	/** Reserve all optional follow-up probes in the same admitted server-tick request. */
+	private boolean canReserveShortUpperProbes(TraversalObjective next, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW || next == null
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !sameRetainedPillarObjective(this.recentlyGainedObjective, next)
+				|| this.pendingAction != null || this.recentlyGainedStand == null
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+		BlockPos stand = this.recentlyGainedStand;
+		return this.recentlyGainedAt != Long.MIN_VALUE && now >= this.recentlyGainedAt
+				&& now - this.recentlyGainedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& stand.equals(this.mob.getBlockPos())
+				&& next.position().getY() >= stand.getY() + 3
+				&& horizontalDistanceSquared(stand, next.position()) <= 100.0D
+				&& world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				&& world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE);
+	}
+
 	/**
 	 * An adjacent rise may need one lateral step before climbing, so consider
 	 * the neighboring diagonals as well. At most two extra fresh path requests
@@ -3002,7 +3032,6 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		for (int attempt = 0; attempt < Math.min(2, candidates.size()); attempt++) {
 			BlockPos candidate = candidates.get(attempt);
-			if (!acquireProbe(world, now, 1, false)) { return false; }
 			Path upper = CrossedNaturalPathProbe.findFreshPathTo(this.mob, candidate, 0);
 			boolean valid = upper != null && upper.reachesTarget() && upper.getEnd() != null
 					&& candidate.equals(upper.getTarget()) && candidate.equals(upper.getEnd().getBlockPos())
