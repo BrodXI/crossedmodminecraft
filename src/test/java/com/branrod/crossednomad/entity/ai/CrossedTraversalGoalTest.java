@@ -356,6 +356,32 @@ final class CrossedTraversalGoalTest {
 				"height cannot be locked indefinitely");
 	}
 
+	@Test
+	void freshBuiltStepCanPreferACompleteLocalUpwardWalkOverAnIncompleteFirstDownHigherPartial() {
+		BlockPos stand = new BlockPos(15, 4, 7);
+		BlockPos highPlayer = new BlockPos(14, 9, 7);
+		BlockPos firstDown = new BlockPos(15, 3, 6);
+		BlockPos higherTerminal = new BlockPos(13, 5, 6);
+		assertTrue(CrossedTraversalGoal.firstDownHigherPartialAtFreshBuiltStand(
+				stand, stand, highPlayer, firstDown, higherTerminal, 54L, 61L),
+				"real cloud RED has a lower first node despite its higher incomplete terminal");
+		assertFalse(CrossedTraversalGoal.firstDownHigherPartialAtFreshBuiltStand(
+				stand, stand, highPlayer, stand.east().up(), higherTerminal, 54L, 61L),
+				"a route already climbing from this support retains vanilla priority");
+		assertFalse(CrossedTraversalGoal.firstDownHigherPartialAtFreshBuiltStand(
+				stand, stand, highPlayer, firstDown, stand, 54L, 61L),
+				"a downward-only partial uses the existing descent handling");
+		assertFalse(CrossedTraversalGoal.firstDownHigherPartialAtFreshBuiltStand(
+				stand, stand, highPlayer.down(6), firstDown, higherTerminal, 54L, 61L),
+				"a player descending to the actor removes the height-recovery preference");
+		assertFalse(CrossedTraversalGoal.firstDownHigherPartialAtFreshBuiltStand(
+				stand, stand.east(), highPlayer, firstDown, higherTerminal, 54L, 61L),
+				"a route on a different support cannot inherit this built step");
+		assertFalse(CrossedTraversalGoal.firstDownHigherPartialAtFreshBuiltStand(
+				stand, stand, highPlayer, firstDown, higherTerminal, 54L, 95L),
+				"the preference expires after the existing short continuation window");
+	}
+
 
 
 	@Test

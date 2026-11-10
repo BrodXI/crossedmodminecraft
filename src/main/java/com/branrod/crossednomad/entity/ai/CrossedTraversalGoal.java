@@ -927,6 +927,14 @@ public final class CrossedTraversalGoal extends Goal {
 						&& tryStartParkourReplay(world, next, now)) {
 					return;
 				}
+				// A new PLACE_STEP can leave the actor on a real higher support
+				// while a fresh incomplete target path first steps DOWN before
+				// eventually climbing higher. Before following that detour, ask
+				// vanilla whether a nearby, already-supported +1 step is a
+				// complete and safer way to keep the gained height.
+				if (usefulPartial && tryStartShortUpperWalkAfterBuiltStep(world, next, fresh, now)) {
+					return;
+				}
 				if (usefulPartial && tryStartCustomClimb(world, next, now)) {
 					return;
 				}
@@ -2913,6 +2921,82 @@ public final class CrossedTraversalGoal extends Goal {
 				&& horizontalDistanceSquared(gained, actor) <= 2.0D
 				&& horizontalDistanceSquared(gained, target) <= 100.0D
 				&& terminal.getY() < actor.getY() && maxRemainingNodeY <= actor.getY();
+	}
+
+	/** A rising partial can still waste the height just built when its first move drops. */
+	static boolean firstDownHigherPartialAtFreshBuiltStand(BlockPos gained, BlockPos actor,
+			BlockPos target, BlockPos first, BlockPos terminal, long builtAt, long now) {
+		return gained != null && actor != null && target != null && first != null && terminal != null
+				&& builtAt != Long.MIN_VALUE && now >= builtAt
+				&& now - builtAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& gained.equals(actor) && target.getY() >= gained.getY() + 3
+				&& horizontalDistanceSquared(gained, target) <= 100.0D
+				&& first.getY() < gained.getY() && terminal.getY() > gained.getY();
+	}
+
+	/** Uses at most one additional globally admitted vanilla path probe per eligible fresh partial. */
+	private boolean tryStartShortUpperWalkAfterBuiltStep(ServerWorld world,
+			TraversalObjective next, Path partial, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW || next == null
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !sameRetainedPillarObjective(this.recentlyGainedObjective, next)
+				|| this.recentlyGainedStand == null || this.pendingAction != null
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| partial == null || partial.getEnd() == null || partial.reachesTarget()
+				|| partial.isFinished() || !isSafe(partial)) {
+			return false;
+		}
+		BlockPos actor = this.mob.getBlockPos();
+		BlockPos first = null;
+		for (int i = Math.max(0, partial.getCurrentNodeIndex()); i < partial.getLength(); i++) {
+			BlockPos node = partial.getNode(i).getBlockPos();
+			if (!node.equals(actor)) { first = node; break; }
+		}
+		BlockPos stand = this.recentlyGainedStand;
+		if (!firstDownHigherPartialAtFreshBuiltStand(stand, actor, next.position(),
+				first, partial.getEnd().getBlockPos(), this.recentlyGainedAt, now)
+				|| !world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				|| !world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				|| this.ownedPath != null && (!(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+						|| request.crossedNomad$getRequestRevision() != this.ownedRequest)) {
+			return false;
+		}
+		BlockPos best = null;
+		double bestGap = this.mob.getPos().distanceTo(player.getPos()) - 0.25D;
+		for (Direction direction : new Direction[] {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST}) {
+			BlockPos candidate = stand.offset(direction).up();
+			if (!CrossedNavigationHelper.isValidGroundPos(world, candidate)) { continue; }
+			double gap = Vec3d.ofBottomCenter(candidate).distanceTo(player.getPos());
+			if (gap < bestGap) { best = candidate; bestGap = gap; }
+		}
+		if (best == null || !acquireProbe(world, now, 1, false)) { return false; }
+		Path upper = CrossedNaturalPathProbe.findFreshPathTo(this.mob, best, 0);
+		if (upper == null || !upper.reachesTarget() || upper.getEnd() == null
+				|| !best.equals(upper.getTarget()) || !best.equals(upper.getEnd().getBlockPos())
+				|| upper.getLength() > 4 || !isSafe(upper)) { return false; }
+		for (int i = Math.max(0, upper.getCurrentNodeIndex()); i < upper.getLength(); i++) {
+			if (upper.getNode(i).y < stand.getY()) { return false; }
+		}
+		stopOwnedPath();
+		if (!this.mob.getNavigation().startMovingAlong(upper, next.speed())) { return false; }
+		Path installed = this.mob.getNavigation().getCurrentPath();
+		if (installed == null || !installed.reachesTarget() || installed.getEnd() == null
+				|| !best.equals(installed.getTarget()) || !best.equals(installed.getEnd().getBlockPos())
+				|| !isSafe(installed)) {
+			// This command came from this Goal just now, so retire any route
+			// vanilla substituted instead of leaving an uncertified walk live.
+			this.mob.getNavigation().stop();
+			return false;
+		}
+		rememberOwnedPath(0, false);
+		if (groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info("[GroundPursuitDebug] event=SHORT_BUILT_STEP_UPPER tick={} mob={} from={} to={} player={}",
+					now, this.mob.getId(), stand, best, player.getBlockPos());
+		}
+		resetEscalationEvidence();
+		return true;
 	}
 
 	/** A placed uphill step is real progress only while its player remains above that local crown. */
