@@ -3,12 +3,14 @@ package com.branrod.crossednomad.gametest;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
+import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
 
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 
 /**
  * Bridges the archived P41 safety tests to the current, stricter built-step
@@ -67,6 +69,47 @@ final class NamedCrewP41FixtureCompat {
             }
         }
         return count;
+    }
+
+    /**
+     * These methods are deliberately strict. P39/P41 production APIs do not
+     * yet exist in the older cloud Goal/controller. A missing method must
+     * become a required GameTest RED; returning a synthetic measurement would
+     * falsely pass the physical behavior being validated.
+     */
+    static int getStraightSprintTicks(CrossedTraversalGoal goal) {
+        return (Integer) requiredProductionApi(goal, "getStraightSprintTicks", new Class<?>[0]);
+    }
+
+    static int getDirectGroundSteeringTicks(CrossedGroundMoveControl controller) {
+        return (Integer) requiredProductionApi(controller, "getDirectGroundSteeringTicks", new Class<?>[0]);
+    }
+
+    static boolean isPhase3ADirectPlayerBearingAllowed(CrossedTraversalGoal goal) {
+        return (Boolean) requiredProductionApi(goal, "isPhase3ADirectPlayerBearingAllowed", new Class<?>[0]);
+    }
+
+    static boolean hasCertifiedLevelGroundCorridorTo(CrossedGroundMoveControl controller, Vec3d destination) {
+        return (Boolean) requiredProductionApi(controller, "hasCertifiedLevelGroundCorridorTo",
+                new Class<?>[] {Vec3d.class}, destination);
+    }
+
+    private static Object requiredProductionApi(Object owner, String name, Class<?>[] parameters,
+            Object... arguments) {
+        try {
+            Method method = owner.getClass().getMethod(name, parameters);
+            return method.invoke(owner, arguments);
+        } catch (NoSuchMethodException missing) {
+            throw new AssertionError("REQUIRED_P41_PRODUCTION_API_MISSING: "
+                    + owner.getClass().getSimpleName() + "." + name, missing);
+        } catch (InvocationTargetException wrapped) {
+            Throwable failure = wrapped.getCause();
+            if (failure instanceof RuntimeException runtime) throw runtime;
+            if (failure instanceof Error error) throw error;
+            throw new AssertionError("Required P41 production API failed: " + name, failure);
+        } catch (IllegalAccessException inaccessible) {
+            throw new AssertionError("Required P41 production API inaccessible: " + name, inaccessible);
+        }
     }
 
     private static Method method(String name, Class<?>... parameters) {

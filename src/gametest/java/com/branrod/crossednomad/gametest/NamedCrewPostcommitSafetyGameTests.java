@@ -242,7 +242,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                             stand[0] = destination.toImmutable();
                             oldTask[0] = objective;
                             initialBudget[0] = named.getBuildBlocksAvailable();
-                            cobbleCount[0] = NamedCrewBuiltStepHeightRetentionGameTests
+                            cobbleCount[0] = NamedCrewP41FixtureCompat
                                     .countPhysicalCobblestoneInArena(c);
                             LOGGER.info("NEW_POSTCOMMIT_BOUNDARY_TRIGGER kind={} phase=selected "
                                             + "tick={} block={} source={} stand={} budget={} lease={}",
@@ -261,7 +261,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                     if (overworld.getBlockState(block[0]).isOf(Blocks.COBBLESTONE)) {
                         c.assertEquals(named.getBuildBlocksAvailable(), initialBudget[0] - 1,
                                 "exact real cobblestone must cost exactly one building block");
-                        c.assertEquals(NamedCrewBuiltStepHeightRetentionGameTests
+                        c.assertEquals(NamedCrewP41FixtureCompat
                                         .countPhysicalCobblestoneInArena(c), cobbleCount[0] + 1,
                                 "selected real support was not the only newly placed cobblestone");
                         committedAt[0] = tick;
@@ -353,7 +353,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                                 overworld.setBlockState(
                                         stand[0], Blocks.BEDROCK.getDefaultState());
                                 c.assertTrue(overworld.getBlockState(stand[0]).isOf(Blocks.BEDROCK)
-                                                && !NamedCrewBuiltStepHeightRetentionGameTests
+                                                && !NamedCrewP41FixtureCompat
                                                         .insideSolid(c, named),
                                         "genuine after-placement body obstacle must be collision safe");
                             }
@@ -415,7 +415,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
 
                 c.assertTrue(overworld.getBlockState(block[0]).isOf(Blocks.COBBLESTONE),
                         "irreversible already-built cobble vanished during later boundary");
-                int actualCobble = NamedCrewBuiltStepHeightRetentionGameTests
+                int actualCobble = NamedCrewP41FixtureCompat
                         .countPhysicalCobblestoneInArena(c) - cobbleCount[0];
                 int actualDebits = initialBudget[0] - named.getBuildBlocksAvailable();
                 if (boundary == Boundary.LANDING_COLLISION
@@ -641,7 +641,7 @@ public final class NamedCrewPostcommitSafetyGameTests implements FabricGameTest 
                             "the two-block physical descent must not contain an unknown ledge");
                     c.getWorld().setBlockState(block[0], Blocks.AIR.getDefaultState());
                     c.assertTrue(c.getWorld().getBlockState(block[0]).isAir()
-                                    && !NamedCrewBuiltStepHeightRetentionGameTests
+                                    && !NamedCrewP41FixtureCompat
                                             .hasFootSupport(c, named),
                             "must remove exactly the fully centered LANDING support after real takeoff");
                     destroyedAt[0] = tick;

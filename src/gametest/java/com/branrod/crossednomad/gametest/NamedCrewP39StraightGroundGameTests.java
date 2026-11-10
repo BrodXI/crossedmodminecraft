@@ -149,13 +149,13 @@ public final class NamedCrewP39StraightGroundGameTests implements FabricGameTest
                         caseId,tick,c.getRelative(m),c.getRelative(p),gap,path[0],runnerPath[0],
                         weight[0]>0?aligned[0]/weight[0]:0.0D,alignedTicks[0],maxLateral[0],
                         mob.getMoveControl() instanceof CrossedGroundMoveControl ground
-                                ? ground.getDirectGroundSteeringTicks() : -1,
-                        mob.getTraversalGoal().isPhase3ADirectPlayerBearingAllowed(),
+                                ? NamedCrewP41FixtureCompat.getDirectGroundSteeringTicks(ground) : -1,
+                        NamedCrewP41FixtureCompat.isPhase3ADirectPlayerBearingAllowed(mob.getTraversalGoal()),
                         detour[0],farSide[0]);
                 if (!blocked && tick <= 100) {
                     CrossedNomad.LOGGER.info("P39_OWNER_TRACE tick={} phase3A={} directAllowed={} livePath={} reaches={} finished={} goal={}",
                             tick, mob.getTraversalGoal().isPhase3AGroundTravel(),
-                            mob.getTraversalGoal().isPhase3ADirectPlayerBearingAllowed(),
+                            NamedCrewP41FixtureCompat.isPhase3ADirectPlayerBearingAllowed(mob.getTraversalGoal()),
                             currentPath == null ? "null" : System.identityHashCode(currentPath),
                             currentPath != null && currentPath.reachesTarget(),
                             currentPath == null || currentPath.isFinished(),
@@ -168,7 +168,7 @@ public final class NamedCrewP39StraightGroundGameTests implements FabricGameTest
                         caseId,alignment,alignedTicks[0],path[0],runnerPath[0],maxLateral[0],
                         initialGap,closest[0],supportedTicks[0],movingTicks[0],largestStep[0],
                         mob.getMoveControl() instanceof CrossedGroundMoveControl ground
-                                ? ground.getDirectGroundSteeringTicks() : -1,
+                                ? NamedCrewP41FixtureCompat.getDirectGroundSteeringTicks(ground) : -1,
                         detour[0],farSide[0]);
                 if ((!blocked && (!Double.isFinite(alignment) || alignedTicks[0] < 20))
                         || initialGap - closest[0] < 10.0D || path[0] < 15.0D

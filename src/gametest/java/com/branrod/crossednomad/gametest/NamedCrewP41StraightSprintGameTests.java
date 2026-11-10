@@ -76,14 +76,14 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         c.runAtEveryTick(() -> {
             int tick = (int) c.getTick();
             if (tick > finish) return;
-            int sprintNow = mob.getTraversalGoal().getStraightSprintTicks();
+            int sprintNow = NamedCrewP41FixtureCompat.getStraightSprintTicks(mob.getTraversalGoal());
             if (tick == wallTick) { atWall[0] = sprintNow; }
             if (uncertifiedLast[0] && sprintLast[0] > 0) { lost[0]++; }
             if (uncertifiedLast[0] && sprintNow > sprintLast[0]) { leaseAfterLost[0]++; }
             sprintLast[0] = sprintNow;
-            uncertifiedLast[0] = !(mob.getMoveControl() instanceof CrossedGroundMoveControl certificate) || !certificate.hasCertifiedLevelGroundCorridorTo(player.getPos());
+            uncertifiedLast[0] = !(mob.getMoveControl() instanceof CrossedGroundMoveControl certificate) || !NamedCrewP41FixtureCompat.hasCertifiedLevelGroundCorridorTo(certificate, player.getPos());
             double dz = blockedAtStart ? (tick % 82 < 41 ? .044D : -.044D) : (tick % 116 < 58 ? -.080D : .080D);
-            if (id.equals("S41_03") && lift[0] < 0 && mob.getTraversalGoal().getStraightSprintTicks() > 0) { lift[0] = tick; }
+            if (id.equals("S41_03") && lift[0] < 0 && NamedCrewP41FixtureCompat.getStraightSprintTicks(mob.getTraversalGoal()) > 0) { lift[0] = tick; }
             double dy = lift[0] < 0 ? -.08D : tick < lift[0] + 4 ? .25D : 0.0D;
             player.move(MovementType.SELF, new Vec3d(blockedAtStart ? 0.0D : (tick < 90 ? .018D : -.018D), dy, dz));
             Vec3d m = mob.getPos(), p = player.getPos();
@@ -105,7 +105,7 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
             }
             last[0] = m;
             if (tick != finish) return;
-            int sprint = mob.getTraversalGoal().getStraightSprintTicks();
+            int sprint = NamedCrewP41FixtureCompat.getStraightSprintTicks(mob.getTraversalGoal());
             double alignment = weight[0] > 0 ? aligned[0] / weight[0] : Double.NaN;
             CrossedNomad.LOGGER.info("P41_SPRINT_MEASURE case={} peakSpeed10={} alignment={} straightSprintTicks={} atWall={} leaseAfterLost={} corridorLostTicks={}", id, peak[0], alignment, sprint, atWall[0], leaseAfterLost[0], lost[0]);
             boolean ok = switch (id) {

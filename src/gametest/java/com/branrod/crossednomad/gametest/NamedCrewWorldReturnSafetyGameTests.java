@@ -107,7 +107,7 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
                         if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
                                 && overworld.getBlockState(block).isAir()
                                 && named.isOnGround()
-                                && NamedCrewBuiltStepHeightRetentionGameTests
+                                && NamedCrewP41FixtureCompat
                                         .hasFootSupport(c, named)) {
                             TraversalObjective task = (TraversalObjective)
                                     NamedCrewP41FixtureCompat.field(
@@ -127,7 +127,7 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
                             oldSelectedAction[0] = action;
                             originalBudget[0] = named.getBuildBlocksAvailable();
                             cobbleBefore[0] =
-                                    NamedCrewBuiltStepHeightRetentionGameTests
+                                    NamedCrewP41FixtureCompat
                                             .countPhysicalCobblestoneInArena(c);
                             transferredAt[0] = tick;
 
@@ -232,7 +232,7 @@ public final class NamedCrewWorldReturnSafetyGameTests implements FabricGameTest
                     }
                 }
                 int actualSpent = originalBudget[0] - named.getBuildBlocksAvailable();
-                int realCobble = NamedCrewBuiltStepHeightRetentionGameTests
+                int realCobble = NamedCrewP41FixtureCompat
                         .countPhysicalCobblestoneInArena(c) - cobbleBefore[0];
                 c.assertTrue(actualSpent >= 0 && realCobble == actualSpent,
                         "Nether ABA caused unsupported debit/mutation: materials="
