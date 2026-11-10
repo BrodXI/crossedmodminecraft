@@ -2436,7 +2436,7 @@ final class CrossedTerrainPlanner {
 		if (cell.passable()) {
 			return new VerificationClearance(currentBreaks, 0);
 		}
-		if (placed.contains(pos.asLong()) || !isMutationEnvironmentSafe(terrain, pos)) {
+		if (containsPacked(placed, pos.asLong()) || !isMutationEnvironmentSafe(terrain, pos)) {
 			return null;
 		}
 
@@ -2518,7 +2518,29 @@ final class CrossedTerrainPlanner {
 	 * virtual cell lookup.
 	 */
 	private static boolean containsPacked(Set<Long> positions, long packedPos) {
-		return !positions.isEmpty() && positions.contains(packedPos);
+		return positions instanceof SmallPackedOverlay overlay
+				? overlay.containsPacked(packedPos)
+				: positions instanceof CopyOnWriteLongSet copy
+						? containsPacked(copy.delegate(), packedPos)
+						: !positions.isEmpty() && positions.contains(packedPos);
+	}
+
+	/**
+	 * Exact equivalent of intersecting each translated collision-shape box.
+	 * Air and canonical full cubes avoid materializing the bounding-box list;
+	 * noncanonical and multipart shapes keep the original decomposition.
+	 */
+	static boolean intersectsTerrainShape(Box sweep, VoxelShape shape, BlockPos pos) {
+		if (shape.isEmpty()) { return false; }
+		int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+		if (shape == VoxelShapes.fullCube()) {
+			return sweep.intersects(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D);
+		}
+		for (Box local : shape.getBoundingBoxes()) {
+			if (sweep.intersects(local.minX + x, local.minY + y, local.minZ + z,
+					local.maxX + x, local.maxY + y, local.maxZ + z)) { return true; }
+		}
+		return false;
 	}
 
 	private static TerrainPlan reconstruct(
@@ -2842,8 +2864,8 @@ final class CrossedTerrainPlanner {
 		List<ExcavationProofState> frontier = new ArrayList<>();
 		frontier.add(new ExcavationProofState(
 				node.feet().toImmutable(),
-				Set.copyOf(node.broken()),
-				Set.copyOf(node.opened()),
+				immutableOverlay(node.broken()),
+				immutableOverlay(node.opened()),
 				node.depth(),
 				node.breaks(),
 				0));
@@ -3501,7 +3523,7 @@ final class CrossedTerrainPlanner {
 		if (!floor.loaded() || floor.hazardous()) {
 			return;
 		}
-		if (placed.contains(stand.down().asLong())) {
+		if (containsPacked(placed, stand.down().asLong())) {
 			// Every constructed proof is a simple continuation. Walking back onto an
 			// earlier virtual support only creates exponentially many loop-shaped
 			// overlays and can never be required to reach a new loaded frontier.
@@ -3787,7 +3809,7 @@ final class CrossedTerrainPlanner {
 			return;
 		}
 
-		if (opened.contains(source.asLong()) && !broken.contains(source.asLong())) {
+		if (containsPacked(opened, source.asLong()) && !containsPacked(broken, source.asLong())) {
 			ConstructedClearance removedDoor = clearConstructedVerificationCell(
 					terrain, placed, broken, opened, source, source, stand,
 					breaks, actions, capabilities, forbiddenActions, true);
@@ -3798,7 +3820,7 @@ final class CrossedTerrainPlanner {
 			opened = removedDoor.opened();
 			breaks = removedDoor.breaks();
 			actions = removedDoor.actions();
-		} else if (!broken.contains(source.asLong()) && !terrain.pillarBuildable(source)) {
+		} else if (!containsPacked(broken, source.asLong()) && !terrain.pillarBuildable(source)) {
 			return;
 		}
 
@@ -3861,10 +3883,10 @@ final class CrossedTerrainPlanner {
 		if (!cell.loaded() || cell.hazardous()) {
 			return null;
 		}
-		if (cell.passable() && !(forceBreakOpened && opened.contains(pos.asLong()))) {
+		if (cell.passable() && !(forceBreakOpened && containsPacked(opened, pos.asLong()))) {
 			return new ConstructedClearance(broken, opened, currentBreaks, currentActions);
 		}
-		if (placed.contains(pos.asLong())) {
+		if (containsPacked(placed, pos.asLong())) {
 			return null;
 		}
 
@@ -4011,7 +4033,7 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			if (opened.contains(placement.asLong())) {
+			if (containsPacked(opened, placement.asLong())) {
 				BreakTier placementTier = terrain.verificationBreakTier(
 						placement,
 						capabilities.maxBreakTier());
@@ -4029,7 +4051,7 @@ final class CrossedTerrainPlanner {
 
 				addBrokenWithCompanion(terrain, broken, placement);
 				breaks++;
-			} else if (!broken.contains(placement.asLong()) && !terrain.pillarBuildable(placement)) {
+			} else if (!containsPacked(broken, placement.asLong()) && !terrain.pillarBuildable(placement)) {
 				return false;
 			}
 
@@ -4042,7 +4064,7 @@ final class CrossedTerrainPlanner {
 				if (cell.passable()) {
 					continue;
 				}
-				if (placed.contains(clearance.asLong())) {
+				if (containsPacked(placed, clearance.asLong())) {
 					return false;
 				}
 
@@ -4389,28 +4411,90 @@ final class CrossedTerrainPlanner {
 				&& (cost + 0.01D < other.cost() || depth < other.depth());
 	}
 
+	/** Compact immutable representation for the small overlays produced by bounded search. */
+	private static final class SmallPackedOverlay extends AbstractSet<Long> {
+		private static final int LIMIT = 16;
+		private final long[] values;
+		private final int hash;
+
+		private SmallPackedOverlay(long[] ownedSortedValues) {
+			this.values = ownedSortedValues;
+			int sum = 0;
+			for (long value : ownedSortedValues) { sum += Long.hashCode(value); }
+			this.hash = sum;
+		}
+
+		private boolean containsPacked(long value) {
+			return java.util.Arrays.binarySearch(this.values, value) >= 0;
+		}
+
+		@Override public boolean contains(Object value) {
+			return value instanceof Long boxed && containsPacked(boxed.longValue());
+		}
+		@Override public int size() { return this.values.length; }
+		@Override public int hashCode() { return this.hash; }
+		@Override public boolean equals(Object other) {
+			if (this == other) { return true; }
+			return other instanceof SmallPackedOverlay overlay
+					? java.util.Arrays.equals(this.values, overlay.values)
+					: super.equals(other);
+		}
+		@Override public Iterator<Long> iterator() {
+			return new Iterator<>() {
+				private int index;
+				@Override public boolean hasNext() { return this.index < values.length; }
+				@Override public Long next() {
+					if (!hasNext()) { throw new java.util.NoSuchElementException(); }
+					return values[this.index++];
+				}
+			};
+		}
+		@Override public boolean add(Long value) { throw new UnsupportedOperationException(); }
+		@Override public boolean remove(Object value) { throw new UnsupportedOperationException(); }
+		@Override public void clear() { throw new UnsupportedOperationException(); }
+		@Override public boolean addAll(java.util.Collection<? extends Long> values) { throw new UnsupportedOperationException(); }
+		@Override public boolean removeAll(java.util.Collection<?> values) { throw new UnsupportedOperationException(); }
+		@Override public boolean retainAll(java.util.Collection<?> values) { throw new UnsupportedOperationException(); }
+		@Override public boolean removeIf(java.util.function.Predicate<? super Long> filter) { throw new UnsupportedOperationException(); }
+	}
+
+	private static Set<Long> immutableOverlay(Set<Long> source) {
+		if (source.isEmpty()) { return Set.of(); }
+		if (source instanceof SmallPackedOverlay) { return source; }
+		if (source.size() > SmallPackedOverlay.LIMIT) { return Set.copyOf(source); }
+		long[] values = new long[source.size()];
+		int i = 0;
+		for (long value : source) { values[i++] = value; }
+		java.util.Arrays.sort(values);
+		return new SmallPackedOverlay(values);
+	}
+
 	private static Set<Long> copyAndAdd(Set<Long> source, long value) {
-		// Immutable overlays can be reused for an idempotent update. Avoid
-		// allocating both a mutable HashSet and its immutable copy for it.
-		Long boxed = Long.valueOf(value);
-		if (source.contains(boxed)) {
-			return source;
-		}
-		if (source.isEmpty()) {
-			return Set.of(boxed);
-		}
-		if (source.size() == 1) {
-			return Set.of(source.iterator().next(), boxed);
+		if (containsPacked(source, value)) { return source; }
+		if (source.size() < SmallPackedOverlay.LIMIT) {
+			long[] values = new long[source.size() + 1];
+			if (source instanceof SmallPackedOverlay overlay) {
+				int insertion = -java.util.Arrays.binarySearch(overlay.values, value) - 1;
+				System.arraycopy(overlay.values, 0, values, 0, insertion);
+				values[insertion] = value;
+				System.arraycopy(overlay.values, insertion, values, insertion + 1, overlay.values.length - insertion);
+			} else {
+				int i = 0;
+				for (long existing : source) { values[i++] = existing; }
+				values[i] = value;
+				java.util.Arrays.sort(values);
+			}
+			return new SmallPackedOverlay(values);
 		}
 		Set<Long> copy = new HashSet<>(source);
-		copy.add(boxed);
+		copy.add(value);
 		return Set.copyOf(copy);
 	}
 
 	private static Set<Long> copyAndBreak(TerrainView terrain, Set<Long> source, BlockPos pos) {
-		Set<Long> copy = new HashSet<>(source);
-		addBrokenWithCompanion(terrain, copy, pos);
-		return Set.copyOf(copy);
+		Set<Long> result = copyAndAdd(source, pos.asLong());
+		BlockPos companion = terrain.openCompanion(pos);
+		return companion == null ? result : copyAndAdd(result, companion.asLong());
 	}
 
 	private static void addBrokenWithCompanion(
@@ -4900,7 +4984,7 @@ final class CrossedTerrainPlanner {
 		}
 
 		private Set<Long> snapshot() {
-			return this.mutable == null ? this.source : Set.copyOf(this.mutable);
+			return this.mutable == null ? this.source : immutableOverlay(this.mutable);
 		}
 	}
 
@@ -5305,11 +5389,7 @@ final class CrossedTerrainPlanner {
 						|| CrossedTerrainGeometry.isHazardous(state) && !state.isOf(Blocks.WATER)) {
 					return false;
 				}
-				for (Box local : state.getCollisionShape(this.world, pos).getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, state.getCollisionShape(this.world, pos), pos)) { return false; }
 			}
 
 			return true;
@@ -5640,11 +5720,7 @@ final class CrossedTerrainPlanner {
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 			return true;
 		}
@@ -5697,9 +5773,9 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			double sourceY = placed.contains(source.down().asLong())
+			double sourceY = containsPacked(placed, source.down().asLong())
 					? source.getY()
-					: broken.contains(source.down().asLong()) || opened.contains(source.down().asLong())
+					: containsPacked(broken, source.down().asLong()) || containsPacked(opened, source.down().asLong())
 							? Double.NaN
 							: standY(source);
 			if (!Double.isFinite(sourceY)) {
@@ -5730,12 +5806,12 @@ final class CrossedTerrainPlanner {
 				}
 
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
@@ -5744,18 +5820,14 @@ final class CrossedTerrainPlanner {
 							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
 						return false;
 					}
-					if (opened.contains(key)
+					if (containsPacked(opened, key)
 							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
 						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 
 			return this.world.getOtherEntities(
@@ -5786,19 +5858,19 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			BlockState landingFloor = placed.contains(landing.down().asLong())
+			BlockState landingFloor = containsPacked(placed, landing.down().asLong())
 					? Blocks.COBBLESTONE.getDefaultState()
 					: this.world.getBlockState(landing.down());
 			if (CrossedTerrainGeometry.bouncesOnLanding(landingFloor)) {
 				return false;
 			}
 
-			double sourceY = placed.contains(source.down().asLong())
+			double sourceY = containsPacked(placed, source.down().asLong())
 					? source.getY()
-					: broken.contains(source.down().asLong()) || opened.contains(source.down().asLong())
+					: containsPacked(broken, source.down().asLong()) || containsPacked(opened, source.down().asLong())
 							? Double.NaN
 							: standY(source);
-			double landingY = placed.contains(landing.down().asLong())
+			double landingY = containsPacked(placed, landing.down().asLong())
 					? landing.getY()
 					: standY(landing);
 			if (!Double.isFinite(sourceY)
@@ -5830,12 +5902,12 @@ final class CrossedTerrainPlanner {
 				}
 
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
@@ -5844,18 +5916,14 @@ final class CrossedTerrainPlanner {
 							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
 						return false;
 					}
-					if (opened.contains(key)
+					if (containsPacked(opened, key)
 							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
 						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 
 			return this.world.getOtherEntities(
@@ -5879,7 +5947,7 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			BlockState landingFloor = placed.contains(landing.down().asLong())
+			BlockState landingFloor = containsPacked(placed, landing.down().asLong())
 					? Blocks.COBBLESTONE.getDefaultState()
 					: this.world.getBlockState(landing.down());
 			if (CrossedTerrainGeometry.bouncesOnLanding(landingFloor)) {
@@ -5892,7 +5960,7 @@ final class CrossedTerrainPlanner {
 					&& cell(source.down()).passable()) {
 				sourceY = source.getY();
 			}
-			double landingY = placed.contains(landing.down().asLong())
+			double landingY = containsPacked(placed, landing.down().asLong())
 					? landing.getY()
 					: standY(landing);
 			if (!Double.isFinite(sourceY) || !Double.isFinite(landingY) || landingY >= sourceY) {
@@ -5921,12 +5989,12 @@ final class CrossedTerrainPlanner {
 				}
 
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
@@ -5935,17 +6003,13 @@ final class CrossedTerrainPlanner {
 							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
 						return false;
 					}
-					if (opened.contains(key) && state.contains(TrapdoorBlock.OPEN)) {
+					if (containsPacked(opened, key) && state.contains(TrapdoorBlock.OPEN)) {
 						state = state.with(TrapdoorBlock.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 
 			return this.world.getOtherEntities(
@@ -6023,9 +6087,9 @@ final class CrossedTerrainPlanner {
 			}
 
 			long floorKey = feetPos.down().asLong();
-			double feetY = placed.contains(floorKey)
+			double feetY = containsPacked(placed, floorKey)
 					? feetPos.getY()
-					: broken.contains(floorKey) || opened.contains(floorKey)
+					: containsPacked(broken, floorKey) || containsPacked(opened, floorKey)
 							? Double.NaN
 							: standY(feetPos);
 
@@ -6053,26 +6117,22 @@ final class CrossedTerrainPlanner {
 					body.maxZ - 0.0001D);
 			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
-					if (opened.contains(key) && state.contains(net.minecraft.state.property.Properties.OPEN)) {
+					if (containsPacked(opened, key) && state.contains(net.minecraft.state.property.Properties.OPEN)) {
 						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (body.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(body, shape, pos)) { return false; }
 			}
 
 			return true;
