@@ -215,6 +215,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos constructionContinuationStand;
 	private BlockPos constructionContinuationSource;
 	private boolean activeCompletedStepReplay;
+	private long completedStepCenterRequest = Long.MIN_VALUE;
+	private BlockPos centeredDistantBuiltStep;
+	private TraversalObjective centeredDistantBuiltObjective;
+	private long centeredDistantBuiltAt = Long.MIN_VALUE;
 	private boolean followingConstructionContinuation;
 	private TraversalObjective constructionContinuationObjective;
 	private long constructionContinuationBuiltAt = Long.MIN_VALUE;
@@ -526,6 +530,9 @@ public final class CrossedTraversalGoal extends Goal {
 		this.villageDisruption.cancel();
 		this.parkourReplay.reset();
 		this.activeCompletedStepReplay = false;
+		this.centeredDistantBuiltStep = null;
+		this.centeredDistantBuiltObjective = null;
+		this.centeredDistantBuiltAt = Long.MIN_VALUE;
 		this.playerMovementObservation.reset();
 		this.playerMovementTrackEpoch = Long.MIN_VALUE;
 		this.movementKit.reset();
@@ -650,6 +657,10 @@ public final class CrossedTraversalGoal extends Goal {
 								}
 							}
 						}
+					// A native step can touch down with only its outer footprint supported.
+					// Finish that exact owned local landing before target drift or a fresh
+					// lower partial can replace the command.
+					if (tickDistantBuiltStepCenter(next, now)) { return; }
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
 				// Retain one exact obstruction only when target identity and entrance relevance
 				// hold. A certified sealed chamber may justify far-away target movement.
@@ -3058,6 +3069,9 @@ public final class CrossedTraversalGoal extends Goal {
 		if (path == null || path.getEnd() == null || path.isFinished() || !isSafe(path)) {
 			return false;
 		}
+		if (!path.reachesTarget() && rejectsCenteredDistantBuiltStepDescent(path, destination)) {
+			return false;
+		}
 		// Dark canopy replay: a Named climber completed a real PILLAR_UP,
 		// then the very next vanilla partial led DOWN and it abandoned the
 		// newly gained support. This incomplete route cannot reach the high
@@ -3849,6 +3863,83 @@ public final class CrossedTraversalGoal extends Goal {
 		return true;
 	}
 
+	/** A physical landing owns just enough steering to settle on the paid-for support. */
+	private boolean tickDistantBuiltStepCenter(TraversalObjective next, long now) {
+		BlockPos stand = this.constructionContinuationStand;
+		BlockPos source = this.constructionContinuationSource;
+		if (stand == null || source == null || this.constructionContinuationObjective == null
+				|| this.constructionContinuationBuiltAt == Long.MIN_VALUE
+				|| now < this.constructionContinuationBuiltAt
+				|| now - this.constructionContinuationBuiltAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| !this.followingConstructionContinuation || this.pendingAction != null
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(this.constructionContinuationObjective, next)
+				|| horizontalDistanceSquared(stand, next.position()) <= 100.0D
+				|| horizontalDistanceSquared(this.constructionContinuationObjective.position(), next.position()) > 49.0D
+				|| next.position().getY() < stand.getY() + 1
+				|| Math.abs(this.constructionContinuationObjective.position().getY() - next.position().getY()) > 2
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.mob.hurtTime > 0 || Math.abs(this.mob.getY() - stand.getY()) > 0.05D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				|| !world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				|| !isSafeParkourStand(world, stand) || !overlapsOriginalTerminalSupport(world, stand)
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) {
+			return false;
+		}
+		Path live = this.mob.getNavigation().getCurrentPath();
+		long revision = request.crossedNomad$getRequestRevision();
+		Vec3d center = Vec3d.ofBottomCenter(stand);
+		// Certify the short grounded slide into the same support, not a new route.
+		if (world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)
+				.stretch(center.x - this.mob.getX(), 0.0D, center.z - this.mob.getZ())).iterator().hasNext()) {
+			return false;
+		}
+		if (this.completedStepCenterRequest == Long.MIN_VALUE) {
+			if (this.ownedPath == null || live != this.ownedPath || revision != this.ownedRequest
+					|| this.ownedTaskApproach || this.ownedRangedReposition
+					|| !live.reachesTarget() || !isConstructionContinuation(live, stand)) { return false; }
+			stopOwnedPath();
+			this.completedStepCenterRequest = request.crossedNomad$getRequestRevision();
+		} else if (revision != this.completedStepCenterRequest || live != null) { return false; }
+		this.objective = next;
+		Vec3d velocity = this.mob.getVelocity();
+		// Keep gravity and collision untouched; no positional writes or second MOVE goal.
+		this.mob.setVelocity(0.0D, velocity.y, 0.0D);
+		if (this.mob.getPos().squaredDistanceTo(center) > 0.30D * 0.30D) {
+			this.mob.getMoveControl().moveTo(center.x, center.y, center.z, 0.8D);
+			return true;
+		}
+		this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
+		this.mob.setMovementSpeed(0.0F);
+		this.centeredDistantBuiltStep = stand.toImmutable();
+		this.centeredDistantBuiltObjective = next;
+		this.centeredDistantBuiltAt = now;
+		clearConstructionContinuation();
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
+	/** Only the physically centered, constructed distant step may refuse a dead-end descent. */
+	private boolean rejectsCenteredDistantBuiltStepDescent(Path path, TraversalObjective next) {
+		BlockPos stand = this.centeredDistantBuiltStep;
+		long now = this.mob.getWorld().getTime();
+		return stand != null && next != null && next.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& sameRetainedPillarObjective(this.centeredDistantBuiltObjective, next)
+				&& now >= this.centeredDistantBuiltAt && now - this.centeredDistantBuiltAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& next.position().getY() > stand.getY()
+				&& horizontalDistanceSquared(this.centeredDistantBuiltObjective.position(), next.position()) <= 49.0D
+				&& this.mob.isOnGround() && this.mob.getBlockPos().equals(stand)
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				&& world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				&& overlapsOriginalTerminalSupport(world, stand)
+				&& path.getEnd().y < stand.getY() && highestRemainingPathNodeY(path) <= stand.getY();
+	}
+
 	/**
 	 * Construction continuation exists only to preserve failure evidence across the step onto a
 	 * just-built support, so it can never outlive that evidence: every reset retires it too.
@@ -3861,6 +3952,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private void clearConstructionContinuation() {
 		this.constructionContinuationStand = null;
 		this.constructionContinuationSource = null;
+		this.completedStepCenterRequest = Long.MIN_VALUE;
 		this.followingConstructionContinuation = false;
 		this.constructionContinuationObjective = null;
 		this.constructionContinuationBuiltAt = Long.MIN_VALUE;
