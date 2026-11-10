@@ -15,6 +15,36 @@ import java.util.List;
 /** Focused safety contracts for the package-private physical movement kit. */
 public final class CrossedMovementKitGameTests implements FabricGameTest {
 	private static final String LARGE_EMPTY_STRUCTURE = "crossed_nomad_gametest:large_empty";
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "p43_envelope_coordinate_cache", required = true)
+	public void coordinateEnvelopeCacheMatchesObjectReadsAndFreshView(TestContext context) throws Exception {
+		var caps = new CrossedTerrainPlanner.Capabilities(false,false,false,false,
+				com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier.NONE,false,
+				0,0,8,16,16,256,32,4,1);
+		var named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(3,8,3));
+		var ctor = Class.forName(CrossedTerrainPlanner.class.getName()+"$WorldTerrainView")
+				.getDeclaredConstructor(com.branrod.crossednomad.entity.Crossed.class, CrossedTerrainPlanner.Capabilities.class);
+		ctor.setAccessible(true);
+		var reference = (CrossedTerrainPlanner.TerrainView)ctor.newInstance(named,caps);
+		var actual = (CrossedTerrainPlanner.TerrainView)ctor.newInstance(named,caps);
+		BlockPos p = context.getAbsolutePos(new BlockPos(8,8,8));
+		context.getWorld().setBlockState(p, Blocks.AIR.getDefaultState());
+		context.getWorld().setBlockState(p.up(), Blocks.STONE.getDefaultState());
+		for (BlockPos q : List.of(p,p.up(),p.up(2),p.down(),p.west())) {
+			var oldCell=reference.cell(q);
+			var newCell=actual.cellAt(q.getX(),q.getY(),q.getZ());
+			context.assertTrue(oldCell.equals(newCell),"cold coordinate read must match object read at "+q);
+			context.assertTrue(newCell==actual.cell(q),"coordinate and object cell reads share exactly one snapshot cache");
+			context.assertTrue(reference.occupied(q)==actual.occupiedAt(q.getX(),q.getY(),q.getZ()),"cold occupancy differs");
+			context.assertTrue(actual.occupied(q)==actual.occupiedAt(q.getX(),q.getY(),q.getZ()),"warm occupancy differs");
+		}
+		var old=actual.cell(p);
+		context.assertTrue(old.passable(),"air cell must be passable before mutation");
+		context.getWorld().setBlockState(p,Blocks.STONE.getDefaultState());
+		context.assertTrue(actual.cellAt(p.getX(),p.getY(),p.getZ())==old,"existing view retains its original synchronous snapshot");
+		var fresh=(CrossedTerrainPlanner.TerrainView)ctor.newInstance(named,caps);
+		context.assertTrue(!fresh.cellAt(p.getX(),p.getY(),p.getZ()).passable(),"fresh view must see newly obstructed cell");
+		context.complete();
+	}
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v3_sprint_edge_execution_certificate", required = true)
 	public void plannedStraightSprintEdgeMustRemainExecutable(TestContext context) {
 		// Regression: V3 creates two-cell SPRINT edges, but the live execution

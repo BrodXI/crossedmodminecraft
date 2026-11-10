@@ -4299,20 +4299,25 @@ final class CrossedTerrainPlanner {
 		}
 
 			int currentY = current.feet().getY();
+			return clearDescentEnvelope(terrain, current.placed(), current.broken(), current.opened(), stand, currentY);
+	}
 
-			for (int y = stand.getY() + 2; y <= currentY + 1; y++) {
-				BlockPos sweptPos = new BlockPos(stand.getX(), y, stand.getZ());
-				Cell swept = virtualCell(terrain, current, sweptPos);
-				if (!isClearLoadedCell(swept)) {
-					return false;
-				}
-			}
-			for (int y = stand.getY() + 2; y <= currentY + 1; y++) {
-				if (terrain.occupied(new BlockPos(stand.getX(), Math.max(stand.getY(), y - 1), stand.getZ()))) {
-					return false;
-				}
-			}
-
+	/** Preserve the two ordered sweep passes, but materialize positions only for a
+	 * real world-cache miss. Synthetic views still receive the same immutable positions. */
+	static boolean clearDescentEnvelope(TerrainView terrain, Set<Long> placed, Set<Long> broken,
+			Set<Long> opened, BlockPos stand, int currentY) {
+		int x = stand.getX(), z = stand.getZ(), bottom = stand.getY();
+		for (int y = bottom + 2; y <= currentY + 1; y++) {
+			long key = BlockPos.asLong(x, y, z);
+			Cell swept = containsPacked(placed, key) ? Cell.virtualSolid()
+					: containsPacked(broken, key) ? Cell.virtualAir()
+					: containsPacked(opened, key) ? Cell.virtualOpened()
+					: terrain.cellAt(x, y, z);
+			if (!isClearLoadedCell(swept)) { return false; }
+		}
+		for (int y = bottom + 2; y <= currentY + 1; y++) {
+			if (terrain.occupiedAt(x, Math.max(bottom, y - 1), z)) { return false; }
+		}
 		return true;
 	}
 
@@ -4636,6 +4641,9 @@ final class CrossedTerrainPlanner {
 
 	interface TerrainView {
 		Cell cell(BlockPos pos);
+
+		default Cell cellAt(int x, int y, int z) { return cell(new BlockPos(x, y, z)); }
+		default boolean occupiedAt(int x, int y, int z) { return occupied(new BlockPos(x, y, z)); }
 
 		/** True only for a loaded water cell; other fluids, including lava, are false. */
 		default boolean isWater(BlockPos pos) {
@@ -5191,6 +5199,14 @@ final class CrossedTerrainPlanner {
 		}
 
 		@Override
+		public Cell cellAt(int x, int y, int z) {
+			long key = BlockPos.asLong(x, y, z);
+			Cell cached = this.cache.get(key);
+			if (cached != null) { return cached; }
+			return cell(new BlockPos(x, y, z));
+		}
+
+		@Override
 		public boolean isWater(BlockPos pos) {
 			return this.waterCache.computeIfAbsent(
 					pos.asLong(),
@@ -5407,6 +5423,12 @@ final class CrossedTerrainPlanner {
 		@Override
 		public boolean occupied(BlockPos feetPos) {
 			return this.occupancyCache.computeIfAbsent(feetPos.asLong(), ignored -> computeOccupied(feetPos));
+		}
+
+		@Override
+		public boolean occupiedAt(int x, int y, int z) {
+			Boolean cached = this.occupancyCache.get(BlockPos.asLong(x, y, z));
+			return cached != null ? cached : occupied(new BlockPos(x, y, z));
 		}
 
 		@Override

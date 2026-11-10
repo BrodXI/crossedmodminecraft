@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.lang.reflect.Method;
 import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
 
@@ -14,6 +16,56 @@ import net.minecraft.util.shape.VoxelShapes;
 import org.junit.jupiter.api.Test;
 
 final class CrossedTerrainExactOptimizationTest {
+	@Test
+	void descentEnvelopeMatchesOriginalTwoPassTraceAndOverlayPrecedence() {
+		Random random = new Random(0xCE110);
+		for (int trial = 0; trial < 3000; trial++) {
+			BlockPos stand = new BlockPos(random.nextInt(60000001)-30000000, random.nextInt(384)-64,
+					random.nextInt(60000001)-30000000);
+			int currentY = stand.getY() + random.nextInt(12);
+			Set<Long> placed = new HashSet<>(), broken = new HashSet<>(), opened = new HashSet<>();
+			for (int y = stand.getY()+2; y <= currentY+1; y++) {
+				long key = new BlockPos(stand.getX(), y, stand.getZ()).asLong();
+				if (random.nextInt(6)==0) placed.add(key);
+				if (random.nextInt(5)==0) broken.add(key);
+				if (random.nextInt(5)==0) opened.add(key);
+			}
+			int mode = trial % 7;
+			List<String> legacyTrace = new ArrayList<>(), actualTrace = new ArrayList<>();
+			var legacy = traceView(legacyTrace, stand, mode);
+			var actual = traceView(actualTrace, stand, mode);
+			assertEquals(legacyDescent(legacy, placed, broken, opened, stand, currentY),
+					CrossedTerrainPlanner.clearDescentEnvelope(actual, placed, broken, opened, stand, currentY));
+			assertEquals(legacyTrace, actualTrace);
+		}
+	}
+
+	private static CrossedTerrainPlanner.TerrainView traceView(List<String> trace, BlockPos stand, int mode) {
+		return new CrossedTerrainPlanner.TerrainView() {
+			@Override public CrossedTerrainPlanner.Cell cell(BlockPos pos) {
+				trace.add("cell:"+pos.toShortString());
+				int dy = pos.getY()-stand.getY();
+				if (dy == 4 && mode == 1) return new CrossedTerrainPlanner.Cell(false,true,false,false,false,false,com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier.NONE);
+				if (dy == 3 && mode == 2) return new CrossedTerrainPlanner.Cell(true,true,false,false,false,true,com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier.NONE);
+				return dy == 5 && mode == 3 ? CrossedTerrainPlanner.Cell.virtualSolid() : CrossedTerrainPlanner.Cell.virtualAir();
+			}
+			@Override public boolean occupied(BlockPos pos) { trace.add("occupied:"+pos.toShortString()); return mode==4 && pos.getY()==stand.getY()+3; }
+		};
+	}
+
+	private static boolean legacyDescent(CrossedTerrainPlanner.TerrainView terrain, Set<Long> placed,
+			Set<Long> broken, Set<Long> opened, BlockPos stand, int currentY) {
+		for (int y=stand.getY()+2;y<=currentY+1;y++) {
+			BlockPos pos = new BlockPos(stand.getX(),y,stand.getZ());
+			long key=pos.asLong();
+			var cell=placed.contains(key)?CrossedTerrainPlanner.Cell.virtualSolid():broken.contains(key)?CrossedTerrainPlanner.Cell.virtualAir():opened.contains(key)?CrossedTerrainPlanner.Cell.virtualOpened():terrain.cell(pos);
+			if (!cell.loaded() || !cell.passable() || cell.hazardous()) return false;
+		}
+		for (int y=stand.getY()+2;y<=currentY+1;y++) {
+			if (terrain.occupied(new BlockPos(stand.getX(),Math.max(stand.getY(),y-1),stand.getZ()))) return false;
+		}
+		return true;
+	}
 	private static Method method(String name, Class<?>... args) throws Exception {
 		Method result = CrossedTerrainPlanner.class.getDeclaredMethod(name, args);
 		result.setAccessible(true);
