@@ -2060,6 +2060,11 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		// Never skip an earlier door or give a route containing a future BREAK to an executor.
+		if (w11ActionAudit()) {
+			CrossedNomad.LOGGER.info("[W11ActionAudit] event=PLAN tick={} mob={} tags={} actor={} target={} action={} baseY={}",
+					now, this.mob.getId(), this.mob.getCommandTags(), this.mob.getPos(),
+					this.objective.position(), action, committedPillarBaseY);
+		}
 		if (action == null) {
 			recordTerrainPlanFailure(now);
 			return;
@@ -2094,6 +2099,9 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 				this.plannedRouteReserved = true;
 				this.pendingAction = action;
+				if (w11ActionAudit()) {
+					CrossedNomad.LOGGER.info("[W11ActionAudit] event=RESERVED tick={} mob={} action={}", now, this.mob.getId(), action);
+				}
 				clearConstructionContinuation();
 				clearTerminalEdgeHold();
 					this.pendingConstructionObjective = CrossedConstructionService.isConstruction(action.type())
@@ -2718,6 +2726,10 @@ public final class CrossedTraversalGoal extends Goal {
 		exact.tick();
 		if (!exact.isActive()) {
 			boolean completed = exact.completedExactly();
+			if (w11ActionAudit()) {
+				CrossedNomad.LOGGER.info("[W11ActionAudit] event=EXACT_END tick={} mob={} actor={} action={} completed={} service={}",
+						now, this.mob.getId(), this.mob.getPos(), finishedAction, completed, exact.debug());
+			}
 			long nextAttempt = exact.nextAttemptAt();
 				this.constructionContinuationStand = completed && finishedAction != null
 						&& (finishedAction.type() == ActionType.PLACE_BRIDGE || finishedAction.type() == ActionType.PLACE_STEP)
@@ -2765,7 +2777,7 @@ public final class CrossedTraversalGoal extends Goal {
 			long now = this.mob.getWorld().getTime();
 			this.lastTerrainCancellation = reason;
 			this.lastTerrainCancellationAt = now;
-				if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+					if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug") || w11ActionAudit()) {
 					LivingEntity target = this.objective == null ? null : this.objective.target();
 						TraversalObjective plannedTask = this.pendingBreachObjective != null
 								? this.pendingBreachObjective : this.pendingConstructionObjective;
@@ -6305,11 +6317,20 @@ public final class CrossedTraversalGoal extends Goal {
 		return !complete && usefulPartial && sharedRouteConflict;
 	}
 
+	private boolean w11ActionAudit() {
+		return Boolean.getBoolean("crossed_nomad.w11_perf")
+				&& this.mob.getCommandTags().stream().anyMatch(tag -> tag.startsWith("V7M"));
+	}
+
 	private boolean groundPursuitDebugEnabled(TraversalObjective pursuit) {
 		return pursuit != null
 				&& pursuit.kind() == TraversalObjective.Kind.PURSUIT
 				&& pursuit.target() != null
-				&& this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG);
+				&& (this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG)
+					|| w11ActionAudit() && (this.mob.getCommandTags().contains("V7M0")
+							|| this.mob.getCommandTags().contains("V7M7")
+							|| this.mob.getCommandTags().contains("V7M31")
+							|| this.mob.getCommandTags().contains("V7M63")));
 	}
 
 	private long groundPursuitDebugRequestRevision() {
