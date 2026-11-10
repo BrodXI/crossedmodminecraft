@@ -12,6 +12,9 @@ on:
           - cliff
           - terrace
           - w11
+          - natural-mountain
+          - natural-dark
+          - natural-birch
       candidate:
         description: 'Optional exact archived experiment source name (blank = dev branch).'
         required: false
@@ -46,14 +49,19 @@ jobs:
           if [ "${{ inputs.scenario }}" = w11 ]; then
             python3 tools/cloud64/run_w11.py --verify-only
             python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [[ "${{ inputs.scenario }}" == natural-* ]]; then
+            python3 -m pip install nbtlib==2.0.4
+            python3 tools/cloud64/run_natural.py --scenario "${{ inputs.scenario }}" --verify-only
           else
             python3 tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}" --verify-only
           fi
-      - name: Isolated headless Minecraft with real 64 Named and moving Survival runner
+      - name: Isolated headless Minecraft with moving Survival runner (64 Named or natural V4 single Named)
         run: |
           chmod +x gradlew
           if [ "${{ inputs.scenario }}" = w11 ]; then
             python3 -u tools/cloud64/run_w11.py
+          elif [[ "${{ inputs.scenario }}" == natural-* ]]; then
+            python3 -u tools/cloud64/run_natural.py --scenario "${{ inputs.scenario }}"
           else
             python3 -u tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}"
           fi
