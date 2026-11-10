@@ -61,17 +61,15 @@ class W11ContractTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,"Unexpected instrumentation anchor"):
             w11.stage_fixture(staged)
 
-    def test_only_unique_private_server_jvm_can_be_profiled(self):
-        with tempfile.TemporaryDirectory() as d:
-            root=Path(d)
-            groups={10:10,11:10,12:12,13:10}
-            for pid,args in ((10,b"gradle"),(11,b"java\0"+w11.SERVER_MARKER),
-                             (12,b"java\0"+w11.SERVER_MARKER),(13,b"java\0unmarked")):
-                p=root/str(pid); p.mkdir(); (p/"cmdline").write_bytes(args+b"\0")
-            self.assertEqual(w11.server_jvm_pid(10,root,groups.__getitem__),11)
-            (root/"13"/"cmdline").write_bytes(w11.SERVER_MARKER+b"\0")
-            with self.assertRaisesRegex(RuntimeError,"Expected one marked"):
-                w11.server_jvm_pid(10,root,groups.__getitem__)
+    def test_measurement_recording_precedes_atomic_ack(self):
+        source=(w11.ASSETS/"W11PerfTelemetry.java").read_text(encoding="utf8")
+        staged=w11.stage_telemetry(source)
+        self.assertEqual(staged.count('recordings.get(0).dump(measuredProfile)'),1)
+        self.assertLess(staged.index('recordings.get(0).dump(measuredProfile)'),
+                        staged.index('Files.move(pending, ack,'))
+        self.assertIn('recordings.size() != 1 || Files.exists(measuredProfile)',staged)
+        self.assertEqual(source[:source.index('public static void dump()')],
+                         staged[:staged.index('public static void dump()')])
 
     def test_exact_assets_and_all_goal_sites(self):
         _, sites=w11.patches()
