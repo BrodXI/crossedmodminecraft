@@ -1,0 +1,90 @@
+name: W11 pillar occupancy candidate verification
+on:
+  push:
+    branches:
+      - worker/p43-w11-pillar-occupancy-20261110
+    paths:
+      - '.github/workflows/worker1-w11-pillar-occupancy.yml'
+permissions:
+  contents: read
+jobs:
+  gametest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CROSSED_CANDIDATE: 
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Optionally restore one exact isolated source snapshot
+        if: env.CROSSED_CANDIDATE != ''
+        run: python3 tools/restore_experimental_source.py "$CROSSED_CANDIDATE" --ci
+      - name: Fail closed on missing, disabled, or unregistered Java/Fabric tests
+        run: python3 tools/verify_cloud_test_registration.py
+      - name: Run Java 21 JUnit for the exact active source (including archived candidates)
+        run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon --console=plain --stacktrace
+      - name: Launch complete Fabric headless GameTests (Java 21)
+        run: ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - name: Keep GameTest reports, metadata, and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-gametest-${{ github.run_number }}
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/logs/**
+            build/ci-physical/**
+          if-no-files-found: warn
+          retention-days: 7
+  source-locked-64-named:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CROSSED64_CANDIDATE: 
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Optionally restore a verified isolated source candidate
+        if: env.CROSSED64_CANDIDATE != ''
+        run: python3 tools/restore_experimental_source.py "$CROSSED64_CANDIDATE" --ci
+      - name: Read-only immutable fixture lock preflight
+        run: |
+          if [ "w11" = w11 ]; then
+            python3 tools/cloud64/run_w11.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          else
+            python3 tools/cloud64/run_cloud64.py --scenario "w11" --verify-only
+          fi
+      - name: Isolated headless Minecraft with real 64 Named and moving Survival runner
+        run: |
+          chmod +x gradlew
+          if [ "w11" = w11 ]; then
+            python3 -u tools/cloud64/run_w11.py
+          else
+            python3 -u tools/cloud64/run_cloud64.py --scenario "w11"
+          fi
+      - name: Save raw server/profile, fixture and qualification receipts (never worlds or passwords)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-64-w11-${{ github.run_number }}
+          path: |
+            build/cloud64/**
+            run/logs/latest.log
+            run/debug/**
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
