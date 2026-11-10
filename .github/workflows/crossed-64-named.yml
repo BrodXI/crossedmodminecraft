@@ -11,6 +11,7 @@ on:
         options:
           - cliff
           - terrace
+          - w11
       candidate:
         description: 'Optional exact archived experiment source name (blank = dev branch).'
         required: false
@@ -42,11 +43,19 @@ jobs:
         run: python3 tools/restore_experimental_source.py "$CROSSED64_CANDIDATE" --ci
       - name: Read-only immutable fixture lock preflight
         run: |
-          python3 tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}" --verify-only
+          if [ "${{ inputs.scenario }}" = w11 ]; then
+            python3 tools/cloud64/run_w11.py --verify-only
+          else
+            python3 tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}" --verify-only
+          fi
       - name: Isolated headless Minecraft with real 64 Named and moving Survival runner
         run: |
           chmod +x gradlew
-          python3 -u tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}"
+          if [ "${{ inputs.scenario }}" = w11 ]; then
+            python3 -u tools/cloud64/run_w11.py
+          else
+            python3 -u tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}"
+          fi
       - name: Save raw server/profile, fixture and qualification receipts (never worlds or passwords)
         if: always()
         uses: actions/upload-artifact@v4
