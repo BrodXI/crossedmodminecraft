@@ -1924,7 +1924,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.swimDetour.canProbe(now)) {
 				if (acquireProbe(world, now, 1, false)) {
 					this.freshProbeCount++;
-					this.lastFreshProbeAt = now;
+					// A water route search is not terrain-mutation evidence.
 					aim = this.swimDetour.probe(this.mob, player, now);
 					detouring = aim != null;
 				} else {
