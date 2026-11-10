@@ -1909,7 +1909,7 @@ final class CrossedTerrainPlanner {
 				|| !headCell.loaded()
 				|| headCell.hazardous()
 				|| terrain.occupied(stand)
-				|| terrain.blockOccupied(placementPos)
+				|| terrain.pillarPlacementOccupied(placementPos)
 				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)) {
 			return false;
 		}
@@ -3805,7 +3805,7 @@ final class CrossedTerrainPlanner {
 				|| placementCell.hazardous()
 				|| !placementCell.passable()
 				|| terrain.occupied(stand)
-				|| terrain.blockOccupied(source)) {
+				|| terrain.pillarPlacementOccupied(source)) {
 			return;
 		}
 
@@ -4029,7 +4029,7 @@ final class CrossedTerrainPlanner {
 			if (!placementCell.loaded()
 					|| placementCell.hazardous()
 					|| !placementCell.passable()
-					|| terrain.blockOccupied(placement)) {
+					|| terrain.pillarPlacementOccupied(placement)) {
 				return false;
 			}
 
@@ -4692,6 +4692,11 @@ final class CrossedTerrainPlanner {
 			return occupied(blockPos);
 		}
 
+		/** Pillar mutation occupancy is stricter than ordinary traversal occupancy. */
+		default boolean pillarPlacementOccupied(BlockPos blockPos) {
+			return blockOccupied(blockPos);
+		}
+
 		/** Planning check for a pillar cell after the actor jumps clear. */
 		default boolean pillarBuildable(BlockPos blockPos) {
 			return cell(blockPos).buildable();
@@ -5156,6 +5161,7 @@ final class CrossedTerrainPlanner {
 		private final Map<WaterTransitionKey, Boolean> waterTransitionCache = new HashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> occupancyCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> blockOccupancyCache = new Long2ObjectOpenHashMap<>();
+		private final Long2ObjectOpenHashMap<Boolean> pillarPlacementOccupancyCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Double> standYCache = new Long2ObjectOpenHashMap<>();
 		private final Long2ObjectOpenHashMap<Boolean> mutationSafetyCache = new Long2ObjectOpenHashMap<>();
 		private final EnumMap<BreakTier, Long2ObjectOpenHashMap<BreakTier>> verificationBreakCaches =
@@ -5524,6 +5530,13 @@ final class CrossedTerrainPlanner {
 							this.mob,
 							new Box(blockPos).contract(0.001D),
 							CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty());
+		}
+
+		@Override
+		public boolean pillarPlacementOccupied(BlockPos blockPos) {
+			return this.pillarPlacementOccupancyCache.computeIfAbsent(blockPos.asLong(), ignored ->
+					blockOccupied(blockPos) || !CrossedWorldModificationPolicy.isPlacementSpaceClearAfterActorMoves(
+							this.world, blockPos, Blocks.COBBLESTONE.getDefaultState(), this.mob));
 		}
 
 			private BlockPos normalizeStart(BlockPos rawStart, boolean allowApproachableRecovery) {
@@ -6160,7 +6173,7 @@ final class CrossedTerrainPlanner {
 					|| !isLoaded(blockPos)
 					|| !this.world.getWorldBorder().contains(blockPos)
 					|| !this.world.isInBuildLimit(blockPos)
-					|| blockOccupied(blockPos)) {
+					|| pillarPlacementOccupied(blockPos)) {
 				return false;
 			}
 
