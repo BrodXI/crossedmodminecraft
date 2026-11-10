@@ -32,6 +32,8 @@ FAIR = AI / "CrossedFairPlannerBudget.java"
 MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
+RECORDING = "CrossedW11"
+SERVER_MARKER = b"-Dcrossed_nomad.w11_perf=true"
 
 
 def check(value, why):
@@ -47,6 +49,51 @@ def once(text, old, new):
 def verify_assets():
     for name, digest in LOCKS.items():
         check(cloud.sha((ASSETS / name).read_bytes()) == digest, "W11 asset lock mismatch: " + name)
+
+
+def stage_fixture(source):
+    fixture = once(source, "import json\n", "import json\nimport os\n")
+    fixture = once(fixture, "closed=wait_closed(HERE.parent)",
+                   "closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    # The driver dumps the recording after all final witnesses, before shutdown.
+    return once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
+                '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
+
+
+def server_jvm_pid(group, proc_root=Path("/proc"), getpgid=os.getpgid if hasattr(os, "getpgid") else None):
+    """Attach only to the unique marked JVM in this run's private process group."""
+    matches = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdecimal(): continue
+        pid = int(entry.name)
+        try:
+            if getpgid(pid) == group and SERVER_MARKER in (entry/"cmdline").read_bytes().split(b"\0"):
+                matches.append(pid)
+        except (OSError, ProcessLookupError):
+            continue
+    check(len(matches) == 1, "Expected one marked server JVM in private process group")
+    return matches[0]
+
+
+def dump_profile(proc, output):
+    pid = server_jvm_pid(proc.pid)
+    subprocess.run(["jcmd", str(pid), "JFR.dump", "name="+RECORDING,
+                    "filename="+str(output.resolve())], capture_output=True, text=True,
+                   check=True, timeout=60)
+    check(output.is_file() and output.stat().st_size > 0, "Missing pre-shutdown JFR snapshot")
+
+
+def stop_server(proc):
+    from rcon_client import Rcon
+    r = Rcon()
+    try:
+        # Only after identity/trajectory/CPU measurements; no fixture change.
+        r.cmd("forceload remove all")
+        try: r.cmd("stop")
+        except (OSError, ConnectionError): pass  # stop may close its socket
+    finally:
+        r.close()
+    check(proc.wait(timeout=240)==0, "Server did not stop cleanly")
 
 
 def patches():
@@ -69,7 +116,7 @@ def patches():
     check("W11PerfTickMixin" not in mixins["mixins"], "Observer already installed")
     mixins["mixins"].append("W11PerfTickMixin")
     gradle = (ROOT / "build.gradle").read_text(encoding="utf8")
-    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
+    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name='+RECORDING+',filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
     paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
              ROOT / "build.gradle": gradle,
              AI / "W11PerfTelemetry.java": (ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8"),
@@ -175,8 +222,7 @@ def run():
     source=cloud.active_source_receipt(); source["commit"]=cloud.git_sha()
     EVIDENCE.mkdir(parents=True)
     fixture_dir=EVIDENCE/"fixture"; fixture_dir.mkdir()
-    fixture=once((ASSETS/"fixture.py").read_text(encoding="utf8"), "import json\n", "import json\nimport os\n")
-    fixture=once(fixture,"closed=wait_closed(HERE.parent)","closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    fixture=stage_fixture((ASSETS/"fixture.py").read_text(encoding="utf8"))
     fixture_path=fixture_dir/"fixture.py"; fixture_path.write_text(fixture,encoding="utf8")
     shutil.copy2(ROOT/"tools/cloud64/rcon_client.py",fixture_dir/"rcon_client.py")
     for path, data in paths.items(): path.write_text(data,encoding="utf8")
@@ -194,9 +240,7 @@ def run():
             check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
             check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
             metrics=summarize(runtime,fixture_dir)
-            check(proc.wait(timeout=90)==0,"Server did not stop cleanly")
-            check((runtime/"server.jfr").stat().st_size>0,"Missing CPU JFR recording")
-            shutil.copy2(runtime/"server.jfr",EVIDENCE/"server.jfr")
+            dump_profile(proc,EVIDENCE/"server.jfr")
             jfr=subprocess.run(["jfr","summary",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
             (EVIDENCE/"jfr-summary.txt").write_text(jfr.stdout,encoding="utf8")
             cpu=subprocess.run(["jfr","print","--json","--events","jdk.CPULoad",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
@@ -207,6 +251,10 @@ def run():
             metrics["cpu_scope"]="JFR sampled JVM and machine CPU load fractions within exact tick window; raw execution samples retained; no matched CPU gain claim"
             metrics["raw_sha256"]={n:cloud.sha((runtime/n).read_bytes()) for n in NAMES}
             metrics["source_lock"]=receipt
+            metrics["shutdown_qualified"]=False
+            (EVIDENCE/"w11-measured-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            stop_server(proc)
+            metrics["shutdown_qualified"]=True
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
             print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
         finally:
