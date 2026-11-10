@@ -47,8 +47,7 @@ jobs:
           path: profile-input
       - run: |
           find profile-input -name server.jfr -print
-          jfr print --json --stack-depth 64 --events jdk.ObjectAllocationSample,jdk.ExecutionSample $(find profile-input -name server.jfr | head -1) > /tmp/w11-events.json
-          python3 tools/cloud64/planner_profile_audit.py /tmp/w11-events.json
+          java tools/cloud64/PlannerProfileAudit.java $(find profile-input -name server.jfr | head -1)
   source-locked-64-named:
     if: inputs.scenario != 'planner-profile-audit'
     runs-on: ubuntu-24.04
