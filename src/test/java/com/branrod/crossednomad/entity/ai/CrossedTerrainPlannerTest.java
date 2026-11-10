@@ -31,6 +31,25 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 
 final class CrossedTerrainPlannerTest {
+	@Test
+	void immutableOverlayFastPathsPreserveMembershipAndSource() throws Exception {
+		var add = CrossedTerrainPlanner.class.getDeclaredMethod("copyAndAdd", Set.class, long.class);
+		add.setAccessible(true);
+		Set<Long> empty = Set.of();
+		@SuppressWarnings("unchecked")
+		Set<Long> one = (Set<Long>) add.invoke(null, empty, 12345L);
+		assertEquals(Set.of(12345L), one);
+		assertTrue(empty.isEmpty());
+		assertSame(one, add.invoke(null, one, 12345L));
+		@SuppressWarnings("unchecked")
+		Set<Long> two = (Set<Long>) add.invoke(null, one, -67890L);
+		assertEquals(Set.of(12345L, -67890L), two);
+		assertEquals(Set.of(12345L), one);
+		assertEquals(Set.of(12345L, -67890L, 99L), add.invoke(null, two, 99L));
+		org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+				() -> two.add(42L));
+	}
+
 	private static final Cell AIR = new Cell(true, true, false, true, false, false, BreakTier.NONE);
 	private static final Cell FLOOR = new Cell(true, false, true, false, false, false, BreakTier.NONE);
 	private static final Cell UNBREAKABLE = new Cell(true, false, true, false, false, false, BreakTier.NONE);

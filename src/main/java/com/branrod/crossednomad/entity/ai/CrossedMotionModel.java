@@ -601,22 +601,26 @@ public final class CrossedMotionModel {
 
 	/** Loaded, in-bounds, collision/fluid/hazard-free feet and head cells over a finite support for this width. */
 	static boolean isSafeParkourStand(ServerWorld world, BlockPos feet, double width) {
+		return Double.isFinite(safeParkourStandY(world, feet, width));
+	}
+
+	static double safeParkourStandY(ServerWorld world, BlockPos feet, double width) {
 		if (feet == null
 				|| !world.isInBuildLimit(feet) || !world.isInBuildLimit(feet.up()) || !world.isInBuildLimit(feet.down())
 				|| !world.getWorldBorder().contains(feet)
 				|| !world.isChunkLoaded(new ChunkPos(feet).toLong())) {
-			return false;
+			return Double.NaN;
 		}
 		BlockState feetState = world.getBlockState(feet);
 		BlockState headState = world.getBlockState(feet.up());
 		BlockState floorState = world.getBlockState(feet.down());
-		return feetState.getCollisionShape(world, feet).isEmpty()
+		boolean clear = feetState.getCollisionShape(world, feet).isEmpty()
 				&& headState.getCollisionShape(world, feet.up()).isEmpty()
 				&& feetState.getFluidState().isEmpty()
 				&& headState.getFluidState().isEmpty()
 				&& !CrossedTerrainGeometry.isHazardous(feetState)
 				&& !CrossedTerrainGeometry.isHazardous(headState)
-				&& !CrossedTerrainGeometry.isHazardous(floorState)
-				&& Double.isFinite(CrossedTerrainGeometry.findStandY(world, feet, width));
+				&& !CrossedTerrainGeometry.isHazardous(floorState);
+		return clear ? CrossedTerrainGeometry.findStandY(world, feet, width) : Double.NaN;
 	}
 }

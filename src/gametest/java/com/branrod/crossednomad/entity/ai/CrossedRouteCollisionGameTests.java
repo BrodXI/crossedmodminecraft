@@ -184,6 +184,42 @@ public final class CrossedRouteCollisionGameTests implements FabricGameTest {
 		}
 	}
 
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "p43_validated_stand_height_freshness", required = true)
+	public void fractionalSupportAndInvalidStandAreRevalidatedInNewSearch(TestContext context) {
+		floor(context);
+		BlockPos local = new BlockPos(4, 8, 4);
+		BlockPos feet = context.getAbsolutePos(local);
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, local);
+		named.setAiDisabled(true);
+		var world = context.getWorld();
+		world.setBlockState(feet.down(), Blocks.STONE_SLAB.getDefaultState());
+		double expected = CrossedTerrainGeometry.findStandY(world, feet, named.getWidth());
+		context.assertTrue(Double.isFinite(expected) && Math.abs(expected - (feet.getY() - 0.5D)) < 0.001D,
+				"fixture must provide a real fractional slab support");
+		context.assertTrue(CrossedMotionModel.safeParkourStandY(world, feet, named.getWidth()) == expected,
+				"validated height must equal independent physical support height");
+		var first = view(context, named, feet);
+		context.assertTrue(first.safeStand(feet) && first.safeStand(feet),
+				"repeated queries within one search retain the validated fractional stand");
+		world.setBlockState(feet, Blocks.STONE.getDefaultState());
+		var blocked = view(context, named, feet);
+		context.assertTrue(!blocked.safeStand(feet) && !blocked.safeStand(feet),
+				"fresh search must cache invalid geometry as invalid, not as an uncomputed stand");
+		context.assertTrue(Double.isNaN(CrossedMotionModel.safeParkourStandY(world, feet, named.getWidth())),
+				"blocked feet must return NaN even above usable support");
+		world.setBlockState(feet, Blocks.AIR.getDefaultState());
+		world.setBlockState(feet.down(), Blocks.AIR.getDefaultState());
+		context.assertTrue(!view(context, named, feet).safeStand(feet),
+				"fresh search must reject removed support");
+		world.setBlockState(feet.down(), Blocks.BEDROCK.getDefaultState());
+		context.assertTrue(view(context, named, feet).safeStand(feet),
+				"new search must discover restored support after earlier invalid results");
+		context.assertTrue(CrossedMotionModel.safeParkourStandY(world, feet, named.getWidth()) == feet.getY(),
+				"restored full block has a different exact stand height");
+		named.discard();
+		context.complete();
+	}
+
 	private static CrossedRouteWorldView view(TestContext context, NamedCrewCrossedEntity named, BlockPos goal) {
 		return new CrossedRouteWorldView(context.getWorld(), named, goal, 1.16D, context.getWorld().getTime());
 	}

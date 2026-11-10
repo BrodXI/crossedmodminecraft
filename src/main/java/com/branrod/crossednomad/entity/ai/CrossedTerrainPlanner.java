@@ -4390,8 +4390,20 @@ final class CrossedTerrainPlanner {
 	}
 
 	private static Set<Long> copyAndAdd(Set<Long> source, long value) {
+		// Immutable overlays can be reused for an idempotent update. Avoid
+		// allocating both a mutable HashSet and its immutable copy for it.
+		Long boxed = Long.valueOf(value);
+		if (source.contains(boxed)) {
+			return source;
+		}
+		if (source.isEmpty()) {
+			return Set.of(boxed);
+		}
+		if (source.size() == 1) {
+			return Set.of(source.iterator().next(), boxed);
+		}
 		Set<Long> copy = new HashSet<>(source);
-		copy.add(value);
+		copy.add(boxed);
 		return Set.copyOf(copy);
 	}
 
