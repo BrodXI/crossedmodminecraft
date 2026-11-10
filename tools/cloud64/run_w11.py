@@ -33,7 +33,6 @@ MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
 RECORDING = "CrossedW11"
-SERVER_MARKER = b"-Dcrossed_nomad.w11_perf=true"
 
 
 def check(value, why):
@@ -60,27 +59,18 @@ def stage_fixture(source):
                 '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
 
 
-def server_jvm_pid(group, proc_root=Path("/proc"), getpgid=os.getpgid if hasattr(os, "getpgid") else None):
-    """Attach only to the unique marked JVM in this run's private process group."""
-    matches = []
-    for entry in proc_root.iterdir():
-        if not entry.name.isdecimal(): continue
-        pid = int(entry.name)
-        try:
-            if getpgid(pid) == group and SERVER_MARKER in (entry/"cmdline").read_bytes().split(b"\0"):
-                matches.append(pid)
-        except (OSError, ProcessLookupError):
-            continue
-    check(len(matches) == 1, "Expected one marked server JVM in private process group")
-    return matches[0]
-
-
-def dump_profile(proc, output):
-    pid = server_jvm_pid(proc.pid)
-    subprocess.run(["jcmd", str(pid), "JFR.dump", "name="+RECORDING,
-                    "filename="+str(output.resolve())], capture_output=True, text=True,
-                   check=True, timeout=60)
-    check(output.is_file() and output.stat().st_size > 0, "Missing pre-shutdown JFR snapshot")
+def stage_telemetry(source):
+    # Capture from the actual game JVM after all measured frames, not a Gradle
+    # launcher or external attach process. The unchanged CSV ack follows dump.
+    return once(source, '            Path pending = Path.of("w11-closed.ack.tmp");',
+        '''            var recordings = jdk.jfr.FlightRecorder.getFlightRecorder().getRecordings().stream()
+                    .filter(recording -> recording.getName().equals("CrossedW11")).toList();
+            Path measuredProfile = Path.of("w11-measured.jfr");
+            if (recordings.size() != 1 || Files.exists(measuredProfile))
+                throw new IOException("Expected unique fresh W11 measurement recording");
+            recordings.get(0).dump(measuredProfile);
+            if (Files.size(measuredProfile) == 0) throw new IOException("Empty W11 measurement recording");
+            Path pending = Path.of("w11-closed.ack.tmp");''')
 
 
 def stop_server(proc):
@@ -119,7 +109,7 @@ def patches():
     gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name='+RECORDING+',filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
     paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
              ROOT / "build.gradle": gradle,
-             AI / "W11PerfTelemetry.java": (ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8"),
+             AI / "W11PerfTelemetry.java": stage_telemetry((ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8")),
              ROOT / "src/main/java/com/branrod/crossednomad/mixin/W11PerfTickMixin.java": (ASSETS / "W11PerfTickMixin.java").read_text(encoding="utf8")}
     for p in paths:
         if p.name.startswith("W11Perf"):
@@ -240,7 +230,9 @@ def run():
             check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
             check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
             metrics=summarize(runtime,fixture_dir)
-            dump_profile(proc,EVIDENCE/"server.jfr")
+            measured_profile=runtime/"w11-measured.jfr"
+            check(measured_profile.is_file() and measured_profile.stat().st_size > 0, "Missing in-JVM measurement recording")
+            shutil.copy2(measured_profile,EVIDENCE/"server.jfr")
             jfr=subprocess.run(["jfr","summary",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
             (EVIDENCE/"jfr-summary.txt").write_text(jfr.stdout,encoding="utf8")
             cpu=subprocess.run(["jfr","print","--json","--events","jdk.CPULoad",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
@@ -264,7 +256,9 @@ def run():
                 except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
             for n in NAMES:
                 if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
-            if (runtime/"server.jfr").is_file() and not (EVIDENCE/"server.jfr").exists(): shutil.copy2(runtime/"server.jfr",EVIDENCE/"server.jfr")
+            for profile in ("w11-measured.jfr", "server.jfr"):
+                if (runtime/profile).is_file() and (runtime/profile).stat().st_size > 0 and not (EVIDENCE/"server.jfr").exists():
+                    shutil.copy2(runtime/profile,EVIDENCE/"server.jfr")
 
 
 if __name__=="__main__":
