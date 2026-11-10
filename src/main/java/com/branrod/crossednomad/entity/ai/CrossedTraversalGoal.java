@@ -2300,9 +2300,8 @@ public final class CrossedTraversalGoal extends Goal {
 				&& planned.dimension().equals(next.dimension())
 				&& planned.destructiveEntryAllowed() && next.destructiveEntryAllowed()
 				&& java.util.Objects.equals(planned.advisoryActionPos(), next.advisoryActionPos())
-					// A started exact break may outlive *distance* drift only when the actor
-					// remains inside its certified enclosure and the target remains outside.
-					// An arbitrary started wall break is not a license to mine after relocation.
+					// Wall breaches keep their original bounded/enclosure rules. A single
+					// initialized overhead pillar clearance has its own exact live witness.
 					&& (locallyRelevantBreachDestination(planned.position(), next.position(), this.pendingAction)
 							|| canRetainActiveOverheadBreach(planned, next)
 							|| this.breach.activeBreakWindupTicks() > 0 && this.breachEnclosure != null
@@ -2317,25 +2316,73 @@ public final class CrossedTraversalGoal extends Goal {
 	 * work reach and commit policy checks still run before every mutation.
 	 */
 	private boolean canRetainActiveOverheadBreach(TraversalObjective planned, TraversalObjective next) {
-		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
-				&& next.target() instanceof PlayerEntity && this.mob.getTarget() == next.target()
-				&& !planned.position().equals(next.position())
-				&& this.breach.activeBreakWindupTicks() > 0 && this.plannedRouteReserved
-				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
-				&& locallyRelevantOverheadBreachDestination(planned.position(), next.position(), this.pendingAction)
-				&& this.mob.getBlockPos().equals(this.pendingAction.sourcePos())
-				&& this.breach.atSource(this.pendingAction)
-				&& this.breach.isValid(this.mob.getWorld().getTime());
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !player.getBlockPos().equals(next.position())
+				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !overheadBreachDestinationCompatible(planned.position(), next.position(), this.pendingAction)
+				|| !this.mob.getBlockPos().equals(this.pendingAction.sourcePos())
+				|| !this.breach.atSource(this.pendingAction)
+				|| !this.breach.isValid(this.mob.getWorld().getTime())) {
+			return false;
+		}
+		if (locallyRelevantOverheadBreachDestination(planned.position(), next.position(), this.pendingAction)) {
+			return true;
+		}
+		// A medium block needs 118-140 base break ticks; the W11 runner crosses
+		// the original four-cell allowance in ~18 ticks. Extend only the live
+		// relevance witness, never the reservation's original objective or expiry.
+		// A sequence of one-cell supported updates on the same elevated course
+		// is not a large teleport or a replacement target. The executor still
+		// needs a fresh FAILED permit and its original expected state to commit.
+		TraversalObjective previous = this.objective;
+		return sameRetainedPillarObjective(planned, previous)
+				&& continuouslyRelevantOverheadBreachDestination(planned.position(), previous.position(),
+						next.position(), this.pendingAction)
+				&& player.isOnGround() && !player.isInFluid() && !player.hasVehicle()
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& CrossedNavigationHelper.isValidGroundPos(world, previous.position())
+				&& CrossedNavigationHelper.isValidGroundPos(world, next.position());
 	}
 
 	static boolean locallyRelevantOverheadBreachDestination(BlockPos planned, BlockPos current,
+			TerrainAction action) {
+		return overheadBreachDestinationCompatible(planned, current, action)
+				&& planned.getSquaredDistance(current) <= 16.0D;
+	}
+
+	static boolean continuouslyRelevantOverheadBreachDestination(BlockPos planned, BlockPos previous,
+			BlockPos current, TerrainAction action) {
+		if (!overheadBreachDestinationCompatible(planned, previous, action)
+				|| !overheadBreachDestinationCompatible(planned, current, action)
+				|| previous.getSquaredDistance(current) > 1.0D) {
+			return false;
+		}
+		// Same original horizontal octant, not a rolling license to clear an
+		// unrelated hillside. The previous objective is the last live accepted
+		// update of this still-owned action; its immutable reservation stays put.
+		BlockPos source = action.sourcePos();
+		return sameOverheadAscentSector(source, planned, previous)
+				&& sameOverheadAscentSector(source, planned, current);
+	}
+
+	private static boolean sameOverheadAscentSector(BlockPos source, BlockPos planned, BlockPos current) {
+		long px = (long) planned.getX() - source.getX();
+		long pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) current.getX() - source.getX();
+		long cz = (long) current.getZ() - source.getZ();
+		return Long.signum(px) == Long.signum(cx) && Long.signum(pz) == Long.signum(cz)
+				&& (Math.abs(px) >= Math.abs(pz)) == (Math.abs(cx) >= Math.abs(cz));
+	}
+
+	private static boolean overheadBreachDestinationCompatible(BlockPos planned, BlockPos current,
 			TerrainAction action) {
 		if (planned == null || current == null || action == null || action.type() != ActionType.BREAK
 				|| action.sourcePos() == null || action.blockPos() == null || action.standPos() == null
 				|| !action.blockPos().equals(action.sourcePos().up(2))
 				|| !action.standPos().equals(action.sourcePos().up())
-				|| planned.getY() != current.getY() || current.getY() <= action.blockPos().getY()
-				|| planned.getSquaredDistance(current) > 16.0D) {
+				|| planned.getY() != current.getY() || current.getY() <= action.blockPos().getY()) {
 			return false;
 		}
 		// Keep the same local ascent relevant; a runner returning across the

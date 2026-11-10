@@ -3277,6 +3277,97 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "p43_active_overhead_break_continuous_runner",
+			tickLimit = 640, required = true)
+	public void namedActiveOverheadPillarClearanceSurvivesSustainedSupportedRunnerMotion(TestContext context) {
+		preparePillarArena(context);
+		BlockPos source = new BlockPos(2, FEET_Y, 2);
+		BlockPos roof = source.up(2);
+		BlockPos initialTarget = new BlockPos(5, FEET_Y + 4, 2);
+		BlockPos finalTarget = initialTarget.east(6);
+		// Extend only the real upper deck; the original protected lower shaft,
+		// sole overhead clearance and exact pillar source remain unchanged.
+		for (int x = 7; x <= 13; x++) {
+			for (int z = 1; z <= 3; z++) {
+				context.setBlockState(new BlockPos(x, FEET_Y + 3, z), Blocks.STONE);
+				for (int y = FEET_Y + 4; y <= FEET_Y + 8; y++) {
+					context.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+				}
+			}
+		}
+		context.setBlockState(roof, Blocks.STONE);
+		BlockPos absoluteSource = context.getAbsolutePos(source);
+		BlockPos absoluteRoof = context.getAbsolutePos(roof);
+		BlockPos absoluteStart = context.getAbsolutePos(initialTarget);
+		keepPursuitChunksEntityTicking(context, absoluteSource, context.getAbsolutePos(finalTarget));
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(absoluteStart), 0.0F, 0.0F);
+		player.setInvulnerable(true);
+		player.setOnGround(true);
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, source);
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.setPersistent();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		named.setTarget(player);
+		var traversal = named.getTraversalGoal();
+		int initialBudget = named.getBuildBlocksAvailable();
+		long[] driftAt = {-1L}, beyondFourAt = {-1L}, probesBeyondFour = {-1L};
+		int[] startsAtDrift = {-1}, previousWindup = {-1};
+		double startX = absoluteStart.getX() + 0.5D;
+		context.runAtEveryTick(() -> {
+			context.assertTrue(named.isAlive() && named.getTarget() == player
+					&& named.isValidLiveTarget(player) && !player.isCreative() && !player.isSpectator(),
+					"must preserve the same live Survival target throughout the original exact clearance");
+			if (driftAt[0] < 0L && traversal.isBreachActive() && traversal.getActiveBreakWindupTicks() > 0) {
+				context.assertTrue(named.isOnGround() && named.getBlockPos().equals(absoluteSource)
+						&& CrossedTerrainCoordinator.ownsClaim(named, absoluteRoof, absoluteSource)
+						&& context.getBlockState(roof).isOf(Blocks.STONE)
+						&& traversal.getFreshProbeCount() >= 2L && traversal.isEscalationConfirmed(),
+						"must observe a genuine initialized overhead BREAK and real claim before moving the runner");
+				driftAt[0] = context.getTick();
+				startsAtDrift[0] = traversal.getBreachStarts();
+				previousWindup[0] = traversal.getActiveBreakWindupTicks();
+				context.assertTrue(startsAtDrift[0] == 1, "the exact clearance starts only once");
+			}
+			if (driftAt[0] >= 0L) {
+				context.assertTrue(traversal.getBreachStarts() == startsAtDrift[0],
+						"continuous supported movement must not restart the original exact BREAK: " + traversal.getDebugSummary());
+				assertPillarArenaShellIntact(context);
+				if (context.getBlockState(roof).isAir()) {
+					context.assertTrue(beyondFourAt[0] >= 0L && player.getX() - startX >= 5.0D
+							&& traversal.getFreshProbeCount() > probesBeyondFour[0],
+							"must sustain >4 cumulative runner drift and commit only after a new live probe");
+					context.assertTrue(named.getBuildBlocksAvailable() == initialBudget,
+							"exact overhead clearance cannot debit a construction block");
+					CrossedNomad.LOGGER.info("P43_OVERHEAD_CONTINUOUS_RESULT block={} drift={} beyondFour={} complete={} travel={} starts={}",
+							absoluteRoof, driftAt[0], beyondFourAt[0], context.getTick(), player.getX() - startX, startsAtDrift[0]);
+					named.discard(); player.discard(); context.complete(); return;
+				}
+				context.assertTrue(traversal.isBreachActive()
+						&& CrossedTerrainCoordinator.ownsClaim(named, absoluteRoof, absoluteSource)
+						&& traversal.getActiveBreakWindupTicks() >= previousWindup[0],
+						"no replacement action, lost claim or windup reset is allowed during the continuous course");
+				previousWindup[0] = traversal.getActiveBreakWindupTicks();
+				if (player.getX() - startX > 4.0D && beyondFourAt[0] < 0L) {
+					beyondFourAt[0] = context.getTick();
+					probesBeyondFour[0] = traversal.getFreshProbeCount();
+				}
+				// Same grounded deck, at most 0.28 blocks per actual tick, just
+				// as the W11 runner crosses adjacent target cells over its windup.
+				double nextX = Math.min(startX + 6.0D, player.getX() + 0.28D);
+				player.refreshPositionAndAngles(nextX, player.getY(), player.getZ(), 0.0F, 0.0F);
+				player.setOnGround(true);
+				context.assertTrue(CrossedNavigationHelper.isValidGroundPos(context.getWorld(), player.getBlockPos()),
+						"every moving runner sample must be supported by the real upper deck");
+			}
+			if (context.getTick() == 600L) {
+				context.throwGameTestException("continuous overhead clearance never completed: " + traversal.getDebugSummary());
+			}
+		});
+	}
+
 	private static void preparePillarArena(TestContext context) {
 		int topY = FEET_Y + 8;
 		for (int x = 0; x <= 7; x++) {
