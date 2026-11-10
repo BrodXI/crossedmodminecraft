@@ -5178,7 +5178,16 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public Cell cell(BlockPos pos) {
-			return this.cache.computeIfAbsent(pos.asLong(), ignored -> classify(pos));
+			// The view is local to one synchronous planning search. Avoid allocating
+			// a capturing callback on each of its heavily repeated cache lookups.
+			long key = pos.asLong();
+			Cell cached = this.cache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			Cell result = classify(pos);
+			this.cache.put(key, result);
+			return result;
 		}
 
 		@Override
@@ -5608,7 +5617,14 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public boolean bodyClear(BlockPos feetPos) {
-			return this.bodyClearCache.computeIfAbsent(feetPos.asLong(), ignored -> computeBodyClear(feetPos));
+			long key = feetPos.asLong();
+			Boolean cached = this.bodyClearCache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			boolean result = computeBodyClear(feetPos);
+			this.bodyClearCache.put(key, Boolean.valueOf(result));
+			return result;
 		}
 
 		@Override
@@ -6235,14 +6251,17 @@ final class CrossedTerrainPlanner {
 		}
 
 		private double standY(BlockPos feetPos) {
-			return feetPos == null
-					? Double.NaN
-					: this.standYCache.computeIfAbsent(
-							feetPos.asLong(),
-							ignored -> CrossedTerrainGeometry.findStandY(
-									this.world,
-									feetPos,
-									this.mob.getWidth()));
+			if (feetPos == null) {
+				return Double.NaN;
+			}
+			long key = feetPos.asLong();
+			Double cached = this.standYCache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			double result = CrossedTerrainGeometry.findStandY(this.world, feetPos, this.mob.getWidth());
+			this.standYCache.put(key, Double.valueOf(result));
+			return result;
 		}
 
 		private boolean isWithinLocalBreachRadius(BlockPos pos) {
