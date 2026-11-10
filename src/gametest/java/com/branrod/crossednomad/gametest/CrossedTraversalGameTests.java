@@ -15,9 +15,11 @@ import com.branrod.crossednomad.entity.ai.CrossedTraversalMeleeGoal;
 import com.branrod.crossednomad.entity.ai.TraversalObjective;
 import com.branrod.crossednomad.entity.ai.TraversalEscalation;
 import com.branrod.crossednomad.mixin.MoveControlAccessor;
+import com.branrod.crossednomad.mixin.EntityNavigationAccessor;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
+import com.branrod.crossednomad.util.CrossedNativePathScratch;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedNavigationRequest;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
@@ -2632,6 +2634,127 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		traversal.stop();
 		context.assertTrue(hunter.getNavigation().getCurrentPath() == installed, "retirement must not stop another owner's new path");
 		hunter.discard(); target.discard(); context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_native_probe_scratch_equivalence", required = true)
+	public void scopedNativeProbeScratchMatchesVanillaAndObservesMutation(TestContext context) {
+		arena(context);
+		VillagerEntity target = target(context, new BlockPos(5, 2, 3));
+		VillagerEntity alternate = target(context, new BlockPos(5, 2, 5));
+		HunterCrossedEntity hunter = hunter(context, target);
+		hunter.setAiDisabled(true);
+		try {
+			Path live = CrossedNaturalPathProbe.findFreshPathTo(hunter, target, 1);
+			context.assertTrue(live != null && live.reachesTarget()
+					&& hunter.getNavigation().startMovingAlong(live, 1.0D), "open route must be installed");
+			context.assertTrue(compareNativeScratchProbe(context, hunter,
+					() -> CrossedNaturalPathProbe.findFreshPathTo(hunter, target, 1)).reachesTarget(),
+					"open entity route must remain reachable");
+			compareNativeScratchProbe(context, hunter,
+					() -> CrossedNaturalPathProbe.findFreshPathTo(hunter, alternate, 1));
+			compareNativeScratchProbe(context, hunter, () -> CrossedNaturalPathProbe.findFreshPathTo(
+					hunter, context.getAbsolutePos(new BlockPos(5, 2, 5)), 0));
+
+			// Partial-height support, a fence and a shallow pool exercise the vanilla
+			// feet-height, jump and water branches without changing the pathfinder.
+			context.setBlockState(new BlockPos(3, 2, 3), Blocks.STONE_SLAB);
+			context.setBlockState(new BlockPos(3, 2, 4), Blocks.OAK_FENCE);
+			context.setBlockState(new BlockPos(4, 2, 5), Blocks.WATER);
+			compareNativeScratchProbe(context, hunter,
+					() -> CrossedNaturalPathProbe.findFreshPathTo(hunter, target, 1));
+			compareNativeScratchProbe(context, hunter,
+					() -> CrossedNaturalPathProbe.findFreshPathTo(hunter, alternate, 1));
+
+			// Close every passage, then reopen one in the same tick. The live path
+			// stays installed and neither scratch coordinate may hide the mutation.
+			for (int z = 1; z < 7; z++) {
+				for (int y = 2; y < 7; y++) { context.setBlockState(new BlockPos(4, y, z), Blocks.BEDROCK); }
+			}
+			Path sealed = compareNativeScratchProbe(context, hunter,
+					() -> CrossedNaturalPathProbe.findFreshPathTo(hunter, target, 1));
+			context.assertTrue(sealed == null || !sealed.reachesTarget(), "sealed wall must not reach the target");
+			context.setBlockState(new BlockPos(4, 2, 3), Blocks.AIR);
+			context.setBlockState(new BlockPos(4, 3, 3), Blocks.AIR);
+			context.setBlockState(new BlockPos(3, 2, 3), Blocks.AIR);
+			Path reopened = compareNativeScratchProbe(context, hunter,
+					() -> CrossedNaturalPathProbe.findFreshPathTo(hunter, target, 1));
+			context.assertTrue(reopened != null && reopened.reachesTarget(), "fresh probe must see reopened passage");
+		} finally {
+			hunter.discard(); target.discard(); alternate.discard();
+		}
+		context.complete();
+	}
+
+	private static Path compareNativeScratchProbe(TestContext context, Crossed mob,
+			java.util.function.Supplier<Path> query) {
+		EntityNavigationAccessor nav = (EntityNavigationAccessor) mob.getNavigation();
+		CrossedNativePathScratch scratch = (CrossedNativePathScratch) nav.crossedNomad$getNodeMaker();
+		Path live = nav.crossedNomad$getCurrentPath();
+		BlockPos liveTarget = nav.crossedNomad$getCurrentTarget();
+		int liveDistance = nav.crossedNomad$getCurrentDistance();
+		var lastNode = nav.crossedNomad$getLastNodePosition();
+		long nodeMs = nav.crossedNomad$getCurrentNodeMs();
+		double timeout = nav.crossedNomad$getCurrentNodeTimeout();
+		boolean near = nav.crossedNomad$isNearPathStartPos();
+		long revision = ((CrossedNavigationRequest) mob.getNavigation()).crossedNomad$getRequestRevision();
+		Path optimized = query.get();
+		BlockPos.Mutable nodeScratch = (BlockPos.Mutable) scratchField(scratch, "crossedNomad$nodeScratch");
+		BlockPos.Mutable floorScratch = (BlockPos.Mutable) scratchField(scratch, "crossedNomad$floorScratch");
+		context.assertTrue(nodeScratch != null && floorScratch != null, "both exact native allocation sites must execute");
+		BlockPos nodeBefore = nodeScratch.toImmutable();
+		BlockPos floorBefore = floorScratch.toImmutable();
+		context.assertTrue(scratch.crossedNomad$beginProbeScratch(), "exact vanilla maker must support a scoped probe");
+		Path oracle;
+		try {
+			// Nested scope disables scratch inside the same genuine vanilla probe.
+			oracle = query.get();
+		} finally {
+			scratch.crossedNomad$endProbeScratch();
+		}
+		context.assertTrue(nodeBefore.equals(nodeScratch) && floorBefore.equals(floorScratch),
+				"oracle must not consume or modify the optimized scratch");
+		context.assertTrue(scratchField(scratch, "crossedNomad$nodeScratch") == nodeScratch
+				&& scratchField(scratch, "crossedNomad$floorScratch") == floorScratch
+				&& ((Integer) scratchField(scratch, "crossedNomad$probeDepth")) == 0
+				&& scratchField(scratch, "crossedNomad$probeThread") == null,
+				"scratch is reusable and the invocation scope must close");
+		context.assertTrue((optimized == null) == (oracle == null), "native path null parity");
+		if (optimized != null) {
+			context.assertTrue(optimized != oracle && optimized != live && oracle != live,
+					"each result must be an independent fresh native route");
+			context.assertTrue(optimized.reachesTarget() == oracle.reachesTarget()
+					&& optimized.getLength() == oracle.getLength()
+					&& optimized.getCurrentNodeIndex() == oracle.getCurrentNodeIndex()
+					&& optimized.getTarget().equals(oracle.getTarget()), "native route metadata parity");
+			for (int i = 0; i < optimized.getLength(); i++) {
+				var actual = optimized.getNode(i);
+				var expected = oracle.getNode(i);
+				context.assertTrue(actual.getBlockPos().equals(expected.getBlockPos())
+						&& actual.type == expected.type
+						&& Float.compare(actual.penalty, expected.penalty) == 0,
+						"native node coordinate/type/penalty parity at index " + i);
+			}
+		}
+		context.assertTrue(nav.crossedNomad$getCurrentPath() == live
+				&& nav.crossedNomad$getCurrentTarget() == liveTarget
+				&& nav.crossedNomad$getCurrentDistance() == liveDistance
+				&& nav.crossedNomad$getLastNodePosition() == lastNode
+				&& nav.crossedNomad$getCurrentNodeMs() == nodeMs
+				&& Double.compare(nav.crossedNomad$getCurrentNodeTimeout(), timeout) == 0
+				&& nav.crossedNomad$isNearPathStartPos() == near
+				&& ((CrossedNavigationRequest) mob.getNavigation()).crossedNomad$getRequestRevision() == revision,
+				"optimized and oracle probes must preserve exact live MOVE owner and all navigator state");
+		return optimized;
+	}
+
+	private static Object scratchField(CrossedNativePathScratch scratch, String name) {
+		try {
+			var field = scratch.getClass().getDeclaredField(name);
+			field.setAccessible(true);
+			return field.get(scratch);
+		} catch (ReflectiveOperationException failure) {
+			throw new AssertionError("native scratch witness missing: " + name, failure);
+		}
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_elevated", tickLimit = 80)
