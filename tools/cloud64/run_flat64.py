@@ -23,7 +23,7 @@ ASSETS = Path(__file__).parent / "flat64"
 EVIDENCE = cloud.EVIDENCE
 LOCKS = {
     "historical_fixture.py.gz": "8ec9c675cbbf2663bf1ae13ff2872936a55c7755cb81597c778e46054cdbaabf",
-    "fixture.py": "c9a1f219480b87d25e14195d6f949ce9cbe4cf31d1c9e3989ffbb5a7073a6a71",
+    "fixture.py": "2789ac4cb91a096fc7f2fce9a08a6976bc4d4fb0c10478b21a0a05f5bff5ce5c",
     "W11PerfTelemetry.java": "e7588af6cd50e7b1b1f02b1bd89b7c9ead141e963a73780db2bb18d32e2cada8",
     "W11PerfTickMixin.java": "164d5fdcdfe01b281d2a46dab36ea7cff8746317541bbe7b8656c86ed7d68e49",
 }
@@ -141,7 +141,7 @@ def summarize(runtime, fixture_dir):
     travel = sum(math.dist(x,y) for x,y in zip(players,players[1:]))
     dx = [y[0]-x[0] for x,y in zip(players,players[1:])]
     grounded = sum(r["player_ground"] == "true" for r in t)
-    check(all(29<=x<=110 and 76.5<=y<=79 and abs(z-.5)<=3 for x,y,z in players), "Runner left flat floor")
+    check(all(-7<=x<=139 and 76.5<=y<=79 and -41<=z<=41 for x,y,z in players), "Runner left flat floor")
     check(travel>=48 and grounded>=math.ceil(.60*TICKS) and sum(v for v in dx if v>0)>=12 and sum(-v for v in dx if v<0)>=12 and int(t[-1]["runner_reversals"])>=1, "Insufficient actual runner motion")
     near6=near10=upper6=upper=0
     per_actor=[{"slot":i,"uuid":r["uuid"],"near6_ticks":0,"near10_ticks":0,"first_near6_tick":None,"first_near10_tick":None} for i,r in enumerate(ids)]

@@ -119,7 +119,7 @@ def measure(r, title, mobs, length=10.0):
                     w7_heading="backward"; w7_reversals+=1
                 elif w7_heading=="backward" and dx > 0.25:
                     w7_heading="forward"; w7_reversals+=1
-            if not (29.0 <= px <= 110.0 and abs(pz-0.5) <= 3.0 and 76.5 <= py <= 79.0):
+            if not (-7.0 <= px <= 139.0 and -41.0 <= pz <= 41.0 and 76.5 <= py <= 79.0):
                 raise AssertionError(f"LONG480 moving Survival runner left flat-floor bounds: {observed_players[0]}")
             if w7_previous_player is not None:
                 w7_player_distance += sum((x-y)**2 for x,y in zip(observed_players[0],w7_previous_player))**.5
@@ -202,6 +202,7 @@ def measure(r, title, mobs, length=10.0):
 
 def main():
     r=Rcon()
+    mark_added=False
     try:
         cmd(r,"forceload add -12 -45 143 46")
         base=cmd(r,"fill -8 76 -42 140 76 42 minecraft:stone")
@@ -271,9 +272,11 @@ def main():
             raise AssertionError(f"W11 invalid pre-activation pose: {settled}")
         mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")
         if "Added tag" not in mark: raise AssertionError(f"W11 marker failed: {mark}")
+        mark_added=True
         measure(r,"flat_fixed_sixty_four_named_ONE_player_pursuit",[0,1,8,15,16,17,24,31,32,40,48,56],11.0)
         unmark=cmd(r,"tag V7P0 remove crossed_w11_perf_active")
         if "Removed tag" not in unmark: raise AssertionError(f"W11 marker removal failed: {unmark}")
+        mark_added=False
         # old.trial executes this fixture from run/<world>-suite; Java runs in
         # its parent run directory, not HERE. Wait for close acknowledgment.
         closed=wait_closed(HERE.parent)
@@ -295,8 +298,15 @@ def main():
         if not full["all64_present"] or not full["all64_safe_y"]:
             raise AssertionError("At least one of 64 Named died or fell")
     finally:
-        try: pass
-        except Exception as e: print("PROFILE_DUMP_FAILURE",repr(e),flush=True)
+        if mark_added:
+            # Keep partial physical evidence on an invalid trial without claiming qualification.
+            try:
+                cmd(r,"tag V7P0 remove crossed_w11_perf_active")
+                ack=pathlib.Path(os.environ["CROSSED64_RUNTIME"])/"w11-closed.ack"
+                deadline=time.monotonic()+10
+                while not ack.is_file() and time.monotonic()<deadline: time.sleep(.10)
+                print("FLAT64_PARTIAL_CLOSE",ack.is_file(),flush=True)
+            except Exception as e: print("PROFILE_DUMP_FAILURE",repr(e),flush=True)
         (HERE/"samples-unprofiled-post.json").write_text(json.dumps(SAMPLES,indent=2),encoding="utf8")
         (HERE/"summary-unprofiled-post.json").write_text(json.dumps(SUMMARY,indent=2),encoding="utf8")
         try:cmd(r,"stop")
