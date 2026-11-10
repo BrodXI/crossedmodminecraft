@@ -203,3 +203,46 @@ Initial flat trials were invalid because the copied cliff lane bound rejected
 legitimate crowd displacement within the actual flat floor; the replacement
 uses the original floor footprint with safety margin and unchanged strict
 identity/tick/travel gates. No release acceptance or deployment yet.
+
+## Expanded physical qualification and integrated harnesses
+
+The natural harness-only source `cfeff23` (production source identical to
+`e3b0b1d`) passed the original fixture/identity gates in three worlds:
+
+| Fixture | Whole-chase near10 | Player travel | Run |
+| --- | --- | --- | --- |
+| Mountain | 277/280 (98.93%) | 188.12 blocks | [42923886487](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923886487) |
+| Birch | 523/523 (100%) | 196.85 blocks | [42923882451](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923882451) |
+| Dark forest | 257/257 (100%) | 186.19 blocks | [42923878509](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923878509) |
+
+These are actual single-Named natural canopy pursuit tests, not 64-actor
+cliff qualification. The optional historical Mobius Automata is not present.
+Exact natural harness blobs and corrected flat64 control harness blobs were
+integrated in `11afe56d`, with no production or GameTest changes relative to
+the verified `e3b0b1d` source. The 496/496 result therefore remains a receipt
+for the exact production and test sources, not a newly executed run of the
+harness-only commit.
+
+The independent duplicate-corridor certification optimization `cdf7253`
+was tested as flat64 candidate `203cf28`
+([42923469229](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923469229))
+against `a721fb5`: both retained all 64 identities and reached near10 at least
+once per actor. Candidate near10=17113/30720 (55.71%) versus 17350 (56.48%),
+TPS=18.481 versus 18.451, mean/P95/P99 MSPT=47.483/116.432/150.290 versus
+50.661/118.422/162.680. Candidate allocation=5.085 versus 4.944 MB/tick,
+mean heap=511.939 versus 439.839 MB. Both fail the 80% sustained proximity
+gate; the small latency improvement in one hosted pair does not justify
+promoting a candidate with higher allocation/heap and slightly worse pursuit.
+Keep that optimization isolated.
+
+The crowd-pillar occupancy candidate `a0361f4` adds mutation-specific
+occupancy in planning and before committing a jump, checks the actual vanilla
+placement shape against entities other than the jumping actor, and yields on
+transient crowd contention without recording a permanent failed edge. Its new
+required regression physically moves a blocking Named away and requires a real
+legal support placement/landing with exactly one block spent. The final vanilla
+placement and policy checks remain intact. Candidate full GameTests and W11
+are [42925210178](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42925210178);
+not integrated or release-qualified at this writing. The CoS desktop tunnel
+became unavailable during this continuation; GitHub direct access remained
+functional and the exact-source cloud runs continued independently.
