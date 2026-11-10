@@ -143,6 +143,57 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         c.assertTrue(!named.getTraversalGoal().isBreachActive(), "water pursuit must not mine an available natural route");
     }
 
+    @GameTest(templateName = ARENA, batchId = "named_water_sustained_pursuit", tickLimit = 240, required = true)
+    public void namedKeepsWithinTenOfFastReversingSurvivalSwimmer(TestContext c) {
+        pool(c);
+        PlayerEntity runner = runner(c, new Vec3d(13.5, 2.25, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(7.5, 2.25, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        Vec3d[] previousRunner = {runner.getPos()};
+        int[] ticks = {0}, nearTen = {0}, swimTicks = {0}, reversals = {0};
+        double[] direction = {1.0}, travel = {0.0}, closest = {Double.MAX_VALUE}, largest = {0.0};
+        c.runAtEveryTick(() -> {
+            try {
+                Vec3d r = c.getRelative(runner.getPos());
+                if ((direction[0] > 0 && r.x >= 20.25) || (direction[0] < 0 && r.x <= 7.75)) {
+                    direction[0] = -direction[0];
+                    reversals[0]++;
+                }
+                // 4.8 blocks/sec, with collision-limited SELF movement and real
+                // reversals. No chase-phase teleport, mob steering, or gravity override.
+                runner.move(MovementType.SELF, new Vec3d(direction[0] * 0.24, 0, 0));
+                travel[0] += runner.getPos().distanceTo(previousRunner[0]);
+                previousRunner[0] = runner.getPos();
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive(),
+                        "Named must retain the same live Survival swimmer");
+                double gap = named.getPos().distanceTo(runner.getPos());
+                closest[0] = Math.min(closest[0], gap);
+                largest[0] = Math.max(largest[0], gap);
+                if (gap <= 10.0) { nearTen[0]++; }
+                if (named.isTouchingWater()
+                        && ((CrossedGroundMoveControl) named.getMoveControl()).isSwimPursuitActive()) {
+                    swimTicks[0]++;
+                }
+                if (++ticks[0] == 160) {
+                    String evidence = "near10=" + nearTen[0] + "/" + ticks[0]
+                            + " closest=" + closest[0] + " max=" + largest[0]
+                            + " swimTicks=" + swimTicks[0] + " travel=" + travel[0]
+                            + " reversals=" + reversals[0];
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_SUSTAINED_SWIM {}", evidence);
+                    c.assertTrue(travel[0] >= 32.0 && reversals[0] >= 2, "runner must genuinely travel and reverse: " + evidence);
+                    c.assertTrue(swimTicks[0] >= 80, "Named must sustain real swim pursuit: " + evidence);
+                    c.assertTrue(nearTen[0] >= 144 && closest[0] <= 3.0,
+                            "Named must stay within ten for at least 90% and close on the runner: " + evidence);
+                    named.discard(); runner.discard(); c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     private static PlayerEntity runner(TestContext c, Vec3d position) {
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(position), 0, 0);
