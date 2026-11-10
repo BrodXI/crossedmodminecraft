@@ -153,3 +153,53 @@ requiring their own physical/equivalence and measured performance evidence.
 
 Release gate stays closed. Original installed mod and GitHub default branch
 are untouched; no heavy local validation was run in this continuation.
+
+## Verified integrated gate: 496/496 required GameTests
+
+Exact source `e3b0b1d4c9dc130f865176e7fc06940bd0d74e3a` completed
+[42923193151](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923193151)
+with Java 21 JUnit success and the explicit Minecraft verdict
+"All 496 required tests passed :)" (23:34:51 UTC), BUILD SUCCESSFUL.
+The static registration check reports 42 classes, 496 GameTest annotations,
+662 JUnit annotations; do not conflate annotations with JUnit XML totals.
+The combined physical frontier result repeats first upper 147, first
+intercept 191, supported upper 174 ticks, near6 143 ticks. The bridge
+placement intervals are 606, 604, 607, 604 ticks. The new sustained swimming
+test gives near10 160/160, active swim 159/160, closest 0.05333, maximum 6.51635,
+runner travel 38.4, three reversals. All previous physical failures are green
+on this exact integration, not just independent branches.
+
+The same exact source's W11 stress
+[42923293026](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923293026)
+passed fixture qualification (480 ticks, all 64 identities, 30,720 records)
+but yielded near10=0 and upper=0, TPS 8.013, mean/P95/P99 MSPT
+121.343/358.741/639.885, mean heap 566.260 MB, allocated 29.724 MB/tick.
+The diagnostic-only `639f7b1` [42923119486](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923119486)
+shows the first actual placement blocker: 12 measured PILLAR_UP apex failures
+coincide with three to five other original Named bodies intersecting the
+reserved base; the executor's final world placement check rejects them.
+65 terrain plans, 27 nonnull/reserved, 16 exact ends all incomplete. Keep
+world placement safety; investigate mutation-specific occupancy/alternative
+columns and transient contention, not permissive placing through entities.
+BREAK target-drift cancellations are a distinct investigation. Do not promote
+`76d7cc9` (no near10/upper, full test failure) or `0e2bce0` as fixes.
+
+Native coordinate scratch `6a7157d` remains isolated. Its original exact
+control/candidate pair [42922956759](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42922956759)
+versus [42923151857](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923151857)
+qualified both fixtures: allocation 13.566 to 11.842 MB/tick, TPS 7.884 to
+9.259, mean heap 561.590 to 463.013 MB, P99 627.174 to 491.505 ms. Both
+zero near10/upper; one pair is not repeatability. Its full physical run
+[42923148151](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923148151)
+failed only the two known distant-step cases on its older parent 8689d4c;
+new native equivalence GameTest passed. Repeat pair 42923753811/42923757404
+is not yet fully analyzed. Integrate only after review and fresh exact gate.
+
+Flat64 harness baseline `a721fb5` [42923450692](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923450692)
+qualified 480 ticks: all 64 actors reached near10 at least once, 17,350/30,720
+near10 samples (56.48%), 15,015 near6 (48.88%), 18.451 TPS, mean/P95/P99 MSPT
+50.661/118.422/162.680. It misses the harness's 80% sustained proximity gate.
+Initial flat trials were invalid because the copied cliff lane bound rejected
+legitimate crowd displacement within the actual flat floor; the replacement
+uses the original floor footprint with safety margin and unchanged strict
+identity/tick/travel gates. No release acceptance or deployment yet.
