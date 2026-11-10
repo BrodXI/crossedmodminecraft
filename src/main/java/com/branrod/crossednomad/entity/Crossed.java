@@ -216,7 +216,16 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		int playerPriority = PressureSettings.getPlayerTargetPriority();
 		int villagerPriority = PressureSettings.getVillagerTargetPriority();
 
-		this.goalSelector.add(1, new SwimGoal(this));
+		this.goalSelector.add(1, new SwimGoal(this) {
+			@Override
+			public boolean canStart() {
+				// Only suppress the random surface jump while the Named's scheduled
+				// traversal has a fresh, certified depth pursuit. Normal escape,
+				// lava and every other archetype keep vanilla buoyancy.
+				return !(getMoveControl() instanceof CrossedGroundMoveControl control
+						&& control.isSwimPursuitActive()) && super.canStart();
+			}
+		});
 		this.goalSelector.add(2, new CrossedOpenDoorGoal(this));
 		this.traversalGoal = new CrossedTraversalGoal(this, CrossedObjectiveProviders.defaults());
 		this.goalSelector.add(3, this.traversalGoal);

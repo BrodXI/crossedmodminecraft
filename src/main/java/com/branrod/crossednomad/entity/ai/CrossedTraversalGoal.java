@@ -759,6 +759,10 @@ public final class CrossedTraversalGoal extends Goal {
 				this.arrived = false;
 				this.nextProbeAt = 0L;
 			}
+			if (tryNamedSwimPursuit(next)) {
+				this.arrived = isArrived(next);
+				return;
+			}
 			if (this.waterExit.isActive()) {
 				stopOwnedPath();
 				tickWaterExitTask(now);
@@ -1837,6 +1841,12 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean tryStartImmediateWaterExit(ServerWorld world, long now) {
+		if (this.objective != null && this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& CrossedSwimPursuit.isWaterTarget(this.mob, player)) {
+			// A swimmer is a water destination, not evidence of a dry-bank problem.
+			return false;
+		}
 		if (world == null || this.objective == null || now < this.nextTerrainPlanAt
 				|| !PressureSettings.isTerrainTraversalEnabled() || !this.waterExit.isAtWaterSource()) {
 			return false;
@@ -1881,6 +1891,31 @@ public final class CrossedTraversalGoal extends Goal {
 
 		this.failedTerrainPlanAttempts = 0;
 		return this.waterExit.start(this.objective, route);
+	}
+
+	private boolean tryNamedSwimPursuit(TraversalObjective next) {
+		if (next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !(this.mob.getMoveControl() instanceof CrossedGroundMoveControl control)
+				|| this.pendingAction != null || isCommittedPhysicalEdgeTransition()
+				|| this.parkourRoute.isActive() || isTerrainServiceSteering()) {
+			return false;
+		}
+		// Do not revoke a foreign navigation command. Only this Goal's owned
+		// path may yield to a directly certified, shorter in-water route.
+		if (!this.mob.getNavigation().isIdle()
+				&& (this.ownedPath == null
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != this.ownedRequest)) {
+			return false;
+		}
+		Vec3d aim = CrossedSwimPursuit.aim(this.mob, player);
+		if (aim == null) { return false; }
+		if (this.waterExit.isActive()) { this.waterExit.cancel(); }
+		if (this.ownedPath != null) { stopOwnedPath(); }
+		resetEscalationEvidence();
+		control.steerSwimming(player, aim, next.speed());
+		return true;
 	}
 
 	static TerrainPlan waterExitPrefix(TerrainPlan plan) {

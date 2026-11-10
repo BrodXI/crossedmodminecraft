@@ -1,0 +1,132 @@
+package com.branrod.crossednomad.gametest;
+
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
+import com.branrod.crossednomad.registry.ModEntities;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.MovementType;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameMode;
+
+/** Production Goal/controller, moving mock Survival player and real water collision. */
+public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
+    private static final String ARENA = "crossed_nomad_gametest:large_empty";
+
+    @GameTest(templateName = ARENA, batchId = "named_water_depth_pursuit", tickLimit = 300, required = true)
+    public void namedDescendsAndReascendsToMovingSurvivalSwimmer(TestContext c) {
+        pool(c);
+        PlayerEntity runner = runner(c, new Vec3d(14.5, 2.25, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(8.5, 5.25, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        boolean[] descended = {false};
+        boolean[] sawSwim = {false};
+        double[] low = {5.25};
+        c.runAtEveryTick(() -> {
+            try {
+                Vec3d r = c.getRelative(runner.getPos());
+                // The runner continues collision-limited horizontal swimming; after
+                // real lower contact, it swims up while still moving horizontally.
+                double dy = descended[0] && r.y < 5.05 ? 0.075 : 0.0;
+                double dx = r.x < 19.5 ? 0.035 : -0.025;
+                runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
+                verifyMotion(c, named, previous, budget);
+                Vec3d n = c.getRelative(named.getPos());
+                low[0] = Math.min(low[0], n.y);
+                sawSwim[0] |= ((CrossedGroundMoveControl) named.getMoveControl()).isSwimPursuitActive();
+                if (!descended[0] && n.y < 3.2 && n.distanceTo(c.getRelative(runner.getPos())) < 1.8
+                        && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                    descended[0] = true;
+                }
+                if (descended[0] && c.getRelative(runner.getPos()).y >= 5.0 && n.y > 4.5
+                        && n.distanceTo(c.getRelative(runner.getPos())) < 1.8
+                        && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                    c.assertTrue(sawSwim[0] && low[0] < 3.2, "Named must swim down before intercepting the rising runner");
+                    named.discard(); runner.discard(); c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_water_bank_pursuit", tickLimit = 420, required = true)
+    public void namedEntersDeepWaterThenFollowsRunnerOntoDryBank(TestContext c) {
+        pool(c);
+        PlayerEntity runner = runner(c, new Vec3d(11.5, 4.5, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(4.5, 6.0, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        boolean[] entered = {false};
+        boolean[] sawSwim = {false};
+        boolean[] leaving = {false};
+        c.runAtEveryTick(() -> {
+            try {
+                Vec3d r = c.getRelative(runner.getPos());
+                Vec3d n = c.getRelative(named.getPos());
+                if (named.isTouchingWater() && n.x > 6.5 && n.y < 5.9) { entered[0] = true; }
+                sawSwim[0] |= ((CrossedGroundMoveControl) named.getMoveControl()).isSwimPursuitActive();
+                // Wait for a real water pursuit, then swim across to the far bank.
+                // No reposition, no actor velocity or forced actor AI in either phase.
+                if (entered[0] && sawSwim[0] && n.distanceTo(r) < 3.0) { leaving[0] = true; }
+                double dx = leaving[0] ? (r.x < 26.5 ? 0.085 : -0.025) : 0.025;
+                double dy = leaving[0] && r.x > 20.0 && r.y < 6.03 ? 0.075 : 0.0;
+                runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
+                verifyMotion(c, named, previous, budget);
+                if (leaving[0] && c.getRelative(runner.getPos()).x > 24.0
+                        && n.x > 23.0 && n.y >= 5.95 && named.isOnGround() && !named.isTouchingWater()
+                        && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                    c.assertTrue(entered[0] && sawSwim[0], "shore-to-shore pursuit must include a real swim");
+                    named.discard(); runner.discard(); c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
+    private static void verifyMotion(TestContext c, NamedCrewCrossedEntity named, Vec3d[] previous, int budget) {
+        c.assertTrue(named.getPos().distanceTo(previous[0]) <= 1.1,
+                "Named must move physically, without position jumps");
+        previous[0] = named.getPos();
+        c.assertEquals(named.getBuildBlocksAvailable(), budget, "water pursuit must not spend construction blocks");
+        c.assertTrue(!named.getTraversalGoal().isConstructionActive(), "open water and banks require no construction");
+    }
+
+    private static PlayerEntity runner(TestContext c, Vec3d position) {
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(position), 0, 0);
+        player.setInvulnerable(true);
+        return player;
+    }
+
+    private static NamedCrewCrossedEntity named(TestContext c, PlayerEntity player, Vec3d position) {
+        NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, BlockPos.ofFloored(position));
+        GameTestEntityAccess.restoreDefaultGoals(actor);
+        GameTestEntityAccess.clearTargetGoals(actor);
+        actor.refreshPositionAndAngles(c.getAbsolute(position), -90, 0);
+        actor.setPersistent();
+        actor.refreshBuildBlockBudget();
+        actor.setTarget(player);
+        return actor;
+    }
+
+    /** Deep pool with solid one-block-above-water banks, enclosed against runoff. */
+    private static void pool(TestContext c) {
+        for (int x = 1; x <= 30; x++) {
+            for (int z = 2; z <= 10; z++) {
+                c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+                for (int y = 2; y <= 5; y++) {
+                    boolean bank = x <= 5 || x >= 23 || z == 2 || z == 10;
+                    c.setBlockState(new BlockPos(x, y, z), bank ? Blocks.STONE : Blocks.WATER);
+                }
+            }
+        }
+    }
+}

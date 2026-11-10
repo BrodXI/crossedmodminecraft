@@ -4,6 +4,7 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 
 import net.minecraft.entity.ai.control.MoveControl;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -25,6 +26,52 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private float customTurnLimit = 90.0F;
 	private int appliedGroundTicks;
 	private int directGroundTicks;
+	private Vec3d swimAim;
+	private PlayerEntity swimTarget;
+	private long swimCommandAt = Long.MIN_VALUE;
+	private double swimSpeed;
+
+	/** Called only by the scheduled traversal Goal after live water certification. */
+	void steerSwimming(PlayerEntity player, Vec3d aim, double speed) {
+		this.swimTarget = player;
+		this.swimAim = aim;
+		this.swimSpeed = speed;
+		this.swimCommandAt = this.mob.getWorld().getTime();
+	}
+
+	public boolean isSwimPursuitActive() {
+		long now = this.mob.getWorld().getTime();
+		return this.swimAim != null && now >= this.swimCommandAt && now - this.swimCommandAt <= 1
+				&& this.mob.isTouchingWater() && this.mob.getTarget() == this.swimTarget
+				&& CrossedSwimPursuit.isWaterTarget(this.mob, this.swimTarget);
+	}
+
+	private void tickSwimming() {
+		// Vanilla LivingEntity.travel still performs collision-limited SELF movement,
+		// fluid drag and gravity. Apply bounded thrust, never position or no-gravity.
+		Vec3d delta = this.swimAim.subtract(this.mob.getPos());
+		double distance = delta.length();
+		double speed = Math.min(0.30, this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED)
+				* this.swimSpeed * 0.82);
+		Vec3d desired = distance > 0.001
+				? delta.multiply(Math.min(speed, distance * 0.45) / distance) : Vec3d.ZERO;
+		Vec3d velocity = this.mob.getVelocity();
+		// Gradual correction preserves knockback and water currents; vanilla water
+		// drag then naturally bounds the achieved speed.
+		Vec3d correction = desired.subtract(velocity);
+		double limit = 0.085;
+		if (correction.length() > limit) { correction = correction.normalize().multiply(limit); }
+		this.mob.setVelocity(velocity.add(correction));
+		if (Math.abs(delta.x) + Math.abs(delta.z) > 0.001) {
+			float yaw = CrossedMotionModel.targetYaw(this.swimAim.x, this.swimAim.z,
+					this.mob.getX(), this.mob.getZ());
+			this.mob.setYaw(this.wrapDegrees(this.mob.getYaw(), yaw, 90.0F));
+		}
+		this.state = State.WAIT;
+		this.filteredSpeed = 0.0;
+		this.mob.setMovementSpeed(0.0F);
+		super.tick();
+	}
 
 	public CrossedGroundMoveControl(Crossed mob) {
 		super(mob);
@@ -40,6 +87,10 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	@Override
 	public void tick() {
 		CrossedTraversalGoal traversal = this.mob.getTraversalGoal();
+		if (this.swimCommandAt == this.mob.getWorld().getTime() && isSwimPursuitActive()) {
+			tickSwimming();
+			return;
+		}
 		if (mustBrakeUncertifiedGroundEdge(traversal)) {
 			// This is still the one MOVE controller. Clear a stale, uncertified
 			// ground MOVE_TO before vanilla can accelerate out over an open void.
@@ -218,6 +269,10 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		}
 		BlockPos probe = BlockPos.ofFloored(this.mob.getX() + dx / distance * lookahead,
 				this.mob.getY(), this.mob.getZ() + dz / distance * lookahead);
+		if (player != null && CrossedSwimPursuit.isWaterTarget(this.mob, player)
+				&& CrossedSwimPursuit.safeShoreEntry(this.mob, world, probe)) {
+			return false;
+		}
 		for (int drop = 0; drop <= Math.max(0, this.mob.getMaximumPlannedDrop()); drop++) {
 			BlockPos stand = probe.down(drop);
 			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
