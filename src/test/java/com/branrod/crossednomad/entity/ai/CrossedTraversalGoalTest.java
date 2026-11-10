@@ -507,6 +507,29 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void continuousOverheadClearanceRetainsOnlyAdjacentSupportedCourseUpdates() {
+		BlockPos source = new BlockPos(33, 77, -16);
+		TerrainAction roof = action(ActionType.BREAK, source.up(2), source, source.up());
+		BlockPos original = new BlockPos(72, 84, 0);
+		// Actual W11 trajectory extends well past the old four-cell anchor.
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(4), original.east(5), roof));
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(21), original.east(22), roof));
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(22), original.east(21), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original, original.east(5), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(5), original.east(5).up(), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, new BlockPos(33, 84, 0), new BlockPos(32, 84, 0), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(5), original.east(6),
+				action(ActionType.BREAK, source.east(), source, source.east())));
+	}
+
+	@Test
 	void constructionRetentionRequiresBoundedDriftThatStillAdvancesTowardTarget() {
 		BlockPos source = new BlockPos(2, 2, 3);
 		BlockPos stand = new BlockPos(3, 3, 3);
