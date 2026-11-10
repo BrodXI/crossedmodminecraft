@@ -5433,6 +5433,7 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		builder.setTarget(player);
 		CrossedTraversalGoal traversal = builder.getTraversalGoal();
 		BlockPos[] base = {null};
+		Object[] exactAction = {null};
 		int[] budget = {-1};
 		NamedCrewCrossedEntity[] blockers = new NamedCrewCrossedEntity[3];
 		Vec3d[] starts = new Vec3d[3];
@@ -5440,6 +5441,7 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		context.runAtEveryTick(() -> {
 			if (base[0] == null && traversal.getDebugSummary().startsWith("terrain PILLAR_UP/CENTERING")) {
 				Object action = getTraversalObject(traversal, "pendingAction");
+				exactAction[0] = action;
 				try {
 					var method = action.getClass().getDeclaredMethod("blockPos");
 					method.setAccessible(true);
@@ -5463,12 +5465,21 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 				}
 			}
 			if (base[0] != null) {
+				boolean occupied = false;
 				for (int i = 0; i < blockers.length; i++) {
 					var blocker = blockers[i];
 					context.assertTrue(blocker.isAlive() && blocker.getTarget() == player,
 							"same live target and actor must persist");
+					occupied |= blocker.getBoundingBox().intersects(new Box(base[0]).contract(0.001D));
 					if (blocker.isOnGround() && !blocker.getBoundingBox().intersects(new Box(base[0]))
 							&& blocker.getPos().squaredDistanceTo(starts[i]) > 0.36D) { cleared[i] = true; }
+				}
+				if (occupied && context.getWorld().getBlockState(base[0]).isAir()) {
+					context.assertTrue(builder.isOnGround()
+									&& getTraversalObject(traversal, "pendingAction") == exactAction[0],
+							"original validated pillar must wait grounded with its exact action while bodies obstruct placement");
+					context.assertEquals(builder.getBuildBlocksAvailable(), budget[0],
+							"waiting for the physical crowd must spend no support");
 				}
 				if (context.getWorld().getBlockState(base[0]).isOf(Blocks.COBBLESTONE)
 						&& builder.isOnGround() && builder.getBlockPos().down().equals(base[0])) {

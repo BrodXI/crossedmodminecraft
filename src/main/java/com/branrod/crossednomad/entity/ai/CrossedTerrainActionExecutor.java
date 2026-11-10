@@ -1717,10 +1717,6 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 
-		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && waitForPillarObstacle(base, stand, now)) {
-			return;
-		}
-
 		if (!isPillarBaseReady(base, stand)) {
 			invalidatePlan(ActionInvalidation.TEMPORARY_STAND_INVALID, now);
 			return;
@@ -1749,6 +1745,12 @@ final class CrossedTerrainActionExecutor {
 
 		if (!world.getBlockState(base).equals(this.expectedState)) {
 			invalidatePlan(ActionInvalidation.EXPECTED_STATE_DRIFT, now);
+			return;
+		}
+		// Preserve an initialized, exact, already validated action during bounded
+		// crowd clearance. This also lets the normal same-target pillar retention
+		// rules apply while the grounded actor waits; mutation is still uncommitted.
+		if (this.pillarPhase == PillarPhase.CENTERING && waitForPillarObstacle(base, stand, now)) {
 			return;
 		}
 		if (now > this.actionExpiresAt) {

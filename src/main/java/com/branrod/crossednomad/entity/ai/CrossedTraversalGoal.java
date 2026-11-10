@@ -2814,6 +2814,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (this.pillarClearanceDestination == null) { return false; }
 		stopOwnedPath();
+		this.objective = next;
 		Vec3d center = Vec3d.ofBottomCenter(this.pillarClearanceDestination);
 		double dx = center.x - this.mob.getX(), dz = center.z - this.mob.getZ();
 		// Hold only this specific cleared actor until the lease ends or the bounded
@@ -2839,12 +2840,15 @@ public final class CrossedTraversalGoal extends Goal {
 		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
 			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
 				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
-				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())) { return false; }
+				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
+						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) { return false; }
 				BlockState support = world.getBlockState(floor);
 				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
 						|| !support.getFluidState().isEmpty()) { return false; }
 				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
-					BlockState state = world.getBlockState(new BlockPos(x, y, z));
+					BlockPos cell = new BlockPos(x, y, z);
+					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) { return false; }
+					BlockState state = world.getBlockState(cell);
 					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
 				}
 			}
