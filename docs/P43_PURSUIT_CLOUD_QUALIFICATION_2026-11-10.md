@@ -1,6 +1,7 @@
 # P43 pursuit cloud qualification, 2026-11-10
 
-Working branch: `cloud/p43-pursuit-combined-20261110`. This is an integrated
+Working branch: `cloud/p43-exhausted-budget-cadence-20261110` (successor to
+`cloud/p43-pursuit-combined-20261110`). This is an integrated
 engineering candidate, not a release. All Java/Minecraft qualification in this
 campaign ran on GitHub Actions; the original local workspace and installed mod
 were not modified. The default GitHub branch was not changed.
@@ -74,3 +75,81 @@ must be established with unchanged, independently qualifying repeated runs.
    invariant on impossible terrain or arbitrary starting distances.
 4. Only then review, promote and deploy the remapped artifact. No currently
    recorded candidate establishes the full requested acceptance criteria.
+
+## 2026-11-10 evening continuation: physical corrections and natural canopy
+
+The exact integrated source `3658193` passed cloud JUnit/build/remap
+([42919360571](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42919360571))
+but had three physical failures ([42919362000](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42919362000)).
+These were the exhausted-Hunter bridge cadence, the exact first built-step
+landing and the distant elevated-player interception. No acceptance tests
+were weakened.
+
+* `daf836f` starts a full recovery interval on successful placement of the
+  last available build block. The bridge regression passes in
+  [42921983113](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42921983113):
+  actual placement intervals 606, 604, 606, 604 ticks, the same exhausted
+  Hunter and consecutive cells. The two distant regressions still failed in
+  that source. Failed placement refunds and nonempty recovery schedules stay
+  unchanged.
+* `1ce4a4f`, integrated as `8689d4c`, records a real upper-spur landing even
+  when vanilla has already stopped its path. Its isolated full run was
+  489/490 ([42919934736](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42919934736)),
+  with the original mixed upper-spur regression passing and the separate
+  distant interception remaining red. JUnit 656/656.
+* `2a557230`, integrated as `e3b0b1d`, centers a grounded actor on the
+  same owned, physically certified distant constructed step before allowing
+  fresh partial-route selection. Its isolated run passed 490/491 required
+  GameTests and 656/656 JUnit ([42922186542](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42922186542)).
+  First placement tick 71, real grounded contact tick 87, owned stop and
+  centering tick 88, test-qualified center tick 93; next legal step placed
+  tick 99. The original frontier regression passed with first upper tick
+  147, first intercept 191, 174 supported upper ticks and 143 upper-near-six
+  ticks. Its only failed test was the separate mixed upper-spur test; that
+  correction is already in the integration branch. Both proofs are
+  independent until the combined full run completes.
+* `1eed96b` adds a required 160-tick fast-reversing swimmer GameTest: a
+  mock Survival runner physically moves at 0.24 blocks/tick, with at least
+  two reversals, 32 blocks of travel, 80 active swim ticks, 144/160 near-ten
+  samples and closest separation <=3. This adds a test, not a movement
+  change or a substitute for live-player stress. All existing water tests
+  are retained.
+
+Exact integration `e3b0b1d` has 496 registered GameTest annotations and 662
+JUnit annotations (static discovery; runtime totals must be verified).
+Full combined [42923193151](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923193151)
+and immutable W11 [42923293026](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42923293026)
+are the next exact-source gates, not completed receipts at this writing.
+
+### Natural mountain physical result
+
+Harness-only branch commit `2fe05584` uses production source `8689d4c`,
+source tree SHA256 `c6986ced2367b8240f37cac140f523e0cc4d4a7c7c1dc274694f9488730e3c8f`
+(266 files). Real natural mountain/canopy seed 424242, exact historical
+route SHA256 `a65aa3e967a05b1e996da429232de091236ed70fe943bb5c4ff1cb792dccf1e0`.
+[42922789644](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42922789644)
+passed all nine fixture gates and preserved original actor/player UUIDs.
+Player travel 188.11 blocks, actor travel 168.58, 1003 ticks, five natural
+trunks/45 transitions, 5.25-block ascent, closest 0.21; near10 284/292
+whole-chase samples (97.3%), near10 231/239 eligible leaf samples, near6
+220/239 eligible leaf samples. This is a genuine single-Named canopy run,
+not a natural cliff, 64-Named contention, or matched A/B improvement. The
+optional historical Mobius Automata mod is absent in this cloud environment.
+
+### 64-Named cliff performance and open qualification
+
+Exact `3658193` W11 [42919864109](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42919864109)
+passed fixture/identity/elevation qualification: 480 ticks, 30,720 actor-ticks,
+13.141 TPS, mean 73.169 ms, median 50.702 ms, P95 197.895 ms, P99 318.880 ms,
+mean heap 513,957,531 bytes, peak 766,796,000 bytes, 28,632,184 allocation
+bytes/tick, 93 GC / 1370 ms, mean JVM CPU 94.12%. Yet near10=0 and upper=0.
+Compared with the earlier A5 single run, TPS/tick latency improved but heap
+and allocation increased. Do not claim a matched or overall performance win.
+Independent `0e2bce0` W11 [42921752484](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42921752484)
+also had zero near10/upper despite 14.959 TPS. Do not promote that planner
+experiment as a pursuit improvement. Exact native path-probe allocation and
+duplicate straight-corridor certification experiments are separate branches,
+requiring their own physical/equivalence and measured performance evidence.
+
+Release gate stays closed. Original installed mod and GitHub default branch
+are untouched; no heavy local validation was run in this continuation.
