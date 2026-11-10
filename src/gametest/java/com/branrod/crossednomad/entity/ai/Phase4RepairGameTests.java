@@ -1,28 +1,35 @@
 package com.branrod.crossednomad.entity.ai;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.pressure.HuntingPartyManager;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FenceGateBlock;
 import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.PathNode;
+import net.minecraft.entity.MovementType;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.test.AfterBatch;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameMode;
 import static com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.*;
 
 public final class Phase4RepairGameTests implements FabricGameTest {
@@ -448,6 +455,79 @@ public final class Phase4RepairGameTests implements FabricGameTest {
 			c.assertTrue(h.isOnGround() && h.getY() >= absoluteBase.getY() + 0.99D,
 					"the actor lands on its committed support: " + h.getPos());
 			g.stop(); h.discard(); c.complete();
+		});
+	}
+
+	@GameTest(templateName = "crossed_nomad_gametest:large_empty",
+			batchId = "repair_distant_completed_pillar", tickLimit = 120)
+	public void distantLiveRunnerCannotDiscardAnExactlyLandedPillarForLowerPartial(TestContext c) {
+		for (int x = 1; x <= 29; x++) {
+			for (int z = 3; z <= 11; z++) {
+				c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+				if (x >= 15) {
+					for (int y = 2; y <= 8; y++) {
+						c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+					}
+				}
+			}
+		}
+		BlockPos base = c.getAbsolutePos(new BlockPos(5, 2, 7));
+		NamedCrewCrossedEntity named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(5, 2, 7));
+		named.clearGoalsAndTasks();
+		named.setOnGround(true);
+		named.refreshBuildBlockBudget();
+		PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+		player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(25.5, 9, 7.5)), 0, 0);
+		player.setOnGround(true);
+		player.setInvulnerable(true);
+		named.setTarget(player);
+		TraversalObjective objective = new TraversalObjective(TraversalObjective.Kind.PURSUIT,
+				player.getUuid(), c.getWorld().getRegistryKey(), player.getBlockPos(), player, 1, 1, true);
+		CrossedTraversalGoal g = named.getTraversalGoal();
+		g.start();
+		set(g, "objective", objective);
+		TerrainAction a = new TerrainAction(ActionType.PILLAR_UP, base, base, base.up(), BreakTier.NONE);
+		CrossedConstructionService service = (CrossedConstructionService) field(g, "construction");
+		// Isolate the exact completed-action boundary. The real executor jumps,
+		// spends one support and lands; no actor position or velocity is forced.
+		set(g, "pendingAction", a);
+		set(g, "pendingConstructionObjective", objective);
+		c.assertTrue(service.start(objective, a, () -> true), "exact pillar claim must succeed");
+		int budget = named.getBuildBlocksAvailable();
+		Vec3d runnerStart = player.getPos();
+		c.runAtEveryTick(() -> {
+			player.move(MovementType.SELF, new Vec3d(0, -0.10, 0.035));
+			if (service.isActive()) {
+				invoke(g, "tickExactTask", new Class<?>[]{long.class}, c.getWorld().getTime());
+				return;
+			}
+			c.assertTrue(named.isOnGround() && named.getBlockPos().equals(base.up())
+							&& c.getWorld().getBlockState(base).isOf(Blocks.COBBLESTONE),
+					"must actually land on the committed pillar: " + named.getPos());
+			c.assertEquals(named.getBuildBlocksAvailable(), budget - 1, "one real support spent");
+			c.assertTrue(player.getPos().distanceTo(runnerStart) > 0.1, "live Survival runner moved");
+			c.assertEquals(field(g, "retainedPillarStand"), base.up(), "Goal owns completed pillar witness");
+			Path lower = CrossedNaturalPathProbe.findFreshPathTo(named,
+					c.getAbsolutePos(new BlockPos(14, 2, 7)), 0);
+			c.assertTrue(lower != null && lower.reachesTarget(), "real vanilla route to lower wall frontier");
+			ArrayList<PathNode> nodes = new ArrayList<>();
+			for (int i = 0; i < lower.getLength(); i++) { nodes.add(lower.getNode(i)); }
+			Path partial = new Path(nodes, player.getBlockPos(), false);
+			TraversalObjective next = new TraversalObjective(TraversalObjective.Kind.PURSUIT,
+					player.getUuid(), c.getWorld().getRegistryKey(), player.getBlockPos(), player, 1, 1, true);
+			try {
+				var useful = CrossedTraversalGoal.class.getDeclaredMethod("isUsefulPartial",
+						Path.class, TraversalObjective.class);
+				useful.setAccessible(true);
+				var safe = CrossedTraversalGoal.class.getDeclaredMethod("isSafe", Path.class);
+				safe.setAccessible(true);
+				c.assertTrue((Boolean) safe.invoke(g, partial), "lower suffix is genuinely safe");
+				c.assertTrue(!(Boolean) useful.invoke(g, partial),
+						"FIRST WRONG TRANSITION: completed distant pillar must not adopt safe down-first lower-only partial");
+			} catch (ReflectiveOperationException e) {
+				throw new AssertionError(e);
+			}
+			g.stop(); named.discard(); player.discard(); c.complete();
 		});
 	}
 

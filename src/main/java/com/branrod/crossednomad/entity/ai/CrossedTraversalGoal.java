@@ -3157,6 +3157,18 @@ public final class CrossedTraversalGoal extends Goal {
 			BlockPos terminal = path.getEnd().getBlockPos();
 			int firstRemainingY = firstRemainingPathNodeY(path, actor);
 			int maxRemainingY = highestRemainingPathNodeY(path);
+				// A completed exact pillar is a real local ascent even when its
+				// live player is outside the nearby STEP recovery radius.
+				if (abandonsDistantCompletedPillar(world, destination, actor, terminal,
+						firstRemainingY, maxRemainingY, world.getTime())) {
+					if (groundPursuitDebugEnabled(destination)) {
+						CrossedNomad.LOGGER.info(
+								"[GroundPursuitDebug] event=REJECT_DESCENT_FROM_COMPLETED_PILLAR tick={} mob={} stand={} firstY={} maxY={} end={} target={}",
+								world.getTime(), this.mob.getId(), actor, firstRemainingY,
+								maxRemainingY, terminal, destination.position());
+					}
+					return false;
+				}
 			boolean abandonsBuiltStep = this.recentlyGainedStand != null
 					&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
 					&& world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
@@ -3246,6 +3258,42 @@ public final class CrossedTraversalGoal extends Goal {
 
 	static boolean partialHasDisplacedEndpoint(BlockPos current, BlockPos terminal) {
 		return current != null && terminal != null && !terminal.equals(current);
+	}
+
+	private boolean abandonsDistantCompletedPillar(ServerWorld world, TraversalObjective destination,
+			BlockPos actor, BlockPos terminal, int firstRemainingY, int maxRemainingY, long now) {
+		if (this.retainedPillarStand == null || this.retainedPillarBaseY == Integer.MIN_VALUE
+				|| !this.retainedPillarStand.equals(this.recentlyGainedStand)
+				|| !sameRetainedPillarObjective(this.retainedPillarObjective, destination)
+				|| !sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
+				|| !lowerPartialAbandonsDistantPillar(this.retainedPillarStand, actor,
+						destination.position(), terminal, firstRemainingY, maxRemainingY,
+						this.recentlyGainedAt, now)
+				|| !this.retainedPillarSupports.contains(actor.down())) {
+			return false;
+		}
+		// Only the intact, paid-for column and its exact landed stand justify
+		// withholding this lower partial. The next fresh probe must still
+		// establish failure and earn normal planner admission.
+		for (BlockPos support : this.retainedPillarSupports) {
+			if (!world.isChunkLoaded(new ChunkPos(support).toLong())
+					|| !world.getBlockState(support).isOf(Blocks.COBBLESTONE)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static boolean lowerPartialAbandonsDistantPillar(BlockPos stand, BlockPos actor,
+			BlockPos target, BlockPos terminal, int firstRemainingY, int maxRemainingY,
+			long landedAt, long now) {
+		return stand != null && stand.equals(actor) && target != null && terminal != null
+				&& landedAt != Long.MIN_VALUE && now >= landedAt
+				&& now - landedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& horizontalDistanceSquared(stand, target) > RETAINED_NAMED_PILLAR_TARGET_FROM_SOURCE_SQUARED
+				&& target.getY() > stand.getY()
+				&& firstRemainingY < stand.getY() && terminal.getY() < stand.getY()
+				&& maxRemainingY <= stand.getY();
 	}
 
 	/** Records the adopted partial's endpoint once a fresh probe fails after reaching it. */
