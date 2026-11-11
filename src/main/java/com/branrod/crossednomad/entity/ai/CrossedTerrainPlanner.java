@@ -1041,7 +1041,15 @@ final class CrossedTerrainPlanner {
 		SearchBudget generated = new SearchBudget(rise);
 		for (int step = 0; step < rise; step++) {
 			if (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
-					objective, start, pillar, forbidden, generated)) { fwDiagnostic("PILLAR", start, objective, "step=" + step + " occupied=" + terrain.blockOccupied(top.feet()) + " next=" + terrain.occupied(top.feet().up())); return Optional.empty(); }
+					objective, start, pillar, forbidden, generated)) {
+				BlockPos at = top.feet();
+				fwDiagnostic("PILLAR", start, objective, "step=" + step + " occupied=" + terrain.blockOccupied(at)
+						+ " next=" + terrain.occupied(at.up()) + " feet=" + virtualCell(terrain, top, at)
+						+ " stand=" + virtualCell(terrain, top, at.up()) + " head=" + virtualCell(terrain, top, at.up(2))
+						+ " buildable=" + isPillarPlacementBuildable(terrain, top, at)
+						+ " body=" + terrain.bodyClear(at.up(), top.placed(), top.broken(), top.opened()));
+				return Optional.empty();
+			}
 			top = queue.poll();
 			if (top == null) { return Optional.empty(); }
 		}

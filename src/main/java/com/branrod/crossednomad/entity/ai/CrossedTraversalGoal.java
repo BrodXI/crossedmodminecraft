@@ -1056,6 +1056,14 @@ public final class CrossedTraversalGoal extends Goal {
 				// not overwrite the separately admitted vanilla/world failure evidence:
 				// existing proven terrain fallbacks must not be starved forever by a
 				// repeatedly deferred optional custom search.
+				if (Boolean.getBoolean("crossed_nomad.w11_perf")
+						&& this.mob.getBlockPos().getX() == 17 && this.mob.getBlockPos().getY() == 77
+						&& Math.abs(this.mob.getBlockPos().getZ()) <= 15) {
+					CrossedNomad.LOGGER.info("[FWFRONT] tick={} mob={} pos={} target={} useful={} complete={} liveComplete={} maxY={} end={} length={} pending={} exhausted={}",
+							now, this.mob.getId(), this.mob.getBlockPos(), next.position(), usefulPartial, complete, liveComplete,
+							highestRemainingPathNodeY(fresh), fresh == null || fresh.getEnd() == null ? null : fresh.getEnd().getBlockPos(),
+							fresh == null ? 0 : fresh.getLength(), this.pendingAction, exhaustedFrontier);
+				}
 				TerrainPlan frontWallPlan = null;
 				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
 						&& (!usefulPartial || !fresh.reachesTarget()
