@@ -168,6 +168,33 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   tolerance within corridor up to +0.85. Precise owner-level fix must stop
   unwarranted lift on actual dry support, preserve wet ledge authority,
   collision and fresh geometry, then unchanged focused/full/64 AB qualification.
+  Subsequent **isolated production attempts remain RED and are NOT promotable**:
+  `b6028fd` first required body wholly inside exact destination tile,
+  Java pass [42970098455](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970098455)
+  but real 20-Named focused
+  [42970127732](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970127732)
+  failed the unchanged required test. `a591af1` additionally allowed fresh
+  actual dry feet tile, Java pass
+  [42970467014](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970467014),
+  focused [42970472976](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970472976)
+  failed slot7 t87 at `(23.342,6.639,5.435)` dry/airborne +0.025Y ×8.
+  Test-only predicate diagnostic `e6469ff` cloud
+  [42970972548](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970972548)
+  proved actual full dry body footprint straddles adjacent **two dry full
+  blocks**: old single-tile `insideCurrent=false` despite `targetSafe=true`,
+  `actualSafe=true`, same genuine standY, wet=false. More precise candidate
+  `04925455` verifies every actual intersected footprint cell is a live,
+  loaded, dry full-cube support at exact original standY, retaining original
+  target/claim/route/permissions; Java pass
+  [42971337835](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971337835),
+  but focused [42971346912](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971346912)
+  **also failed** physical original slot15 t104 dry `(23.358,6.583,6.528)`
+  +0.025Y ×8. Therefore additional active movement-phase/actual footprint
+  gate is not yet understood. Worker4 isolated read-only diagnostic #2
+  [42971725851](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971725851)
+  running at previous status; preserve all three unsuccessful attempts and
+  eight old original water negative tests. No full/64 stress or integration
+  was authorized from those RED candidates.
 - **Next separate test-only overshoot hypothesis:** branch
   `cloud/p43-overshoot-stair-red-20261111` commit `a62346e`, source
   `src/main` identical to `968bb06`, 3 new required tests. It examines

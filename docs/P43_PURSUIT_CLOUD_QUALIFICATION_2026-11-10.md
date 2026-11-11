@@ -151,6 +151,27 @@ all 64 swimming and exiting. These values come from unchanged measured
 `w11-actors.csv` and source-locked JSON; they identify the stage requiring
 new first-wrong-transition analysis, not a proven cause or production fix.
 
+The new required moving-Survival 20-Named dry-bank physical GameTest
+`namedCrowdCannotKeepClimbingInAirAfterEnteringDryBank` exposed repeated
++0.025Y WATER_EXIT lift for eight ticks after actual dry/ungrounded
+arrival ([42969343574](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969343574),
+test-only exact `98f5269` production). Three *unqualified* production
+attempts tried to stop lift after real dry support, preserving original
+wet-lip assistance and all route authority:
+`b6028fd` [42970127732](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970127732),
+`a591af1` [42970472976](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970472976),
+and footprint-wide fresh support certification `04925455`
+[42971346912](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971346912)
+all remain **RED on unchanged 20-actor physical test**, although focused
+Java/JUnit and all eight older water cases passed. Passive unchanged-course
+diagnostic [42970972548](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970972548)
+proved a body can span adjacent safe full-cube dry bank tiles, defeating
+earlier single-cell guards; even the broader all-footprint certificate did
+not resolve every dry-air upward thrust. Bounded no-behavior diagnostic
+[42971725851](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971725851)
+is being recovered for the exact remaining predicate/steering phase. **Do
+not integrate or rerun 64-water performance on any RED candidate.**
+
 The water matched AB changes allocation **6.250 → 5.464 MB/tick**, mean
 heap **551.6 → 505.9 MB**, P95 MSPT **120.90 → 116.45 ms**, but P99
 **189.31 → 225.95 ms (worse)** and mean MSPT 42.53 → 43.70 ms (worse).
