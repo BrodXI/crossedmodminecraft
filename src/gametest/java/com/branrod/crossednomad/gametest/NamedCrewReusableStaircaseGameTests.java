@@ -32,6 +32,9 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
         player.setInvulnerable(true);player.setOnGround(true);
         NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),player);
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        builder.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        builder.getTraversalGoal().p43EnableGameTestEvents();
         NamedCrewCrossedEntity a=spawn(c,new BlockPos(3,2,6),player), b=spawn(c,new BlockPos(2,2,5),player);
         // Isolate route generation from the separately investigated crowd-body issue.
         // The same original followers are later released onto the real completed world.
@@ -82,6 +85,15 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                 committed[0]=prefix;
             }
             if(tick%20==0)CrossedNomad.LOGGER.info("P43_STAIR_TRACE tick={} builder={} action={} prefix={} a={} b={}",tick,builder.getPos(),builder.getTerrainDebugSummary(),prefix,a.getPos(),b.getPos());
+            for(var event:builder.getTraversalGoal().p43DrainGameTestEvents()){
+                if(tick<=100)CrossedNomad.LOGGER.info("P43_STAIR_EVENT tick={} event={}",tick,event);
+            }
+            if(tick>=18&&tick<=90){
+                var path=builder.getNavigation().getCurrentPath();
+                CrossedNomad.LOGGER.info("P43_STAIR_DETAIL tick={} actor={} block={} ground={} velocity={} landed={} path={} action={}",
+                        tick,builder.getPos(),builder.getBlockPos(),builder.isOnGround(),builder.getVelocity(),java.util.Arrays.toString(landed),
+                        path==null?"none":path.getTarget()+"/"+path.getEnd()+"/"+path.getCurrentNodeIndex()+"/"+path.reachesTarget(),builder.getTerrainDebugSummary());
+            }
             if(builderUpper[0]<0&&onDeck(builder,upperY,wallX)){
                 c.assertTrue(prefix==6&&landed[5],"builder reached deck without six real stair touchdowns");
                 c.assertTrue(builder.getBuildBlocksAvailable()==initialMaterial-6,"six supports must consume six materials");
