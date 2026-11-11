@@ -108,6 +108,41 @@ live revalidation, not a relaxed success threshold. No production change
 is qualified or release result established by these isolated experiments.
 **Release remains closed pending reproducible crowd ascent and resources.**
 
+### Rejected experimental overshoot source and mixed terrain qualification
+
+The later `cloud/p43-w11-four-overshoot-candidate-20261111` source `3800d6d`
+adds a small bounded lateral overshoot planner check and paid-step headroom
+certificate relative to `968bb06`. Focused
+[42972627492](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972627492)
+passed but the **unchanged existing full GameTest gate FAILED**
+[42972962849](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972962849):
+`namedsupportedfirstpillarclearsoriginalcrowd` never got a valid first
+claimed pillar after five construction starts. Independently, both
+unchanged original moving-Survival 64×480 stress runs succeeded as **valid
+measurements but failed their gameplay goal**: W11
+[42972966958](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972966958)
+and bounded terrace
+[42972970828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972970828)
+both gave **0/30,720 within10 and 0 upper actors**. W11 7.70 TPS,
+mean MSPT 125.9ms, 15.19MiB/tick allocated; terrace 8.43 TPS,
+mean MSPT 115.5ms, 30.18MiB/tick allocated. These are not same-host
+matched AB/BA and do not prove a specific resource cause. Do not integrate
+the candidate; its focused stair green does not override the full failure.
+
+The new physically continuous eight-Named ground/pool/shore/oak canopy/
+two-cell air gap/descending ridge **test-only** source `e798bd7` originally
+failed before qualification on a strict player ground-support predicate
+[42972600798](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972600798).
+At t220 all eight entered real water, but by t660 only one reached shore,
+crown, gap and far crown. This is promising causal coverage, not yet a
+validated failure of the production pursuit objective. On source `a6e85c3`
+the test records up to two transient vanilla onGround flag frames without
+real contact, while retaining **the original eight-tick airborne limit**.
+The same 8 original Named, moving Survival target, physical course and
+acceptance counts remain unchanged. Focused cloud
+[42973804664](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42973804664)
+was dispatched; evaluate its real fixture/behavior result before any fix.
+
 ## Latest verified isolated integration (late 2026-11-10): 515/515 green; crowd cliff/terrace fail
 
 The latest independently staged (not deployed) GitHub source is
@@ -169,8 +204,44 @@ proved a body can span adjacent safe full-cube dry bank tiles, defeating
 earlier single-cell guards; even the broader all-footprint certificate did
 not resolve every dry-air upward thrust. Bounded no-behavior diagnostic
 [42971725851](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971725851)
-is being recovered for the exact remaining predicate/steering phase. **Do
-not integrate or rerun 64-water performance on any RED candidate.**
+has now established why this *newly written* test's dry-fluid predicate is
+insufficient: actual mob25 airborne, `isTouchingWater=false`, with x-body
+AABB `[6740082.924,6740083.524]` crossing **wet water floor at x6740082**
+and real stone support at x6740083. Not touching water is not proof of
+dry full-footprint collision support; stopping legitimate buoyant lift there
+would risk falling back into water. These are three **unqualified candidate
+failures**, not justification to relax or force-green the original fced
+test. A *distinct* genuinely fully supported dry-landing GameTest is being
+qualified on original source. **Do not integrate or rerun 64-water
+performance on any failed RED candidate.**
+
+Separately, the same source-locked terrace JFR
+[42968884407](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968884407)
+identifies a narrower **mod-owned allocation hypothesis** without changing
+which expensive fresh searches are admitted: per-search
+`WorldTerrainView.occupied(BlockPos)` uses a `computeIfAbsent` lambda that
+captures the local `feetPos`. 364 weighted source-attributed allocation
+samples sum 492.203MB across 480 measured server ticks, **not a verified
+savings prediction**. A manual one-key `Long`/nullable `Boolean` get then
+compute then put could avoid the closure while caching both true and false
+unchanged. Separate test-only deterministic baseline action/path ordering,
+blocked/opened real geometry guard `c87cc3d`
+[42971909676](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971909676)
+passed Java21 JUnit+remapJar, production source still exact `98f5269`.
+Any implementation requires complete physical/safety and same-host 64
+AB/BA, because earlier native scratch and packed-parkour optimizations
+worsened MSPT or reversed their apparent allocation benefits.
+
+An independent original-source-only eight-Named multi-modal GameTest was
+added on isolated `worker/p43-mixedterrain-prime-20261111` at `e798bd7`.
+It asks whether actual original mob AI pursues a moving Survival runner from
+ground through a real deep pool, stone shore, physically stepped oak leaf
+crown, unsupported two-cell gap and natural descending ridge, while logging
+true block collisions/identity/proximity and never injecting mob motion.
+Test-only manual focus cloud
+[42972600798](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972600798)
+dispatched; no GameTest pass, physical feasibility, or production bug should
+be claimed before its real Minecraft receipts are reviewed.
 
 The water matched AB changes allocation **6.250 → 5.464 MB/tick**, mean
 heap **551.6 → 505.9 MB**, P95 MSPT **120.90 → 116.45 ms**, but P99

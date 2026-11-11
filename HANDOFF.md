@@ -195,6 +195,73 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   running at previous status; preserve all three unsuccessful attempts and
   eight old original water negative tests. No full/64 stress or integration
   was authorized from those RED candidates.
+  **Worker4 final safety correction:** the fced52f RED's predicate
+  `!isTouchingWater && !isOnGround` does NOT guarantee full physically
+  supported dry bank. Source-identical second diagnostic
+  [42971725851](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971725851)
+  recorded a dry-contact=false airborne mob25, AABB x6740082.924..6740083.524:
+  support cell x6740082 remained **WATER** and x6740083 full **STONE**.
+  Buoyant exit thrust can still be needed at the unsupported shoreline lip.
+  Keep all 3 failed production guards isolated; do NOT weaken, remove or
+  force-green the historical fced RED. A distinct full-footprint-supported
+  dry-landing RED is now being qualified on exact original source98f, rather
+  than relying on the invalid dry-fluid-contact assumption.
+- **Per-search occupied-cache allocation opportunity, NOT a proven gain:**
+  source-locked JFR [42968884407](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968884407)
+  weighted 364 samples tied to capturing lambda in
+  `CrossedTerrainPlanner.WorldTerrainView.occupied(BlockPos)`, totaling
+  **492.203 MB** (~1.025MB/sample tick) within exact 480 server ticks.
+  Original `occupancyCache.computeIfAbsent(feetPos.asLong(), ignored ->
+  computeOccupied(feetPos))` can potentially use one boxed `Long` per lookup
+  and direct nullable `Boolean` get/compute/put to avoid closure creation,
+  cache false correctly and preserve identical live per-search view and
+  path/action order. Baseline equivalence/supported+removed geometry JUnit
+  guard `c87cc3d` [42971909676](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42971909676)
+  JUnit/remapJar green, src/main unchanged. Worker2 now owns isolated
+  candidate and exact cloud full suite, same-host AB/BA resource proof;
+  never promote without repeatable latency and collision/path equivalence.
+- **Multi-modal group regression, test only** branch
+  `worker/p43-mixedterrain-prime-20261111` commit `e798bd7`, exact old
+  `968bb06` main-production Git tree unchanged. New 8-original-Named,
+  genuinely moving Survival, real stone ground → 10-block pool → dry lip
+  → supported two-step oak leaf ascent → 2-cell air gap → descending leaf
+  ridge route, independent body-foot collision/support and phase metrics.
+  No Named teleport/velocity injection or altered fixture after activation.
+  Static registration/source checks passed, focused cloud
+  [42972600798](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972600798)
+  dispatched, actual validity/qualification pending. This is not a release
+  pass and no candidate main code was changed.
+- **Later two-block overshoot source is conclusively NOT a release candidate:**
+  `cloud/p43-w11-four-overshoot-candidate-20261111`, exact `3800d6d`
+  includes 24 changed production planner lines relative to `968bb06`.
+  A narrow focused W11 crown-stair GameTest
+  [42972627492](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972627492)
+  passed, but the **existing full required suite FAILED**
+  [42972962849](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972962849)
+  with `crossedtraversalgametests.namedsupportedfirstpillarclearsoriginalcrowd`:
+  a physically claimed first pillar was never established after five
+  construction starts, `cancel=exact-service-finished-or-invalidated`.
+  Furthermore unchanged source-locked cloud
+  W11 [42972966958](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972966958)
+  and bounded terrace [42972970828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972970828)
+  both qualified all 480×64 original trajectories, but each measured
+  **0/30,720 near10 and zero upper**. W11 TPS 7.70, mean MSPT 125.9ms,
+  allocated 15.19MiB/tick; terrace TPS 8.43, mean MSPT 115.5ms,
+  30.18MiB/tick. Not an AB/BA: do not infer isolated causal performance
+  deltas; DO NOT merge or deploy `3800d6d`.
+- **Multi-modal eight-actor physical witness is not qualified yet:**
+  test-only source `e798bd7` focused
+  [42972600798](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42972600798)
+  failed a player ground-support predicate at t~660, before final behavior
+  acceptance. At t660 only **1/8** had independently reached shore, crown,
+  unsupported gap and far crown, despite all eight wet by t220.
+  Follow-up source `a6e85c3` retains the original **8-tick** real airborne
+  limit and allows at most 2 vanilla-stale onGround flag frames while
+  requiring real collision support; no production code changes or forced
+  actor movement. One focused cloud
+  [42973804664](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42973804664)
+  dispatched; recover verdict. Never call initial fixture-precondition failure
+  a confirmed 8-actor pursuit regression.
 - **Next separate test-only overshoot hypothesis:** branch
   `cloud/p43-overshoot-stair-red-20261111` commit `a62346e`, source
   `src/main` identical to `968bb06`, 3 new required tests. It examines
