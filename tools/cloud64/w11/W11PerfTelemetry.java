@@ -44,6 +44,8 @@ public final class W11PerfTelemetry {
     private static final int[] REVERSALS = new int[MAX];
     // One admitted main-probe context per original actor per measured frame.
     // All buffers are bounded and diagnostics are never used for gameplay.
+    private static final int[][] WAIT_DECISION = new int[MAX][N], WAIT_REASON = new int[MAX][N],
+            WAIT_ARM = new int[MAX][N], WAIT_GATE = new int[MAX][N];
     private static final boolean[][] MAIN_PRESENT = new boolean[MAX][N];
     private static final long[][] MAIN_NOW = new long[MAX][N], MAIN_PREVIOUS = new long[MAX][N], MAIN_DEADLINE = new long[MAX][N];
     private static final int[][] MAIN_FLAGS = new int[MAX][N], MAIN_REMAIN = new int[MAX][N], MAIN_ACTION = new int[MAX][N], MAIN_LAST = new int[MAX][N];
@@ -150,6 +152,23 @@ public final class W11PerfTelemetry {
         if (i >= 0 && frames < MATCHED_TICKS) { PROBES[i]++; if (admitted) PROBE_UNITS[i] += cost; }
         return admitted;
     }
+    public static void waitDecision(Entity actor, int decision, int reason) {
+        if (!active || frames >= MATCHED_TICKS) return;
+        int i = slot(actor); if (i < 0) return;
+        WAIT_DECISION[frames][i] = decision; WAIT_REASON[frames][i] = reason;
+    }
+    public static void waitArm(Entity actor, int result) {
+        if (!active || frames >= MATCHED_TICKS) return;
+        int i = slot(actor); if (i < 0) return;
+        WAIT_ARM[frames][i] = result;
+    }
+    public static void waitGate(Entity actor, boolean baselineReset, boolean deadlineBlocked,
+                                boolean denied, boolean priorFuture) {
+        if (!active || frames >= MATCHED_TICKS) return;
+        int i = slot(actor); if (i < 0) return;
+        WAIT_GATE[frames][i] = 1 | (baselineReset ? 2 : 0) | (deadlineBlocked ? 4 : 0)
+                | (denied ? 8 : 0) | (priorFuture ? 16 : 0);
+    }
     public static void mainProbe(Entity actor, long now, long previous, long deadline, int flags,
                                  int remaining, int action, int last) {
         if (!active || frames >= MATCHED_TICKS) return;
@@ -236,6 +255,14 @@ public final class W11PerfTelemetry {
                 }
             }
         } catch (IOException ex) { throw new IllegalStateException("W11 main-probe diagnostic write failed", ex); }
+        try (BufferedWriter out = Files.newBufferedWriter(Path.of("w11-shared-wait.csv"), StandardOpenOption.CREATE_NEW)) {
+            out.write("frame,slot,decision,reason,arm,gate\n");
+            for (int f=0; f<Math.min(frames,MATCHED_TICKS); f++) {
+                for (int i=0; i<N; i++) if (WAIT_DECISION[f][i] != 0 || WAIT_ARM[f][i] != 0 || WAIT_GATE[f][i] != 0) {
+                    out.write(f+","+i+","+WAIT_DECISION[f][i]+","+WAIT_REASON[f][i]+","+WAIT_ARM[f][i]+","+WAIT_GATE[f][i]+"\n");
+                }
+            }
+        } catch (IOException ex) { throw new IllegalStateException("W11 shared-wait diagnostic write failed", ex); }
         // Publish only AFTER all three try-with-resources writers have closed.
         // The fixture must observe this exact completion record before stop.
         try {

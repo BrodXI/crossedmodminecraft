@@ -24,7 +24,7 @@ ASSETS = Path(__file__).parent / "w11"
 EVIDENCE = cloud.EVIDENCE
 LOCKS = {
     "fixture.py": "17d909b7720ac025ab335617dd8306b5e4f19a683e6525a89ffc7c8f3f85ae43",
-    "W11PerfTelemetry.java": "de75e99bcb0be75a20a9d26fe4062dae7f8b66b1b743189d6dc51552ff1758f6",
+    "W11PerfTelemetry.java": "693885d61831eea697aa4628cb77bf8d444d4f41d7130cfc95b8dc6cab71004b",
     "W11PerfTickMixin.java": "164d5fdcdfe01b281d2a46dab36ea7cff8746317541bbe7b8656c86ed7d68e49",
 }
 AI = ROOT / "src/main/java/com/branrod/crossednomad/entity/ai"
@@ -169,11 +169,84 @@ def stop_server(proc, evidence):
 def patches():
     verify_assets()
     goal = GOAL.read_text(encoding="utf8")
+    # Witness-specific causal audit of the exact cadence candidate. Production
+    # source is still unmodified until this isolated cloud instrumentation.
+    cadence_path = AI / "CrossedSharedWaitCadence.java"
+    cadence = cadence_path.read_text(encoding="utf8")
+    cadence = once(cadence, "private Witness witness;", """private Witness witness;
+    private int diagnosticReason;
+    private boolean diagnosticFail(boolean failed, int reason) {
+        if (failed) this.diagnosticReason = reason;
+        return failed;
+    }""")
+    cadence = once(cadence, "if (now >= w.deadline() || nextProbeAt != w.deadline()) {",
+        """if (now >= w.deadline() || nextProbeAt != w.deadline()) {
+        W11PerfTelemetry.waitDecision(mob, now >= w.deadline() ? 3 : 4, 0);""")
+    # Keep the same evaluation order and short circuit behavior; only record the
+    # first failing live witness predicate. The world pattern is equivalent.
+    a = cadence.index("if (!idle || !this.continuousCourse || !sameCourse(")
+    b = cadence.index(" {", a)
+    old = cadence[a:b]
+    conditions = [
+        "!idle", "!this.continuousCourse", "!sameCourse(w.dx(), w.dz(), this.dx, this.dz)",
+        "!sameObjective(w.objective(), next)", "next.position().getY() != w.objective().position().getY()",
+        "pos.squaredDistanceTo(w.targetPosition()) > MAX_TARGET_DRIFT_SQUARED",
+        "Math.abs(pos.y - w.targetPosition().y) > 0.05D",
+        "!(mob.getWorld() instanceof ServerWorld world)",
+        "!w.stand().equals(mob.getBlockPos())",
+        "mob.getPos().squaredDistanceTo(w.actorPosition()) > MAX_STAND_DRIFT_SQUARED",
+        "!stationaryStand(mob, world)", "mob.getTraversalTargetRevision() != w.targetRevision()",
+        "navigationRevision(mob) != w.navigationRevision()", "mob.getBuildBlocksAvailable() != w.materials()",
+        "CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world) != w.mayModify()",
+        "PressureSettings.isTerrainTraversalEnabled() != w.terrainEnabled()",
+        "mob.isTerrainBreakRecoveryActive() != w.breakRecovery()",
+        "mob.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE) != w.followRange()",
+        "!loaded(world, next.position())",
+        "ParkourTerrainRevision.chunkLifecycleRevision(world) != w.chunkRevision()",
+        "ParkourTerrainRevision.revision(world, w.min(), w.max()) != w.terrainRevision()",
+        "!CrossedTerrainCoordinator.isSharedWaitLive(mob, next.position(), next.token(), w.lease())",
+    ]
+    check(re.sub(r"\s+", "", old) == re.sub(r"\s+", "", "if (" + " || ".join(conditions) + ")"),
+          "Unexpected cadence predicate")
+    conditions[7] = "world == null"
+    new = "ServerWorld world = mob.getWorld() instanceof ServerWorld sw ? sw : null;\n        if (" + " ||\n            ".join(
+        f"diagnosticFail({condition}, {i+1})" for i, condition in enumerate(conditions)) + ")"
+    cadence = cadence[:a] + new + cadence[b:]
+    cadence = once(cadence, "return Decision.REVOKE;",
+        "W11PerfTelemetry.waitDecision(mob, 2, this.diagnosticReason); return Decision.REVOKE;")
+    cadence = once(cadence, "return Decision.HOLD;",
+        "W11PerfTelemetry.waitDecision(mob, 1, 0); return Decision.HOLD;")
+    cadence = once(cadence, "if (!idle || player == null || player != this.sampledTarget",
+        "W11PerfTelemetry.waitArm(mob, 1);\n        if (!idle || player == null || player != this.sampledTarget")
+    cadence = once(cadence, "if (lease == null) { return; }",
+        "if (lease == null) { W11PerfTelemetry.waitArm(mob, 2); return; }")
+    cadence = once(cadence, "this.witness = new Witness(next, player.getPos()",
+        "W11PerfTelemetry.waitArm(mob, 3);\n        this.witness = new Witness(next, player.getPos()")
+    # Capture the real deadline BEFORE cadence observation, and mark every
+    # independent baseline deadline-reset on the actual execution path.
+    goal = once(goal, "CrossedSharedWaitCadence.Decision sharedWait = this.sharedWaitCadence.observe(",
+        """long diagnosticProbeDeadlineBeforeObjective = this.nextProbeAt;
+        boolean diagnosticBaselineReset = false;
+        CrossedSharedWaitCadence.Decision sharedWait = this.sharedWaitCadence.observe(""")
+    a = goal.index("if (sharedWait == CrossedSharedWaitCadence.Decision.REVOKE)")
+    b = goal.index("this.nextProbeAt = now + PROBE_INTERVAL;", a)
+    section = goal[a:b]
+    revoke = "if (sharedWait == CrossedSharedWaitCadence.Decision.REVOKE) { this.nextProbeAt = 0L; }"
+    hold = "if (sharedWait != CrossedSharedWaitCadence.Decision.HOLD) { this.nextProbeAt = 0L; }"
+    section = once(section, revoke, "DIAGNOSTIC_REVOKE_PLACEHOLDER")
+    section = once(section, hold, "DIAGNOSTIC_HOLD_PLACEHOLDER")
+    section = section.replace("this.nextProbeAt = 0L;", "diagnosticBaselineReset = true; this.nextProbeAt = 0L;")
+    section = once(section, "DIAGNOSTIC_REVOKE_PLACEHOLDER", revoke)
+    section = once(section, "DIAGNOSTIC_HOLD_PLACEHOLDER", "diagnosticBaselineReset = true; " + hold)
+    section = once(section, "if (now < this.nextProbeAt || now < this.probeDeniedUntil) {",
+        """if (sharedWait != CrossedSharedWaitCadence.Decision.NONE) {
+            W11PerfTelemetry.waitGate(this.mob, diagnosticBaselineReset,
+                now < this.nextProbeAt, now < this.probeDeniedUntil, diagnosticProbeDeadlineBeforeObjective > now);
+        }
+        if (now < this.nextProbeAt || now < this.probeDeniedUntil) {""")
+    goal = goal[:a] + section + goal[b:]
     # Diagnostic-only branch: observe the actual admitted main probe, including
     # its pre-invalidation deadline. Never change movement, admission or cadence.
-    goal = once(goal,
-        "boolean targetDrift = next.target() != null && this.objective != null",
-        "long diagnosticProbeDeadlineBeforeObjective = this.nextProbeAt;\n\t\t\t\tboolean targetDrift = next.target() != null && this.objective != null")
     goal = once(goal,
         "this.nextProbeAt = now + PROBE_INTERVAL;\n\n\t\t// Even a cached/live complete route or close combat must first pass a fresh probe.",
         """W11PerfTelemetry.mainProbe(this.mob, now, this.lastFreshProbeAt,
@@ -187,7 +260,10 @@ def patches():
                 | (live != null && live.isFinished() ? 1024 : 0)
                 | (progressed ? 2048 : 0) | (retainGroundPursuit ? 4096 : 0)
                 | (holdForwardPursuit ? 8192 : 0) | (this.arrived ? 16384 : 0)
-                | (this.mob.isOnGround() ? 32768 : 0),
+                | (this.mob.isOnGround() ? 32768 : 0)
+                | (sharedWait == CrossedSharedWaitCadence.Decision.REVOKE ? 65536 : 0)
+                | (sharedWait == CrossedSharedWaitCadence.Decision.HOLD ? 131072 : 0)
+                | (diagnosticBaselineReset ? 262144 : 0),
                 live == null ? -1 : live.getLength() - live.getCurrentNodeIndex(),
                 this.pendingAction == null ? -1 : this.pendingAction.type().ordinal(),
                 this.lastProbe.ordinal());
@@ -212,7 +288,7 @@ def patches():
     mixins["mixins"].append("W11PerfTickMixin")
     gradle = (ROOT / "build.gradle").read_text(encoding="utf8")
     gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name='+RECORDING+',filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
-    paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
+    paths = {cadence_path: cadence, GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
              ROOT / "build.gradle": gradle,
              AI / "W11PerfTelemetry.java": stage_telemetry((ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8")),
              ROOT / "src/main/java/com/branrod/crossednomad/mixin/W11PerfTickMixin.java": (ASSETS / "W11PerfTickMixin.java").read_text(encoding="utf8")}
@@ -338,6 +414,9 @@ def run():
             diagnostic=runtime/"w11-main-probes.csv"
             check(diagnostic.is_file() and diagnostic.stat().st_size>0,"Missing admitted main-probe context")
             metrics["diagnostic_main_probe_sha256"]=cloud.sha(diagnostic.read_bytes())
+            waits=runtime/"w11-shared-wait.csv"
+            check(waits.is_file() and waits.stat().st_size>0,"Missing shared-wait cause trace")
+            metrics["diagnostic_shared_wait_sha256"]=cloud.sha(waits.read_bytes())
             measured_profile=runtime/"w11-measured.jfr"
             check(measured_profile.is_file() and measured_profile.stat().st_size > 0, "Missing in-JVM measurement recording")
             shutil.copy2(measured_profile,EVIDENCE/"server.jfr")
@@ -372,7 +451,7 @@ def run():
                 os.killpg(proc.pid,signal.SIGTERM)
                 try: proc.wait(timeout=25)
                 except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
-            for n in (*NAMES,JVM_PID_RECEIPT,"w11-main-probes.csv"):
+            for n in (*NAMES,JVM_PID_RECEIPT,"w11-main-probes.csv","w11-shared-wait.csv"):
                 if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
             for profile in ("w11-measured.jfr", "server.jfr"):
                 if (runtime/profile).is_file() and (runtime/profile).stat().st_size > 0 and not (EVIDENCE/"server.jfr").exists():
