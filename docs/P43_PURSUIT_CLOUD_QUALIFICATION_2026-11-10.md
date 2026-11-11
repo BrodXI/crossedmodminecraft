@@ -758,5 +758,70 @@ tick, actual path ownership/safety/completion/remaining nodes, target drift,
 task and movement flags in bounded extra observer CSV. Static site verification
 and 29 Python harness tests green; actual cloud diagnostic
 [42939343022](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939343022)
-dispatched. Diagnostic timing is not a benchmark. Determine real premature
-probe causes before changing any freshness or cadence.
+completed successfully. Diagnostic timing is not a benchmark. The bounded
+observer and read-only analyzer (`3420c27`) validate exact source/fixture,
+raw hashes, identity, and all 480x64 frames. Actual main probe admissions
+7670, 7465 (<10 ticks since the previous fresh probe), 3529 before prior
+deadline, 3508 early target drift with no pending exact task, 3913 other early
+no-task probes, only 44 early exact-task probes, 6398 stationary over the
+preceding five measured frames, only 199 early drift with moving safe owned
+unfinished partial of at least three nodes. Thus simply retaining partial
+paths cannot address the majority of this cost; most are already stationary
+with no live path. Exact staged W11 raw 42935858362 has Pearson probe-unit
+vs per-tick allocated bytes r=0.941, probe units vs work time r=0.750. These
+are associations, not causal performance claims. Do not defer exact mutation
+authorization or change the 4/32 caps.
+
+Independent shared-route diagnostic `5d6e905` [42939455822](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939455822)
+records actual Goal branches during the same locked W11 fixture: 3476 useful
+partial yields to active leases, 2332 to completed leases, 690 failed yields
+to active, 318 to completed, in 480 measured ticks. All recorded fresh partial
+endpoints are Y77; zero verified upper-route suppression. First actual useful
+yield t475 actor slot34 at (12.647,77,-2.598), target x45/Y84, safe useful
+path end(30,77,-16), another pillar lease at (17,77,1). The diagnostic leader's
+first two rises occupy the same physical column, not a proven reusable
+entrance. Do not remove shared yield indiscriminately. Separate physical
+experiments must establish a completed walkable staircase/upper route and
+safe independent approach outside the active exact work footprint.
+
+Exact staircase admission diagnostic `67cadb33`
+[42939479472](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939479472)
+supersedes the older no-reservation trace for the current staging source:
+slot42 has confirmed fresh FAILED and reserves exact PLACE_STEP (17,79,-8)
+t611, pending t614/615, cleared t616. Runner x68.236->66.833, while actor
+source x17: generic same-target construction drift (squared <=2) and nearby
+lateral-step exception (source distance squared <=100) cannot retain it.
+Candidate correction requires focused physical RED and exact live staircase
+witness, reserved step and existing validity; no generic range relaxation.
+
+Terrace bounded-v1 separate route fixture `4ae5704`
+[42939341432](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939341432)
+is the first exact `1cb9e7b` qualified all-tick bounded terrace result. Original
+geometry/summons/jump; real Carpet runner reverses at x>=125 then x<=65,
+480x64 original identities, zero outside route bounds, max x125.1263,
+travel136.2164, east94.10/west38.08, grounded jump and clean shutdown. Actual
+0/30720 near10/near6/upper, TPS6.9915, mean/P95/P99 MSPT139.893/349.346/499.182,
+allocation33.0548MB/tick, caps4/32. Runner is elevated y>=81 only first 70
+frames; actors reach wall x>=17 first around frame40. Diagnose initial climb
+before player descends and subsequent low pursuit separately. Original
+unbounded fixture failure remains recorded, not overwritten.
+
+Exact current open-bank water baseline `7bcf211`
+[42940050577](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940050577)
+qualified production `1cb9e7b`, unchanged original open-bank fixture: 7865/30720
+near10 (25.602%), approach37.432%, water55.882%, shore13.637%, all64 swim,
+31 exit, ten never near10. Entry23 shore146, wet109/swim72, travel146.70;
+TPS20.016 mean43.316 P95 110.545 P99 178.913, allocation7.139MB/tick, caps4/32.
+Earlier unchanged trial42939599893 invalid runner z bounds; retain separately.
+Focused exact water test-only `6d5600f` [42939551298](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939551298)
+RED: dry t19 runner x23.03, Named x12.59; 40 dry ticks later actor x12.28,
+wrong-bank movement. Candidate `1e3f612` [42939998489](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939998489)
+same physical test GREEN, all five focused water tests and JUnit pass: actor
+x13.167 at dry t19, x19.928 after 40 ticks (+6.761), grounded dry x26.217
+by t180 then melee completion. Goal-owned last wet witness is bounded 100t,
+live same target/permission/geometry and consecutive target motion, certified
+4-block water slices only; independent complete navigation and existing active
+exit remain authoritative. Full [42940267551](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940267551)
+and exact unchanged candidate open-bank [42940352875](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940352875)
+pending at this checkpoint; not yet integrated. Safety follow-up covers invalid
+wet witness/target reversal, no stale commands.
