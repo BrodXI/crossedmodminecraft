@@ -14,9 +14,8 @@ import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 import com.branrod.crossednomad.util.ParkourTerrainRevision;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
-import net.minecraft.entity.EntityType;
+import net.minecraft.entity.FallingBlockEntity;
 import net.minecraft.entity.ai.pathing.Path;
-import net.minecraft.entity.passive.VillagerEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -60,12 +59,13 @@ public final class NamedCrewOccupiedCachePhysicalGameTests implements FabricGame
         c.assertTrue(!occupied(emptyView, cell) && !occupied(emptyView, cell),
                 "unoccupied physical feet cell must remain false on a cached hit");
 
-        VillagerEntity blocker = c.spawnEntity(EntityType.VILLAGER, new BlockPos(7, 2, 6));
-        blocker.setAiDisabled(true);
-        blocker.setPersistent();
+        FallingBlockEntity blocker = realFallingSand(c, new BlockPos(7, 2, 6));
         c.assertTrue(blocker.isAlive() && CrossedTerrainGeometry.isHardTransientTerrainObstacle(blocker)
                         && blocker.getBoundingBox().intersects(new net.minecraft.util.math.Box(cell)),
-                "positive control must be a real collidable living entity inside the queried feet box");
+                "positive control must be a real alive falling sand entity inside the queried feet box: "
+                        + "alive=" + blocker.isAlive() + " hard="
+                        + CrossedTerrainGeometry.isHardTransientTerrainObstacle(blocker)
+                        + " body=" + blocker.getBoundingBox() + " cell=" + cell);
         c.assertTrue(!occupied(emptyView, cell),
                 "a false cache entry must survive as false within the same synchronous search");
         Object blockedView = view(actor);
@@ -129,11 +129,13 @@ public final class NamedCrewOccupiedCachePhysicalGameTests implements FabricGame
             c.assertTrue(afterRevision != beforeRevision,
                     "actual newly opened three-high block aperture must advance terrain revision");
 
-            VillagerEntity transientBody = c.spawnEntity(EntityType.VILLAGER, new BlockPos(7, 2, 6));
-            transientBody.setAiDisabled(true);
-            c.assertTrue(CrossedTerrainGeometry.isHardTransientTerrainObstacle(transientBody)
+            FallingBlockEntity transientBody = realFallingSand(c, new BlockPos(7, 2, 6));
+            c.assertTrue(transientBody.isAlive()
+                            && CrossedTerrainGeometry.isHardTransientTerrainObstacle(transientBody)
+                            && transientBody.getBoundingBox().intersects(new net.minecraft.util.math.Box(opening))
                             && !occupied(earlierView, opening),
-                    "old false view is local; newly arrived real blocker must not rewrite it");
+                    "old false view is local; newly arrived real falling block must not rewrite it: "
+                            + "body=" + transientBody.getBoundingBox() + " door=" + opening);
             c.assertTrue(occupied(view(actor), opening),
                     "fresh planner view must detect real new entity occupancy after block change");
             transientBody.discard();
@@ -169,6 +171,16 @@ public final class NamedCrewOccupiedCachePhysicalGameTests implements FabricGame
         actor.setOnGround(true);
         actor.setPersistent();
         return actor;
+    }
+
+    private static FallingBlockEntity realFallingSand(TestContext c, BlockPos local) {
+        BlockPos absolute = c.getAbsolutePos(local);
+        c.setBlockState(local, Blocks.SAND);
+        FallingBlockEntity falling = FallingBlockEntity.spawnFromBlock(
+                c.getWorld(), absolute, Blocks.SAND.getDefaultState());
+        c.assertTrue(c.getWorld().getBlockState(absolute).isAir(),
+                "vanilla falling-block spawn must actually remove its source block");
+        return falling;
     }
 
     private static Object view(Crossed actor) {
