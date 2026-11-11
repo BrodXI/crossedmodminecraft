@@ -14,6 +14,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import time
 import uuid
 
 import run_cloud64 as cloud
@@ -106,12 +107,58 @@ def capture_shutdown_threads(runtime, evidence, identity):
                         encoding="utf8")
 
 
-def stop_server(proc):
+def drain_shutdown_tickets(r, evidence, *, clock=time.monotonic, sleep=time.sleep):
+    """Release the ephemeral runner and forced tickets AFTER the final witness.
+
+    Vanilla 1.21.1 can repeatedly requeue a chunk unload during shutdown when
+    its saving future is done but its generation references have not drained.
+    Give ordinary server ticks a bounded opportunity to finish those tasks
+    before requesting a normal save-and-stop. Never change measured gameplay.
+    """
+    check((evidence/"w11-measured-verdict.json").is_file(), "Teardown before measured verdict")
+    receipt = {"minimum_drain_ticks":100, "complete":False, "commands":[]}
+    def command(value):
+        response = r.cmd(value)
+        receipt["commands"].append({"command":value,"response":response})
+        return response
+    def game_tick():
+        response = command("time query gametime")
+        match = re.search(r"(?i)\btime is\s+(\d+)\b", response)
+        check(match is not None, "Cannot verify post-measurement server tick")
+        return int(match.group(1))
+    try:
+        command("player V7P0 stop")
+        command("player V7P0 kill")
+        command("forceload remove all")
+        deadline = clock() + 120
+        start = None
+        while clock() < deadline:
+            players = command("list")
+            match = re.search(r"(?i)\bthere are\s+(\d+)\s+of a max of\s+\d+\s+players online", players)
+            check(match is not None, "Cannot verify ephemeral runner disconnect")
+            tick = game_tick()
+            if int(match.group(1)) == 0:
+                if start is None:
+                    start = tick
+                    receipt["drain_start_tick"] = tick
+                check(tick >= start, "Post-measurement server time regressed")
+                if tick-start >= receipt["minimum_drain_ticks"]:
+                    receipt["drain_end_tick"] = tick
+                    receipt["complete"] = True
+                    break
+            else:
+                start = None
+            sleep(1)
+        check(receipt["complete"], "Post-measurement ticket drain did not finish")
+    finally:
+        (evidence/"shutdown-drain.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf8")
+
+
+def stop_server(proc, evidence):
     from rcon_client import Rcon
     r = Rcon()
     try:
-        # Only after identity/trajectory/CPU measurements; no fixture change.
-        r.cmd("forceload remove all")
+        drain_shutdown_tickets(r,evidence)
         try: r.cmd("stop")
         except (OSError, ConnectionError): pass  # stop may close its socket
     finally:
@@ -285,8 +332,8 @@ def run():
             except (OSError, RuntimeError, ValueError, IndexError) as exc:
                 (EVIDENCE/"shutdown-jvm-identity.json").write_text(json.dumps({"unavailable":str(exc)})+"\n",encoding="utf8")
             try:
-                stop_server(proc)
-            except subprocess.TimeoutExpired:
+                stop_server(proc,EVIDENCE)
+            except (subprocess.TimeoutExpired, OSError, RuntimeError):
                 capture_shutdown_threads(runtime, EVIDENCE, identity)
                 raise
             metrics["shutdown_qualified"]=True

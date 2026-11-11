@@ -51,6 +51,38 @@ def make_evidence(root):
 
 
 class W11ContractTests(unittest.TestCase):
+    def test_post_measurement_shutdown_drains_actual_ticks_after_runner_disconnect(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"w11-measured-verdict.json").write_text("{}")
+            calls=[]; ticks=iter((100,101,150,201)); players=iter((1,0,0,0))
+            class FakeRcon:
+                def cmd(self, value):
+                    calls.append(value)
+                    if value == "list": return f"There are {next(players)} of a max of 20 players online:"
+                    if value == "time query gametime": return f"The time is {next(ticks)}"
+                    return "OK"
+            now=[0]
+            w11.drain_shutdown_tickets(FakeRcon(),root,clock=lambda:now[0],sleep=lambda n:now.__setitem__(0,now[0]+n))
+            receipt=json.loads((root/"shutdown-drain.json").read_text())
+            self.assertEqual(calls[:3],["player V7P0 stop","player V7P0 kill","forceload remove all"])
+            self.assertTrue(receipt["complete"])
+            self.assertEqual((receipt["drain_start_tick"],receipt["drain_end_tick"]),(101,201))
+            self.assertNotIn("stop",calls)
+
+    def test_shutdown_drain_requires_measured_verdict_and_bounded_progress(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); r=unittest.mock.Mock()
+            with self.assertRaisesRegex(RuntimeError,"before measured verdict"):
+                w11.drain_shutdown_tickets(r,root)
+            r.cmd.assert_not_called()
+            (root/"w11-measured-verdict.json").write_text("{}")
+            r.cmd.side_effect=lambda value: "There are 0 of a max of 20 players online:" if value=="list" else "The time is 100"
+            now=[0]
+            with self.assertRaisesRegex(RuntimeError,"did not finish"):
+                w11.drain_shutdown_tickets(r,root,clock=lambda:now[0],sleep=lambda n:now.__setitem__(0,now[0]+60))
+            self.assertFalse(json.loads((root/"shutdown-drain.json").read_text())["complete"])
+
     def test_staging_moves_only_teardown_to_driver(self):
         source=(w11.ASSETS/"fixture.py").read_text(encoding="utf8")
         staged=w11.stage_fixture(source)
