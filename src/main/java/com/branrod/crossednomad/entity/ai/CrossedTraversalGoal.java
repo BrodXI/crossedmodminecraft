@@ -1114,6 +1114,11 @@ public final class CrossedTraversalGoal extends Goal {
 					this.frontWallWitnessEnd = null;
 				}
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
+				if (this.lastFreshProbeAt == now && this.freshProbeCount % 5 == 0 && next.target() != null) {
+					CrossedNomad.LOGGER.info("[W12Follower] probe tick={} uuid={} pos={} target={} complete={} useful={} exhausted={} path={} route={}",
+							now, this.mob.getUuid(), this.mob.getPos(), next.position(), complete, usefulPartial, exhaustedFrontier,
+							groundPursuitPathReceipt(fresh), CrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()));
+				}
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
 						// A verified post-construction continuation is actual progress
@@ -1227,6 +1232,7 @@ public final class CrossedTraversalGoal extends Goal {
 						return;
 				}
 			if (sharedRoutePreemptsUsefulPartial(complete, usefulPartial, sharedRouteConflict)) {
+				CrossedNomad.LOGGER.info("[W12Follower] useful-yield tick={} uuid={} pos={} target={} path={} route={}", now, this.mob.getUuid(), this.mob.getPos(), next.position(), groundPursuitPathReceipt(fresh), CrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()));
 				cancelTerrainTask("shared-route-useful-partial");
 							stopOwnedPath();
 					resetTerrainPlanBackoff(now);
@@ -1300,6 +1306,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
+				CrossedNomad.LOGGER.info("[W12Follower] failed-yield tick={} uuid={} pos={} target={} path={} route={}", now, this.mob.getUuid(), this.mob.getPos(), next.position(), groundPursuitPathReceipt(fresh), CrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()));
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
