@@ -284,6 +284,8 @@ final class CrossedTerrainActionExecutor {
 		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
 				&& now <= this.planExpiresAt
 				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
+				&& (this.pillarPhase != PillarPhase.CENTERING
+						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
 				&& isLoaded(action.sourcePos()) && isLoaded(action.standPos())
 				&& isLoaded(action.blockPos())
 				&& (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
@@ -1786,6 +1788,12 @@ final class CrossedTerrainActionExecutor {
 				// fresh probe, so this one bounded jump/support/landing sequence must finish
 				// without turning UNKNOWN airborne state into a new mutation authorization.
 				this.pillarPhase = PillarPhase.COMMITTED_JUMPING;
+				if (this.pillarObstructionDeadline > 0L) {
+					// A retry admitted before the fixed deadline still owns one
+					// physical jump, even if its apex/landing crosses that deadline.
+					this.actionExpiresAt = Math.max(this.actionExpiresAt, now + PILLAR_LAND_TIMEOUT_TICKS);
+					this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
+				}
 				this.mob.getJumpControl().setActive();
 			}
 			case COMMITTED_JUMPING -> {
@@ -1811,8 +1819,7 @@ final class CrossedTerrainActionExecutor {
 								new Box(base).contract(0.001D),
 								CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty()) {
 					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
-						beginPillarObstruction(now);
-						this.pillarPhase = PillarPhase.ABORT_LANDING;
+						beginPillarAbort(now);
 					} else {
 						yieldPlanForContention(now);
 					}
@@ -1828,8 +1835,7 @@ final class CrossedTerrainActionExecutor {
 					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 							&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(world, base, placement, this.mob)
 							&& pillarPlacementOccupied(base)) {
-						beginPillarObstruction(now);
-						this.pillarPhase = PillarPhase.ABORT_LANDING;
+						beginPillarAbort(now);
 						return;
 					}
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
@@ -1896,6 +1902,15 @@ final class CrossedTerrainActionExecutor {
 			this.actionExpiresAt = Math.max(this.actionExpiresAt, this.pillarObstructionDeadline);
 			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 		}
+	}
+
+	private void beginPillarAbort(long now) {
+		beginPillarObstruction(now);
+		this.pillarPhase = PillarPhase.ABORT_LANDING;
+		// The clearance deadline never renews. A jump already in progress
+		// may finish its natural fall, but cannot start another retry after it.
+		this.actionExpiresAt = Math.max(this.actionExpiresAt, now + PILLAR_LAND_TIMEOUT_TICKS);
+		this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 	}
 
 	static boolean pillarSourceDisplaced(boolean landingPhase, double horizontalDistanceSquared) {
