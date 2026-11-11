@@ -69,6 +69,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private String p43GameTestDeniedKey;
 	private static final long STRAIGHT_SPRINT_LEASE_TICKS = 12L;
 	private long straightSprintUntil = Long.MIN_VALUE;
+	private boolean straightSprintFromOwnedWalk;
 	private int straightSprintTicks;
 	private static final int MAX_PROBES_PER_SERVER_TICK = 32;
 	private static final double RANGED_REPOSITION_DISTANCE_SQUARED = 45.0D;
@@ -1456,6 +1457,7 @@ public final class CrossedTraversalGoal extends Goal {
 					&& ground.hasCertifiedLevelGroundCorridorTo(player.getPos())) {
 				if (route.edges().stream().anyMatch(edge -> edge.action() == CrossedRoutePlanner.Action.SPRINT)) {
 					this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+					this.straightSprintFromOwnedWalk = false;
 				}
 				if (groundPursuitDebugEnabled(next)) {
 					CrossedNomad.LOGGER.info(
@@ -1724,19 +1726,33 @@ public final class CrossedTraversalGoal extends Goal {
 		this.v3RouteLastPosition = null;
 	}
 
-	/** Goal-owned sprint kept from a vetoed SPRINT route; the live certificate is rechecked every tick. */
+	/** Goal-owned sprint on an exact owned walk; the full live certificate is rechecked every tick. */
 	private void updateStraightSprint(long now) {
-		if (this.straightSprintUntil == Long.MIN_VALUE) { return; }
 		if (this.v3Route != null) {
 			this.straightSprintUntil = Long.MIN_VALUE;
+			this.straightSprintFromOwnedWalk = false;
 			return;
 		}
-		if (now <= this.straightSprintUntil && isPhase3ADirectPlayerBearingAllowed()
-				&& this.mob.getTarget() instanceof PlayerEntity player
+		boolean hasLease = this.straightSprintUntil != Long.MIN_VALUE && now <= this.straightSprintUntil;
+		if (isPhase3ADirectPlayerBearingAllowed() && this.mob.getTarget() instanceof PlayerEntity player
 				// Sprint only closes to the 6-block pursuit band; normal pace tracks dodges inside it.
 				&& this.mob.squaredDistanceTo(player) >= 36.0D
+				&& (hasLease && !this.straightSprintFromOwnedWalk
+						|| player.isSprinting() && player.isOnGround() && !player.isInFluid()
+								&& !player.hasVehicle() && this.mob.hurtTime == 0)
 				&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl ground
-				&& ground.hasCertifiedLevelGroundCorridorTo(player.getPos())) {
+				// Keep the original 20-block full corridor ceiling and physical
+				// swept-body certificate. No short-prefix permission through walls.
+				&& ground.hasCertifiedLevelGroundCorridorTo(player.getPos())
+				&& (hasLease || this.mob.isPhase3ASafeFastGround(player)
+						&& isComplete(this.ownedPath, this.objective))) {
+			if (!hasLease) {
+				// A complete, already-owned safe walk to the actual running player
+				// needs no optional V3 search or grid-cardinal SPRINT edge to obtain
+				// the very same bounded sprint state. Never alter path selection.
+				this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+				this.straightSprintFromOwnedWalk = true;
+			}
 			if (!this.mob.isSprinting()) {
 				this.mob.setSprinting(true);
 				this.v3OwnedSprint = true;
@@ -1745,6 +1761,7 @@ public final class CrossedTraversalGoal extends Goal {
 			return;
 		}
 		this.straightSprintUntil = Long.MIN_VALUE;
+		this.straightSprintFromOwnedWalk = false;
 		stopV3Sprint();
 	}
 
