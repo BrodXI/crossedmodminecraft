@@ -42,6 +42,11 @@ public final class W11PerfTelemetry {
     private static final double[] PX = new double[MAX], PY = new double[MAX], PZ = new double[MAX];
     private static final boolean[] PG = new boolean[MAX], SURVIVAL = new boolean[MAX];
     private static final int[] REVERSALS = new int[MAX];
+    // One admitted main-probe context per original actor per measured frame.
+    // All buffers are bounded and diagnostics are never used for gameplay.
+    private static final boolean[][] MAIN_PRESENT = new boolean[MAX][N];
+    private static final long[][] MAIN_NOW = new long[MAX][N], MAIN_PREVIOUS = new long[MAX][N], MAIN_DEADLINE = new long[MAX][N];
+    private static final int[][] MAIN_FLAGS = new int[MAX][N], MAIN_REMAIN = new int[MAX][N], MAIN_ACTION = new int[MAX][N], MAIN_LAST = new int[MAX][N];
     private static int frames, planCalls, planAdmits, probeCalls, probeUnits, ticketCount, ticketMaxAge, ticketAdmitMaxAge;
     private static long startedNanos, allocatedStart, firstNanos;
     private static boolean active, finished, forward = true;
@@ -145,6 +150,21 @@ public final class W11PerfTelemetry {
         if (i >= 0 && frames < MATCHED_TICKS) { PROBES[i]++; if (admitted) PROBE_UNITS[i] += cost; }
         return admitted;
     }
+    public static void mainProbe(Entity actor, long now, long previous, long deadline, int flags,
+                                 int remaining, int action, int last) {
+        if (!active || frames >= MATCHED_TICKS) return;
+        int i = slot(actor);
+        if (i < 0) return;
+        if (MAIN_PRESENT[frames][i]) throw new IllegalStateException("Duplicate main probe context " + frames + ":" + i);
+        MAIN_PRESENT[frames][i] = true;
+        MAIN_NOW[frames][i] = now;
+        MAIN_PREVIOUS[frames][i] = previous;
+        MAIN_DEADLINE[frames][i] = deadline;
+        MAIN_FLAGS[frames][i] = flags;
+        MAIN_REMAIN[frames][i] = remaining;
+        MAIN_ACTION[frames][i] = action;
+        MAIN_LAST[frames][i] = last;
+    }
     // Actual fair scheduler ticket creation age, separate from denial episodes.
     public static void ticket(UUID uuid, long age, boolean admitted) {
         if (!active) return;
@@ -208,6 +228,14 @@ public final class W11PerfTelemetry {
                 for (int i = 0; i < N; i++) actors.write(TICK[f]+","+i+","+X[f][i]+","+Y[f][i]+","+Z[f][i]+","+GROUND[f][i]+","+DIST[f][i]+"\n");
             }
         } catch (IOException ex) { throw new IllegalStateException("W11 telemetry write failed", ex); }
+        try (BufferedWriter out = Files.newBufferedWriter(Path.of("w11-main-probes.csv"), StandardOpenOption.CREATE_NEW)) {
+            out.write("frame,slot,now,prior_fresh,prior_deadline,flags,remaining,action,last_probe\n");
+            for (int f=0; f<Math.min(frames,MATCHED_TICKS); f++) {
+                for (int i=0; i<N; i++) if (MAIN_PRESENT[f][i]) {
+                    out.write(f+","+i+","+MAIN_NOW[f][i]+","+MAIN_PREVIOUS[f][i]+","+MAIN_DEADLINE[f][i]+","+MAIN_FLAGS[f][i]+","+MAIN_REMAIN[f][i]+","+MAIN_ACTION[f][i]+","+MAIN_LAST[f][i]+"\n");
+                }
+            }
+        } catch (IOException ex) { throw new IllegalStateException("W11 main-probe diagnostic write failed", ex); }
         // Publish only AFTER all three try-with-resources writers have closed.
         // The fixture must observe this exact completion record before stop.
         try {

@@ -24,7 +24,7 @@ ASSETS = Path(__file__).parent / "w11"
 EVIDENCE = cloud.EVIDENCE
 LOCKS = {
     "fixture.py": "17d909b7720ac025ab335617dd8306b5e4f19a683e6525a89ffc7c8f3f85ae43",
-    "W11PerfTelemetry.java": "3fc5713e24dc14b39faaf20b4dfb57d3eefc2980dac197a39ab6516ff6b04007",
+    "W11PerfTelemetry.java": "de75e99bcb0be75a20a9d26fe4062dae7f8b66b1b743189d6dc51552ff1758f6",
     "W11PerfTickMixin.java": "164d5fdcdfe01b281d2a46dab36ea7cff8746317541bbe7b8656c86ed7d68e49",
 }
 AI = ROOT / "src/main/java/com/branrod/crossednomad/entity/ai"
@@ -169,6 +169,31 @@ def stop_server(proc, evidence):
 def patches():
     verify_assets()
     goal = GOAL.read_text(encoding="utf8")
+    # Diagnostic-only branch: observe the actual admitted main probe, including
+    # its pre-invalidation deadline. Never change movement, admission or cadence.
+    goal = once(goal,
+        "boolean targetDrift = next.target() != null && this.objective != null",
+        "long diagnosticProbeDeadlineBeforeObjective = this.nextProbeAt;\n\t\t\t\tboolean targetDrift = next.target() != null && this.objective != null")
+    goal = once(goal,
+        "this.nextProbeAt = now + PROBE_INTERVAL;\n\n\t\t// Even a cached/live complete route or close combat must first pass a fresh probe.",
+        """W11PerfTelemetry.mainProbe(this.mob, now, this.lastFreshProbeAt,
+                diagnosticProbeDeadlineBeforeObjective,
+                (changed ? 1 : 0) | (targetDrift ? 2 : 0) | (invalidated ? 4 : 0)
+                | (this.pendingAction != null ? 8 : 0)
+                | (this.pendingAction != null && service().isActive() ? 16 : 0)
+                | (live != null ? 32 : 0) | (live != null && live == this.ownedPath ? 64 : 0)
+                | (safeLive ? 128 : 0) | (liveComplete ? 256 : 0)
+                | (live != null && live.reachesTarget() ? 512 : 0)
+                | (live != null && live.isFinished() ? 1024 : 0)
+                | (progressed ? 2048 : 0) | (retainGroundPursuit ? 4096 : 0)
+                | (holdForwardPursuit ? 8192 : 0) | (this.arrived ? 16384 : 0)
+                | (this.mob.isOnGround() ? 32768 : 0),
+                live == null ? -1 : live.getLength() - live.getCurrentNodeIndex(),
+                this.pendingAction == null ? -1 : this.pendingAction.type().ordinal(),
+                this.lastProbe.ordinal());
+        this.nextProbeAt = now + PROBE_INTERVAL;
+
+        // Even a cached/live complete route or close combat must first pass a fresh probe.""")
     check(re.search(r"MAX_PLANS_PER_SERVER_TICK\s*=\s*4\s*;", goal) and
           re.search(r"MAX_PROBES_PER_SERVER_TICK\s*=\s*32\s*;", goal), "4/32 cap mismatch")
     plan = r"tryAcquirePlannerSlot\(world(?:,\s*PlannerSite\.[A-Z0-9_]+)?\)"
@@ -310,6 +335,9 @@ def run():
             check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
             check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
             metrics=summarize(runtime,fixture_dir)
+            diagnostic=runtime/"w11-main-probes.csv"
+            check(diagnostic.is_file() and diagnostic.stat().st_size>0,"Missing admitted main-probe context")
+            metrics["diagnostic_main_probe_sha256"]=cloud.sha(diagnostic.read_bytes())
             measured_profile=runtime/"w11-measured.jfr"
             check(measured_profile.is_file() and measured_profile.stat().st_size > 0, "Missing in-JVM measurement recording")
             shutil.copy2(measured_profile,EVIDENCE/"server.jfr")
@@ -344,7 +372,7 @@ def run():
                 os.killpg(proc.pid,signal.SIGTERM)
                 try: proc.wait(timeout=25)
                 except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
-            for n in (*NAMES,JVM_PID_RECEIPT):
+            for n in (*NAMES,JVM_PID_RECEIPT,"w11-main-probes.csv"):
                 if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
             for profile in ("w11-measured.jfr", "server.jfr"):
                 if (runtime/profile).is_file() and (runtime/profile).stat().st_size > 0 and not (EVIDENCE/"server.jfr").exists():
