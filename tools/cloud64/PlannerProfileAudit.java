@@ -14,7 +14,7 @@ class PlannerProfileAudit {
         RecordedMethod m=f.getMethod();return m.getType().getName()+"."+m.getName()+":"+f.getLineNumber();
     }
     public static void main(String[] args) throws Exception {
-        Map<String,Long> totals=new HashMap<>(), allocation=new HashMap<>(), cpu=new HashMap<>(), nativeAlloc=new HashMap<>(), nativeCpu=new HashMap<>();
+        Map<String,Long> totals=new HashMap<>(), allocation=new HashMap<>(), cpu=new HashMap<>(), nativeAlloc=new HashMap<>(), nativeCpu=new HashMap<>(), envelope=new HashMap<>();
         try (RecordingFile f=new RecordingFile(Path.of(args[0]))) {
             while(f.hasMoreEvents()) {
                 RecordedEvent e=f.readEvent();String type=e.getEventType().getName();
@@ -25,14 +25,16 @@ class PlannerProfileAudit {
                 long weight=isAlloc?e.getLong("weight"):1;add(totals,type,weight);
                 if(e.getStackTrace()==null)continue;
                 List<RecordedFrame> frames=e.getStackTrace().getFrames();if(frames.isEmpty())continue;
-                String owner=null,excluded="none";boolean probe=false;
+                String owner=null,excluded="none";boolean probe=false,descent=false;
                 for(RecordedFrame fr:frames){String s=frame(fr);if(owner==null&&s.contains("CrossedTerrainPlanner"))owner=s;
+                    if(s.contains("hasClearTransitionEnvelope")||s.contains("clearDescentEnvelope"))descent=true;
                     if(s.contains("CrossedNaturalPathProbe")){probe=true;excluded=s;}else if(excluded.equals("none")&&s.contains("CrossedRouteWorldView"))excluded=s;}
                 if(owner==null)continue;
                 String cls=isAlloc?e.getClass("objectClass").getName():"CPU";
+                if(descent&&isAlloc)add(envelope,cls,weight);
                 add(probe?(isAlloc?nativeAlloc:nativeCpu):(isAlloc?allocation:cpu),cls+" | "+frame(frames.getFirst())+" | "+owner+" | "+excluded,weight);
             }
         }
-        print("SERVER",totals);print("PLANNER NONNATIVE ALLOCATION",allocation);print("PLANNER NONNATIVE CPU",cpu);print("PLANNER NATIVE ALLOCATION",nativeAlloc);print("PLANNER NATIVE CPU",nativeCpu);
+        print("SERVER",totals);print("PLANNER NONNATIVE ALLOCATION",allocation);print("PLANNER NONNATIVE CPU",cpu);print("PLANNER NATIVE ALLOCATION",nativeAlloc);print("PLANNER NATIVE CPU",nativeCpu);print("ENVELOPE ALLOCATION",envelope);
     }
 }
