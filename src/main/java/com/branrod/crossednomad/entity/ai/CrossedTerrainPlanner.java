@@ -1000,7 +1000,8 @@ final class CrossedTerrainPlanner {
 	 * placement is returned unless the entire upper approach is certified. */
 	private static Optional<TerrainPlan> findReusableFrontWallStaircase(
 			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
-			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
+			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget work,
+			Direction requiredFace, Direction requiredSide) {
 		int rise = objective.getY() - start.getY();
 		int steps = rise - 1;
 		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
@@ -1010,21 +1011,17 @@ final class CrossedTerrainPlanner {
 				|| 2 * steps + 1 > caps.maxActions() || exceedsManhattanHorizon(dx, dz, horizon)) {
 			return Optional.empty();
 		}
-		// Do not consume the existing pillar proof's bounded allowance on a failed
-		// staircase. Both witnesses still charge the same outer planner budget.
-		int pillarAllowance = Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8));
-		PlannerWorkBudget work = outerWork.slice(Math.min(pillarAllowance,
-				Math.max(0, outerWork.remaining() - pillarAllowance)));
 		Capabilities stair = new Capabilities(false, true, false, false, BreakTier.NONE, false,
 				caps.maxPlacements(), 0, caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
 				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
 		for (Direction face : HORIZONTAL_DIRECTIONS) {
-			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+			if (requiredFace != null && face != requiredFace
+					|| (long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
 					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
 			BlockPos wall = start.offset(face);
 			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
 			for (Direction side : HORIZONTAL_DIRECTIONS) {
-				if (side.getAxis() == face.getAxis()
+				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
 						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
 				Node top = Node.start(start, heuristic(start, objective));
 				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
@@ -1057,7 +1054,7 @@ final class CrossedTerrainPlanner {
 				for (boolean xFirst : new boolean[] {true, false}) {
 					BlockPos cursor = entry;
 					if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
-						return Optional.of(reconstruct(landing, start, objective, outerWork.totalUsed(), false));
+						return Optional.of(reconstruct(landing, start, objective, work.totalUsed(), false));
 					}
 					for (Direction direction : axisOrderedRoute(tx, tz, xFirst, horizon)) {
 						if (!work.tryConsume()) { return Optional.empty(); }
@@ -1070,7 +1067,7 @@ final class CrossedTerrainPlanner {
 								|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
 						cursor = next;
 						if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
-							return Optional.of(reconstruct(landing, start, objective, outerWork.totalUsed(), false));
+							return Optional.of(reconstruct(landing, start, objective, work.totalUsed(), false));
 						}
 					}
 				}
@@ -1177,6 +1174,14 @@ final class CrossedTerrainPlanner {
 	/** Read-only proof. Caller must hold a planner slot and separately admit fresh natural probes. */
 	static Optional<TerrainPlan> certifyFrontWallTopOut(
 			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
+		return certifyFrontWallTopOut(mob, objective, detourEnd, forbidden, goalRangeSquared, null, null);
+	}
+
+	/** When a face and side are supplied, recertify only that staircase at the
+	 * actor's actual source. Never substitute a pillar or another approach. */
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden,
+			double goalRangeSquared, Direction requiredFace, Direction requiredSide) {
 		if (mob == null || objective == null || detourEnd == null || detourEnd.getY() >= objective.getY()
 				|| !mob.isOnGround() || mob.isInFluid()
 				|| mob.hasVehicle() || mob.getWorld().isClient()
@@ -1195,10 +1200,77 @@ final class CrossedTerrainPlanner {
 		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
 		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
 		Set<TerrainActionKey> blocked = forbidden == null ? Set.of() : Set.copyOf(forbidden);
-		Optional<TerrainPlan> staircase = findReusableFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, work);
+		// Both stair candidates share the original allowance and leave the existing
+		// pillar proof's allowance intact.
+		int pillarAllowance = Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8));
+		PlannerWorkBudget stairWork = work.slice(Math.min(pillarAllowance,
+				Math.max(0, work.remaining() - pillarAllowance)));
+		Optional<TerrainPlan> staircase = findReusableFrontWallStaircase(terrain, start, objective,
+				detourEnd, caps, blocked, stairWork, requiredFace, requiredSide);
+		if (staircase.isPresent()) { return staircase; }
+		if (requiredFace != null || requiredSide != null) { return Optional.empty(); }
+		staircase = findAdjacentFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
 		if (staircase.isPresent()) { return staircase; }
 		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
 				blocked, work);
+	}
+
+	/** One upstream floor cell only, when another real body obstructs the
+	 * second support of the otherwise relevant direct wall staircase. */
+	private static Optional<TerrainPlan> findAdjacentFrontWallStaircase(
+			WorldTerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
+			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget work) {
+		int steps = objective.getY() - start.getY() - 1;
+		if (!caps.canBuildUp() || steps < 2 || 2 * steps + 2 > caps.maxActions()
+				|| !(terrain.world instanceof ServerWorld world) || terrain.mob.hasPassengers()) {
+			return Optional.empty();
+		}
+		long dx = (long) objective.getX() - start.getX(), dz = (long) objective.getZ() - start.getZ();
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+					|| !crossesFrontWallPlane(start, detourEnd, face)
+					|| !solidWallCell(terrain.cell(start.offset(face)))
+					|| !solidWallCell(terrain.cell(start.offset(face).up()))) { continue; }
+			for (Direction side : HORIZONTAL_DIRECTIONS) {
+				if (side.getAxis() == face.getAxis()
+						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
+				if (!work.tryConsume()) { return Optional.empty(); }
+				BlockPos second = start.offset(side, 2).up();
+				if (!terrain.isLoaded(second) || !CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+						world, second, Blocks.COBBLESTONE.getDefaultState(), terrain.mob)
+						|| world.doesNotIntersectEntities(terrain.mob, VoxelShapes.cuboid(new Box(second)))) { continue; }
+				BlockPos source = start.offset(side.getOpposite());
+				if (!terrain.isDiscreteStandValid(source) || terrain.occupied(source)
+						|| !terrain.landTransitionClear(start, source, Set.of(), Set.of(), Set.of())
+						|| isForbiddenAction(forbidden, ActionType.MOVE, source, start, source)
+						|| !canApproachAdjacentStairSource(terrain.mob, source)) { continue; }
+				Optional<TerrainPlan> candidate = findReusableFrontWallStaircase(terrain, source, objective,
+						detourEnd, caps, forbidden, work, face, side);
+				if (candidate.isEmpty()) { continue; }
+				TerrainPlan stair = candidate.get();
+				List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
+				actions.add(new TerrainAction(ActionType.MOVE, source, start, source, BreakTier.NONE));
+				actions.addAll(stair.actions());
+				return Optional.of(new TerrainPlan(start, objective, stair.endpoint(), List.copyOf(actions),
+						stair.cost() + WALK_COST, work.totalUsed(), stair.placements(), stair.breaks(), stair.reachesGoal()));
+			}
+		}
+		return Optional.empty();
+	}
+
+	private static boolean canApproachAdjacentStairSource(Crossed mob, BlockPos source) {
+		BlockPos current = mob.getBlockPos();
+		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() || mob.isInFluid()
+				|| mob.hasVehicle() || mob.hasPassengers() || current.getY() != source.getY()
+				|| Math.abs(current.getX() - source.getX()) + Math.abs(current.getZ() - source.getZ()) != 1
+				|| !world.isChunkLoaded(new ChunkPos(current).toLong())
+				|| !world.isChunkLoaded(new ChunkPos(source).toLong())
+				|| Math.abs(mob.getY() - current.getY()) > 0.05D
+				|| CrossedTerrainGeometry.findStandY(world, current, mob.getWidth()) != current.getY()
+				|| CrossedTerrainGeometry.findStandY(world, source, mob.getWidth()) != source.getY()) { return false; }
+		Box body = mob.getBoundingBox();
+		double dx = source.getX() + 0.5D - mob.getX(), dz = source.getZ() + 0.5D - mob.getZ();
+		return !world.getBlockCollisions(mob, body.contract(0.01D).stretch(dx, 0.0D, dz)).iterator().hasNext();
 	}
 
 	/** A lower detour must actually go past the face, not just end along it. */
@@ -6423,7 +6495,15 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public boolean centeredFirstStairBuildable(BlockPos source, BlockPos support) {
-			return isDiscreteStandValid(source) && canCenterForAdjacentStepSupport(this.mob, source, support);
+			if (!isDiscreteStandValid(source)) { return false; }
+			if (canCenterForAdjacentStepSupport(this.mob, source, support)) { return true; }
+			// Only the alternate staircase's first support can be the actor's
+			// current cell. The exact approach and live recertification precede work.
+			return support.equals(this.mob.getBlockPos())
+					&& canApproachAdjacentStairSource(this.mob, source)
+					&& this.world.doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(new Box(support)))
+					&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob);
 		}
 
 		private Cell classify(BlockPos pos) {

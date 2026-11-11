@@ -214,7 +214,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos frontWallWitnessEnd;
 	// Evidence for another fresh search, never an executable plan suffix.
 	private record FrontWallStairWitness(TraversalObjective objective, BlockPos detourEnd,
-			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed) {}
+			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed,
+			boolean needsSourceRecertification) {}
 	private FrontWallStairWitness frontWallStair;
 	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
@@ -925,7 +926,7 @@ public final class CrossedTraversalGoal extends Goal {
 				cancelTerrainTask("terrain-context-invalid");
 				this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 				this.nextProbeAt = 0L;
-					} else if (service().isActive() || service().atSource(this.pendingAction)) {
+					} else if (service().isActive() || atPendingActionSource()) {
 				// Exact work still requires a same-tick failed objective probe. While merely
 				// travelling to the source, keep the normal cadence instead of recomputing A*
 				// every server tick.
@@ -937,7 +938,7 @@ public final class CrossedTraversalGoal extends Goal {
 			return;
 		}
 		this.sourceProbeReserved = this.pendingAction != null && !service().isActive()
-				&& !service().atSource(this.pendingAction) && !hasTaskApproach();
+				&& !atPendingActionSource() && !hasTaskApproach();
 			boolean arrivalCandidateProbe = next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH
 					&& this.guidance.isArrivalSearch() && !liveComplete;
 				// An opened shell or newly altered interior can provide a real vanilla exit.
@@ -2318,15 +2319,28 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Derive only the monotonic stair shape from the freshly certified prefix. */
 	private static Direction stairSide(TerrainPlan plan) {
-		if (plan == null || plan.actions().size() < 3 || plan.actions().size() % 2 != 1) { return null; }
-		TerrainAction first = plan.actions().getFirst();
+		if (plan == null || plan.actions().size() < 3) { return null; }
+		int offset = 0;
+		BlockPos start = plan.start();
+		TerrainAction approach = plan.actions().getFirst();
+		if (approach.type() == ActionType.MOVE) {
+			if (!approach.sourcePos().equals(start) || !approach.blockPos().equals(approach.standPos())
+					|| approach.standPos().getY() != start.getY()
+					|| Math.abs(approach.standPos().getX() - start.getX())
+						+ Math.abs(approach.standPos().getZ() - start.getZ()) != 1) { return null; }
+			start = approach.standPos();
+			offset = 1;
+		}
+		if (plan.actions().size() - offset < 3 || (plan.actions().size() - offset) % 2 != 1) { return null; }
+		TerrainAction first = plan.actions().get(offset);
 		for (Direction side : Direction.Type.HORIZONTAL) {
 			if (first.type() != ActionType.PLACE_STEP
-					|| !first.sourcePos().equals(plan.start())
-					|| !first.standPos().equals(plan.start().offset(side).up())) { continue; }
-			BlockPos cursor = plan.start();
+					|| !first.sourcePos().equals(start)
+					|| !first.standPos().equals(start.offset(side).up())
+					|| offset == 1 && !start.offset(side).equals(plan.start())) { continue; }
+			BlockPos cursor = start;
 			boolean valid = true;
-			for (int i = 0; i < plan.actions().size() - 1; i += 2) {
+			for (int i = offset; i < plan.actions().size() - 1; i += 2) {
 				TerrainAction place = plan.actions().get(i), move = plan.actions().get(i + 1);
 				BlockPos stand = cursor.offset(side).up();
 				if (place.type() != ActionType.PLACE_STEP || move.type() != ActionType.MOVE
@@ -2441,7 +2455,8 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		Direction face = stairFace(plan, side);
 		this.frontWallStair = new FrontWallStairWitness(this.objective, detour.toImmutable(), face, side,
-				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false);
+				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false,
+				!plan.start().equals(action.sourcePos()));
 	}
 
 	private void planTerrain(ServerWorld world, long now) {
@@ -2911,7 +2926,10 @@ public final class CrossedTraversalGoal extends Goal {
 					|| this.pendingAction == null || this.pendingAction.type() != ActionType.PLACE_STEP
 					|| !this.plannedRouteReserved || !this.mob.isOnGround()
 					|| !liveFrontWallStair(next, now)
-					|| !this.construction.atSource(w.action())) {
+						|| !this.construction.atSource(w.action())
+							&& !(w.needsSourceRecertification()
+								&& horizontalDistanceSquared(this.mob.getBlockPos(), w.action().sourcePos()) <= 4.0D
+								&& canRetainVerifiedConstructionSourceApproach())) {
 				return false;
 			}
 			BlockPos source = w.action().sourcePos();
@@ -3122,7 +3140,7 @@ public final class CrossedTraversalGoal extends Goal {
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
 		// (or immediately on source arrival). Active windups still validate every tick.
-		if (!service().isActive() && !service().atSource(this.pendingAction)
+		if (!service().isActive() && !atPendingActionSource()
 				&& (now < this.nextProbeAt || now < this.probeDeniedUntil)) {
 			if (!(this.mob.getWorld() instanceof ServerWorld world)) { return false; }
 			for (BlockPos pos : this.taskTerrain.keySet()) {
@@ -3152,13 +3170,14 @@ public final class CrossedTraversalGoal extends Goal {
 			tickExactTask(now);
 			return;
 		}
-		if (service().atSource(this.pendingAction)) {
+		if (atPendingActionSource()) {
 			if (!refreshPlannedRouteReservation()) {
 				cancelTerrainTask("source-route-lease-lost");
 				deferTerrainContentionRetry(now);
 				this.nextProbeAt = 0L;
 				return;
 			}
+			if (!recertifyPendingFrontWallSource(world, now)) { return; }
 			stopOwnedPath();
 				TraversalObjective work = this.pendingBreachObjective == null ? this.objective : this.pendingBreachObjective;
 				if (service().start(work, this.pendingAction, this::mutationPermitted)) {
@@ -3182,6 +3201,48 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.mob.getNavigation().startMovingAlong(approach, this.objective.speed())) {
 			rememberOwnedPath(0, true);
 		}
+	}
+
+	/** A nearby source is not an arrived alternate staircase source. Keep the
+	 * existing complete safe source approach until the actor enters that cell. */
+	private boolean atPendingActionSource() {
+		if (this.pendingAction == null || !service().atSource(this.pendingAction)) { return false; }
+		FrontWallStairWitness w = this.frontWallStair;
+		return w == null || !w.needsSourceRecertification() || !w.action().equals(this.pendingAction)
+				|| this.mob.isOnGround() && this.mob.getBlockPos().equals(w.action().sourcePos());
+	}
+
+	/** The alternate-source proof only authorizes an approach. Re-run the
+	 * exact staircase proof at the arrived source, under a fresh FAILED probe
+	 * and the unchanged planner allowance, before starting its first action. */
+	private boolean recertifyPendingFrontWallSource(ServerWorld world, long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.needsSourceRecertification() || !w.action().equals(this.pendingAction)) { return true; }
+		if (!liveFrontWallStair(this.objective, now) || !terrainContextValid(now)) {
+			cancelTerrainTask("front-wall-source-witness-invalid");
+			return false;
+		}
+		if (!mutationPermitted() || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return false; }
+		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
+		failures.addAll(this.breach.failedActions(now));
+		failures.addAll(this.opening.failedActions(now));
+		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", true, false, false, failures,
+				this.objective.arrivalDistanceSquared(), committedPillarBaseY(world));
+		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
+		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, this.objective.position(),
+				w.detourEnd(), failures, this.objective.arrivalDistanceSquared(), w.face(), w.side()).orElse(null);
+		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
+				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
+		Direction side = stairSide(plan);
+		if (side != w.side() || stairFace(plan, side) != w.face()
+				|| !plan.start().equals(w.action().sourcePos()) || !w.action().equals(firstMutation(plan))) {
+			cancelTerrainTask("front-wall-source-recertification-failed");
+			this.nextProbeAt = 0L;
+			return false;
+		}
+		this.frontWallStair = new FrontWallStairWitness(w.objective(), w.detourEnd(), w.face(), w.side(),
+				w.action(), w.expiresAt(), false, false);
+		return true;
 	}
 
 	private boolean hasTaskApproach() {
@@ -3209,7 +3270,7 @@ public final class CrossedTraversalGoal extends Goal {
 			FrontWallStairWitness w = this.frontWallStair;
 			if (w != null && !w.completed() && w.action().equals(finishedAction)) {
 				this.frontWallStair = completed ? new FrontWallStairWitness(w.objective(), w.detourEnd(),
-						w.face(), w.side(), w.action(), now + COMPLETED_STEP_CONTINUATION_TICKS, true) : null;
+						w.face(), w.side(), w.action(), now + COMPLETED_STEP_CONTINUATION_TICKS, true, false) : null;
 			}
 			long nextAttempt = exact.nextAttemptAt();
 				this.constructionContinuationStand = completed && finishedAction != null
