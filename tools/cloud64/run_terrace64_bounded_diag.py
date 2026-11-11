@@ -11,6 +11,39 @@ once=w11.once
 
 
 def trace_goal(s):
+    # Read-only exact branch census. Split only the existing short-circuit
+    # predicate; never call a planner or perform a second admission.
+    start=s.index("\tprivate TerrainPlan certifyFrontWallPreference(")
+    end=s.index("\tprivate boolean liveFrontWallStair(",start)
+    method=s[start:end]
+    method=once(method,"\t\t\treturn null;\n\t\t}\n\t\tBlockPos start",'''            terraceFrontWall("eligibility", next, detourEnd, now, null);
+            return null;
+        }
+        BlockPos start''')
+    method=once(method,"|| rise > this.mob.getBuildBlocksAvailable()) { return null; }",'''|| rise > this.mob.getBuildBlocksAvailable()) {
+            terraceFrontWall("rise-material", next, detourEnd, now, null);
+            return null;
+        }''')
+    method=once(method,"if (!face || !W11PerfTelemetry.plan(this.mob, world.getServer().getOverworld().getTime(), tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL))) { return null; }",'''if (!face) {
+            terraceFrontWall("no-face", next, detourEnd, now, null);
+            return null;
+        }
+        if (!W11PerfTelemetry.plan(this.mob, world.getServer().getOverworld().getTime(), tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL))) {
+            terraceFrontWall("budget-denied", next, detourEnd, now, null);
+            return null;
+        }''')
+    method=once(method,"\t\treturn plan;",'''        terraceFrontWall(plan == null ? "admitted-no-plan" : "certified", next, detourEnd, now, plan);
+        return plan;''')
+    method+='''    private void terraceFrontWall(String reason, TraversalObjective next, BlockPos end, long now, TerrainPlan plan) {
+        if (!terraceInitialActor(next)) return;
+        CrossedNomad.LOGGER.info("[TerraceFrontWall] tick={} tags={} reason={} actor={} target={} detour={} planAt={} ground={} build={} oldWitness={} oldTarget={} first={}",
+            now,this.mob.getCommandTags(),reason,this.mob.getPos(),next.position(),end,this.nextTerrainPlanAt,
+            this.mob.isOnGround(),this.mob.getBuildBlocksAvailable(),this.frontWallWitnessStand,
+            this.frontWallWitnessObjective == null ? null : this.frontWallWitnessObjective.position(),firstMutation(plan));
+    }
+
+'''
+    s=s[:start]+method+s[end:]
     s=once(s,'&& this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG);',
         '&& (this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG) || terraceTraceActor());')
     s=once(s,"\tprivate boolean isUsefulPartial(Path path, TraversalObjective destination) {",
@@ -64,6 +97,13 @@ def trace_goal(s):
                     exhaustedFrontier,sharedRouteConflict,v3Selection,frontWallPlan,this.lastProbe,
                     groundPursuitPathReceipt(fresh),this.escalation.isConfirmed(),this.nextTerrainPlanAt,this.pendingAction);
                 if (continuationPartial) {""")
+    s=once(s,"if (frontWallPlan == null) {\n\t\t\t\t\t\t// The ordinary witness",'''if (frontWallPlan == null) {
+                        if (terraceInitialActor(next) && this.frontWallWitnessStand != null)
+                            CrossedNomad.LOGGER.info("[TerraceFrontWallClear] tick={} tags={} actor={} target={} oldStand={} oldTarget={} detour={} useful={} complete={} liveComplete={} arrived={} pending={}",
+                                now,this.mob.getCommandTags(),this.mob.getPos(),next.position(),this.frontWallWitnessStand,
+                                this.frontWallWitnessObjective == null ? null : this.frontWallWitnessObjective.position(),
+                                detourEnd,usefulPartial,complete,liveComplete,this.arrived,this.pendingAction);
+                        // The ordinary witness''')
     s=once(s,"TerrainAction action = firstMutation(plan);\n\t\tp43GameTestResult",
         """TerrainAction action = firstMutation(plan);
         if (terraceTraceActor()) CrossedNomad.LOGGER.info("[TerracePlan] tick={} mob={} actor={} target={} stage=exact first={} frontWall={} build={} failures={}",
@@ -87,7 +127,7 @@ def trace_goal(s):
 def patches():
     paths,sites=bounded.patches()
     paths[w11.GOAL]=trace_goal(paths[w11.GOAL])
-    return paths,{**sites,"diagnostic":"all64 initial decisions (target x<=55), all spent events, slots V7M0/V7M16 full trace",
+    return paths,{**sites,"diagnostic":"all64 initial front-wall eligibility, face, exact admission, plan result and witness clear (target x<=55); same physical fixture",
                   "exact_production_base":BASE}
 
 
