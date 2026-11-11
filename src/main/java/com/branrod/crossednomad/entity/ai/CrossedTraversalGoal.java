@@ -2281,7 +2281,17 @@ public final class CrossedTraversalGoal extends Goal {
 				break;
 			}
 		}
-		if (!face || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return null; }
+		if (!face) { return null; }
+		return admitFrontWallCertification(world, next, detourEnd, now, null, null).plan();
+	}
+
+	private record FrontWallCertification(boolean admitted, TerrainPlan plan) {}
+
+	/** Both the original witness and an arrived alternate source use the same
+	 * FRONT_WALL admission site, telemetry and failure keys. */
+	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide) {
+		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return new FrontWallCertification(false, null); }
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
@@ -2289,10 +2299,10 @@ public final class CrossedTraversalGoal extends Goal {
 				next.arrivalDistanceSquared(), committedPillarBaseY(world));
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
-				next.arrivalDistanceSquared()).orElse(null);
+				next.arrivalDistanceSquared(), requiredFace, requiredSide).orElse(null);
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
-		return plan;
+		return new FrontWallCertification(true, plan);
 	}
 
 	private boolean liveFrontWallStair(TraversalObjective next, long now) {
@@ -3222,17 +3232,11 @@ public final class CrossedTraversalGoal extends Goal {
 			cancelTerrainTask("front-wall-source-witness-invalid");
 			return false;
 		}
-		if (!mutationPermitted() || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return false; }
-		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
-		failures.addAll(this.breach.failedActions(now));
-		failures.addAll(this.opening.failedActions(now));
-		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", true, false, false, failures,
-				this.objective.arrivalDistanceSquared(), committedPillarBaseY(world));
-		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
-		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, this.objective.position(),
-				w.detourEnd(), failures, this.objective.arrivalDistanceSquared(), w.face(), w.side()).orElse(null);
-		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
-				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
+		if (!mutationPermitted()) { return false; }
+		FrontWallCertification certification = admitFrontWallCertification(world, this.objective,
+				w.detourEnd(), now, w.face(), w.side());
+		if (!certification.admitted()) { return false; }
+		TerrainPlan plan = certification.plan();
 		Direction side = stairSide(plan);
 		if (side != w.side() || stairFace(plan, side) != w.face()
 				|| !plan.start().equals(w.action().sourcePos()) || !w.action().equals(firstMutation(plan))) {
