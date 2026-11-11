@@ -2825,7 +2825,8 @@ public final class CrossedTraversalGoal extends Goal {
 			boolean completed = exact.completedExactly();
 			if (finishedAction != null && finishedAction.type() == ActionType.PILLAR_UP) {
 				fwTrace("FINISH", "completed=" + completed + " action=" + finishedAction
-						+ " block=" + this.mob.getWorld().getBlockState(finishedAction.blockPos()));
+						+ " block=" + this.mob.getWorld().getBlockState(finishedAction.blockPos())
+						+ " executor=" + exact.debug());
 			}
 			long nextAttempt = exact.nextAttemptAt();
 				this.constructionContinuationStand = completed && finishedAction != null

@@ -1798,6 +1798,22 @@ final class CrossedTerrainActionExecutor {
 								this.mob,
 								new Box(base).contract(0.001D),
 								CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty()) {
+					if (Boolean.getBoolean("crossed_nomad.w11_perf")) {
+						double half = Math.max(0.1D, this.mob.getWidth() * 0.5D - 0.001D);
+						Box body = new Box(stand.getX() + 0.5D - half, stand.getY() + 0.001D,
+								stand.getZ() + 0.5D - half, stand.getX() + 0.5D + half,
+								stand.getY() + Math.max(1.0D, this.mob.getHeight() - 0.001D),
+								stand.getZ() + 0.5D + half);
+						com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+								"[FW4] tick={} mob={} phase={} base={} actorBox={} baseEntities={} standEntities={}",
+								now, this.mob.getId(), this.pillarPhase, base, this.mob.getBoundingBox(),
+								world.getOtherEntities(this.mob, new Box(base).contract(0.001D),
+										CrossedTerrainGeometry::isHardTransientTerrainObstacle).stream()
+										.map(e -> e.getId() + ":" + e.getType() + ":" + e.getBoundingBox()).toList(),
+								world.getOtherEntities(this.mob, body,
+										CrossedTerrainGeometry::isHardTransientTerrainObstacle).stream()
+										.map(e -> e.getId() + ":" + e.getType() + ":" + e.getBoundingBox()).toList());
+					}
 					yieldPlanForContention(now);
 					return;
 				}
