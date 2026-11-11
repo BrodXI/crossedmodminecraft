@@ -48,7 +48,8 @@
       "com.branrod.crossednomad.gametest.NamedCrewP41StraightSprintGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewP43PlannerEvidenceGameTests",
-      "com.branrod.crossednomad.gametest.NamedCrewMixedPostStepOwnedDriftGameTests"
+      "com.branrod.crossednomad.gametest.NamedCrewMixedPostStepOwnedDriftGameTests",
+      "com.branrod.crossednomad.entity.ai.NamedCrewOccupiedCachePhysicalGameTests"
     ]
   },
   "mixins": [
