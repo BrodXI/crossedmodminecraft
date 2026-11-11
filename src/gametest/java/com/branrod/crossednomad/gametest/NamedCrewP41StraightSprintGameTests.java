@@ -78,8 +78,14 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
             previousMob[0] = position;
             if (firstPillar[0] < 0 && mob.getTraversalGoal().getConstructionStarts() > 0) {
                 firstPillar[0] = tick;
+                BlockPos source = mob.getBlockPos();
+                BlockPos front = c.getAbsolutePos(start);
+                CrossedNomad.LOGGER.info("P43_FRONT_WALL_FIRST tick={} actual={} front={}", tick, source, front);
                 c.assertTrue(mob.getBlockPos().getY() >= lowerY && mob.getBlockPos().getY() <= lowerY + 1,
                         "first construction must originate on the lower wall-side stand");
+                c.assertTrue(source.getX() == front.getX() && source.getZ() >= front.getZ()
+                                && source.getZ() <= c.getAbsolutePos(new BlockPos(5, 2, 13)).getZ(),
+                        "first construction must begin at the front wall before the incomplete path rounds its side");
             }
             if (upper[0] < 0 && mob.isOnGround() && mob.getBlockPos().getY() >= upperY
                     && mob.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(6, 9, 3)).getX()) {
