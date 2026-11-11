@@ -121,13 +121,116 @@ def trace_goal(s):
                 this.mob.getWorld().getTime(),this.mob.getId(),this.mob.getCommandTags(),this.mob.getPos(),
                 this.objective.position(),this.adoptedPartialEnd,this.exhaustedPartialEnds);
         this.adoptedPartialEnd = null;""")
+    # Geometry-only trace at the reproduced post-window stall. One extra pair of
+    # vanilla probes targets the fixture's real bottom/top stair stands at t859;
+    # CrossedNaturalPathProbe restores the live navigator and neither result is
+    # installed. No synthetic waypoint, Goal decision, or executor is changed.
+    s=once(s,"boolean sharedRouteConflict = usefulPartial\n\t\t\t\t\t\t\t&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(\n\t\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token());",
+        """boolean sharedRouteConflict = usefulPartial
+                            && CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                                    this.mob, next.position(), next.token());
+                    if (this.mob.getCommandTags().contains("V7M0") && terraceGeometryTick(now))
+                        terraceGeometrySnapshot(world, fresh, next, now, sharedRouteConflict);""")
+    geometry='''    private static boolean terraceGeometryTick(long tick) {
+        return tick == 859L || tick == 862L || tick == 866L;
+    }
+
+    private String terraceGeometryPath(ServerWorld world, Path path) {
+        if (path == null) return "null";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < path.getLength(); i++) {
+            BlockPos node = path.getNodePos(i);
+            Vec3d center = Vec3d.ofBottomCenter(node);
+            Box body = this.mob.getBoundingBox().offset(
+                    center.x - this.mob.getX(), center.y - this.mob.getY(), center.z - this.mob.getZ());
+            Box feet = new Box(body.minX, body.minY - 0.04D, body.minZ,
+                    body.maxX, body.minY + 0.001D, body.maxZ);
+            boolean bodyBlocked = world.getBlockCollisions(this.mob, body).iterator().hasNext();
+            boolean supported = world.getBlockCollisions(this.mob, feet).iterator().hasNext();
+            int entities = world.getOtherEntities(this.mob, body).size();
+            if (!out.isEmpty()) out.append(';');
+            out.append(node.toShortString()).append(":b").append(bodyBlocked ? 1 : 0)
+                    .append(":s").append(supported ? 1 : 0).append(":e").append(entities)
+                    .append(":box").append(body);
+        }
+        return out.toString();
+    }
+
+    private String terraceLocalTerrain(ServerWorld world) {
+        StringBuilder out = new StringBuilder();
+        for (int z = -20; z <= -14; z++) {
+            for (int x = 30; x <= 58; x++) {
+                StringBuilder column = new StringBuilder();
+                for (int y = 76; y <= 84; y++) {
+                    BlockPos p = new BlockPos(x, y, z);
+                    BlockState state = world.getBlockState(p);
+                    var shape = state.getCollisionShape(world, p);
+                    if (shape.isEmpty() && state.getFluidState().isEmpty()) continue;
+                    if (!column.isEmpty()) column.append(',');
+                    column.append(y).append('=').append(state.getBlock().getTranslationKey())
+                            .append(shape.isEmpty() ? "[fluid]" : shape.getBoundingBoxes());
+                }
+                if (!column.isEmpty()) {
+                    if (!out.isEmpty()) out.append('|');
+                    out.append(x).append('/').append(z).append('{').append(column).append('}');
+                }
+            }
+        }
+        return out.toString();
+    }
+
+    /** Static collision/support samples only; never creates or installs a route. */
+    private String terraceLowerLaneGeometry(ServerWorld world) {
+        StringBuilder out = new StringBuilder();
+        for (int z : new int[] {-18, -17, -16, -15}) {
+            for (int x = 33; x <= 56; x++) {
+                Vec3d center = new Vec3d(x + 0.5D, 77.0D, z + 0.5D);
+                Box body = this.mob.getBoundingBox().offset(
+                        center.x - this.mob.getX(), center.y - this.mob.getY(), center.z - this.mob.getZ());
+                Box feet = new Box(body.minX, body.minY - 0.04D, body.minZ,
+                        body.maxX, body.minY + 0.001D, body.maxZ);
+                boolean blocked = world.getBlockCollisions(this.mob, body).iterator().hasNext();
+                boolean support = world.getBlockCollisions(this.mob, feet).iterator().hasNext();
+                int entities = world.getOtherEntities(this.mob, body).size();
+                if (!out.isEmpty()) out.append(';');
+                out.append(x).append(',').append(z).append(':')
+                        .append(blocked ? 'B' : '.').append(support ? 'S' : '_').append('E').append(entities);
+            }
+        }
+        return out.toString();
+    }
+
+    private void terraceGeometrySnapshot(ServerWorld world, Path fresh, TraversalObjective next,
+            long now, boolean sharedConflict) {
+        CrossedNomad.LOGGER.info("[TerraceGeom] tick={} pos={} size={}x{} target={} shared={} fresh={} nodes={}",
+                now, this.mob.getPos(), this.mob.getWidth(), this.mob.getHeight(),
+                next == null ? null : next.position(), sharedConflict, groundPursuitPathReceipt(fresh),
+                terraceGeometryPath(world, fresh));
+        if (now == 859L) {
+            // These are actual constructed stair stands from the locked fixture:
+            // bottom landing (54,78,0), and upper landing (43,83,0).
+            Path bottom = CrossedNaturalPathProbe.findFreshPathTo(this.mob, new BlockPos(54, 78, 0), 0);
+            Path upper = CrossedNaturalPathProbe.findFreshPathTo(this.mob, new BlockPos(43, 83, 0), 0);
+            CrossedNomad.LOGGER.info("[TerraceStairProbe] tick={} bottom={} safe={} nodes={} upper={} safe={} nodes={}",
+                    now, groundPursuitPathReceipt(bottom), bottom != null && isSafe(bottom),
+                    terraceGeometryPath(world, bottom), groundPursuitPathReceipt(upper),
+                    upper != null && isSafe(upper), terraceGeometryPath(world, upper));
+            CrossedNomad.LOGGER.info("[TerraceTerrain] tick={} columns={}", now, terraceLocalTerrain(world));
+            CrossedNomad.LOGGER.info("[TerraceLane] tick={} staticSamples={}", now, terraceLowerLaneGeometry(world));
+        }
+    }
+
+'''
+    at=s.rfind("}")
+    if at < 0: raise RuntimeError("Goal class closing brace not found")
+    s=s[:at]+geometry+s[at:]
     return s
 
 
 def patches():
     paths,sites=bounded.patches()
     paths[w11.GOAL]=trace_goal(paths[w11.GOAL])
-    return paths,{**sites,"diagnostic":"all64 initial front-wall eligibility, face, exact admission, plan result and witness clear (target x<=55); same physical fixture",
+    return paths,{**sites,"diagnostic":"all64 front-wall decision trace plus V7M0 exact local VoxelShape/body collision, entity occupancy, support samples and read-only vanilla probes to real bottom/top terrace stair stands at ticks859/862/866; same fixture",
                   "exact_production_base":BASE}
 
 
