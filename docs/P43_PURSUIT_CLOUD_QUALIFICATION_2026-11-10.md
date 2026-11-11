@@ -43,6 +43,27 @@ transition before production changes. No extra Minecraft test was run.
 All physical fixtures keep original identities, measured ticks, moving
 Survival player and bounded 4/32 planner/probe caps. No JAR was installed.
 
+An isolated test-only W11 crowd diagnosis `63cd361` retains exactly the
+production `968bb06` source and original 64×480 moving-player geometry,
+adding bounded source-locked nearby-actor Goal/navigation state and physical
+x15..17 cobblestone observations. Source guard and 42/42 lightweight tests
+passed; cloud [42969248417](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969248417)
+was dispatched, without a verified physical verdict yet. Observer overhead
+precludes comparing this run's TPS/MSPT or allocated bytes to historical runs.
+
+Tree canopy has a useful independent width control: wide eight-lane
+single-gap 64-actor test-only
+[42968185855](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968185855)
+passed the actual 1/1 Minecraft GameTest with every original Named crossing
+real unsupported air and a 29.3-block moving Survival target. Narrow
+three-wide leaf approach/two unsupported-gap test-only commit `4a96acb`
+[42968614747](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968614747)
+is **RED** at tick44: original actor20 landed after gap1 but later had no
+foot support at local `(16.778,8,9.319)` with an onGround flag still true.
+Bounding-box minZ≈9.018 exceeded middle crown boundary z9.0. This is not
+yet proof of falling or of crowd-impulse versus steering cause. Do not
+relax acceptance or alter production on the single observed frame alone.
+
 New independent hypothesis **test-only**, not a claimed fix: exact
 `a62346e` on branch `cloud/p43-overshoot-stair-red-20261111` adds 3
 required tests for a six-step staircase that slightly overshoots the target
@@ -51,7 +72,9 @@ ground; old source rejects when side projection is less than required steps.
 Focused [42962288329](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42962288329)
 failed, including a pillar preference rather than the desired first stair.
 Follow-up focused [42963981828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42963981828)
-at test-only `b21d0b5` proved a distinct genuine **fifth-step continuity RED**:
+at experimental `b21d0b5` proved a distinct genuine **fifth-step continuity RED**.
+Unlike test-only `a62346e`, this successor includes a **14-line production
+planner overshoot change**, not yet qualified, relative to `968bb06`:
 five ordered supports were built and physically touched by the solo actor;
 at tick150, with the actual moving Survival player still live, fresh
 `certifyFrontWallTopOut` returned a backward PLACE_STEP (local support
@@ -62,7 +85,7 @@ The final real fixture contained six cobblestone blocks but only five
 failed. Keep this RED and distinguish physical solo catch from reusable
 shared ascent. A direction/continuation owner-level correction requires
 live revalidation, not a relaxed success threshold. No production change
-or release result is established by these test-only experiments.
+is qualified or release result established by these isolated experiments.
 **Release remains closed pending reproducible crowd ascent and resources.**
 
 ## Latest verified isolated integration (late 2026-11-10): 515/515 green; crowd cliff/terrace fail

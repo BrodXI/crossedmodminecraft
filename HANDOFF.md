@@ -55,6 +55,27 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   individual route decisions still need a dedicated first-wrong-transition
   witness. Retained artifact `crossed-64-w11-145`, original source commit
   `968bb06`, no fixture changes or physical rerun.
+- **Isolated W11 cause-capture**, not a production fix: branch
+  `worker/p43-w11-stairdiag-prime-20261111` commit `63cd361`, checked-out
+  `src` tree identical to `968bb06`, adds only a manual workflow override
+  plus test-only Python observer/harness checks. Bounded actual-nearby-actor
+  Goal/debug navigation states and physical x15..17 cobblestone snapshots
+  during the unchanged original 64×480 W11. Source guard and **42/42 Python
+  tests passed**; dispatched cloud
+  [42969248417](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969248417),
+  outcome not yet verified. Additional observer overhead invalidates any
+  independent performance A/B claim from this diagnostic.
+- **Crowded leaf crown** test-only source identical to `98f5269`:
+  initial wide eight-lane single-gap 64-actor
+  [42968185855](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968185855)
+  passed 1/1 required GameTest with 64/64 actual unsupported-air crossings.
+  Narrow three-wide leaf neck, two ordered two-cell gaps test-only commit
+  `4a96acb` [42968614747](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968614747)
+  is genuine physical RED at t44 for original actor20 after first gap:
+  middle-grounded=true, position `(16.778,8,9.319)`, onGround=true but
+  minZ≈9.018 exceeded middle leaf crown boundary z9.0. Could be a
+  transient airborne transition rather than actual fall; need bounded
+  collision/velocity/neighbor trace before changing production.
 - **Unchanged bounded real terrace** exact source
   [42961094785](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961094785)
   valid 480 ticks, 64 original identities and physical runner phases:
@@ -89,9 +110,12 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   roof. Focused cloud
   [42962288329](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42962288329)
   **FAILED** (including a pillar-preference regression). Later separate
-  focused test-only run
+  focused experimental-source run
   [42963981828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42963981828)
-  at `b21d0b5` also **FAILED**, but proved a narrower real continuity issue:
+  at `b21d0b5` also **FAILED**, but proved a narrower real continuity issue.
+  Unlike original test-only `a62346e`, this `b21d0b5` successor carries
+  an **unqualified 14-line production planner change** attempting a bounded
+  two-block target-side overshoot; it is NOT source-identical to `968bb06`:
   at physical tick150 the original builder had committed and grounded on the
   first five monotonically rising supports. Its fresh certificate then chose
   a *backward* PLACE_STEP toward the previous side (from local `(5,7,11)` to
