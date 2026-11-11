@@ -94,12 +94,22 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                 c.assertTrue(initialForwardPrefix >= 4 && placed >= 5,
                         "builder must actually construct the supported side ascent, not a private column");
                 builderUpper[0] = tick;
+                CrossedNomad.LOGGER.info("P43_W11_FOUR_RELEASE tick={} first={} second={} firstBudget={} secondBudget={} firstRecovery={} secondRecovery={}",
+                        tick, a.getPos(), b.getPos(), a.getBuildBlockBudgetDebugSummary(),
+                        b.getBuildBlockBudgetDebugSummary(), a.getNextBuildBlockRecoveryTick(),
+                        b.getNextBuildBlockRecoveryTick());
                 for (NamedCrewCrossedEntity follower : List.of(a, b)) {
                     follower.setAiDisabled(false);
                     follower.setTarget(player);
                 }
             }
             if (builderUpper[0] >= 0) {
+                if (tick % 30 == 0 || a.getBuildBlocksAvailable() != 0 || b.getBuildBlocksAvailable() != 0) {
+                    CrossedNomad.LOGGER.info("P43_W11_FOUR_FOLLOWERS tick={} first={} ground={} budget={} state={} second={} ground={} budget={} state={}",
+                            tick, a.getPos(), a.isOnGround(), a.getBuildBlockBudgetDebugSummary(),
+                            a.getTraversalGoal().getDebugStateKey(), b.getPos(), b.isOnGround(),
+                            b.getBuildBlockBudgetDebugSummary(), b.getTraversalGoal().getDebugStateKey());
+                }
                 c.assertTrue(a.getBuildBlocksAvailable() == 0 && b.getBuildBlocksAvailable() == 0,
                         "original followers must traverse without fresh material");
                 if (aUpper[0] < 0 && a.isOnGround() && a.getBlockPos().getY() >= deckY
