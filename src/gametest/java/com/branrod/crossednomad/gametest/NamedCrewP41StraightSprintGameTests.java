@@ -184,6 +184,93 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_rear_owned_segment_reversal", tickLimit = 100, required = true)
+    public void p43RearOwnedSegmentSprintsBeforeTwentyAndRevokesOnReversal(TestContext c) {
+        rearSegment(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_rear_owned_segment_obstruction", tickLimit = 100, required = true)
+    public void p43RearOwnedSegmentRevokesBeforeNewWall(TestContext c) {
+        rearSegment(c, true);
+    }
+
+    private static void rearSegment(TestContext c, boolean obstruct) {
+        floor(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5D, 2, 7.5D)), -90, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        player.setSprinting(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(mob);
+        GameTestEntityAccess.clearTargetGoals(mob);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(2.5D, 2, 7.5D)), -90, 0);
+        mob.setPersistent();
+        mob.setOnGround(true);
+        mob.refreshBuildBlockBudget();
+        mob.setTarget(player);
+        int[] eligible = {0}, grant = {-1}, sprintAtGrant = {0};
+        Vec3d[] last = {mob.getPos()};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            var goal = mob.getTraversalGoal();
+            Path path = mob.getNavigation().getCurrentPath();
+            double gap = mob.distanceTo(player);
+            c.assertTrue(mob.isAlive() && mob.getTarget() == player && !player.isCreative()
+                    && !player.isSpectator() && mob.getPos().subtract(last[0]).length() <= 1.15
+                    && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "real rear pursuit must retain its target and physical collision envelope");
+            last[0] = mob.getPos();
+            if (grant[0] < 0) {
+                boolean witness = false;
+                if (gap > 20 && goal.isPhase3ADirectPlayerBearingAllowed() && path != null
+                        && mob.isOnGround() && player.isOnGround() && player.isSprinting()
+                        && mob.isPhase3ASafeFastGround(player)
+                        && mob.getMoveControl() instanceof CrossedGroundMoveControl control) {
+                    int start = path.getCurrentNodeIndex();
+                    BlockPos first = path.getNode(start).getBlockPos();
+                    for (int i = start + 1; i < Math.min(path.getLength(), start + 24); i++) {
+                        BlockPos node = path.getNode(i).getBlockPos();
+                        if (node.getY() != first.getY() || node.getZ() != first.getZ()) break;
+                        double distance = mob.getPos().distanceTo(Vec3d.ofBottomCenter(node));
+                        if (distance > 20) break;
+                        if (distance >= 10 && node.getX() > mob.getX()
+                                && control.hasCertifiedLevelGroundCorridorTo(Vec3d.ofBottomCenter(node))) {
+                            witness = true; break;
+                        }
+                    }
+                }
+                eligible[0] = witness ? eligible[0] + 1 : 0;
+                if (eligible[0] >= 4) {
+                    c.assertTrue(mob.isSprinting() && goal.getStraightSprintTicks() > 0,
+                            "four consecutive live owned straight segment ticks must grant sprint before 20: gap="
+                                    + gap + " tick=" + tick + " " + goal.getDebugSummary());
+                    grant[0] = tick;
+                    sprintAtGrant[0] = goal.getStraightSprintTicks();
+                    CrossedNomad.LOGGER.info("P43_REAR_SEGMENT_GRANT obstruct={} tick={} gap={} sprintTicks={}",
+                            obstruct, tick, gap, sprintAtGrant[0]);
+                    if (obstruct) {
+                        int wallX = mob.getBlockX() + 5;
+                        for (int z = mob.getBlockZ() - 6; z <= mob.getBlockZ() + 6; z++)
+                            for (int y = mob.getBlockY(); y <= mob.getBlockY() + 4; y++)
+                                c.getWorld().setBlockState(new BlockPos(wallX, y, z), Blocks.BEDROCK.getDefaultState());
+                    }
+                }
+            } else {
+                c.assertTrue(gap > 20, "revoke must be tested outside full-target range");
+                c.assertTrue(!mob.isSprinting() && goal.getStraightSprintTicks() == sprintAtGrant[0],
+                        "segment sprint must revoke on actual runner reversal or newly obstructed route");
+                if (tick >= grant[0] + 3) {
+                    CrossedNomad.LOGGER.info("P43_REAR_SEGMENT_REVOKED obstruct={} tick={} gap={} sprintTicks={}",
+                            obstruct, tick, gap, goal.getStraightSprintTicks());
+                    mob.discard(); player.discard(); c.complete(); return;
+                }
+            }
+            player.move(MovementType.SELF, new Vec3d(grant[0] >= 0 && !obstruct ? -.15 : .10, -.08, 0));
+            if (tick >= 40) c.throwGameTestException("no sustained real owned rear segment: " + goal.getDebugSummary());
+        });
+    }
+
     private static void floor(TestContext c) {
         for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
             c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
