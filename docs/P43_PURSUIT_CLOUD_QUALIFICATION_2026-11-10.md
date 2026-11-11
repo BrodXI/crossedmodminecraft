@@ -1,5 +1,87 @@
 # P43 pursuit cloud qualification, 2026-11-10
 
+## Latest verified isolated integration (late 2026-11-10): 515/515 green; crowd cliff/terrace fail
+
+The latest independently staged (not deployed) GitHub source is
+`cloud/p43-verified-water-stair-20261110`, exact
+`98f52698249b4d50cf0a885f0fd6702ca7edd015`, built upon prior combined
+`6d99e47` with exact wet intermediate exit thrust/safety and independently
+qualified front-wall stair admission/recertification/safety. The active source
+and tests remain isolated from canonical staging, default branch and installed
+Prism JAR. Full cloud Java build/JUnit
+[42950212275](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950212275)
+**SUCCESS**; full Minecraft
+[42950215343](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950215343)
+**515/515 required GameTests passed** with no test relaxation. An independent
+read-only owner-authority review of the manual `CrossedGroundMoveControl`
+merge found no blocking error. The unchanged 4/tick planner and 32/tick probe
+limits were observed in 64-actor stress.
+
+| Exact 98f5269 physical scenario | Within 10 actor-ticks/samples | Verdict |
+| --- | ---: | --- |
+| 64-water v2 [42950221789](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950221789) | 16,831/30,720 (54.79%) | Valid original 480 ticks; 64/64 physically enter, swim and exit |
+| 64 flat same-host BA, control `60bc754` [42950547925](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950547925) | control 20,346/30,720 (66.23%) → 25,739/30,720 (83.79%) | Both valid; all 64 eventually catch |
+| 64 water v2 same-host AB, control `6d99e47` [42950461324](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950461324) | control 12,158/30,720 (39.58%) → 15,561/30,720 (50.65%) | Both valid; all 64 exit |
+| W11 unchanged [42950218635](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950218635) | 0/30,720 | Valid physical fixture, no upper actors, **pursuit blocker** |
+| Terrace64-bounded unchanged [42950225399](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950225399) | 0/30,720 | Valid physical fixture, no upper actors, **pursuit blocker** |
+| Natural dark [42950804517](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950804517) | 213/213 eligible | Single actual Named; fixture qualified |
+| Natural birch [42950807882](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950807882) | 354/354 eligible | Single actual Named; fixture qualified |
+| Natural mountain [42950810890](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950810890) | 235/235 eligible | Single actual Named; fixture qualified |
+| Natural steep 11-block relief [42950813993](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950813993) | 391/429 (91.14%) | Single actual Named; fixture qualified |
+
+The water matched AB changes allocation **6.250 → 5.464 MB/tick**, mean
+heap **551.6 → 505.9 MB**, P95 MSPT **120.90 → 116.45 ms**, but P99
+**189.31 → 225.95 ms (worse)** and mean MSPT 42.53 → 43.70 ms (worse).
+The flat matched BA changes allocation **4.713 → 4.323 MB/tick**, mean MSPT
+**50.28 → 45.46 ms**, P95 **121.53 → 95.38 ms**, P99 **201.99 → 159.77
+ms**, mean heap **454.2 → 463.3 MB (worse)** and TPS **18.75 → 18.49
+(worse)**. Each is one same-host pair, not a repeatability or universal TPS
+claim. Additional exact matched W11
+[42951111251](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951111251)
+and terrace-bounded
+[42951115424](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951115424)
+were dispatched and require outcome recovery. The single-run terrace figure
+6.305 TPS and mean 155.13 MSPT demonstrates a continuing severe bottleneck,
+not an improvement. The four natural trials have exact same source SHA256
+`5d6dbc187bd04792320ccad4df598785ed2ff9f86421225464b068d84e3fd204`.
+
+**New paired status and adverse metric.** Original terrace AB
+[42951115424](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951115424)
+is fully qualified for both arms but within10/upper remain 0/30,720 and 0.
+Control→candidate TPS **9.579→8.814**, mean MSPT **101.79→110.81ms**,
+P95 **270.58→277.83ms**, P99 **388.78→411.32ms**, allocation
+**37.939→46.451MB/tick**, mean heap **556.2→582.7MB**. This rejects any
+claim of universal performance improvement; repeat BA
+[42951972962](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951972962)
+was dispatched for reproducibility. Original W11 AB
+[42951111251](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951111251)
+is **INVALID**, NOT an A/B result: the candidate's real Survival player left
+the unchanged upper-deck z-bound at `(55.1083,84,4.2011)` (max 3.5) and
+the physical driver correctly aborted; the control was qualified (109/30,720
+near10, 204 upper). Keep the preserved failed artifact and exact bounds;
+single source-identical BA retry
+[42952120416](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952120416)
+is the only next W11 pair. Water BA repetition
+[42951965684](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951965684)
+and flat AB repetition
+[42951969492](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951969492)
+were dispatched but not yet concluded at this recording.
+
+Further causal work remains independent and **not integrated**: W11 actor38
+six-step floor stair first two support cells were physically occupied by other
+original Named for every one of 51 consecutive source samples; the existing
+side-projection test separately rejects a geometrically supported overshoot
+and return, so removing the projection gate alone cannot solve the crowd.
+Terrace M55/M23/M47 show first admitted-but-empty terrain plan after the
+front-wall face gate; `findFrontWallTopOut` appears to plan a y83 walk into a
+solid y83 terrace block when a safe y84 crown is needed. Runtime voxel/native
+route investigation and autonomous RED are required before modifying the
+planner. A separate completed-stair follower-reuse candidate is still under
+strict live geometry/revision validation. Do not merge rejected shared-wait
+cadence candidate `cd652d0`, which severely worsens matched W11 allocation
+and TPS despite logical tests passing. **No release or installation** is
+authorized by these partial gains.
+
 Working branch: `cloud/p43-exhausted-budget-cadence-20261110` (successor to
 `cloud/p43-pursuit-combined-20261110`). This is an integrated
 engineering candidate, not a release. All Java/Minecraft qualification in this
