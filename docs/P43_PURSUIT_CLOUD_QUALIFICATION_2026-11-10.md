@@ -53,8 +53,17 @@ commit; corrected verifier compares immutable Git `HEAD:src` tree with exact
 historical `4c33601ee6f287b2e0bfbacaeabb0d32ee26bc6f`, and **43/43
 lightweight tests** pass. Corrected cloud
 [42969565504](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969565504)
-dispatched, physical verdict not yet verified. Observer overhead
-precludes comparing this run's TPS/MSPT or allocated bytes to historical runs.
+**SUCCESS**, original 480 consecutive measured ticks, 64 original moving
+Survival actor identities, but 0/30,720 near10 and zero upper. It recorded
+2,668 near-wall samples and 67 actual cobblestone observations at only
+**two unique cells `(17,77,-11)` and `(17,77,-5)`**, both Y77; no six-step
+staircase in the sample region. Stationary slots30/31 at wall X17.7 each
+recorded 25/37 last `USABLE` probes while actual navigation idle/no current
+path and no building, even as probeCount advanced 31→132. Other builders
+repeatedly initiate `PILLAR_UP` then cancel after objective drift. Suspected
+stale-useful partial/side-stair occupancy remains an **unproven cause**;
+`docs/P43_W11_STAIR_DIAGNOSTIC_2026-11-11.md` documents bounds and the
+needed physical RED. Observer overhead precludes resource A/B comparisons.
 
 Tree canopy has a useful independent width control: wide eight-lane
 single-gap 64-actor test-only

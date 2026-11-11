@@ -68,8 +68,17 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   `4c33601ee6f287b2e0bfbacaeabb0d32ee26bc6f` survives shallow clone
   without weakening content matching, and **43/43 Python tests passed**.
   Corrected cloud [42969565504](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969565504)
-  dispatched; physical outcome pending verification. Observer overhead invalidates any
-  independent performance A/B claim from this diagnostic.
+  **SUCCESS** on exact `c49b923`, 480 original 64-actor moving Survival ticks,
+  but physical proximity **0/30,720 within10 and 0 upper**. The 2,668
+  bounded actor records and 67 support samples reveal only **two unique
+  actual cobblestone cells `(17,77,-11)` and `(17,77,-5)`** in sampled
+  x15..17/y77..83/z±15 region, no higher cobblestone / reusable climb.
+  Stalled slot30/31 X17.7/Y77 had 25 of 37 sampled *last* probes `USABLE`
+  while navigation idle/path absent, no construction (probeCount31→132);
+  others attempt `PILLAR_UP` and cancel after target drift. These are
+  correlations, **not proof** of a faulty fresh partial or legal available
+  stair. Full details `docs/P43_W11_STAIR_DIAGNOSTIC_2026-11-11.md`.
+  Instrumentation overhead invalidates any performance A/B claim.
 - **Crowded leaf crown** test-only source identical to `98f5269`:
   initial wide eight-lane single-gap 64-actor
   [42968185855](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968185855)
