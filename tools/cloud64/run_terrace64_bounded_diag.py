@@ -10,6 +10,17 @@ BASE="1cb9e7b23b3c87e2b906f707fe28f4fab5afae74"
 once=w11.once
 
 
+def stage_fixture_with_geometry_tail(source):
+    staged=bounded.stage_fixture(source)
+    # Preserve the exact geometry and original 480-tick observer window.
+    # The atomic CSV close has already happened before this read-only tail;
+    # keep the world alive long enough to reproduce ticks 859/862/866.
+    return once(staged,'        cmd(r,"debug stop")', '''        while (tick(r) or 0) < 870:
+            time.sleep(0.10)
+        print("TERRACE_GEOMETRY_POST_WINDOW",tick(r),flush=True)
+        cmd(r,"debug stop")''')
+
+
 def trace_goal(s):
     # Read-only exact branch census. Split only the existing short-circuit
     # predicate; never call a planner or perform a second admission.
@@ -208,12 +219,16 @@ def trace_goal(s):
                 terraceGeometryPath(world, fresh));
         if (now == 859L) {
             // These are actual constructed stair stands from the locked fixture:
-            // bottom landing (54,78,0), and upper landing (43,83,0).
+            // lower floor beyond the wall (55,77,0), stair bottom (54,78,0),
+            // and upper stair landing (43,83,0).
             Path bottom = CrossedNaturalPathProbe.findFreshPathTo(this.mob, new BlockPos(54, 78, 0), 0);
+            Path beyond = CrossedNaturalPathProbe.findFreshPathTo(this.mob, new BlockPos(55, 77, 0), 0);
             Path upper = CrossedNaturalPathProbe.findFreshPathTo(this.mob, new BlockPos(43, 83, 0), 0);
-            CrossedNomad.LOGGER.info("[TerraceStairProbe] tick={} bottom={} safe={} nodes={} upper={} safe={} nodes={}",
+            CrossedNomad.LOGGER.info("[TerraceStairProbe] tick={} bottom={} safe={} nodes={} beyond={} safe={} nodes={} upper={} safe={} nodes={}",
                     now, groundPursuitPathReceipt(bottom), bottom != null && isSafe(bottom),
-                    terraceGeometryPath(world, bottom), groundPursuitPathReceipt(upper),
+                    terraceGeometryPath(world, bottom), groundPursuitPathReceipt(beyond),
+                    beyond != null && isSafe(beyond), terraceGeometryPath(world, beyond),
+                    groundPursuitPathReceipt(upper),
                     upper != null && isSafe(upper), terraceGeometryPath(world, upper));
             CrossedNomad.LOGGER.info("[TerraceTerrain] tick={} columns={}", now, terraceLocalTerrain(world));
             CrossedNomad.LOGGER.info("[TerraceLane] tick={} staticSamples={}", now, terraceLowerLaneGeometry(world));
@@ -230,7 +245,7 @@ def trace_goal(s):
 def patches():
     paths,sites=bounded.patches()
     paths[w11.GOAL]=trace_goal(paths[w11.GOAL])
-    return paths,{**sites,"diagnostic":"all64 front-wall decision trace plus V7M0 exact local VoxelShape/body collision, entity occupancy, support samples and read-only vanilla probes to real bottom/top terrace stair stands at ticks859/862/866; same fixture",
+    return paths,{**sites,"diagnostic":"all64 front-wall decision trace plus V7M0 exact local VoxelShape/body collision, entity occupancy, support samples and read-only vanilla probes to real lower landing, stair bottom and upper stair stands at ticks859/862/866; original 480-tick window unchanged; read-only post-window tail to world tick870",
                   "exact_production_base":BASE}
 
 
@@ -239,9 +254,10 @@ def main():
     p=argparse.ArgumentParser(); p.add_argument("--verify-only",action="store_true"); a=p.parse_args()
     subprocess.run(["git","diff","--exit-code",BASE,"--","src","research"],cwd=cloud.ROOT,check=True)
     if a.verify_only:
+        compile(stage_fixture_with_geometry_tail(bounded.original()),"terrace64_bounded_geometry_fixture.py","exec")
         _,sites=patches(); print("TERRACE64_BOUNDED_DIAG_LOCKS_OK",json.dumps(sites))
     else:
-        w11.run(fixture_source=bounded.original(),fixture_stage=bounded.stage_fixture,
+        w11.run(fixture_source=bounded.original(),fixture_stage=stage_fixture_with_geometry_tail,
                 observer_patches=patches,summarizer=bounded.summarize,fixture_lock=bounded.LOCK)
 
 
