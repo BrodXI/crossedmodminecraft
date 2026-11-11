@@ -271,6 +271,66 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_rear_owned_segment_corner", tickLimit = 100, required = true)
+    public void p43RearOwnedSegmentDoesNotSprintIntoShortPhysicalCorner(TestContext c) {
+        floor(c);
+        // A real wall with walkable bypasses, not an artificial Path. Any
+        // straight first leg from the initial stand must turn within 10 blocks.
+        wall(c, 12, 4, 10);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5D, 2, 7.5D)), -90, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        player.setSprinting(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(mob);
+        GameTestEntityAccess.clearTargetGoals(mob);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(2.5D, 2, 7.5D)), -90, 0);
+        mob.setPersistent(); mob.setOnGround(true); mob.refreshBuildBlockBudget(); mob.setTarget(player);
+        int[] witnessed = {0};
+        Vec3d[] last = {mob.getPos()};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            var goal = mob.getTraversalGoal();
+            Path path = mob.getNavigation().getCurrentPath();
+            double gap = mob.distanceTo(player);
+            if (gap > 20 && goal.isPhase3ADirectPlayerBearingAllowed() && path != null
+                    && mob.isOnGround() && player.isOnGround() && player.isSprinting()) {
+                int start = path.getCurrentNodeIndex();
+                if (start + 2 < path.getLength()) {
+                    BlockPos a = path.getNode(start).getBlockPos();
+                    BlockPos b = path.getNode(start + 1).getBlockPos();
+                    int sx = b.getX()-a.getX(), sz = b.getZ()-a.getZ();
+                    for (int i = start + 2; i < Math.min(path.getLength(), start + 24); i++) {
+                        BlockPos n = path.getNode(i).getBlockPos();
+                        if (n.getY() != b.getY() || n.getX()-b.getX() != sx || n.getZ()-b.getZ() != sz) {
+                            double runway = mob.getPos().distanceTo(Vec3d.ofBottomCenter(b));
+                            if (runway < 10.0D) {
+                                witnessed[0]++;
+                                c.assertTrue(!mob.isSprinting() && goal.getStraightSprintTicks() == 0,
+                                        "a real owned route that turns inside stopping reserve cannot grant rear sprint");
+                                if (witnessed[0] >= 4) {
+                                    CrossedNomad.LOGGER.info("P43_REAR_SEGMENT_CORNER tick={} gap={} runway={} witnesses={}",
+                                            tick, gap, runway, witnessed[0]);
+                                    mob.discard(); player.discard(); c.complete(); return;
+                                }
+                            }
+                            break;
+                        }
+                        b = n;
+                    }
+                }
+            }
+            c.assertTrue(mob.isAlive() && mob.getTarget() == player
+                    && mob.getPos().subtract(last[0]).length() <= 1.15
+                    && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "corner denial must preserve actual pursuit collision safety");
+            last[0] = mob.getPos();
+            player.move(MovementType.SELF, new Vec3d(.10, -.08, 0));
+            if (tick >= 40) c.throwGameTestException("no real owned short corner witness: " + goal.getDebugSummary());
+        });
+    }
+
     private static void floor(TestContext c) {
         for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
             c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
