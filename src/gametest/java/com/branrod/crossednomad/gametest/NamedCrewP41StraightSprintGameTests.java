@@ -42,6 +42,66 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         run(c, "S41_03", 110, 30);
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_sprint_early_owned_walk", tickLimit = 180, required = true)
+    public void p43CertifiedOwnedWalkClosesSprintGapWithoutV3LeaseDelay(TestContext c) {
+        floor(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(23.5D, 2.0D, 10.5D)), -90, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        player.setSprinting(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(4, 2, 4));
+        GameTestEntityAccess.restoreDefaultGoals(mob);
+        GameTestEntityAccess.clearTargetGoals(mob);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(4.5D, 2.0D, 4.5D)), -90, 0);
+        mob.setPersistent();
+        mob.setOnGround(true);
+        mob.refreshBuildBlockBudget();
+        mob.setTarget(player);
+        final int[] firstEligible = {-1}, consecutive = {0}, initialSprint = {-1};
+        final Vec3d[] last = {mob.getPos()};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            var goal = mob.getTraversalGoal();
+            double gap = mob.distanceTo(player);
+            boolean eligible = goal.isPhase3ADirectPlayerBearingAllowed()
+                    && mob.isOnGround() && player.isOnGround() && player.isSprinting()
+                    && mob.isPhase3ASafeFastGround(player) && gap >= 6.0D && gap <= 20.0D
+                    && mob.getMoveControl() instanceof CrossedGroundMoveControl control
+                    && control.hasCertifiedLevelGroundCorridorTo(player.getPos());
+            if (eligible) {
+                if (firstEligible[0] < 0) {
+                    firstEligible[0] = tick;
+                    initialSprint[0] = goal.getStraightSprintTicks();
+                }
+                consecutive[0]++;
+                if (consecutive[0] >= 4) {
+                    c.assertTrue(mob.isSprinting() && goal.getStraightSprintTicks() > initialSprint[0],
+                            "a sustained certified owned complete walk must start its existing sprint within four ticks; "
+                                    + "first=" + firstEligible[0] + " tick=" + tick + " gap=" + gap
+                                    + " sprint=" + goal.getStraightSprintTicks() + " " + goal.getDebugSummary());
+                    CrossedNomad.LOGGER.info("P43_EARLY_OWNED_SPRINT first={} grant={} gap={} ticks={}",
+                            firstEligible[0], tick, gap, goal.getStraightSprintTicks());
+                    mob.discard(); player.discard(); c.complete(); return;
+                }
+            } else {
+                consecutive[0] = 0;
+                firstEligible[0] = -1;
+            }
+            c.assertTrue(mob.isAlive() && mob.getTarget() == player && !player.isCreative()
+                    && !player.isSpectator() && mob.getPos().subtract(last[0]).length() <= 1.15D
+                    && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "the real grounded pursuit must remain physically safe and retain its Survival target");
+            last[0] = mob.getPos();
+            // Real supported diagonal runner motion; no forced actor speed, position or lease.
+            double dx = tick < 25 ? .12D : -.05D;
+            player.move(MovementType.SELF, new Vec3d(dx, -.08D, -.025D));
+            if (tick >= 130) {
+                c.throwGameTestException("never witnessed four consecutive certified owned-walk ticks: " + goal.getDebugSummary());
+            }
+        });
+    }
+
     private static void floor(TestContext c) {
         for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
             c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
