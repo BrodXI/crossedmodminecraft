@@ -34,6 +34,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         Vec3d[] previous = {named.getPos()};
         boolean[] sawSwim = {false};
         int[] dryTicks = {0};
+        int[] elapsed = {0};
         double[] dryStartX = {0};
         c.runAtEveryTick(() -> {
             try {
@@ -43,13 +44,23 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 // The runner leaves before the pursuer is within the existing
                 // eight-block exit-search radius. All movement is collision-limited.
                 if (sawSwim[0]) {
-                    double dx = r.x < 28.0 ? 0.23 : 0.0;
+                    double dx = r.x < 28.0 && (r.x < 22.0 || r.y >= 6.0) ? 0.23 : 0.0;
                     double dy = r.x < 24.0 && r.y < 6.05 ? 0.14 : 0.0;
                     runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
                 }
                 verifyMotion(c, named, previous, budget);
                 c.assertTrue(named.getTarget() == runner && named.isAlive(), "same live pursuit must persist");
-                if (sawSwim[0] && r.x >= 23.0 && r.y >= 5.95 && !runner.isTouchingWater()) {
+                // Mock players are not independently ticking their fluid-contact flags.
+                // Verify the actual live feet cell, as the production Goal does.
+                boolean runnerDry = !c.getWorld().getFluidState(runner.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+                if (++elapsed[0] % 20 == 0 || (dryTicks[0] == 0 && r.x >= 23.0)) {
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_DRY_TRACE t={} runner={} dry={} named={} wet={} swim={} exit={}",
+                            elapsed[0], r, runnerDry, n, named.isTouchingWater(), sawSwim[0], named.getTraversalGoal().isWaterExitActive());
+                }
+                if (elapsed[0] == 60) {
+                    c.assertTrue(sawSwim[0] && dryTicks[0] > 0, "fixture must achieve actual wet pursuit then dry bank within 60 ticks: runner=" + r + " named=" + n);
+                }
+                if (sawSwim[0] && r.x >= 23.0 && r.y >= 5.95 && runnerDry) {
                     if (dryTicks[0]++ == 0) {
                         dryStartX[0] = n.x;
                         c.assertTrue(named.isTouchingWater() && n.x < 15.0,
