@@ -14,6 +14,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import time
 import uuid
 
 import run_cloud64 as cloud
@@ -33,7 +34,7 @@ MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
 RECORDING = "CrossedW11"
-SERVER_MARKER = b"-Dcrossed_nomad.w11_perf=true"
+JVM_PID_RECEIPT = "w11-jvm.pid"
 
 
 def check(value, why):
@@ -71,46 +72,93 @@ def stage_telemetry(source):
                 throw new IOException("Expected unique fresh W11 measurement recording");
             recordings.get(0).dump(measuredProfile);
             if (Files.size(measuredProfile) == 0) throw new IOException("Empty W11 measurement recording");
+            Files.writeString(Path.of("w11-jvm.pid"), Long.toString(ProcessHandle.current().pid()),
+                    java.nio.file.StandardOpenOption.CREATE_NEW);
             Path pending = Path.of("w11-closed.ack.tmp");''')
 
 
-def server_jvm_pid(group, proc_root=Path("/proc"), getpgid=None):
-    """Identify only the marked game JVM in this run's private process group."""
-    if getpgid is None:
-        getpgid = os.getpgid
-    matches = []
-    for entry in proc_root.iterdir():
-        if not entry.name.isdecimal(): continue
-        pid = int(entry.name)
-        try:
-            if getpgid(pid) == group and SERVER_MARKER in (entry/"cmdline").read_bytes().split(b"\0"):
-                matches.append(pid)
-        except OSError:
-            continue
-    check(len(matches) == 1, "Expected one marked server JVM in private process group")
-    return matches[0]
+def server_jvm_identity(runtime, proc_root=Path("/proc"), readlink=os.readlink):
+    """Use the measured JVM's own PID, not Gradle's process group or argv."""
+    raw = (runtime/JVM_PID_RECEIPT).read_text(encoding="utf8").strip()
+    check(raw.isdecimal() and int(raw) > 1, "Invalid measured JVM PID")
+    pid = int(raw)
+    entry = proc_root/str(pid)
+    check(Path(readlink(entry/"cwd")).resolve() == runtime.resolve(), "Measured JVM runtime differs")
+    check(Path(readlink(entry/"exe")).name == "java", "Measured PID is not a Java executable")
+    # Linux proc(5): starttime is field 22. The parenthesized comm may contain spaces.
+    fields = (entry/"stat").read_text(encoding="utf8").rsplit(")", 1)[1].split()
+    check(len(fields) > 19 and fields[19].isdecimal(), "Invalid measured JVM start time")
+    return pid, int(fields[19])
 
 
-def capture_shutdown_threads(proc, evidence):
+def capture_shutdown_threads(runtime, evidence, identity):
     """Best-effort post-measurement diagnostics; never convert a failed stop to success."""
     path = evidence / "shutdown-thread-dump.txt"
     try:
-        pid = server_jvm_pid(proc.pid)
+        check(identity is not None, "Measured JVM identity unavailable before shutdown")
+        check(server_jvm_identity(runtime) == identity, "Measured JVM identity changed before attach")
+        pid, starttime = identity
         result = subprocess.run(["jcmd", str(pid), "Thread.print", "-l"],
                                 capture_output=True, text=True, timeout=20)
-        path.write_text(f"server_pid={pid} exit={result.returncode}\n" +
+        path.write_text(f"server_pid={pid} starttime={starttime} exit={result.returncode}\n" +
                         result.stdout + result.stderr, encoding="utf8")
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+    except (OSError, RuntimeError, ValueError, IndexError, subprocess.TimeoutExpired) as exc:
         path.write_text(f"Shutdown diagnostic unavailable: {type(exc).__name__}: {exc}\n",
                         encoding="utf8")
 
 
-def stop_server(proc):
+def drain_shutdown_tickets(r, evidence, *, clock=time.monotonic, sleep=time.sleep):
+    """Release the ephemeral runner and forced tickets AFTER the final witness.
+
+    Vanilla 1.21.1 can repeatedly requeue a chunk unload during shutdown when
+    its saving future is done but its generation references have not drained.
+    Give ordinary server ticks a bounded opportunity to finish those tasks
+    before requesting a normal save-and-stop. Never change measured gameplay.
+    """
+    check((evidence/"w11-measured-verdict.json").is_file(), "Teardown before measured verdict")
+    receipt = {"minimum_drain_ticks":100, "complete":False, "commands":[]}
+    def command(value):
+        response = r.cmd(value)
+        receipt["commands"].append({"command":value,"response":response})
+        return response
+    def game_tick():
+        response = command("time query gametime")
+        match = re.search(r"(?i)\btime is\s+(\d+)\b", response)
+        check(match is not None, "Cannot verify post-measurement server tick")
+        return int(match.group(1))
+    try:
+        command("player V7P0 stop")
+        command("player V7P0 kill")
+        command("forceload remove all")
+        deadline = clock() + 120
+        start = None
+        while clock() < deadline:
+            players = command("list")
+            match = re.search(r"(?i)\bthere are\s+(\d+)\s+of a max of\s+\d+\s+players online", players)
+            check(match is not None, "Cannot verify ephemeral runner disconnect")
+            tick = game_tick()
+            if int(match.group(1)) == 0:
+                if start is None:
+                    start = tick
+                    receipt["drain_start_tick"] = tick
+                check(tick >= start, "Post-measurement server time regressed")
+                if tick-start >= receipt["minimum_drain_ticks"]:
+                    receipt["drain_end_tick"] = tick
+                    receipt["complete"] = True
+                    break
+            else:
+                start = None
+            sleep(1)
+        check(receipt["complete"], "Post-measurement ticket drain did not finish")
+    finally:
+        (evidence/"shutdown-drain.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf8")
+
+
+def stop_server(proc, evidence):
     from rcon_client import Rcon
     r = Rcon()
     try:
-        # Only after identity/trajectory/CPU measurements; no fixture change.
-        r.cmd("forceload remove all")
+        drain_shutdown_tickets(r,evidence)
         try: r.cmd("stop")
         except (OSError, ConnectionError): pass  # stop may close its socket
     finally:
@@ -277,10 +325,16 @@ def run():
             metrics["source_lock"]=receipt
             metrics["shutdown_qualified"]=False
             (EVIDENCE/"w11-measured-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            identity = None
             try:
-                stop_server(proc)
-            except subprocess.TimeoutExpired:
-                capture_shutdown_threads(proc, EVIDENCE)
+                identity = server_jvm_identity(runtime)
+                (EVIDENCE/"shutdown-jvm-identity.json").write_text(json.dumps({"pid":identity[0],"starttime":identity[1]})+"\n",encoding="utf8")
+            except (OSError, RuntimeError, ValueError, IndexError) as exc:
+                (EVIDENCE/"shutdown-jvm-identity.json").write_text(json.dumps({"unavailable":str(exc)})+"\n",encoding="utf8")
+            try:
+                stop_server(proc,EVIDENCE)
+            except (subprocess.TimeoutExpired, OSError, RuntimeError):
+                capture_shutdown_threads(runtime, EVIDENCE, identity)
                 raise
             metrics["shutdown_qualified"]=True
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
@@ -290,7 +344,7 @@ def run():
                 os.killpg(proc.pid,signal.SIGTERM)
                 try: proc.wait(timeout=25)
                 except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
-            for n in NAMES:
+            for n in (*NAMES,JVM_PID_RECEIPT):
                 if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
             for profile in ("w11-measured.jfr", "server.jfr"):
                 if (runtime/profile).is_file() and (runtime/profile).stat().st_size > 0 and not (EVIDENCE/"server.jfr").exists():

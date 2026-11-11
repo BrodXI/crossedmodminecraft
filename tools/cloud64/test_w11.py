@@ -51,6 +51,38 @@ def make_evidence(root):
 
 
 class W11ContractTests(unittest.TestCase):
+    def test_post_measurement_shutdown_drains_actual_ticks_after_runner_disconnect(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            (root/"w11-measured-verdict.json").write_text("{}")
+            calls=[]; ticks=iter((100,101,150,201)); players=iter((1,0,0,0))
+            class FakeRcon:
+                def cmd(self, value):
+                    calls.append(value)
+                    if value == "list": return f"There are {next(players)} of a max of 20 players online:"
+                    if value == "time query gametime": return f"The time is {next(ticks)}"
+                    return "OK"
+            now=[0]
+            w11.drain_shutdown_tickets(FakeRcon(),root,clock=lambda:now[0],sleep=lambda n:now.__setitem__(0,now[0]+n))
+            receipt=json.loads((root/"shutdown-drain.json").read_text())
+            self.assertEqual(calls[:3],["player V7P0 stop","player V7P0 kill","forceload remove all"])
+            self.assertTrue(receipt["complete"])
+            self.assertEqual((receipt["drain_start_tick"],receipt["drain_end_tick"]),(101,201))
+            self.assertNotIn("stop",calls)
+
+    def test_shutdown_drain_requires_measured_verdict_and_bounded_progress(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); r=unittest.mock.Mock()
+            with self.assertRaisesRegex(RuntimeError,"before measured verdict"):
+                w11.drain_shutdown_tickets(r,root)
+            r.cmd.assert_not_called()
+            (root/"w11-measured-verdict.json").write_text("{}")
+            r.cmd.side_effect=lambda value: "There are 0 of a max of 20 players online:" if value=="list" else "The time is 100"
+            now=[0]
+            with self.assertRaisesRegex(RuntimeError,"did not finish"):
+                w11.drain_shutdown_tickets(r,root,clock=lambda:now[0],sleep=lambda n:now.__setitem__(0,now[0]+60))
+            self.assertFalse(json.loads((root/"shutdown-drain.json").read_text())["complete"])
+
     def test_staging_moves_only_teardown_to_driver(self):
         source=(w11.ASSETS/"fixture.py").read_text(encoding="utf8")
         staged=w11.stage_fixture(source)
@@ -68,28 +100,31 @@ class W11ContractTests(unittest.TestCase):
         self.assertEqual(staged.count('recordings.get(0).dump(measuredProfile)'),1)
         self.assertLess(staged.index('recordings.get(0).dump(measuredProfile)'),
                         staged.index('Files.move(pending, ack,'))
+        self.assertLess(staged.index('ProcessHandle.current().pid()'), staged.index('Files.move(pending, ack,'))
         self.assertIn('recordings.size() != 1 || Files.exists(measuredProfile)',staged)
         self.assertEqual(source[:source.index('public static void dump()')],
                          staged[:staged.index('public static void dump()')])
 
-    def test_shutdown_diagnostic_targets_only_unique_marked_game_jvm(self):
+    def test_shutdown_diagnostic_uses_measured_jvm_pid_and_starttime(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
-            for pid, marker in ((10,w11.SERVER_MARKER),(11,w11.SERVER_MARKER),(12,b"gradle")):
-                entry=root/str(pid); entry.mkdir()
-                (entry/"cmdline").write_bytes(b"java\0"+marker+b"\0")
-            groups={10:1,11:2,12:1}
-            self.assertEqual(w11.server_jvm_pid(1,root,groups.__getitem__),10)
-            groups[11]=1
-            with self.assertRaisesRegex(RuntimeError,"Expected one marked"):
-                w11.server_jvm_pid(1,root,groups.__getitem__)
+            runtime=root/"run"; runtime.mkdir()
+            (runtime/w11.JVM_PID_RECEIPT).write_text("10")
+            entry=root/"10"; entry.mkdir()
+            (entry/"stat").write_text("10 (java) S " + "0 "*18 + "12345 0")
+            links={entry/"cwd":str(runtime),entry/"exe":str(root/"bin"/"java")}
+            self.assertEqual(w11.server_jvm_identity(runtime,root,links.__getitem__),(10,12345))
+            links[entry/"cwd"]=str(root)
+            with self.assertRaisesRegex(RuntimeError,"runtime differs"):
+                w11.server_jvm_identity(runtime,root,links.__getitem__)
 
     def test_shutdown_diagnostic_failure_is_retained(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d)
-            with patch.object(w11,"server_jvm_pid",side_effect=RuntimeError("ambiguous JVM")):
-                w11.capture_shutdown_threads(type("Process",(),{"pid":1})(),root)
-            self.assertIn("ambiguous JVM",(root/"shutdown-thread-dump.txt").read_text(encoding="utf8"))
+            with patch.object(w11,"server_jvm_identity",return_value=(10,12346)), patch.object(w11.subprocess,"run") as attach:
+                w11.capture_shutdown_threads(root,root,(10,12345))
+                attach.assert_not_called()
+            self.assertIn("identity changed",(root/"shutdown-thread-dump.txt").read_text(encoding="utf8"))
 
     def test_exact_assets_and_all_goal_sites(self):
         _, sites=w11.patches()
