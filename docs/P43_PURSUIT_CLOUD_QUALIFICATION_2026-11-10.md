@@ -543,5 +543,28 @@ and forced tickets after the measured verdict/final UUID witness, verifies
 zero players and at least 100 normal game ticks, then requires normal stop
 and process exit0 as before. 29/29 contracts; cloud lifecycle
 [42932907846](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932907846)
-is pending. No fixture, measurement, or production behavior changes; no
-claim that the shutdown problem has been fixed until actual exit succeeds.
+completed SUCCESS: fixture and shutdown both qualified, actual zero players,
+forced tickets unmarked, post-measure tick825 -> 961 (136 normal ticks),
+normal process exit0. Control gameplay remained zero upper/near10; TPS11.567,
+mean MSPT84.052, allocation14.851 MB/tick, runner132.836 blocks. No fixture,
+measurement, or production behavior changes; this is one confirmed clean
+lifecycle, not a claim that all future shutdowns are infallible.
+
+The `a2ff4ee` early sprint successor is based on the exact failing full
+diagnostic `35e8e1d` [42932662168](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932662168):
+at test t10/11 exact owner, player, distance, broad ground and full live
+corridor gates were all true, but `isComplete(ownedPath,objective)` false.
+Old endpoint center lagged the moving player by >2.2 blocks, outside the
+current 1.5-block melee endpoint bound. Direct bearing already requires
+the exact live owned non-task path to reach its target. The candidate retains
+`isSafe(ownedPath)` and full current <=20-block corridor rather than imposing
+the obsolete endpoint check; no speed, range or route-selection change.
+Unchanged full gate [42933475623](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933475623)
+pending; no production integration until green.
+
+Stair continuation `fc1773c` [42933237789](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933237789)
+is still RED but advances the identical physical fixture from one paid
+support to three (t23,58,86, materials16->13). At t100 a new probe becomes
+USABLE, then actor falls lower t120 and starts unrelated pillar t142. Need
+exact route-choice trace before further changes. No suppression of valid
+complete paths or fixture weakening.
