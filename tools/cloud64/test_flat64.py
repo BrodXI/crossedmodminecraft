@@ -5,6 +5,8 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+import subprocess
 import uuid
 
 import run_flat64 as w11
@@ -85,6 +87,58 @@ class Flat64ContractTests(unittest.TestCase):
             with (root/w11.NAMES[0]).open("a",encoding="utf8") as f: f.write("bad\n")
             with self.assertRaisesRegex(RuntimeError,"sizes differ"):
                 w11.closed(root)
+
+    def test_profile_snapshot_precedes_ack_and_preserves_observer(self):
+        source=(w11.ASSETS/"W11PerfTelemetry.java").read_text(encoding="utf8")
+        staged=w11.stage_telemetry(source)
+        self.assertEqual(staged.count("recordings.get(0).dump(measuredProfile)"),1)
+        self.assertLess(staged.index("recordings.get(0).dump(measuredProfile)"),
+                        staged.index("Files.move(pending, ack,"))
+        self.assertIn("recordings.size() != 1 || Files.exists(measuredProfile)",staged)
+        self.assertEqual(source[:source.index("public static void dump()")],
+                         staged[:staged.index("public static void dump()")])
+        with self.assertRaisesRegex(RuntimeError,"Unexpected instrumentation anchor"):
+            w11.stage_telemetry(staged.replace('Path pending = Path.of("w11-closed.ack.tmp");',''))
+
+    def test_measured_profile_only_not_exit_recording(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); evidence=root/"evidence"; evidence.mkdir()
+            (root/"server.jfr").write_bytes(b"exit recording")
+            with self.assertRaisesRegex(RuntimeError,"Missing in-JVM"):
+                w11.retain_measured_profile(root,evidence)
+            (root/"w11-measured.jfr").write_bytes(b"measured recording")
+            w11.retain_measured_profile(root,evidence)
+            self.assertEqual((evidence/"server.jfr").read_bytes(),b"measured recording")
+
+    def test_shutdown_timeout_remains_failure_and_requests_dump(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); proc=Mock()
+            proc.wait.side_effect=subprocess.TimeoutExpired("server",90)
+            with patch.object(w11,"teardown_dump") as dump:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    w11.require_clean_shutdown(proc,root)
+                dump.assert_called_once_with(proc,root)
+            self.assertEqual(json.loads((root/"shutdown-status.json").read_text()),
+                             {"clean_shutdown":False,"reason":"timeout"})
+            proc.wait.side_effect=None
+            proc.wait.return_value=1
+            with self.assertRaisesRegex(RuntimeError,"did not stop cleanly"):
+                w11.require_clean_shutdown(proc,root)
+            self.assertFalse(json.loads((root/"shutdown-status.json").read_text())["clean_shutdown"])
+            proc.wait.return_value=0
+            w11.require_clean_shutdown(proc,root)
+            self.assertTrue(json.loads((root/"shutdown-status.json").read_text())["clean_shutdown"])
+
+    def test_teardown_targets_only_unique_marked_private_jvm(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); groups={10:10,11:10,12:12,13:10}
+            for pid,args in ((10,b"gradle"),(11,b"java\0"+w11.SERVER_MARKER),
+                             (12,b"java\0"+w11.SERVER_MARKER),(13,b"java\0unmarked")):
+                p=root/str(pid); p.mkdir(); (p/"cmdline").write_bytes(args+b"\0")
+            self.assertEqual(w11.server_jvm_pid(10,root,groups.__getitem__),11)
+            (root/"13"/"cmdline").write_bytes(w11.SERVER_MARKER+b"\0")
+            with self.assertRaisesRegex(RuntimeError,"Expected one marked"):
+                w11.server_jvm_pid(10,root,groups.__getitem__)
 
     def test_cpu_window_excludes_other_samples(self):
         def sample(time, user):

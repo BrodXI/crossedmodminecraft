@@ -4,8 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - worker/p43-flat-exact-allocation-20261110
-      - worker/p43-flat-exact-allocation-candidate-20261110
+      - worker/p43-flat-preclose-20261110
+      - worker/p43-flat-preclose-candidate-20261110
 
 permissions:
   contents: read
