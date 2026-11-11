@@ -24,6 +24,15 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
 
     @GameTest(templateName = ARENA, batchId = "p43_far_completed_staircase_reuse", tickLimit = 1450, required = true)
     public void namedFollowersReuseActualStaircaseWithFarMovingPlayer(TestContext c) {
+        runCompletedStaircase(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_far_completed_staircase_reuse", tickLimit = 1450, required = true)
+    public void blockedCompletedStaircaseRevokesExactOwnedLocalPaths(TestContext c) {
+        runCompletedStaircase(c, true);
+    }
+
+    private void runCompletedStaircase(TestContext c, boolean blockAfterAdoption) {
         for (int x=1;x<=90;x++) for (int z=2;z<=13;z++) {
             c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
             c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
@@ -45,6 +54,8 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
         int[] committed={0}, builderUpper={-1}, aUpper={-1}, bUpper={-1}, released={-1};
         boolean[] returning={false};
         boolean[] lowerAdmissionWitness={false,false};
+        Path[] blockedPaths=new Path[2];
+        int[] blockedAt={-1};
         BlockPos localDeck=c.getAbsolutePos(new BlockPos(6,9,12));
         double farX=c.getAbsolute(new Vec3d(70.5,9,12.5)).x;
         double returnX=c.getAbsolute(new Vec3d(66.5,9,12.5)).x;
@@ -136,6 +147,29 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
                 released[0]=tick;
             }
             if(released[0]>=0){
+                if(blockAfterAdoption){
+                    if(blockedAt[0]<0){
+                        Path first=a.getNavigation().getCurrentPath(), second=b.getNavigation().getCurrentPath();
+                        if(isLocalTopOut(first,localDeck)&&isLocalTopOut(second,localDeck)){
+                            // Both actual owned routes exist before changing live headroom.
+                            blockedPaths[0]=first;blockedPaths[1]=second;blockedAt[0]=tick;
+                            c.setBlockState(new BlockPos(5,8,12),Blocks.BEDROCK);
+                            c.setBlockState(new BlockPos(5,9,12),Blocks.BEDROCK);
+                            CrossedNomad.LOGGER.info("W12_FAR_STAIR_BLOCK tick={} first={} second={}",tick,describe(first),describe(second));
+                        }
+                        c.assertTrue(tick-released[0]<60||blockedAt[0]>=0,"both actual local routes must exist before obstruction");
+                    }else if(tick-blockedAt[0]>=2){
+                        c.assertTrue(a.getNavigation().getCurrentPath()!=blockedPaths[0]&&b.getNavigation().getCurrentPath()!=blockedPaths[1],
+                                "live obstruction must revoke both exact local requests");
+                        c.assertTrue(!onDeck(a,upperY,wallX)&&!onDeck(b,upperY,wallX),"neither follower may cross blocked staircase");
+                        if(tick-blockedAt[0]>=30){
+                            c.assertTrue(prefix==6&&a.getBuildBlocksAvailable()==0&&b.getBuildBlocksAvailable()==0,"obstruction must not spend or add construction material");
+                            CrossedNomad.LOGGER.info("W12_FAR_STAIR_BLOCK_RESULT blockedAt={} revoked=true noTopOut=true",blockedAt[0]);
+                            for(var mob:actors)mob.discard();player.discard();c.complete();
+                        }
+                    }
+                    return;
+                }
                 var followers=List.of(a,b);
                 for(int i=0;i<followers.size();i++) {
                     var follower=followers.get(i);
@@ -175,6 +209,7 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
         });
     }
     private static String describe(Path p){return p==null?"null":"nodes="+p.getLength()+" index="+p.getCurrentNodeIndex()+" reaches="+p.reachesTarget()+" end="+(p.getEnd()==null?"none":p.getEnd().getBlockPos());}
+    private static boolean isLocalTopOut(Path path,BlockPos entry){return path!=null&&!path.isFinished()&&path.reachesTarget()&&path.getEnd()!=null&&entry.equals(path.getEnd().getBlockPos());}
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
