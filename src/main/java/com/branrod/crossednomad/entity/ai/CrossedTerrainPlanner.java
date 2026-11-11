@@ -994,7 +994,7 @@ final class CrossedTerrainPlanner {
 	}
 
 	private static Optional<TerrainPlan> findFrontWallTopOut(
-			TerrainView terrain, BlockPos start, BlockPos objective, Capabilities caps,
+			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps,
 			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
 		long dx = (long) objective.getX() - start.getX();
 		long dz = (long) objective.getZ() - start.getZ();
@@ -1052,6 +1052,7 @@ final class CrossedTerrainPlanner {
 			BlockPos cursor = top.feet();
 			if (route.isEmpty()) { continue; }
 			Direction first = route.get(0);
+			if (!crossesFrontWallPlane(start, detourEnd, first)) { continue; }
 			BlockPos face = start.offset(first);
 			boolean fullFace = true;
 			for (int y = 0; y < rise; y++) {
@@ -1086,8 +1087,9 @@ final class CrossedTerrainPlanner {
 
 	/** Read-only proof. Caller must hold a planner slot and separately admit fresh natural probes. */
 	static Optional<TerrainPlan> certifyFrontWallTopOut(
-			Crossed mob, BlockPos objective, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
-		if (mob == null || objective == null || !mob.isOnGround() || mob.isInFluid()
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
+		if (mob == null || objective == null || detourEnd == null || detourEnd.getY() >= objective.getY()
+				|| !mob.isOnGround() || mob.isInFluid()
 				|| mob.hasVehicle() || mob.getWorld().isClient()
 				|| !PressureSettings.isTerrainTraversalEnabled()
 				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(mob.getWorld())
@@ -1103,8 +1105,15 @@ final class CrossedTerrainPlanner {
 		BlockPos start = mob.getBlockPos();
 		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
 		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
-		return findFrontWallTopOut(terrain, start, objective, caps,
+		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
 				forbidden == null ? Set.of() : Set.copyOf(forbidden), work);
+	}
+
+	/** A lower detour must actually go past the face, not just end along it. */
+	static boolean crossesFrontWallPlane(BlockPos source, BlockPos end, Direction face) {
+		return source != null && end != null && face.getAxis().isHorizontal()
+				&& ((long) end.getX() - source.getX()) * face.getOffsetX()
+					+ ((long) end.getZ() - source.getZ()) * face.getOffsetZ() > 0;
 	}
 
 	private static Optional<TerrainPlan> findPlanSinglePass(
