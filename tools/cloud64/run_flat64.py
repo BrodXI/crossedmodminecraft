@@ -33,6 +33,8 @@ FAIR = AI / "CrossedFairPlannerBudget.java"
 MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
+RECORDING = "CrossedFlat64"
+SERVER_MARKER = b"-Dcrossed_nomad.w11_perf=true"
 
 
 def check(value, why):
@@ -48,6 +50,64 @@ def once(text, old, new):
 def verify_assets():
     for name, digest in LOCKS.items():
         check(cloud.sha((ASSETS / name).read_bytes()) == digest, "W11 asset lock mismatch: " + name)
+
+
+def stage_telemetry(source):
+    # Same in-JVM lifecycle as e53dbf9 W11: snapshot after CSV closure,
+    # before atomic ack and the fixture's unchanged stop command.
+    return once(source, '            Path pending = Path.of("w11-closed.ack.tmp");',
+        '''            var recordings = jdk.jfr.FlightRecorder.getFlightRecorder().getRecordings().stream()
+                    .filter(recording -> recording.getName().equals("CrossedFlat64")).toList();
+            Path measuredProfile = Path.of("w11-measured.jfr");
+            if (recordings.size() != 1 || Files.exists(measuredProfile))
+                throw new IOException("Expected unique fresh flat64 measurement recording");
+            recordings.get(0).dump(measuredProfile);
+            if (Files.size(measuredProfile) == 0) throw new IOException("Empty flat64 measurement recording");
+            Path pending = Path.of("w11-closed.ack.tmp");''')
+
+
+def retain_measured_profile(runtime, evidence):
+    profile = runtime / "w11-measured.jfr"
+    check(profile.is_file() and profile.stat().st_size > 0, "Missing in-JVM measurement recording")
+    shutil.copy2(profile, evidence / "server.jfr")
+
+
+def server_jvm_pid(group, proc_root=Path("/proc"), getpgid=getattr(os, "getpgid", None)):
+    """Only the unique measured JVM in this private process group."""
+    matches = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdecimal(): continue
+        pid = int(entry.name)
+        try:
+            if getpgid(pid) == group and SERVER_MARKER in (entry/"cmdline").read_bytes().split(b"\0"):
+                matches.append(pid)
+        except OSError:
+            continue
+    check(len(matches) == 1, "Expected one marked server JVM in private process group")
+    return matches[0]
+
+
+def teardown_dump(proc, evidence):
+    # Diagnostic only; attach failure never substitutes for or weakens shutdown.
+    path = evidence / "teardown-thread-dump.txt"
+    try:
+        pid = server_jvm_pid(proc.pid)
+        result = subprocess.run(["jcmd", str(pid), "Thread.print", "-l"],
+                                capture_output=True, text=True, timeout=15)
+        path.write_text(f"pid={pid} returncode={result.returncode}\n"+result.stdout+result.stderr, encoding="utf8")
+    except Exception as exc:
+        path.write_text("Thread dump unavailable: "+repr(exc)+"\n", encoding="utf8")
+
+
+def require_clean_shutdown(proc, evidence):
+    try:
+        code = proc.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        teardown_dump(proc, evidence)
+        (evidence/"shutdown-status.json").write_text(json.dumps({"clean_shutdown":False,"reason":"timeout"})+"\n",encoding="utf8")
+        raise
+    (evidence/"shutdown-status.json").write_text(json.dumps({"clean_shutdown":code==0,"returncode":code})+"\n",encoding="utf8")
+    check(code==0,"Server did not stop cleanly")
 
 
 def patches():
@@ -70,10 +130,10 @@ def patches():
     check("W11PerfTickMixin" not in mixins["mixins"], "Observer already installed")
     mixins["mixins"].append("W11PerfTickMixin")
     gradle = (ROOT / "build.gradle").read_text(encoding="utf8")
-    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
+    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name=CrossedFlat64,filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
     paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
              ROOT / "build.gradle": gradle,
-             AI / "W11PerfTelemetry.java": (ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8"),
+             AI / "W11PerfTelemetry.java": stage_telemetry((ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8")),
              ROOT / "src/main/java/com/branrod/crossednomad/mixin/W11PerfTickMixin.java": (ASSETS / "W11PerfTickMixin.java").read_text(encoding="utf8")}
     for p in paths:
         if p.name.startswith("W11Perf"):
@@ -195,9 +255,7 @@ def run():
             check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
             check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
             metrics=summarize(runtime,fixture_dir)
-            check(proc.wait(timeout=90)==0,"Server did not stop cleanly")
-            check((runtime/"server.jfr").stat().st_size>0,"Missing CPU JFR recording")
-            shutil.copy2(runtime/"server.jfr",EVIDENCE/"server.jfr")
+            retain_measured_profile(runtime,EVIDENCE)
             jfr=subprocess.run(["jfr","summary",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
             (EVIDENCE/"jfr-summary.txt").write_text(jfr.stdout,encoding="utf8")
             cpu=subprocess.run(["jfr","print","--json","--events","jdk.CPULoad",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
@@ -208,6 +266,12 @@ def run():
             metrics["cpu_scope"]="JFR sampled JVM and machine CPU load fractions within exact tick window; raw execution samples retained; no matched CPU gain claim"
             metrics["raw_sha256"]={n:cloud.sha((runtime/n).read_bytes()) for n in NAMES}
             metrics["source_lock"]=receipt
+            metrics["profile_lifecycle"]="measured JVM dump after CSV closure and before atomic ack"
+            # Preserve complete physical/profile evidence even if teardown fails.
+            metrics["clean_shutdown"]=False
+            (EVIDENCE/"flat64-preclose-metrics.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            require_clean_shutdown(proc,EVIDENCE)
+            metrics["clean_shutdown"]=True
             (EVIDENCE/"flat64-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
             print("FLAT64_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
         finally:
@@ -217,7 +281,13 @@ def run():
                 except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
             for n in NAMES:
                 if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
-            if (runtime/"server.jfr").is_file() and not (EVIDENCE/"server.jfr").exists(): shutil.copy2(runtime/"server.jfr",EVIDENCE/"server.jfr")
+            # Never label a shutdown recording as measured evidence.
+            profile=runtime/"w11-measured.jfr"
+            if profile.is_file() and profile.stat().st_size>0 and not (EVIDENCE/"server.jfr").exists():
+                shutil.copy2(profile,EVIDENCE/"server.jfr")
+            exit_profile=runtime/"server.jfr"
+            if exit_profile.is_file() and exit_profile.stat().st_size>0:
+                shutil.copy2(exit_profile,EVIDENCE/"server-exit.jfr")
 
 
 if __name__=="__main__":

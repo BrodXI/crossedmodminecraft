@@ -14,6 +14,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import time
 import uuid
 
 import run_cloud64 as cloud
@@ -32,6 +33,8 @@ FAIR = AI / "CrossedFairPlannerBudget.java"
 MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
+RECORDING = "CrossedW11"
+JVM_PID_RECEIPT = "w11-jvm.pid"
 
 
 def check(value, why):
@@ -47,6 +50,120 @@ def once(text, old, new):
 def verify_assets():
     for name, digest in LOCKS.items():
         check(cloud.sha((ASSETS / name).read_bytes()) == digest, "W11 asset lock mismatch: " + name)
+
+
+def stage_fixture(source):
+    fixture = once(source, "import json\n", "import json\nimport os\n")
+    fixture = once(fixture, "closed=wait_closed(HERE.parent)",
+                   "closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    # The driver dumps the recording after all final witnesses, before shutdown.
+    return once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
+                '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
+
+
+def stage_telemetry(source):
+    # Capture from the actual game JVM after all measured frames, not a Gradle
+    # launcher or external attach process. The unchanged CSV ack follows dump.
+    return once(source, '            Path pending = Path.of("w11-closed.ack.tmp");',
+        '''            var recordings = jdk.jfr.FlightRecorder.getFlightRecorder().getRecordings().stream()
+                    .filter(recording -> recording.getName().equals("CrossedW11")).toList();
+            Path measuredProfile = Path.of("w11-measured.jfr");
+            if (recordings.size() != 1 || Files.exists(measuredProfile))
+                throw new IOException("Expected unique fresh W11 measurement recording");
+            recordings.get(0).dump(measuredProfile);
+            if (Files.size(measuredProfile) == 0) throw new IOException("Empty W11 measurement recording");
+            Files.writeString(Path.of("w11-jvm.pid"), Long.toString(ProcessHandle.current().pid()),
+                    java.nio.file.StandardOpenOption.CREATE_NEW);
+            Path pending = Path.of("w11-closed.ack.tmp");''')
+
+
+def server_jvm_identity(runtime, proc_root=Path("/proc"), readlink=os.readlink):
+    """Use the measured JVM's own PID, not Gradle's process group or argv."""
+    raw = (runtime/JVM_PID_RECEIPT).read_text(encoding="utf8").strip()
+    check(raw.isdecimal() and int(raw) > 1, "Invalid measured JVM PID")
+    pid = int(raw)
+    entry = proc_root/str(pid)
+    check(Path(readlink(entry/"cwd")).resolve() == runtime.resolve(), "Measured JVM runtime differs")
+    check(Path(readlink(entry/"exe")).name == "java", "Measured PID is not a Java executable")
+    # Linux proc(5): starttime is field 22. The parenthesized comm may contain spaces.
+    fields = (entry/"stat").read_text(encoding="utf8").rsplit(")", 1)[1].split()
+    check(len(fields) > 19 and fields[19].isdecimal(), "Invalid measured JVM start time")
+    return pid, int(fields[19])
+
+
+def capture_shutdown_threads(runtime, evidence, identity):
+    """Best-effort post-measurement diagnostics; never convert a failed stop to success."""
+    path = evidence / "shutdown-thread-dump.txt"
+    try:
+        check(identity is not None, "Measured JVM identity unavailable before shutdown")
+        check(server_jvm_identity(runtime) == identity, "Measured JVM identity changed before attach")
+        pid, starttime = identity
+        result = subprocess.run(["jcmd", str(pid), "Thread.print", "-l"],
+                                capture_output=True, text=True, timeout=20)
+        path.write_text(f"server_pid={pid} starttime={starttime} exit={result.returncode}\n" +
+                        result.stdout + result.stderr, encoding="utf8")
+    except (OSError, RuntimeError, ValueError, IndexError, subprocess.TimeoutExpired) as exc:
+        path.write_text(f"Shutdown diagnostic unavailable: {type(exc).__name__}: {exc}\n",
+                        encoding="utf8")
+
+
+def drain_shutdown_tickets(r, evidence, *, clock=time.monotonic, sleep=time.sleep):
+    """Release the ephemeral runner and forced tickets AFTER the final witness.
+
+    Vanilla 1.21.1 can repeatedly requeue a chunk unload during shutdown when
+    its saving future is done but its generation references have not drained.
+    Give ordinary server ticks a bounded opportunity to finish those tasks
+    before requesting a normal save-and-stop. Never change measured gameplay.
+    """
+    check((evidence/"w11-measured-verdict.json").is_file(), "Teardown before measured verdict")
+    receipt = {"minimum_drain_ticks":100, "complete":False, "commands":[]}
+    def command(value):
+        response = r.cmd(value)
+        receipt["commands"].append({"command":value,"response":response})
+        return response
+    def game_tick():
+        response = command("time query gametime")
+        match = re.search(r"(?i)\btime is\s+(\d+)\b", response)
+        check(match is not None, "Cannot verify post-measurement server tick")
+        return int(match.group(1))
+    try:
+        command("player V7P0 stop")
+        command("player V7P0 kill")
+        command("forceload remove all")
+        deadline = clock() + 120
+        start = None
+        while clock() < deadline:
+            players = command("list")
+            match = re.search(r"(?i)\bthere are\s+(\d+)\s+of a max of\s+\d+\s+players online", players)
+            check(match is not None, "Cannot verify ephemeral runner disconnect")
+            tick = game_tick()
+            if int(match.group(1)) == 0:
+                if start is None:
+                    start = tick
+                    receipt["drain_start_tick"] = tick
+                check(tick >= start, "Post-measurement server time regressed")
+                if tick-start >= receipt["minimum_drain_ticks"]:
+                    receipt["drain_end_tick"] = tick
+                    receipt["complete"] = True
+                    break
+            else:
+                start = None
+            sleep(1)
+        check(receipt["complete"], "Post-measurement ticket drain did not finish")
+    finally:
+        (evidence/"shutdown-drain.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf8")
+
+
+def stop_server(proc, evidence):
+    from rcon_client import Rcon
+    r = Rcon()
+    try:
+        drain_shutdown_tickets(r,evidence)
+        try: r.cmd("stop")
+        except (OSError, ConnectionError): pass  # stop may close its socket
+    finally:
+        r.close()
+    check(proc.wait(timeout=240)==0, "Server did not stop cleanly")
 
 
 def patches():
@@ -69,10 +186,10 @@ def patches():
     check("W11PerfTickMixin" not in mixins["mixins"], "Observer already installed")
     mixins["mixins"].append("W11PerfTickMixin")
     gradle = (ROOT / "build.gradle").read_text(encoding="utf8")
-    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
+    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name='+RECORDING+',filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
     paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
              ROOT / "build.gradle": gradle,
-             AI / "W11PerfTelemetry.java": (ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8"),
+             AI / "W11PerfTelemetry.java": stage_telemetry((ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8")),
              ROOT / "src/main/java/com/branrod/crossednomad/mixin/W11PerfTickMixin.java": (ASSETS / "W11PerfTickMixin.java").read_text(encoding="utf8")}
     for p in paths:
         if p.name.startswith("W11Perf"):
@@ -175,8 +292,7 @@ def run():
     source=cloud.active_source_receipt(); source["commit"]=cloud.git_sha()
     EVIDENCE.mkdir(parents=True)
     fixture_dir=EVIDENCE/"fixture"; fixture_dir.mkdir()
-    fixture=once((ASSETS/"fixture.py").read_text(encoding="utf8"), "import json\n", "import json\nimport os\n")
-    fixture=once(fixture,"closed=wait_closed(HERE.parent)","closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    fixture=stage_fixture((ASSETS/"fixture.py").read_text(encoding="utf8"))
     fixture_path=fixture_dir/"fixture.py"; fixture_path.write_text(fixture,encoding="utf8")
     shutil.copy2(ROOT/"tools/cloud64/rcon_client.py",fixture_dir/"rcon_client.py")
     for path, data in paths.items(): path.write_text(data,encoding="utf8")
@@ -194,9 +310,9 @@ def run():
             check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
             check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
             metrics=summarize(runtime,fixture_dir)
-            check(proc.wait(timeout=90)==0,"Server did not stop cleanly")
-            check((runtime/"server.jfr").stat().st_size>0,"Missing CPU JFR recording")
-            shutil.copy2(runtime/"server.jfr",EVIDENCE/"server.jfr")
+            measured_profile=runtime/"w11-measured.jfr"
+            check(measured_profile.is_file() and measured_profile.stat().st_size > 0, "Missing in-JVM measurement recording")
+            shutil.copy2(measured_profile,EVIDENCE/"server.jfr")
             jfr=subprocess.run(["jfr","summary",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
             (EVIDENCE/"jfr-summary.txt").write_text(jfr.stdout,encoding="utf8")
             cpu=subprocess.run(["jfr","print","--json","--events","jdk.CPULoad",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
@@ -207,6 +323,20 @@ def run():
             metrics["cpu_scope"]="JFR sampled JVM and machine CPU load fractions within exact tick window; raw execution samples retained; no matched CPU gain claim"
             metrics["raw_sha256"]={n:cloud.sha((runtime/n).read_bytes()) for n in NAMES}
             metrics["source_lock"]=receipt
+            metrics["shutdown_qualified"]=False
+            (EVIDENCE/"w11-measured-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            identity = None
+            try:
+                identity = server_jvm_identity(runtime)
+                (EVIDENCE/"shutdown-jvm-identity.json").write_text(json.dumps({"pid":identity[0],"starttime":identity[1]})+"\n",encoding="utf8")
+            except (OSError, RuntimeError, ValueError, IndexError) as exc:
+                (EVIDENCE/"shutdown-jvm-identity.json").write_text(json.dumps({"unavailable":str(exc)})+"\n",encoding="utf8")
+            try:
+                stop_server(proc,EVIDENCE)
+            except (subprocess.TimeoutExpired, OSError, RuntimeError):
+                capture_shutdown_threads(runtime, EVIDENCE, identity)
+                raise
+            metrics["shutdown_qualified"]=True
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
             print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
         finally:
@@ -214,9 +344,11 @@ def run():
                 os.killpg(proc.pid,signal.SIGTERM)
                 try: proc.wait(timeout=25)
                 except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
-            for n in NAMES:
+            for n in (*NAMES,JVM_PID_RECEIPT):
                 if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
-            if (runtime/"server.jfr").is_file() and not (EVIDENCE/"server.jfr").exists(): shutil.copy2(runtime/"server.jfr",EVIDENCE/"server.jfr")
+            for profile in ("w11-measured.jfr", "server.jfr"):
+                if (runtime/profile).is_file() and (runtime/profile).stat().st_size > 0 and not (EVIDENCE/"server.jfr").exists():
+                    shutil.copy2(runtime/profile,EVIDENCE/"server.jfr")
 
 
 if __name__=="__main__":
