@@ -1021,8 +1021,14 @@ final class CrossedTerrainPlanner {
 			BlockPos wall = start.offset(face);
 			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
 			for (Direction side : HORIZONTAL_DIRECTIONS) {
+				// On a tall wall, a physically supported staircase may rise a little
+				// past the player's lateral coordinate, then return across the real
+				// upper crown. The complete prefix and upper walk are still checked
+				// below. Never admit a backward staircase or an unbounded detour.
+				long sideProgress = (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz;
+				long minimumProgress = steps >= 5 ? steps - 2L : steps;
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
-						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
+						|| sideProgress < minimumProgress) { continue; }
 				Node top = Node.start(start, heuristic(start, objective));
 				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
 				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
