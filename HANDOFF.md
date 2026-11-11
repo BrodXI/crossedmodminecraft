@@ -41,6 +41,20 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   **all 144 near10 and all upper actor-ticks belong to the SAME slot39**.
   Only **1/64** reached the deck; 63 remain trapped below. This is not
   meaningful group pursuit success or a matched W11 performance claim.
+  Independent retained-artifact cross-check (same run, no new Minecraft):
+  `w11-actors.csv` shows at actual tick525 **22 distinct ground-level Named**
+  within five *horizontal* blocks of reference `(17.5,-4.5)` on the lower
+  wall approach; at tick804 **24** remain within that radius, while only
+  slot39 is on the upper deck. All other actors have X≤17.7, short of the
+  stone wall at X18. Thus lack of nearby actors alone cannot explain absent
+  group ascent. Source-locked measured `w11-ticks.csv` recorded **1,585
+  planner requests / 1,091 admissions**, with 4/4 slots consumed on **151
+  of 480 ticks**; 32/32 probe units were used on **131/480 ticks**. This
+  establishes frequent pressure, **not** that budget exhaustion causes the
+  missing climbs. Exact live support, construction claims, collision and
+  individual route decisions still need a dedicated first-wrong-transition
+  witness. Retained artifact `crossed-64-w11-145`, original source commit
+  `968bb06`, no fixture changes or physical rerun.
 - **Unchanged bounded real terrace** exact source
   [42961094785](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961094785)
   valid 480 ticks, 64 original identities and physical runner phases:
@@ -52,6 +66,21 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   both, TPS **8.909→8.504** and mean MSPT **109.306→114.924 ms** (worse);
   allocation **45,980,241→45,952,930 bytes/tick** nearly unchanged.
   Therefore NO claim of crowd-performance improvement.
+- **Independent read-only performance forensic:** source-matched bounded
+  terrace AB [42951115424](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951115424)
+  and BA [42951972962](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951972962)
+  `6d99e47` control vs `98f5269` candidate. Four exact source locks,
+  16 artifact hashes and 480×64 identity/fixture checks passed. Candidate
+  worsens mean MSPT and allocated bytes/tick in both orders: AB +9.020ms
+  and +8.512MB/tick; BA +4.188ms and +2.751MB/tick. Both remain zero
+  near10/upper. Planner admissions rise 580→735 AB and 609→713 BA while
+  probe units barely change and 4/32 caps remain intact. JFR shows hot
+  `CrossedTerrainPlanner.containsPacked`, `addTransition`, and
+  `hasClearTransitionEnvelope`, but sampling differences reverse by order.
+  No individual method or planner site is causally convicted. The next
+  isolated test-only evidence should record admitted FRONT_WALL/TERRAIN_EXACT/
+  TERRAIN_BREAK site time, allocated bytes, direct/adjacent top-out attempts,
+  outcomes and bounded work before changing production logic.
 - **Next separate test-only overshoot hypothesis:** branch
   `cloud/p43-overshoot-stair-red-20261111` commit `a62346e`, source
   `src/main` identical to `968bb06`, 3 new required tests. It examines

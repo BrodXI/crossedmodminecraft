@@ -28,6 +28,18 @@ This is real solo movement, not shared group proof.
 W11 raw original 33,600 actor rows and JSON were independently checked:
 **slot39 alone** supplied all 144 within10 and ~266 upper samples.
 The presence of one climber cannot be generalized to 64-Named chase.
+An additional read-only audit of the same source-locked
+`crossed-64-w11-145` archive measured the unchanged fixture's 480 ticks:
+at tick525, 22 lower (Y≤77.2) Named were within five **horizontal** blocks
+of reference `(17.5,-4.5)` near the wall; at tick804, 24 remained nearby
+and lower, while **only slot39** was upper. All other actors remained at
+X≤17.7 outside the X18 stone face. Source-locked tick telemetry totals
+1,585 planner requests, 1,091 admits; planner budget 4/4 reached on
+151/480 ticks, probe budget 32/32 on 131/480. Nearby crowd presence and
+budget pressure are measured; they do *not* establish that any specific
+built support was reachable, or that a shared lease, occupancy, route
+choice or planner scarcity caused this failure. Diagnose actual first wrong
+transition before production changes. No extra Minecraft test was run.
 All physical fixtures keep original identities, measured ticks, moving
 Survival player and bounded 4/32 planner/probe caps. No JAR was installed.
 
@@ -142,6 +154,21 @@ in terrace AB and **609→713** in terrace BA; planner-active ticks **165→259*
 and **179→220**, respectively. This correlates with allocation worsening,
 but the source of those additional admissions must still be proven before a
 performance fix. Do not promote this branch as a universal resource gain.
+
+Independent offline audit of both source-locked AB/BA archives verified all
+four full commit/tree locks and 16 raw data/ack hashes against 480 measured
+ticks and the same 64 original identities. The candidate's extra admitted
+plans (+155 AB, +104 BA) correlate with allocation increases of +8.512
+MB/tick AB and +2.751 MB/tick BA, while admitted probe units change only
++35 AB and -74 BA. JFR hot methods include `CrossedTerrainPlanner`'s
+`containsPacked`, `addTransition`, and `hasClearTransitionEnvelope`, but
+their sampled cost changes reverse with AB/BA order. Seven production source
+files changed between the candidates; per-site planner costs were not
+recorded, so this evidence cannot assign a unique cause. Follow up with a
+test-only, opt-in source-locked FRONT_WALL/TERRAIN_EXACT/TERRAIN_BREAK
+per-admission time/allocation witness, with direct/adjacent front-wall
+attempt/outcome/work counters. Do not relax the fixture or planner/probe
+caps, and do not optimize on an untested causal guess.
 
 Finally, the one W11 BA retry
 [42952120416](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952120416)
