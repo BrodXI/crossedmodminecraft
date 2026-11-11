@@ -82,6 +82,14 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                         .isOf(Blocks.COBBLESTONE)) initialForwardPrefix++;
                 else break;
             }
+            if (placed >= 6 && c.getWorld().getBlockState(c.getAbsolutePos(new BlockPos(5, 5, 10)))
+                    .isOf(Blocks.COBBLESTONE)) {
+                BlockPos earlierStairHeadroom = c.getAbsolutePos(new BlockPos(5, 7, 10));
+                c.assertTrue(c.getWorld().getBlockState(earlierStairHeadroom)
+                                .getCollisionShape(c.getWorld(), earlierStairHeadroom).isEmpty(),
+                        "a new paid top-out support sealed the previous real fourth-stair headroom; "
+                                + "original followers cannot reuse this supposedly supported route");
+            }
             c.assertTrue(initialMaterial - builder.getBuildBlocksAvailable() == placed,
                     "all paid supports must be real and material-accounted: " + placed);
             if (tick % 40 == 0) {
