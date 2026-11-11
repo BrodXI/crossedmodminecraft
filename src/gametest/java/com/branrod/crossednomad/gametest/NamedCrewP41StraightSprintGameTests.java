@@ -31,23 +31,26 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         // A seven-high exterior face with a long, fully supported upper deck.
         // The lower side remains walkable in Z, offering a useful partial that
         // cannot reach the far Survival player.
-        for (int x = 6; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+        for (int x = 6; x <= 30; x++) for (int z = 6; z <= 13; z++) {
             for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
         }
-        BlockPos start = new BlockPos(5, 2, 3);
+        BlockPos start = new BlockPos(5, 2, 6);
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
-        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5D, 9.0D, 10.5D)), 0, 0);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5D, 9.0D, 10.5D)), 0, 0);
         player.setInvulnerable(true);
         player.setOnGround(true);
         NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, start);
         GameTestEntityAccess.restoreDefaultGoals(mob);
         GameTestEntityAccess.clearTargetGoals(mob);
-        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5D, 2.0D, 3.5D)), -90.0F, 0.0F);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5D, 2.0D, 6.5D)), -90.0F, 0.0F);
         mob.setPersistent();
         mob.setOnGround(true);
         mob.refreshBuildBlockBudget();
         mob.setTarget(player);
         Path initial = CrossedNaturalPathProbe.findFreshPathTo(mob, player, 1);
+        CrossedNomad.LOGGER.info("P43_FRONT_WALL_INITIAL source={} target={} reaches={} end={} length={}",
+                mob.getBlockPos(), player.getBlockPos(), initial != null && initial.reachesTarget(),
+                initial == null ? null : initial.getEnd(), initial == null ? 0 : initial.getLength());
         c.assertTrue(initial != null && !initial.reachesTarget() && initial.getEnd() != null
                         && initial.getEnd().y == c.getAbsolutePos(start).getY()
                         && !initial.getEnd().getBlockPos().equals(c.getAbsolutePos(start)),
