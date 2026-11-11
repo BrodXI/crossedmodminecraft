@@ -1,5 +1,36 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-11-10 20:54 EST - NEXT EXACT COMBINED CANDIDATE, 509 EXPECTED PHYSICAL TESTS
+
+Canonical staging `cloud/p43-terrain-integration-20261110` at `60bc754` has
+the same production/test tree as fully green `1cb9e7b`, plus reusable exact
+water/terrace qualification and same-host pair workflows. Python contracts
+40/40 green. New isolated combined `cloud/p43-next-integration-20261110`
+`6d99e4735fb0704e9522a5220fa500dca167cc7c` adds independently proven wet
+continuation/blocked-witness safety, rear straight-segment sprint/reversal/
+obstruction/short-corner safety and exact stair-reservation drift retention.
+Full physical gate [42941715777](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941715777),
+W11 [42941788799](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941788799)
+and bounded terrace [42941792010](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941792010)
+are running; no integration or release claim until exact results. Water-only
+candidate with additional safety test `d5b7bd7` full [42941526937](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941526937)
+and same-host v2 AB [42941523647](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941523647)
+compare to `60bc754`. Earlier v1 candidate runs both physically exceeded
+runner arena bounds despite all64 ending grounded far shore; retain invalid
+receipts. The new real larger dry bank is a separately locked fixture, not a
+relaxed v1 gate. See qualification doc for exact independent results.
+
+Remaining causal work: W11 stationary shared-wait cadence RED/GREEN candidate
+`cd652d0` focused [42941462731](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941462731),
+full [42941687654](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941687654)
+and AB W11 [42941690860](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941690860);
+real completed stair local top-out ignored RED `30ca419` [42940903136](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940903136);
+safe independent staging shared-yield RED `3902707` [42941462572](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941462572)
+requires actual W11 prefix evidence; mixed pillar first-rises inaccessible to
+followers; terrace initial certified wall approach lost before confirmation;
+late wet exit one-cell movement ~.03 blocks/tick. No blanket yield removal,
+teleport, cap/stat increases, stale authority, or weakening gates.
+
 ## 2026-11-10 20:27 EST - GITHUB INTEGRATION 503 GREEN; GROUP PURSUIT STILL BLOCKED
 
 Canonical private GitHub repository `BrodXI/crossedmodminecraft`, staging

@@ -825,3 +825,114 @@ exit remain authoritative. Full [42940267551](https://github.com/BrodXI/crossedm
 and exact unchanged candidate open-bank [42940352875](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940352875)
 pending at this checkpoint; not yet integrated. Safety follow-up covers invalid
 wet witness/target reversal, no stale commands.
+
+## 20:54 EST: independent physical fixes and integrated qualification
+
+* Wet continuation exact `1e3f612` full [42940267551](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940267551)
+  **504/504 required physical and 664/664 JUnit**, unchanged real dry-transition
+  RED/GREEN. Additional test `8fb800f` focused [42941068829](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941068829)
+  6/6: actual wet cell (22,5,6) blocked t19, witness revoked and existing
+  WATER_EXIT active t24. Original v1 candidate [42940352875](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940352875)
+  raw 11173/30720 near10 (36.37%), all64 grounded far shore final, **invalid**
+  player x100.018 at f445 then leaves real bank. Exact retry
+  [42940666402](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940666402)
+  raw12110/30720 (39.42%), all64 grounded far shore final, **invalid** player
+  z3.51578 at f470. No matched improvement claim. Late bank read-only
+  [42940240646](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940240646)
+  on 1cb9e7b: 686/693 wet samples x>=42 active WATER_EXIT, only35 claim waits,
+  zero hard obstacle waits, one-cell waypoint progress .0287-.0311 blocks/tick.
+  Separate physical wet-waypoint speed experiment planned; no executor change yet.
+
+* Rear sprint test-only `6f8f8b9` [42940133897](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940133897)
+  503/505, both new tests intended RED at gap25.3458 with real straight
+  owned complete path and four consecutive valid segment witnesses, no sprint.
+  Candidate `917b206` full [42940279861](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940279861)
+  **505/505 + JUnit**, actual t5 grant at gap25.2737 and immediate reversal/new
+  wall revocation t6-8. Additional short-corner `863cc51` full
+  [42940749524](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940749524)
+  **506/506 + JUnit**, real runway4.8458, four witnesses zero sprint. Existing
+  P41 tests unchanged. Uses exact live owned route segment, full swept safety,
+  original speeds, bounded 10-20 block lookahead with stopping reserve and
+  strict course/target/revision/geometry. Same-host flat64 BA
+  [42941276627](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941276627)
+  still pending at checkpoint.
+
+* Exact reserved stair test-only `a26f418` [42940562924](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940562924)
+  intended RED: t11 exact reserved PLACE_STEP, t14 runner crosses second X
+  block, cancelled WINDUP3/4, 16/16 material. Goal-only `88c89b1` focused
+  [42940878645](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940878645)
+  2/2 + JUnit: t11 reserve, t27 paid and landed exact step, driftSquared25;
+  original stair builder t211/followers t308/328, six supports. Retains only
+  original live bounded stair witness/claim/source, unchanged mutation checks.
+  Full [42941149663](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941149663)
+  pending. Exact unchanged W11 [42941152791](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941152791)
+  qualified, 122near10/112near6/230upper, only actor39; TPS11.45, allocation
+  34.16MB/tick. Baseline128/124/244, no crowd-level improvement or matched
+  performance claim. Actor39 rises in same pillar column y77->79 before
+  lateral stair, 7 others remain grounded within3 blocks of base; inaccessible
+  entrance distinct from reservation drift.
+
+* Shared wait cadence test-only `9225b2c` [42940551440](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940551440)
+  real RED: stationary supported material-empty follower, same actual shared
+  lease/terrain/target, no task/path, repeated fresh probes at 3t and6t before
+  original10t deadline. Independent actual opening test passes. Candidate
+  `cd652d0` focused [42941462731](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941462731)
+  2/2 + JUnit; 3 observed stable exact intervals 10t, zero early; actual ramp
+  opening t35 and fresh complete owned path t36, same lease. Retains only
+  cadence deadline, no probe/task authority; conservative live owner/lease,
+  stand/course/permissions/geometry/region/chunk lifecycle revocation.
+  Full [42941687654](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941687654)
+  and matched W11 AB [42941690860](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941690860) pending.
+
+* Completed reusable stair distant follower test-only `30ca419`
+  [42940903136](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940903136)
+  valid physical RED on unchanged1cb9e7b. Autonomous builder six paid grounded
+  supports t23,58,86,123,158,187, upper t211. At t436 both original empty
+  floor followers have fresh complete safe local upper paths9/10 nodes, but
+  far moving Survival target x70.66 yields incomplete lower paths47/48 nodes.
+  Actual lower path adoption t438/440, no shared lease, both remain floor
+  through400t, no topout/construction. First attempt42940493169 invalidated
+  by floor drop/natural recovery; retained. Narrow complete local top-out
+  path selection with live completed geometry and full path authority is
+  independent from shared yield. No production fix yet.
+
+* Safe separate staging test-only `3902707` [42941462572](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941462572)
+  valid physical RED: live actual other PLACE_STEP lease t20, safe native
+  incomplete 14-node path with 10 separate lower nodes, same player/identity,
+  5 active fresh probes,22 admitted idle useful partials,192 shared samples,
+  zero follower motion, builder still six paid landings and topout211. Earlier
+  unqualified attempts retained. Separated lane proves safe staging, not
+  useful access to a completed stair; require actual W11 prefix evidence
+  before code, preserve all mutation yield and builder clearance.
+
+* Terrace all64 exact diagnostic `37a6891` [42940721363](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42940721363)
+  qualified 0near10/upper; 1840 decisions,1823 geometric progress,14 same-cell,
+  2 no-progress,1 missing; ZERO spent-terminal witness/reject. M55 t358/361
+  certified pillar target x41/42 y84, FAILED unconfirmed; t365 x43 certificate
+  null and ordinary useful USABLE. M23 t364 staircase and M47 t365 pillar,
+  both t367 x43/y83 ordinary USABLE. Need exact budget vs geometry eligibility
+  trace before correction; not evidence for same-level terminal watch.
+
+* Canonical exact-source harness integration `9590f02`, 37 synthetic contracts
+  then exact cloud bounded terrace [42941088645](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941088645)
+  and v1 water [42941091968](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941091968)
+  both qualified with production identical1cb9e7b. Terrace0near10/upper,
+  TPS10.468/mean92.777/alloc30.540MB; water7190near10/28exits, TPS20.025/
+  mean44.216/alloc7.529MB. New source verifier requires clean exact dispatched
+  commit/build files and no archive overlay; original immutable fixture bytes
+  and observer SHA preserved. New paired v1/terrace/v2 workflow `60bc754`,
+  **40/40** Python tests. Separate v2 original pool/input, actual dry bank
+  x50..200,z-32..32, pre-exit original bounds, post-exit strict physical
+  x50..195,z±24,y76.9..80, no reentry, actor bounds, exact 480x64/caps/identity.
+  Fixture SHA e3504891e03a254fe19f046f30b8bcddaa39d0d53f7b6c6f72048b37cc8cee49;
+  same observer SHA07ecea717655431c77a927678ce96a7c680477cd06ac5742ccfe065adbaed8b0.
+  Water-only `d5b7bd7` full [42941526937](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941526937)
+  and v2 AB [42941523647](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941523647) pending.
+
+* Next isolated combined `6d99e47` includes water, rear sprint and exact
+  stair retention; expected 509 required, clean cherry-picks, no production
+  merge into canonical staging yet. Full [42941715777](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941715777),
+  W11 [42941788799](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941788799),
+  bounded terrace [42941792010](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42941792010)
+  pending. Release remains closed: actual population-level physical pursuit
+  and stable resource results still insufficient.
