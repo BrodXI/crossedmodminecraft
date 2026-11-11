@@ -94,6 +94,20 @@ limits were observed in 64-actor stress.
 | Natural mountain [42950810890](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950810890) | 235/235 eligible | Single actual Named; fixture qualified |
 | Natural steep 11-block relief [42950813993](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42950813993) | 391/429 (91.14%) | Single actual Named; fixture qualified |
 
+Read-only archival phase audit of the same qualified original water-v2
+receipt `crossed-64-water64-open-bank-v2-120` (source `98f5269`) shows
+the unresolved **shoreline long tail**, not absence of actual swimming:
+approach 561/1,472 (38.11%) near10, water 4,588/7,744 (59.25%), shore
+11,682/21,504 (54.32%). The genuine moving Survival runner reached dry
+shore at relative measured tick144; actor first dry shore after water was
+min154, median209, max314, or up to 170 ticks later. At absolute server
+measurement tick300, 38/64 original Named were still physically wet and
+only 5/64 within10; by tick400 all 64 were dry, with 35/64 within10, and
+by tick550 55/64 were within10. Two actors never entered near10 despite
+all 64 swimming and exiting. These values come from unchanged measured
+`w11-actors.csv` and source-locked JSON; they identify the stage requiring
+new first-wrong-transition analysis, not a proven cause or production fix.
+
 The water matched AB changes allocation **6.250 → 5.464 MB/tick**, mean
 heap **551.6 → 505.9 MB**, P95 MSPT **120.90 → 116.45 ms**, but P99
 **189.31 → 225.95 ms (worse)** and mean MSPT 42.53 → 43.70 ms (worse).
