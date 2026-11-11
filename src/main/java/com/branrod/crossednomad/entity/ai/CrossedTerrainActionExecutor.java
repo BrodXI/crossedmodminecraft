@@ -555,16 +555,49 @@ final class CrossedTerrainActionExecutor {
 					waterExitVerticalVelocity(steeringPhase, velocity.y),
 					correctionZ);
 		} else if (steeringPhase == WaterExitSteeringPhase.CROSS_AFTER_ASCENT) {
-			Vec3d velocity = this.mob.getVelocity();
 			// Once a swimmer rises above a full-block bank, vanilla water buoyancy
 			// disappears before its body has crossed the ledge. Hold a small bounded
 			// upward component for this single horizontal segment so gravity cannot pull
-			// it back into the pool at the block boundary.
-			this.mob.setVelocity(
-					velocity.x,
-					waterExitVerticalVelocity(steeringPhase, velocity.y),
-					velocity.z);
+			// it back into the pool at the block boundary. Once the entire real body
+			// is over a freshly certified dry landing, let gravity settle it onto the
+			// stand instead of lifting it beyond the arrival-height tolerance.
+			if (!isFullyOverDryWaterExitLanding(destination, destinationY)) {
+				Vec3d velocity = this.mob.getVelocity();
+				this.mob.setVelocity(
+						velocity.x,
+						waterExitVerticalVelocity(steeringPhase, velocity.y),
+						velocity.z);
+			}
 		}
+	}
+
+	private boolean isFullyOverDryWaterExitLanding(BlockPos destination, double standY) {
+		if (this.mob.isTouchingWater() || this.mob.getY() < standY
+				|| !isLiveStandStaticallySafe(destination)
+				|| Math.abs(getStandY(destination) - standY) > 0.001D) {
+			return false;
+		}
+		// Crowd collisions can leave the body across several adjacent dry cells.
+		// Require fresh, same-height, full-cube dry support under *every* actual
+		// footprint cell. Any wet lip, partial support or unloaded edge keeps the
+		// original upward crossing assistance and its existing route claim.
+		Box body = this.mob.getBoundingBox();
+		World world = this.mob.getWorld();
+		int feetY = this.mob.getBlockPos().getY();
+		int maxX = (int) Math.floor(Math.nextDown(body.maxX));
+		int maxZ = (int) Math.floor(Math.nextDown(body.maxZ));
+		for (int x = (int) Math.floor(body.minX); x <= maxX; x++) {
+			for (int z = (int) Math.floor(body.minZ); z <= maxZ; z++) {
+				BlockPos actualFeet = new BlockPos(x, feetY, z);
+				BlockPos floor = actualFeet.down();
+				if (!isLiveStandStaticallySafe(actualFeet)
+						|| Math.abs(getStandY(actualFeet) - standY) > 0.001D
+						|| !world.getBlockState(floor).isFullCube(world, floor)) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/** One-tick movement grant, not a route or a new movement owner. */
