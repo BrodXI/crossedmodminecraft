@@ -71,6 +71,14 @@ public final class CrossedTraversalGoal extends Goal {
 	private long straightSprintUntil = Long.MIN_VALUE;
 	private boolean straightSprintFromOwnedWalk;
 	private int straightSprintTicks;
+	// A rear sprint is authorized only at the actual MoveControl tick by a
+	// specific remaining straight owned path segment, never a target prefix.
+	private Path rearSprintPath;
+	private long rearSprintRequest;
+	private PlayerEntity rearSprintTarget;
+	private PlayerEntity rearSprintSampleTarget;
+	private Vec3d rearSprintSample;
+	private long rearSprintSampleAt = Long.MIN_VALUE;
 	private static final int MAX_PROBES_PER_SERVER_TICK = 32;
 	private static final double RANGED_REPOSITION_DISTANCE_SQUARED = 45.0D;
 	private static final double RANGED_BLOCKED_REPOSITION_DISTANCE_SQUARED = 324.0D;
@@ -1753,6 +1761,20 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Goal-owned sprint on an exact owned walk; the full live certificate is rechecked every tick. */
 	private void updateStraightSprint(long now) {
+		if (this.rearSprintPath != null) {
+			// Keep the provisional state only for the same still-owned route.
+			// MoveControl re-certifies and selects the exact segment after the
+			// navigation update, before it can actually move this tick.
+			if (now <= this.straightSprintUntil
+					&& this.rearSprintPath == this.ownedPath
+					&& this.rearSprintRequest == this.ownedRequest
+					&& this.mob.getTarget() == this.rearSprintTarget
+					&& this.mob.squaredDistanceTo(this.rearSprintTarget) > 400.0D
+					&& isPhase3ADirectPlayerBearingAllowed()) {
+				return;
+			}
+			revokeRearOwnedSprintSegment();
+		}
 		if (this.v3Route != null) {
 			this.straightSprintUntil = Long.MIN_VALUE;
 			this.straightSprintFromOwnedWalk = false;
@@ -1793,7 +1815,99 @@ public final class CrossedTraversalGoal extends Goal {
 
 	public int getStraightSprintTicks() { return this.straightSprintTicks; }
 
+	/**
+	 * Called by our sole MOVE controller after navigation has updated. The
+	 * chosen endpoint must be an actual node on the first straight, level
+	 * run of the exact live complete path. Leave at least ten blocks of
+	 * certified runway before its end/corner, well beyond a normal ground
+	 * sprint's physical coast; never sprint a turn or an arbitrary prefix.
+	 */
+	Vec3d updateRearOwnedSprintSegment(CrossedGroundMoveControl ground, boolean moving) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW) { return null; }
+		long now = this.mob.getWorld().getTime();
+		PlayerEntity runner = this.mob.getTarget() instanceof PlayerEntity p ? p : null;
+		Vec3d target = runner == null ? null : runner.getPos();
+		Vec3d runnerDelta = runner != null && runner == this.rearSprintSampleTarget
+				&& this.rearSprintSample != null && now == this.rearSprintSampleAt + 1
+				? target.subtract(this.rearSprintSample) : Vec3d.ZERO;
+		this.rearSprintSampleTarget = runner;
+		this.rearSprintSample = target;
+		this.rearSprintSampleAt = now;
+		if (!moving || runner == null || !isPhase3ADirectPlayerBearingAllowed()
+				|| this.mob.squaredDistanceTo(runner) <= 400.0D
+				|| !runner.isSprinting() || !runner.isOnGround() || runner.isInFluid() || runner.hasVehicle()
+				|| this.mob.hurtTime != 0 || !this.mob.isPhase3ASafeFastGround(runner)
+				|| Math.abs(target.y - this.mob.getY()) > .14D
+				|| Math.abs(runnerDelta.y) > .14D || runnerDelta.horizontalLength() < .04D
+				|| runnerDelta.length() > 1.0D || this.mob.getVelocity().horizontalLength() > .65D) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		Path path = this.ownedPath;
+		int start = path.getCurrentNodeIndex();
+		Vec3d origin = this.mob.getPos();
+		var previous = path.getNode(start);
+		if (Math.abs(previous.y - origin.y) > .14D
+				|| Math.hypot(previous.x + .5D - origin.x, previous.z + .5D - origin.z) > 3.0D) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		int stepX = 0, stepZ = 0;
+		int selectedIndex = -1;
+		for (int i = start + 1; i < Math.min(path.getLength(), start + 24); i++) {
+			var node = path.getNode(i);
+			int dx = node.x - previous.x, dz = node.z - previous.z;
+			if (node.y != previous.y || Math.abs(dx) > 1 || Math.abs(dz) > 1
+					|| dx == 0 && dz == 0) { break; }
+			if (i == start + 1) { stepX = dx; stepZ = dz; }
+			else if (dx != stepX || dz != stepZ) { break; }
+			previous = node;
+			double range = Math.hypot(node.x + .5D - origin.x, node.z + .5D - origin.z);
+			if (range > 20.0D || Math.abs(node.y - origin.y) > .14D) { break; }
+			if (range >= 10.0D) { selectedIndex = i; }
+		}
+		if (selectedIndex < 0) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		Vec3d selected = Vec3d.ofBottomCenter(path.getNode(selectedIndex).getBlockPos());
+		Vec3d direction = selected.subtract(origin).multiply(1, 0, 1).normalize();
+		Vec3d velocity = this.mob.getVelocity().multiply(1, 0, 1);
+		if (direction.dotProduct(new Vec3d(stepX, 0, stepZ).normalize()) < .98D
+				|| direction.dotProduct(target.subtract(origin).multiply(1, 0, 1).normalize()) < .98D
+				|| direction.dotProduct(this.mob.getRotationVec(1.0F).multiply(1, 0, 1).normalize()) < .97D
+				|| direction.dotProduct(runnerDelta.multiply(1, 0, 1).normalize()) < .90D
+				|| velocity.horizontalLength() >= .05D && direction.dotProduct(velocity.normalize()) < .95D
+				|| !ground.hasCertifiedLevelGroundCorridorTo(selected) || !isSafe(path)) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		// This is the exact path/revision/target we just certified, at the
+		// movement tick. A new route requires a fresh grant, never the old aim.
+		this.rearSprintPath = path;
+		this.rearSprintRequest = this.ownedRequest;
+		this.rearSprintTarget = runner;
+		this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+		this.straightSprintFromOwnedWalk = true;
+		if (!this.mob.isSprinting()) {
+			this.mob.setSprinting(true);
+			this.v3OwnedSprint = true;
+		}
+		this.straightSprintTicks++;
+		return selected;
+	}
+
+	void revokeRearOwnedSprintSegment() {
+		if (this.rearSprintPath != null) { stopV3Sprint(); }
+	}
+
 	private void stopV3Sprint() {
+		if (this.rearSprintPath != null) {
+			this.rearSprintPath = null;
+			this.rearSprintTarget = null;
+			this.straightSprintUntil = Long.MIN_VALUE;
+			this.straightSprintFromOwnedWalk = false;
+		}
 		if (this.v3OwnedSprint) {
 			this.mob.setSprinting(false);
 			this.v3OwnedSprint = false;

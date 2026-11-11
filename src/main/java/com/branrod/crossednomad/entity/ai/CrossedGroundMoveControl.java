@@ -93,10 +93,12 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	public void tick() {
 		CrossedTraversalGoal traversal = this.mob.getTraversalGoal();
 		if (this.swimCommandAt == this.mob.getWorld().getTime() && isSwimPursuitActive()) {
+			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
 			tickSwimming();
 			return;
 		}
 		if (mustBrakeUncertifiedGroundEdge(traversal)) {
+			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
 			// This is still the one MOVE controller. Clear a stale, uncertified
 			// ground MOVE_TO before vanilla can accelerate out over an open void.
 			// Never alter gravity/Y or an already committed physical jump/descent.
@@ -107,11 +109,13 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			this.mob.setVelocity(0.0D, velocity.y, 0.0D);
 			return;
 		}
+		Vec3d rearSegment = traversal == null ? null
+				: traversal.updateRearOwnedSprintSegment(this, this.state == State.MOVE_TO);
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| traversal == null || !traversal.isPhase3AGroundTravel()
 				|| this.state != State.MOVE_TO || !this.mob.isOnGround()
 				|| this.mob.isInFluid() || this.mob.hasVehicle() || this.mob.hurtTime > 0
-				|| !hasLevelRunway() && directGroundBearing(traversal) == null) {
+				|| !hasLevelRunway() && rearSegment == null && directGroundBearing(traversal) == null) {
 			this.filteredSpeed = 0.0D;
 			super.tick();
 			return;
@@ -121,7 +125,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			// exists, steer the one MoveControl toward its LIVE runner instead of
 			// visually weaving to every small grid path node. Never create a Path
 			// or issue startMovingAlong from inside MoveControl.
-			Vec3d direct = directGroundBearing(traversal);
+			Vec3d direct = rearSegment == null ? directGroundBearing(traversal) : rearSegment;
 			if (direct != null) { this.directGroundTicks++; }
 			double originalX = this.targetX;
 			double originalZ = this.targetZ;
