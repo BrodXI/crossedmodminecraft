@@ -577,11 +577,19 @@ final class CrossedTerrainActionExecutor {
 				|| Math.abs(getStandY(destination) - standY) > 0.001D) {
 			return false;
 		}
-		// Fully supported inside this one verified stand cell. Any footprint still
-		// over the wet lip retains its original upward crossing assistance.
+		// A colliding crowd can push the body sideways onto a *different* safe
+		// bank cell than the claimed landing. Use its actual freshly checked feet
+		// cell; the original destination, corridor and claim remain authoritative.
+		BlockPos actualDryFeet = this.mob.getBlockPos();
+		if (!isLiveStandStaticallySafe(actualDryFeet)
+				|| Math.abs(getStandY(actualDryFeet) - standY) > 0.001D) {
+			return false;
+		}
+		// The whole body must be over the supported dry tile. A footprint still
+		// straddling the wet lip retains the original upward crossing assistance.
 		Box body = this.mob.getBoundingBox();
-		return body.minX >= destination.getX() && body.maxX <= destination.getX() + 1.0D
-				&& body.minZ >= destination.getZ() && body.maxZ <= destination.getZ() + 1.0D;
+		return body.minX >= actualDryFeet.getX() && body.maxX <= actualDryFeet.getX() + 1.0D
+				&& body.minZ >= actualDryFeet.getZ() && body.maxZ <= actualDryFeet.getZ() + 1.0D;
 	}
 
 	/** One-tick movement grant, not a route or a new movement owner. */
