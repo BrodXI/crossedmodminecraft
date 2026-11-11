@@ -72,7 +72,32 @@ Cloud JFR audit [42935525348](https://github.com/BrodXI/crossedmodminecraft/acti
 * All parkour allocation 511,886,880 -> 363,193,800 B (-29.05%); all server 6,948,095,096 -> 6,811,636,328; native probe 4,627,877,592 -> 4,619,140,640.
 * Server execution samples 3732 -> 3382; native-probe 2669 -> 2417; parkour 123 -> 127. These are wall-window sample counts, not proof of a parkour CPU gain. JVM/machine load fractions 0.9322/0.9725 -> 0.9362/0.9741.
 
-AB establishes targeted reduction and favorable whole-server metrics in one qualified pair, not repeatability or promotion. Reverse-order BA [42935565406](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935565406) uses the exact same SHAs and identical harness. Recommendation remains pending the repeat.
+AB establishes targeted reduction and favorable whole-server metrics in one qualified pair, not repeatability or promotion.
+
+## Mod-owned candidate: qualified reverse BA, reject promotion
+
+Reverse-order BA [42935565406](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935565406), artifact `crossed-w11-pair-76` (13818865908), uses exactly the same source trees and fixture as AB. Both qualified including clean shutdown, 480 measured ticks and 30,720 actor ticks per arm. The favorable whole-server result did not reproduce.
+
+| Metric | Control | Candidate |
+|---|---:|---:|
+| Measured ticks | 316..795 | 321..800 |
+| Window duration (s) | 58.267 | 59.472 |
+| TPS | 8.237862 | 8.071052 |
+| Mean MSPT | 117.275048 | 119.857397 |
+| Median MSPT | 93.623100 | 85.201844 |
+| P95 MSPT | 295.334180 | 353.719956 |
+| P99 MSPT | 404.291108 | 573.086390 |
+| Server allocated bytes/tick | 13,874,446.6 | 15,817,303.617 |
+| GC count / time (ms) | 71 / 1312 | 75 / 1370 |
+| Mean / peak heap (MB) | 486.197 / 656.409 | 495.217 / 945.593 |
+| Planner calls / admitted | 178 / 76 | 391 / 204 |
+| Probe calls / units | 11,255 / 7,662 | 10,885 / 7,480 |
+
+All near-10, near-6 and supported-upper samples again zero. Quarter allocation MB/tick 15.060/12.767/11.806/15.866 -> 14.152/19.329/14.236/15.553; mean MSPT 146.42/114.20/88.46/120.02 -> 142.54/144.16/98.36/94.37. Planner quarter calls/admitted 0/0,2/2,0/0,176/74 -> 0/0,41/40,34/26,316/138. Candidate starts substantially more terrain work in quarters 2 and 3. Runner quarter distance matches AB and both arms; final actor mean xyz 23.64/77.14/-14.48 -> 26.25/77.07/-15.55, actors beyond z=-14.5 41 -> 52; max y=80.252 both. No new pursuit success.
+
+Exact cloud JFR [42936542886](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936542886) succeeded; control SHA256 `6d42d8e44208b59658dbdd57ddb0a5beba2e26c9798cec1802d2908bfcc3b12d`, candidate `9d933282d454eb9391338e943106cb3a0cd62074c514b2a1385cdc9b347542ea`. Measured windows 01:05:00.885Z..01:05:59.152Z and 01:01:39.808Z..01:02:39.280Z. Weighted target coordinates reproduce the intended savings: 203,708,096 -> 70,069,152 B (-65.60%), landing 123,581,472 -> 59,071,504; first-step 80,126,624 -> 8,379,240; new array 2,618,408. All parkour allocation 451,736,768 -> 387,750,120 B (-14.16%). Total server weighted allocation 6,855,001,760 -> 7,779,342,840 B; native probe 4,652,097,936 -> 4,192,335,408; terrain planner 456,354,624 -> 1,791,977,448 (+1.336 GB), coinciding with admissions 76 -> 204. No `PathContext.getNodeType` callback materialization in either BA arm (only a 523,712 B common-node callback in candidate phase 2). Parkour CPU samples 123 -> 166, server 3608 -> 3599; no repeatable server CPU claim.
+
+**Decision:** d1192c1 passes behavior equivalence and consistently reduces its targeted allocation sites, but AB/BA disagree on whole-server speed, allocation and heap. BA actual allocation +14.0%, P95 +19.8%, P99 +41.8%, with substantially different terrain workload. Do not promote/integrate based on these receipts. Preserve isolated commit and tests as evidence, not a deployed change. No production branch or installed mod was modified.
 
 ## Independent latest combined-source allocation regression
 
