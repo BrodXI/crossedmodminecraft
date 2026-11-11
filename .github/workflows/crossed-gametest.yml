@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   gametest:
+    if: inputs.candidate != 'parkour-probe-oracle'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -52,5 +53,39 @@ jobs:
             build/run/gameTest/crash-reports/**
             build/logs/**
             build/ci-physical/**
+          if-no-files-found: warn
+          retention-days: 7
+
+  parkour-probe-oracle:
+    if: inputs.candidate == 'parkour-probe-oracle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2939053
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run identical probe trace test against original source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin d1192c199e6d6b09639b9b2cd587dba573d0a66c
+          test "$(git rev-parse --short=7 HEAD)" = 2939053
+          path=src/test/java/com/branrod/crossednomad/entity/ai/AutonomousParkourPlannerProbeTraceTest.java
+          git show d1192c199e6d6b09639b9b2cd587dba573d0a66c:"$path" > "$path"
+          git diff --exit-code -- src/main src/gametest
+          chmod +x gradlew
+          ./gradlew test --tests 'com.branrod.crossednomad.entity.ai.AutonomousParkourPlannerProbeTraceTest' --no-daemon --console=plain --stacktrace
+          grep -h 'PARKOUR_TRACE' build/test-results/test/TEST-*AutonomousParkourPlannerProbeTraceTest.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: parkour-control-probe-oracle-${{ github.run_number }}
+          path: build/test-results/test/TEST-*AutonomousParkourPlannerProbeTraceTest.xml
           if-no-files-found: warn
           retention-days: 7
