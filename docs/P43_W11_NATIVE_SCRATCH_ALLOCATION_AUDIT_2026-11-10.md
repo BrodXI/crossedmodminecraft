@@ -43,4 +43,33 @@ Control-only exact test trace [42933708351](https://github.com/BrodXI/crossedmod
 * Mixed near world boundary (29999980,315,-29999980): `371223cec1495fd85a086158200ffbf446357d98be4428e56056da9d5a942ef3`.
 * Exhausted stand budget: `67caf75ca233232699a8cc4d92f527641d870959f839fc0728697ef6d02f6906`.
 
-The three translated mixed crowns each make 765 stand / 10 jump / 18 run-up / 3 preflight calls. The exhausted fixture makes 2048 / 89 / 108 / 23 and excludes the unsupported inference from UNKNOWN. Exact same-host AB W11 [42934626543](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934626543) uses the identical latest `2939053` lifecycle harness on both arms; performance qualification remains pending.
+The three translated mixed crowns each make 765 stand / 10 jump / 18 run-up / 3 preflight calls. The exhausted fixture makes 2048 / 89 / 108 / 23 and excludes the unsupported inference from UNKNOWN.
+
+## Mod-owned candidate: qualified same-host AB
+
+Exact same-host W11 [42934626543](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934626543), artifact `crossed-w11-pair-69` (13817069421), uses the identical latest `2939053` lifecycle harness on both arms. Both arms qualified (including clean shutdown). Control source tree is `58b48e3926091802d3c78a7ca0715b3be964fe6a4fe5976b190703bb32cba7a7`; candidate tree is `4efbb0ca03cad945b89db865bf948b2a3820ac82ff02f2e7da6462272fbe8abe`; fixture is the same `afe2e45676f8e57f1162439219ceb7dd56dcc68d052e99872ec8e82ddf4df5bc`. First 480 measured ticks and 30,720 actor ticks per arm, not retained shutdown frames.
+
+| Metric | Control | Candidate |
+|---|---:|---:|
+| Measured ticks | 312..791 | 328..807 |
+| Window duration (s) | 59.726 | 56.850 |
+| TPS | 8.036623 | 8.443215 |
+| Mean MSPT | 120.226932 | 114.712480 |
+| Median MSPT | 91.014523 | 86.526334 |
+| P95 MSPT | 308.562197 | 296.362597 |
+| P99 MSPT | 497.420027 | 488.849084 |
+| Server allocated bytes/tick | 14,021,371.217 | 13,805,021.633 |
+| GC count / time (ms) | 81 / 1404 | 81 / 1356 |
+| Mean / peak heap (MB) | 478.337 / 848.298 | 453.087 / 574.620 |
+| Planner calls / admitted | 126 / 77 | 208 / 88 |
+| Probe calls / units | 11,223 / 7,629 | 11,194 / 7,618 |
+
+All near-10, near-6 and supported-upper samples are zero. Quarter allocation MB/tick: control 15.409 / 13.480 / 11.620 / 15.576; candidate 14.538 / 12.620 / 11.458 / 16.605. Quarter mean MSPT 147.50 / 125.01 / 91.84 / 116.56 -> 134.61 / 113.82 / 84.44 / 125.98. Quarter four planner calls/admissions 120/71 -> 204/84. Runner quarter travel matches exactly (33.06/32.78/33.39/32.77 blocks, rounded). Final actor mean x/y/z 23.84/77.19/-14.67 -> 23.59/77.07/-14.60; 43 actors beyond z=-14.5 in each; max actor y=80.252 in both. The candidate does not cut probe work or produce an upper intercept.
+
+Cloud JFR audit [42935525348](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935525348) analyzed exactly 00:53:55.865Z..00:54:55.591Z and 00:57:14.656Z..00:58:11.506Z, recording SHA256 `3c14278ff91ae2a27652e575e660a1c32b2e8511165dc17dbfe5a0eef1a9c0cd` and `ff1f69432b8e6a252a3f4a643cec05dd313f9467f090d160efc3689092edf4e1`. Weighted allocation (sample estimates, not actual allocated bytes):
+
+* Target coordinate sites 212,592,248 -> 56,035,960 B (-73.64%): `prepareExpansion` BlockPos 138,228,840 -> 47,133,064; `firstHorizontalStep` BlockPos 74,363,408 -> `firstGapStep` BlockPos 7,855,512; candidate coordinate array 1,047,384.
+* All parkour allocation 511,886,880 -> 363,193,800 B (-29.05%); all server 6,948,095,096 -> 6,811,636,328; native probe 4,627,877,592 -> 4,619,140,640.
+* Server execution samples 3732 -> 3382; native-probe 2669 -> 2417; parkour 123 -> 127. These are wall-window sample counts, not proof of a parkour CPU gain. JVM/machine load fractions 0.9322/0.9725 -> 0.9362/0.9741.
+
+AB establishes targeted reduction and favorable whole-server metrics in one qualified pair, not repeatability or promotion. Reverse-order BA [42935565406](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935565406) uses the exact same SHAs and identical harness. Recommendation remains pending the repeat.
