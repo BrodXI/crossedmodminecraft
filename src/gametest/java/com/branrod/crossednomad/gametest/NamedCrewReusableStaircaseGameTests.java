@@ -113,7 +113,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
         }
         PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
-        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.02,9,12.5)),0,0);
         player.setInvulnerable(true);player.setOnGround(true);
         NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),player);
         UUID identity=builder.getUuid();
@@ -138,7 +138,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                 CrossedNomad.LOGGER.info("P43_STAIR_RUNNER_RESERVED tick={} player={} {}",tick,player.getPos(),state);
             }
             if(reservedAt[0]>=0){
-                if(tick-reservedAt[0]<12) player.move(MovementType.SELF,new Vec3d(-.28,-.08,0));
+                if(tick-reservedAt[0]<12) player.move(MovementType.SELF,new Vec3d(-.36,-.08,0));
                 boolean built=c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE);
                 double drift=player.getBlockPos().getSquaredDistance(originalTarget[0]);
                 if(!built&&drift>=4&&state.contains("action=none")&&state.contains("cancel=objective-changed-or-target-drift")){
