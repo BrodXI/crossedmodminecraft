@@ -301,11 +301,15 @@ def main() -> int:
     if args.verify_only:
         compile(stage_fixture_with_tail(bounded.original()), "terrace64_lower_action_fixture.py", "exec")
         staged, sites = patches()
-        subprocess.run(
-            ["git", "diff", "--exit-code", BASE, "--", "src/main/java"],
+        source_status = subprocess.run(
+            ["git", "status", "--porcelain", "--", "src/main/java"],
             cwd=ROOT,
             check=True,
-        )
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        if source_status:
+            raise RuntimeError("diagnostic runner must not leave production Java source edits: " + source_status)
         print("TERRACE64_LOWER_ACTION_LOCKS_OK", json.dumps(sites), "staged_paths", len(staged))
         return 0
 
