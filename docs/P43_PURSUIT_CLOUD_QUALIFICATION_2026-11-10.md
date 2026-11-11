@@ -412,3 +412,50 @@ close and checks Linux executable, runtime directory and process start time
 before attaching after timeout. This is diagnostic-only; no change to the
 fixture, physics, caps, timeout, or strict shutdown verdict. The updated
 11/11 synthetic contracts passed; cloud lifecycle verification is outstanding.
+
+The first strict same-host W11 A/B [42930821749](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930821749)
+now completed both arms cleanly with matching fixture SHA and recomputed raw
+metrics. Control `b63601e` -> native scratch `26a4943`: TPS 10.891 -> 10.764,
+mean/P95/P99 MSPT 88.967/210.503/320.073 -> 89.500/212.320/333.314,
+mean heap 568.716 -> 525.909 MB, peak heap 840.057 -> 858.055 MB, allocation
+14.203 -> 23.195 MB/tick (+63.3%), GC 50/930ms -> 79/1287ms. Both zero
+upper and near10. This contradicts the earlier cross-run allocation gain;
+native scratch remains isolated, with no overall gain or release claim.
+
+The front-wall combined nonstrict full suite at `25aa4f4`
+[42930358828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930358828)
+passed 499/499 required tests. The stricter test-only baseline remains RED;
+its candidate full suite is not yet complete. Combined strict-source W11
+`7121ee9` [42931063797](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931063797)
+retained 56 upper, zero near10, TPS 9.692, mean 100.213 MSPT, allocation
+19.534 MB/tick, complete pre-close JFR, but failed 240-second shutdown.
+The earlier single-actor upper result has not become repeatable group pursuit.
+
+An independent flat64 real audit found an existing sprint-lease grant delay
+of 35--70 ticks while exact owned complete routes and the existing full
+20-block corridor certificate were already valid. Test-only `3f0a790`
+[42931261413](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931261413)
+is RED solely for the new prompt sprint discriminator (498/499), first
+eligible tick8, failure tick11. Narrow candidate `0220483` grants the
+existing bounded sprint lease from a certified owned walk, without changing
+speed statistics or range. Actual independent control/candidate runs
+[42931363373](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931363373)
+and [42931342072](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931342072)
+qualified 480x64: near10 17367 -> 19596 (+12.83%), mean first catch
+208.48 -> 173.50 ticks, postcatch near10 99.942% -> 99.898%, allocation
+6.265 -> 4.385 MB/tick, but mean MSPT 37.08 -> 42.12. Exact same-host flat
+comparison [42931901308](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931901308)
+uses the newly extended paired harness (`1cbb7a9`, 27/27 synthetic tests),
+control `1cbb7a9`, candidate `cd62924` with identical source to `0220483`.
+No production integration pending full physical and matched results.
+
+Reusable staircase test-only `e328af3`
+[42931599565](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931599565)
+is RED: actual builder makes a pillar at tick24 instead of the first lateral
+support. Planner-only `825d419` [42931769543](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931769543)
+places the correct first lateral support at tick23, physically reaches its
+stand by tick40, then abandons the certified route and starts a different
+step at tick60 after detouring toward the side. It remains RED, prefix1 at
+tick480; original followers were never released. The next discriminator is
+the exact post-placement ownership/continuation transition, not looser
+geometry or injected movement. No staircase production integration.
