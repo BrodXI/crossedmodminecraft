@@ -1,0 +1,28 @@
+name: Exact same-host W11 pair measured-window profile audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arm: [control, candidate]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 42930821749
+          name: crossed-w11-pair-52
+          github-token: ${{ github.token }}
+          path: profile-input
+      - run: |
+          arm="${{ matrix.arm }}"
+          sha256sum "profile-input/$arm/server.jfr" "profile-input/$arm/w11-ticks.csv"
+          java tools/cloud64/NativeScratchProfileAudit.java "profile-input/$arm/server.jfr" "profile-input/$arm/w11-ticks.csv"
