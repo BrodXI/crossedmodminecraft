@@ -19,10 +19,22 @@ def trace_goal(s):
         return tags.contains("V7M0") || tags.contains("V7M16");
     }
 
+    private boolean terraceCensusActor() {
+        for (String tag : this.mob.getCommandTags()) {
+            if (tag.startsWith("V7M")) return true;
+        }
+        return false;
+    }
+
+    private boolean terraceInitialActor(TraversalObjective dest) {
+        return terraceCensusActor() && dest != null && dest.position().getX() <= 55;
+    }
+
     private void terraceTracePartial(String reason, Path path, TraversalObjective dest) {
-        if (!terraceTraceActor()) return;
-        CrossedNomad.LOGGER.info("[TerraceDecision] tick={} mob={} reason={} actor={} target={} fresh={} owned={} actualRequest={} adopted={} spent={} ground={} collision={}",
-            this.mob.getWorld().getTime(), this.mob.getId(), reason, this.mob.getPos(),
+        if (!terraceTraceActor() && !terraceInitialActor(dest)
+                && !(reason.equals("spent-terminal") && terraceCensusActor())) return;
+        CrossedNomad.LOGGER.info("[TerraceDecision] tick={} mob={} tags={} reason={} actor={} target={} fresh={} owned={} actualRequest={} adopted={} spent={} ground={} collision={}",
+            this.mob.getWorld().getTime(), this.mob.getId(), this.mob.getCommandTags(), reason, this.mob.getPos(),
             dest == null ? null : dest.position(), groundPursuitPathReceipt(path),
             groundPursuitPathReceipt(this.ownedPath), groundPursuitDebugRequestRevision(),
             this.adoptedPartialEnd, this.exhaustedPartialEnds, this.mob.isOnGround(), this.mob.horizontalCollision);
@@ -41,14 +53,14 @@ def trace_goal(s):
         terraceTracePartial(useful ? "geometric-progress" : "no-geometric-progress",path,destination);
         return useful;""")
     s=once(s,"this.exhaustedPartialEnds.add(this.adoptedPartialEnd);",
-        """if (terraceTraceActor()) CrossedNomad.LOGGER.info("[TerraceSpend] tick={} mob={} actor={} adopted={} objective={} spentBefore={}",
-            this.mob.getWorld().getTime(),this.mob.getId(),this.mob.getPos(),this.adoptedPartialEnd,
+        """if (terraceCensusActor()) CrossedNomad.LOGGER.info("[TerraceSpend] tick={} mob={} tags={} actor={} adopted={} objective={} spentBefore={}",
+            this.mob.getWorld().getTime(),this.mob.getId(),this.mob.getCommandTags(),this.mob.getPos(),this.adoptedPartialEnd,
             this.objective == null ? null : this.objective.position(),this.exhaustedPartialEnds);
         this.exhaustedPartialEnds.add(this.adoptedPartialEnd);""")
     s=once(s,"? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;\n\t\t\t\tif (continuationPartial) {",
         """? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
-                if (terraceTraceActor()) CrossedNomad.LOGGER.info("[TerraceClassify] tick={} mob={} actor={} target={} useful={} complete={} liveComplete={} exhaustedFrontier={} sharedConflict={} v3={} frontWall={} probe={} fresh={} confirmed={} planAt={} pending={}",
-                    now,this.mob.getId(),this.mob.getPos(),next.position(),usefulPartial,complete,liveComplete,
+                if (terraceTraceActor() || terraceInitialActor(next)) CrossedNomad.LOGGER.info("[TerraceClassify] tick={} mob={} tags={} actor={} target={} useful={} complete={} liveComplete={} exhaustedFrontier={} sharedConflict={} v3={} frontWall={} probe={} fresh={} confirmed={} planAt={} pending={}",
+                    now,this.mob.getId(),this.mob.getCommandTags(),this.mob.getPos(),next.position(),usefulPartial,complete,liveComplete,
                     exhaustedFrontier,sharedRouteConflict,v3Selection,frontWallPlan,this.lastProbe,
                     groundPursuitPathReceipt(fresh),this.escalation.isConfirmed(),this.nextTerrainPlanAt,this.pendingAction);
                 if (continuationPartial) {""")
@@ -62,13 +74,20 @@ def trace_goal(s):
         """if (terraceTraceActor()) CrossedNomad.LOGGER.info("[TerracePlan] tick={} mob={} actor={} target={} stage=break first={}",
             now,this.mob.getId(),this.mob.getPos(),this.objective.position(),firstMutation(alternative));
         if (shouldUseBreakingAlternative(plan, alternative)) {""")
+    s=once(s,"private void clearExhaustedPartialEnds() {\n\t\tthis.adoptedPartialEnd = null;",
+        """private void clearExhaustedPartialEnds() {
+        if (terraceInitialActor(this.objective) && (this.adoptedPartialEnd != null || !this.exhaustedPartialEnds.isEmpty()))
+            CrossedNomad.LOGGER.info("[TerraceClear] tick={} mob={} tags={} actor={} objective={} adopted={} spent={}",
+                this.mob.getWorld().getTime(),this.mob.getId(),this.mob.getCommandTags(),this.mob.getPos(),
+                this.objective.position(),this.adoptedPartialEnd,this.exhaustedPartialEnds);
+        this.adoptedPartialEnd = null;""")
     return s
 
 
 def patches():
     paths,sites=bounded.patches()
     paths[w11.GOAL]=trace_goal(paths[w11.GOAL])
-    return paths,{**sites,"diagnostic":"read-only initial partial/terminal/classification/terrain results; slots V7M0,V7M16",
+    return paths,{**sites,"diagnostic":"all64 initial decisions (target x<=55), all spent events, slots V7M0/V7M16 full trace",
                   "exact_production_base":BASE}
 
 
