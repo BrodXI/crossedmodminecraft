@@ -18,6 +18,66 @@ import net.minecraft.world.GameMode;
 public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    @GameTest(templateName = ARENA, batchId = "named_water_exit_wet_waypoint", tickLimit = 300, required = true)
+    public void namedTraversesOwnedWetExitWaypointAtSwimPace(TestContext c) {
+        pool(c);
+        for (int x = 6; x < 23; x++) {
+            for (int y = 2; y <= 10; y++) {
+                c.setBlockState(new BlockPos(x, y, 2), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x, y, 10), Blocks.BEDROCK);
+            }
+        }
+        PlayerEntity runner = runner(c, new Vec3d(27.5, 6.0, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(17.5, 5.25, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        int[] elapsed = {0}, started = {-1};
+        double[] startX = {0};
+        BlockPos[] waypoint = {null};
+        boolean[] verified = {false};
+        java.util.regex.Pattern action = java.util.regex.Pattern.compile("terrain WATER_EXIT (\\d+)/(\\d+) @(-?\\d+),(-?\\d+),(-?\\d+)");
+        c.runAtEveryTick(() -> {
+            try {
+                int tick = ++elapsed[0];
+                Vec3d n = c.getRelative(named.getPos());
+                Vec3d r = c.getRelative(runner.getPos());
+                runner.move(MovementType.SELF, new Vec3d(r.x < 28.5 ? 0.025 : 0, 0, 0));
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive(), "same live dry runner");
+                String state = named.getTraversalGoal().getDebugSummary();
+                java.util.regex.Matcher m = action.matcher(state);
+                if (started[0] < 0 && named.isTouchingWater() && m.find()) {
+                    BlockPos destination = new BlockPos(Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)));
+                    if (c.getWorld().getFluidState(destination).isIn(net.minecraft.registry.tag.FluidTags.WATER)
+                            && destination.getX() + .5 - named.getX() >= .75
+                            && Math.abs(destination.getZ() + .5 - named.getZ()) < .3
+                            && Math.abs(destination.getY() + .25 - named.getY()) < .6) {
+                        started[0] = tick;
+                        startX[0] = n.x;
+                        waypoint[0] = destination;
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_WET_EXIT_START t={} pos={} state={}", tick, n, state);
+                    }
+                }
+                if (started[0] >= 0 && !verified[0] && tick == started[0] + 12) {
+                    String evidence = "dx=" + (n.x-startX[0]) + " start=" + startX[0] + " now=" + n + " waypoint=" + waypoint[0] + " state=" + state;
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_WET_EXIT_12T {}", evidence);
+                    c.assertTrue(named.isTouchingWater() && named.getTraversalGoal().isWaterExitActive(),
+                            "must still execute the actual wet exit route: " + evidence);
+                    c.assertTrue(n.x - startX[0] >= .60,
+                            "unobstructed certified wet waypoint must advance at swim pace: " + evidence);
+                    verified[0] = true;
+                }
+                if (tick == 60) { c.assertTrue(verified[0], "must observe actual eastward wet waypoint"); }
+                if (verified[0] && n.x >= 23 && named.isOnGround() && !named.isTouchingWater()
+                        && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                    named.discard(); runner.discard(); c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName = ARENA, batchId = "named_water_dry_witness_revoked", tickLimit = 200, required = true)
     public void namedRevokesDryContinuationWhenLastWetCellIsBlocked(TestContext c) {
         pool(c);
