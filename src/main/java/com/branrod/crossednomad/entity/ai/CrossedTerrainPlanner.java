@@ -1026,11 +1026,15 @@ final class CrossedTerrainPlanner {
 				// upper crown. Every later step must retain this same bounded
 				// overshoot allowance as the target-side projection shrinks during
 				// real ascent. The complete prefix and upper walk are still checked
-				// below. Never admit a backward staircase or an unbounded detour.
+				// below. Zero or negative player-side progress is permitted ONLY
+				// after an actual cobblestone support has already been paid and landed.
 				long sideProgress = (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz;
-				long minimumProgress = Math.max(1L, steps - 2L);
+				long minimumProgress = steps - 2L;
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
-						|| sideProgress < minimumProgress) { continue; }
+						|| sideProgress < minimumProgress
+						|| sideProgress <= 0 && (!(terrain instanceof WorldTerrainView worldView)
+								|| !terrain.cell(start.down()).loaded()
+								|| !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE))) { continue; }
 				Node top = Node.start(start, heuristic(start, objective));
 				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
 				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();

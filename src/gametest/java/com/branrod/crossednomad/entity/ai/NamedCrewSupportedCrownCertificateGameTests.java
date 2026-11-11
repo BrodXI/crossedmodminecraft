@@ -57,6 +57,26 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         c.complete();
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_unowned_stair_overrun_negative", tickLimit = 40, required = true)
+    public void initialStoneStandCannotInventBackwardStairContinuation(TestContext c) {
+        setupTerrace(c);
+        for (int y = 2; y <= 5; y++) {
+            c.setBlockState(new BlockPos(5, y, 10), Blocks.STONE);
+        }
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player, new BlockPos(5, 6, 10));
+        c.assertTrue(c.getWorld().getBlockState(actor.getBlockPos().down()).isOf(Blocks.STONE),
+                "source is a real stone stand, not a committed cobblestone staircase");
+        var plan = CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
+                c.getAbsolutePos(new BlockPos(18, 6, 10)), Set.of(), 0.0D);
+        c.assertTrue(plan.isEmpty() || plan.get().actions().isEmpty()
+                        || plan.get().actions().getFirst().type() != CrossedTerrainPlanner.ActionType.PLACE_STEP,
+                "no backward or sideways new staircase is admitted from unrelated natural stone");
+        c.complete();
+    }
+
     @GameTest(templateName = ARENA, batchId = "p43_physical_stair_overrun_pursuit", tickLimit = 760, required = true)
     public void namedBuildsReusableSixStepOvershootWithMovingSurvivalTarget(TestContext c) {
         setupTerrace(c);
