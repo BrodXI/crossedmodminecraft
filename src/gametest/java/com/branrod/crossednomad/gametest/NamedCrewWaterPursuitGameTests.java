@@ -18,6 +18,65 @@ import net.minecraft.world.GameMode;
 public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    @GameTest(templateName = ARENA, batchId = "named_water_dry_witness_revoked", tickLimit = 200, required = true)
+    public void namedRevokesDryContinuationWhenLastWetCellIsBlocked(TestContext c) {
+        pool(c);
+        for (int x = 6; x < 23; x++) {
+            for (int y = 2; y <= 10; y++) {
+                c.setBlockState(new BlockPos(x, y, 2), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x, y, 10), Blocks.BEDROCK);
+            }
+        }
+        PlayerEntity runner = runner(c, new Vec3d(20.5, 4.25, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(8.5, 4.25, 6.5));
+        CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        BlockPos[] lastWet = {null};
+        boolean[] sawSwim = {false}, sawExit = {false};
+        int[] elapsed = {0}, blockedAt = {-1};
+        c.runAtEveryTick(() -> {
+            try {
+                int tick = ++elapsed[0];
+                Vec3d r = c.getRelative(runner.getPos());
+                Vec3d n = c.getRelative(named.getPos());
+                boolean wet = c.getWorld().getFluidState(runner.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+                if (wet) { lastWet[0] = BlockPos.ofFloored(r); }
+                sawSwim[0] |= wet && control.isSwimPursuitActive();
+                if (sawSwim[0]) {
+                    double dx = r.x < 28.0 && (r.x < 22.0 || r.y >= 6.0) ? 0.23 : 0.0;
+                    double dy = r.x < 24.0 && r.y < 6.05 ? 0.14 : 0.0;
+                    runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
+                }
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive(), "same live target must survive witness invalidation");
+                if (blockedAt[0] < 0 && sawSwim[0] && !wet && r.x >= 23.0 && control.isSwimPursuitActive()) {
+                    c.assertTrue(lastWet[0] != null && named.isTouchingWater() && n.x < 15.0
+                            && !named.getTraversalGoal().isWaterExitActive(),
+                            "must invalidate an actual dry-target swim witness before ordinary exit admission");
+                    c.assertTrue(c.getBlockState(lastWet[0]).isOf(Blocks.WATER), "last wet target cell must still contain real water");
+                    c.setBlockState(lastWet[0], Blocks.BEDROCK);
+                    blockedAt[0] = tick;
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_DRY_WITNESS_BLOCK t={} cell={} named={}", tick, lastWet[0], n);
+                }
+                if (blockedAt[0] >= 0 && tick >= blockedAt[0] + 2) {
+                    c.assertTrue(!control.isSwimPursuitActive(), "blocked wet witness must revoke the dry-target swim command");
+                    c.assertTrue(c.getBlockState(lastWet[0]).isOf(Blocks.BEDROCK), "blocked witness must remain intact");
+                    sawExit[0] |= named.getTraversalGoal().isWaterExitActive();
+                    if (sawExit[0]) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_DRY_WITNESS_REVOKED t={} named={} exit={}", tick, n, sawExit[0]);
+                        named.discard(); runner.discard(); c.complete();
+                    }
+                }
+                if (tick == 60) {
+                    c.assertTrue(blockedAt[0] >= 0, "must witness actual dry-target swim continuation before blocking");
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName = ARENA, batchId = "named_water_dry_continuity", tickLimit = 260, required = true)
     public void namedContinuesAcrossPoolAfterFastRunnerLeavesWater(TestContext c) {
         pool(c);
