@@ -28,7 +28,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player);
         BlockPos detourEnd = c.getAbsolutePos(new BlockPos(18, 2, 10));
         c.assertTrue(CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
-                        detourEnd, Set.of(), 2.25D).isPresent(),
+                        detourEnd, Set.of(), 0.0D).isPresent(),
                 "precondition: the original, fully supported high-crown route must be certifiable");
 
         final Vec3d[] lastPlayer = {player.getPos()};
@@ -53,7 +53,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                     && player.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(31, 8, 10)).getX()) {
                 c.assertTrue(travel[0] >= 1.5D, "the runner must physically walk off the crown");
                 var plan = CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
-                        detourEnd, Set.of(), 2.25D);
+                        detourEnd, Set.of(), 0.0D);
                 // A FRONT_WALL certificate contains only the physically paid
                 // pillar prefix. Its verified supported crown walk is a proof,
                 // not an injected MOVE or a fabricated complete native path.
@@ -84,8 +84,27 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player);
         BlockPos detourEnd = c.getAbsolutePos(new BlockPos(18, 2, 10));
         c.assertTrue(CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
-                        detourEnd, Set.of(), 2.25D).isEmpty(),
+                        detourEnd, Set.of(), 0.0D).isEmpty(),
                 "an obstructed actual crown entry cannot grant movement or construction authority");
+        c.complete();
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_exhausted_wall_crown", tickLimit = 40, required = true)
+    public void oneExtraStepCannotExceedActualMaterialBudget(TestContext c) {
+        setupTerrace(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(31.5D, 8.0D, 10.5D)), 0.0F, 0.0F);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player);
+        int initial = actor.getBuildBlocksAvailable();
+        c.assertTrue(initial >= 7, "Named must start with sufficient normal material to exercise the cap");
+        while (actor.getBuildBlocksAvailable() > 6) {
+            c.assertTrue(actor.consumeBuildBlock(), "only existing material accounting may spend the setup budget");
+        }
+        c.assertTrue(actor.getBuildBlocksAvailable() == 6
+                        && CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
+                                c.getAbsolutePos(new BlockPos(18, 2, 10)), Set.of(), 0.0D).isEmpty(),
+                "an extra paid support must not be invented with six blocks for a seven-step crown");
         c.complete();
     }
 
