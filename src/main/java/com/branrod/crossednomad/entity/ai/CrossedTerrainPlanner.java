@@ -1023,10 +1023,12 @@ final class CrossedTerrainPlanner {
 			for (Direction side : HORIZONTAL_DIRECTIONS) {
 				// On a tall wall, a physically supported staircase may rise a little
 				// past the player's lateral coordinate, then return across the real
-				// upper crown. The complete prefix and upper walk are still checked
+				// upper crown. Every later step must retain this same bounded
+				// overshoot allowance as the target-side projection shrinks during
+				// real ascent. The complete prefix and upper walk are still checked
 				// below. Never admit a backward staircase or an unbounded detour.
 				long sideProgress = (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz;
-				long minimumProgress = steps >= 5 ? steps - 2L : steps;
+				long minimumProgress = Math.max(1L, steps - 2L);
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
 						|| sideProgress < minimumProgress) { continue; }
 				Node top = Node.start(start, heuristic(start, objective));
