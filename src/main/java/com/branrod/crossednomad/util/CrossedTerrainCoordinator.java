@@ -23,6 +23,8 @@ import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.World;
 
@@ -57,6 +59,58 @@ public final class CrossedTerrainCoordinator {
 	private static boolean registered;
 
 	private CrossedTerrainCoordinator() {
+	}
+
+	/** A specific live pillar lease, never a corridor-wide instruction to move. */
+	public record PillarClearance(UUID owner, BlockPos base, long sequence) {}
+
+	public static synchronized PillarClearance findPillarClearance(Crossed follower) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || follower.getTarget() == null) {
+			return null;
+		}
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return null; }
+		Box body = follower.getBoundingBox();
+		BlockPos.Mutable cell = new BlockPos.Mutable();
+		for (int x = MathHelper.floor(body.minX); x <= MathHelper.floor(body.maxX); x++) {
+			for (int z = MathHelper.floor(body.minZ); z <= MathHelper.floor(body.maxZ); z++) {
+				for (int y = MathHelper.floor(body.minY); y <= MathHelper.floor(body.maxY); y++) {
+					cell.set(x, y, z);
+					if (!body.intersects(new Box(cell))) { continue; }
+					for (UUID owner : state.claimsByActionCell.ownersAt(cell)) {
+						TerrainClaim claim = state.claim(owner);
+						if (claim == null) { continue; }
+						if (livePillarClearance(follower, world, claim)) {
+							return new PillarClearance(claim.owner(), claim.actionBlock(), claim.sequence());
+						}
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	public static synchronized boolean isLivePillarClearance(Crossed follower, PillarClearance clearance) {
+		if (clearance == null || !(follower.getWorld() instanceof ServerWorld world)) { return false; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		TerrainClaim claim = state == null ? null : state.claim(clearance.owner());
+		return claim != null && claim.sequence() == clearance.sequence()
+				&& claim.actionBlock().equals(clearance.base()) && livePillarClearance(follower, world, claim);
+	}
+
+	private static boolean livePillarClearance(Crossed follower, ServerWorld world, TerrainClaim claim) {
+		if (!"PILLAR_UP".equals(claim.actionType()) || claim.expiresAt() <= world.getTime()
+				|| claim.owner().equals(follower.getUuid())
+				|| follower.getTarget() == null || !follower.isValidLiveTarget(follower.getTarget())
+				|| !follower.getTarget().getUuid().equals(claim.objectiveToken())
+				|| !claim.standCell().equals(claim.actionBlock().up())
+				|| !isReservationCellValid(world, claim.actionBlock())
+				|| !isReservationCellValid(world, claim.standCell())) { return false; }
+		return world.getEntity(claim.owner()) instanceof Crossed owner
+				&& owner.isAlive() && owner.getTarget() == follower.getTarget()
+				&& owner.getTraversalGoal().ownsLivePillarClearance(claim.actionBlock(), claim.objectiveToken());
 	}
 
 	public static synchronized void register() {
