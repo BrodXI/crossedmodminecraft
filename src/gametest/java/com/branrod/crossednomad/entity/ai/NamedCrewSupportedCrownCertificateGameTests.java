@@ -54,10 +54,15 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                 c.assertTrue(travel[0] >= 1.5D, "the runner must physically walk off the crown");
                 var plan = CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
                         detourEnd, Set.of(), 2.25D);
-                c.assertTrue(plan.isPresent() && plan.get().reachesGoal()
-                                && plan.get().endpoint().getY() == c.getAbsolutePos(new BlockPos(0, 9, 0)).getY()
+                // A FRONT_WALL certificate contains only the physically paid
+                // pillar prefix. Its verified supported crown walk is a proof,
+                // not an injected MOVE or a fabricated complete native path.
+                c.assertTrue(plan.isPresent() && plan.get().start().equals(actor.getBlockPos())
+                                && plan.get().objective().equals(player.getBlockPos())
+                                && plan.get().endpoint().equals(c.getAbsolutePos(new BlockPos(5, 9, 10)))
                                 && plan.get().placements() == 7
-                                && plan.get().endpoint().getSquaredDistance(player.getBlockPos()) <= 2.25D,
+                                && plan.get().breaks() == 0 && !plan.get().reachesGoal()
+                                && c.getBlockState(new BlockPos(5, 2, 10)).isAir(),
                         "a physically paid, safe y9 crown must remain reachable when the moving target steps to y8"
                                 + "; actual=" + plan + "; player=" + player.getPos());
                 c.complete();

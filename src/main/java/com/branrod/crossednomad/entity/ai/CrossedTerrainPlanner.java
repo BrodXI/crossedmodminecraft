@@ -1079,12 +1079,48 @@ final class CrossedTerrainPlanner {
 		return cell.loaded() && cell.solid() && !cell.hazardous() && !cell.openable();
 	}
 
+	/** A live target can step down just beyond a solid wall crown. Require a real
+	 * one-block-high, body-clear crown and an adjacent supported endpoint before
+	 * considering one additional paid vertical step. This never grants MOVE. */
+	private static boolean hasSupportedHigherFrontWallCrown(TerrainView terrain,
+			BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps, int targetRise) {
+		if (targetRise < 1 || caps.goalVerticalRange() < 1
+				|| targetRise + 1 > caps.verticalRange()
+				|| targetRise + 1 > caps.maxPlacements()
+				|| targetRise + 1 > caps.maxActions()) { return false; }
+		long dx = (long) objective.getX() - start.getX();
+		long dz = (long) objective.getZ() - start.getZ();
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
+			BlockPos blockedTargetHeightStep = start.offset(face).up(targetRise);
+			BlockPos firstCrownStand = blockedTargetHeightStep.up();
+			BlockPos adjacentCrownStand = objective.offset(face.getOpposite()).up();
+			if (adjacentCrownStand.getSquaredDistance(objective) > 2.25D
+					|| !solidWallCell(terrain.cell(blockedTargetHeightStep))
+					|| !solidWallCell(terrain.cell(adjacentCrownStand.down()))
+					|| !isClearLoadedCell(terrain.cell(firstCrownStand))
+					|| !isClearLoadedCell(terrain.cell(firstCrownStand.up()))
+					|| !isClearLoadedCell(terrain.cell(adjacentCrownStand))
+					|| !isClearLoadedCell(terrain.cell(adjacentCrownStand.up()))
+					|| terrain.occupied(firstCrownStand) || terrain.occupied(adjacentCrownStand)
+					|| !terrain.bodyClear(firstCrownStand) || !terrain.bodyClear(adjacentCrownStand)) {
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
 	private static Optional<TerrainPlan> findFrontWallTopOut(
 			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps,
 			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
 		long dx = (long) objective.getX() - start.getX();
 		long dz = (long) objective.getZ() - start.getZ();
-		int rise = objective.getY() - start.getY();
+		int targetRise = objective.getY() - start.getY();
+		boolean higherCrown = hasSupportedHigherFrontWallCrown(
+				terrain, start, objective, detourEnd, caps, targetRise);
+		int rise = targetRise + (higherCrown ? 1 : 0);
 		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
 		if (rise < 1 || rise > caps.verticalRange() || rise > caps.maxPlacements()
 				|| rise > caps.maxActions()
@@ -1119,6 +1155,13 @@ final class CrossedTerrainPlanner {
 		Capabilities pillar = new Capabilities(false, false, true, false, BreakTier.NONE, false,
 				caps.maxPlacements(), 0, caps.maxSafeDrop(), 0, caps.verticalRange(),
 				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		Capabilities proofGoal = higherCrown
+				? new Capabilities(caps.canPlaceSupport(), caps.canBuildUp(), caps.canPillar(), caps.canBreak(),
+						caps.maxBreakTier(), caps.canOpen(), caps.maxPlacements(), caps.maxBreaks(),
+						caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
+						caps.maxExpandedNodes(), caps.maxActions(), Math.max(2.25D, caps.goalRangeSquared()),
+						caps.goalVerticalRange())
+				: caps;
 		Node top = Node.start(start, heuristic(start, objective));
 		PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
 		Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
@@ -1163,7 +1206,8 @@ final class CrossedTerrainPlanner {
 						|| !terrain.landTransitionClear(cursor, next, top.placed(), top.broken(), top.opened())
 						|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
 				cursor = next;
-				if (isVirtualGoal(terrain, cursor, objective, caps, top.placed(), top.broken(), top.opened())) {
+				if (isVirtualGoal(terrain, cursor, objective, proofGoal,
+						top.placed(), top.broken(), top.opened())) {
 					return Optional.of(reconstruct(top, start, objective, outerWork.totalUsed(), false));
 				}
 			}
