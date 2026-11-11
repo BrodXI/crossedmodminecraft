@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
@@ -41,6 +42,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.shape.VoxelShapes;
 import net.minecraft.world.World;
 
 /**
@@ -117,6 +119,7 @@ final class CrossedTerrainActionExecutor {
 	private long nextClaimRefreshAt;
 	private long nextRetainedRouteRefreshAt;
 	private PillarPhase pillarPhase = PillarPhase.CENTERING;
+	private long pillarObstructionDeadline;
 	private OpenDropPhase openDropPhase = OpenDropPhase.CENTERING;
 	private boolean openDropDescentObserved;
 	private RegistryKey<World> committedFallDimension;
@@ -230,7 +233,8 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	boolean isConstructionCommittedJumping() {
-		return this.plan != null && this.pillarPhase == PillarPhase.COMMITTED_JUMPING;
+		return this.plan != null && (this.pillarPhase == PillarPhase.COMMITTED_JUMPING
+				|| this.pillarPhase == PillarPhase.ABORT_LANDING);
 	}
 
 	/** Drift may retain a pillar only after its exact executor has begun the action. */
@@ -1713,11 +1717,11 @@ final class CrossedTerrainActionExecutor {
 		if (!ensureActionClaim(action, stand, now)) {
 			return;
 		}
-		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && isMutationPermitDenied()) {
+		if (!isConstructionCommittedJumping() && isMutationPermitDenied()) {
 			return;
 		}
 
-		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && waitForDynamicObstacle(stand, now)) {
+		if (!isConstructionCommittedJumping() && waitForDynamicObstacle(stand, now)) {
 			return;
 		}
 
@@ -1767,6 +1771,14 @@ final class CrossedTerrainActionExecutor {
 					return;
 				}
 
+				if (this.pillarObstructionDeadline > 0L && now > this.pillarObstructionDeadline) {
+					yieldPlanForContention(now);
+					return;
+				}
+				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
+					beginPillarObstruction(now);
+					return;
+				}
 				// Takeoff is the atomic commitment boundary for a pillar. Reaching this
 				// transition means this exact tick already passed the traversal permit,
 				// live claim, expected-state, policy, budget, base-geometry, occupancy and
@@ -1798,7 +1810,12 @@ final class CrossedTerrainActionExecutor {
 								this.mob,
 								new Box(base).contract(0.001D),
 								CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty()) {
-					yieldPlanForContention(now);
+					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
+						beginPillarObstruction(now);
+						this.pillarPhase = PillarPhase.ABORT_LANDING;
+					} else {
+						yieldPlanForContention(now);
+					}
 					return;
 				}
 				if (pillarVerticalSourceDisplaced(false, this.mob.getY(), base.getY())
@@ -1808,6 +1825,13 @@ final class CrossedTerrainActionExecutor {
 				}
 
 				if (!CrossedWorldModificationPolicy.canPlace(world, base, placement, this.mob)) {
+					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+							&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(world, base, placement, this.mob)
+							&& pillarPlacementOccupied(base)) {
+						beginPillarObstruction(now);
+						this.pillarPhase = PillarPhase.ABORT_LANDING;
+						return;
+					}
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 					return;
 				}
@@ -1833,6 +1857,19 @@ final class CrossedTerrainActionExecutor {
 				this.actionExpiresAt = now + PILLAR_LAND_TIMEOUT_TICKS;
 				this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 			}
+			case ABORT_LANDING -> {
+				// No new jump or placement: gravity returns the actor to its original
+				// support. The usual claim, geometry and expected-state checks stay live.
+				steerToPillarCenter(base);
+				if (!this.mob.isOnGround()) { return; }
+				if (now > this.pillarObstructionDeadline || this.objective == null
+						|| this.objective.target() != this.mob.getTarget()
+						|| !this.mob.isValidLiveTarget(this.mob.getTarget())) {
+					yieldPlanForContention(now);
+					return;
+				}
+				this.pillarPhase = PillarPhase.CENTERING;
+			}
 			case LANDING -> {
 				steerToPillarCenter(base);
 
@@ -1845,6 +1882,19 @@ final class CrossedTerrainActionExecutor {
 					completeAction(true);
 				}
 			}
+		}
+	}
+
+	/** Vanilla's full cobblestone placement shape, excluding only the builder. */
+	private boolean pillarPlacementOccupied(BlockPos base) {
+		return !this.mob.getWorld().doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(new Box(base)));
+	}
+
+	private void beginPillarObstruction(long now) {
+		if (this.pillarObstructionDeadline == 0L) {
+			this.pillarObstructionDeadline = now + ACTION_CLAIM_WAIT_TICKS;
+			this.actionExpiresAt = Math.max(this.actionExpiresAt, this.pillarObstructionDeadline);
+			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 		}
 	}
 
@@ -2676,6 +2726,7 @@ final class CrossedTerrainActionExecutor {
 		this.claimWaitExpiresAt = 0L;
 		this.nextClaimRefreshAt = 0L;
 		this.pillarPhase = PillarPhase.CENTERING;
+		this.pillarObstructionDeadline = 0L;
 		this.openDropPhase = OpenDropPhase.CENTERING;
 		this.openDropDescentObserved = false;
 		this.committedFallDimension = null;
@@ -3046,6 +3097,7 @@ final class CrossedTerrainActionExecutor {
 	private enum PillarPhase {
 		CENTERING,
 		COMMITTED_JUMPING,
+		ABORT_LANDING,
 		LANDING
 	}
 
