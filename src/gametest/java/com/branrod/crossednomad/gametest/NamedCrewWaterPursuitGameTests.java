@@ -450,6 +450,111 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         });
     }
 
+    /**
+     * Physical crowd regression for water-exit lift after a swimmer reaches the dry
+     * bank. A dry, airborne actor still crossing the ledge must not receive many
+     * consecutive +0.025-block vertical pushes from the wet-exit executor.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_water_dry_bank_lift_crowd", tickLimit = 420, required = true)
+    public void namedCrowdCannotKeepClimbingInAirAfterEnteringDryBank(TestContext c) {
+        pool(c);
+        PlayerEntity runner = runner(c, new Vec3d(20.5, 4.25, 6.5));
+        final int crewSize = 20;
+        NamedCrewCrossedEntity[] crew = new NamedCrewCrossedEntity[crewSize];
+        Vec3d[] previous = new Vec3d[crewSize];
+        int[] budgets = new int[crewSize];
+        int[] dryLiftStreak = new int[crewSize];
+        boolean[] enteredWater = new boolean[crewSize];
+        boolean[] observedExit = new boolean[crewSize];
+        boolean[] gotDry = new boolean[crewSize];
+        int[] tick = {0};
+        double[] bankDirection = {1.0};
+        for (int i = 0; i < crewSize; i++) {
+            double x = 7.5 + (i % 5) * 1.05;
+            double z = 4.8 + (i / 5) * 0.95;
+            crew[i] = named(c, runner, new Vec3d(x, 4.25, z));
+            previous[i] = crew[i].getPos();
+            budgets[i] = crew[i].getBuildBlocksAvailable();
+        }
+        c.runAtEveryTick(() -> {
+            try {
+                int now = ++tick[0];
+                Vec3d r = c.getRelative(runner.getPos());
+                // Collision-limited Survival-player travel: naturally exit the
+                // deep pool, then continuously pace back and forth on dry stone.
+                double dx;
+                if (r.x < 23.25) {
+                    dx = 0.17;
+                } else {
+                    if (r.x >= 28.5) { bankDirection[0] = -1.0; }
+                    if (r.x <= 25.0) { bankDirection[0] = 1.0; }
+                    dx = bankDirection[0] * 0.05;
+                }
+                runner.move(MovementType.SELF, new Vec3d(dx, r.y < 6.05 ? 0.13 : 0, 0));
+                for (int i = 0; i < crewSize; i++) {
+                    NamedCrewCrossedEntity actor = crew[i];
+                    Vec3d pos = actor.getPos();
+                    Vec3d n = c.getRelative(pos);
+                    double dy = pos.y - previous[i].y;
+                    c.assertTrue(pos.distanceTo(previous[i]) <= 1.1,
+                            "crowd water exit must preserve physical collision-limited motion, slot=" + i);
+                    previous[i] = pos;
+                    c.assertTrue(actor.isAlive() && actor.getTarget() == runner,
+                            "crowd must retain its live moving Survival target, slot=" + i);
+                    c.assertEquals(actor.getBuildBlocksAvailable(), budgets[i],
+                            "open-water crowd needs no construction, slot=" + i);
+                    c.assertTrue(!actor.getTraversalGoal().isConstructionActive()
+                                    && !actor.getTraversalGoal().isBreachActive(),
+                            "natural open-bank pursuit must remain mutation-free, slot=" + i);
+                    enteredWater[i] |= actor.isTouchingWater();
+                    observedExit[i] |= actor.isTouchingWater() && actor.getTraversalGoal().isWaterExitActive();
+                    boolean dryAir = enteredWater[i] && !actor.isTouchingWater()
+                            && !actor.isOnGround() && n.x >= 22.9 && n.y > 6.2;
+                    if (dryAir && actor.getTraversalGoal().isWaterExitActive()
+                            && dy >= 0.024 && dy <= 0.026) {
+                        dryLiftStreak[i]++;
+                    } else {
+                        dryLiftStreak[i] = 0;
+                    }
+                    if (dryLiftStreak[i] >= 8) {
+                        String evidence = "slot=" + i + " tick=" + now + " pos=" + n
+                                + " dry=true ground=false dy=" + dy
+                                + " streak=" + dryLiftStreak[i]
+                                + " waterExit=" + actor.getTraversalGoal().isWaterExitActive();
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "NAMED_DRY_BANK_VERTICAL_RED {}", evidence);
+                        c.assertTrue(false,
+                                "dry actor above the real bank must not sustain wet-exit upward thrust: " + evidence);
+                    }
+                    gotDry[i] |= enteredWater[i] && !actor.isTouchingWater() && n.x >= 23.0;
+                }
+                if (now == 340) {
+                    int wet = 0, exits = 0, dry = 0;
+                    for (int i = 0; i < crewSize; i++) {
+                        if (enteredWater[i]) { wet++; }
+                        if (observedExit[i]) { exits++; }
+                        if (gotDry[i]) { dry++; }
+                    }
+                    String evidence = "water=" + wet + "/" + crewSize
+                            + " exit=" + exits + "/" + crewSize + " dry=" + dry + "/" + crewSize
+                            + " runner=" + c.getRelative(runner.getPos());
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_DRY_BANK_CROWD {}", evidence);
+                    c.assertTrue(wet == crewSize && exits >= 1 && dry >= 12,
+                            "fixture must demonstrate a real moving-player shoreline crowd: " + evidence);
+                    for (NamedCrewCrossedEntity actor : crew) { actor.discard(); }
+                    runner.discard();
+                    c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                for (NamedCrewCrossedEntity actor : crew) {
+                    if (actor != null) { actor.discard(); }
+                }
+                runner.discard();
+                throw failure;
+            }
+        });
+    }
+
     private static PlayerEntity runner(TestContext c, Vec3d position) {
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(position), 0, 0);
