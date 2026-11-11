@@ -157,7 +157,11 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--verify-only",action="store_true")
     parser.add_argument("--analyze-only",type=Path)
+    parser.add_argument("--lane",action="store_true",help="Separate five-block dry-shore lane revision; original water64 geometry remains unchanged")
     args=parser.parse_args()
+    if args.lane:
+        FIXTURE=FIXTURE.with_name("fixture_lane.py")
+        FIXTURE_SHA="918576fb82401248e84c9b444077fe2365c47d07a0c9b1a4eb2f3fd6d1ff7582"
     w.stage_fixture=stage_fixture
     w.stage_telemetry=stage_telemetry
     w.summarize=summarize
