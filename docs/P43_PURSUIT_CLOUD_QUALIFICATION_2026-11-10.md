@@ -227,6 +227,26 @@ per-admission time/allocation witness, with direct/adjacent front-wall
 attempt/outcome/work counters. Do not relax the fixture or planner/probe
 caps, and do not optimize on an untested causal guess.
 
+**Follow-up instrumentation completed**, not a production change. Actual
+per-site cost run
+[42968884407](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968884407)
+and independent source-locked request fingerprint
+[42970087383](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970087383)
+on exact unchanged `98f5269` production code both qualify original
+64×480 physical terrace. The latter has `FRONT_WALL` 111 calls / 2 plans,
+mean 1.051ms/0.052MB; `TERRAIN_EXACT` 336 / 0 plans, mean
+36.220ms/15.376MB; `TERRAIN_BREAK` 336 / 0 plans, mean
+42.981ms/18.680MB. All 672 EXACT/BREAK were preceded by fresh FAILED
+probes; among 321 same-actor consecutive EXACT pairs, **zero** repeated
+target foot cell and among all 336 EXACT calls **zero** repeated the full
+actor/stand/UUID/target-foot/course fingerprint. The high resource cost is
+real, but there is **no proven equivalent repeated calculation to cache**.
+Block revision does not encode dynamic actor occupancy; player target revision
+alone stayed constant while the target moved. A negative retry cache could
+miss legitimate new routes. Audit and optimize actual mod-owned per-search
+allocations without relaxing search caps or path order; details and raw
+artifact receipts in `docs/P43_TERRACE_PLANNER_SITE_FINGERPRINT_2026-11-11.md`.
+
 Finally, the one W11 BA retry
 [42952120416](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952120416)
 also failed unchanged fixture safety: candidate first arm's real Survival

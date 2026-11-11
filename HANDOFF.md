@@ -136,9 +136,24 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   This **localizes actual cost** to failed EXACT/BREAK calculations, but
   single-arm instrumentation does NOT prove repeated-state redundancy or
   isolate differences from control; matched speed/resource gains unproven.
-  Independent test-only fingerprints of live actor stand, target course,
-  terrain revisions, permissions and FAILED validity are being qualified
-  before any bounded negative-cadence fix. Never introduce a global cache.
+  **Follow-up immutable fingerprint qualification succeeded:** test-only
+  branch `worker/p43-terrain-fingerprint-worker2-20261111` HEAD `28bd0d5`,
+  full original Java/JUnit gate
+  [42969857973](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969857973),
+  actual original 64×480 terrace
+  [42970087383](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42970087383)
+  both green/source-locked, 336 EXACT and 336 BREAK zero-plan admissions
+  (mean 36.220ms/15.376MB and 42.981ms/18.680MB). ALL 672 followed
+  genuinely fresh FAILED probes, exact production source `98f5269` unchanged.
+  Across 321 successive same-actor EXACT attempts, 315 same stand and 313
+  same player course but **zero same target foot cell**; across all 336
+  EXACT calls, zero repeated full `(actor, stand, UUID, foot, course)` key.
+  Block revision misses moving Named occupancy; target revision alone stays
+  constant during player motion. **No duplicate-state cache supported.**
+  Never add global/conditional negative cadence or hide fresh route changes.
+  Next audit pure per-search allocations while preserving exact ordered
+  routes. Full receipts and false-cache counterexample:
+  `docs/P43_TERRACE_PLANNER_SITE_FINGERPRINT_2026-11-11.md`.
 - Water64-v2 dry-air exit defect now independently **physical RED** against
   exact `98f5269` production source, test-only `fced52f` +105 new GameTest
   lines (unchanged other source), focused
