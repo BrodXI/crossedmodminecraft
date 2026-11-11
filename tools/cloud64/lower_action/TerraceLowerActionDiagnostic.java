@@ -112,8 +112,7 @@ public final class TerraceLowerActionDiagnostic {
             for (int y = source.getY(); y <= source.getY() + 8; y++) {
                 for (int z = source.getZ() - 8; z <= source.getZ() + 8; z++) {
                     BlockPos pos = new BlockPos(x, y, z);
-                    if (world.isChunkLoaded(new net.minecraft.util.math.ChunkPos(pos).toLong())
-                            && world.getBlockState(pos).isIn(CrossedMovementKit.CLIMBABLE)) {
+                    if (world.getBlockState(pos).isIn(CrossedMovementKit.CLIMBABLE)) {
                         climbables.add(pos.toShortString());
                     }
                 }
