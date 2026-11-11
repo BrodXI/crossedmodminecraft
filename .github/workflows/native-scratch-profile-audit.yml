@@ -1,0 +1,25 @@
+name: Native scratch measured-window profile audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        run: [42926944937, 42926948528]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          path: profile-input
+      - run: |
+          java tools/cloud64/NativeScratchProfileAudit.java "$(find profile-input -name server.jfr | head -1)" "$(find profile-input -name w11-ticks.csv | head -1)"
