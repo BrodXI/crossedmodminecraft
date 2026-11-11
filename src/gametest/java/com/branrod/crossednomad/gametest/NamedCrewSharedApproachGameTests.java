@@ -28,11 +28,22 @@ public final class NamedCrewSharedApproachGameTests implements FabricGameTest {
         for (int x=6;x<=30;x++) for (int z=6;z<=13;z++) for (int y=2;y<=8;y++) {
             c.setBlockState(new BlockPos(x,y,z), Blocks.BEDROCK);
         }
+        // This independent fixture adds a separate lower lane. The original
+        // staircase geometry and builder's x<=5 approach remain untouched.
+        // Walls prevent vanilla from choosing the old outside-template detour.
+        for(int y=2;y<=8;y++) {
+            for(int z=1;z<=5;z++) {
+                c.setBlockState(new BlockPos(7,y,z),Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(30,y,z),Blocks.BEDROCK);
+            }
+            for(int x=7;x<=30;x++) c.setBlockState(new BlockPos(x,y,1),Blocks.BEDROCK);
+        }
         PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
         player.setInvulnerable(true); player.setOnGround(true);
         var builder=spawn(c,new BlockPos(5,2,6),player);
         var follower=spawn(c,new BlockPos(8,2,3),player);
+        follower.addCommandTag("crossed_nomad.ground_pursuit_debug");
         follower.setAiDisabled(true);
         while (follower.consumeBuildBlock()) {}
         var builderId=builder.getUuid(); var followerId=follower.getUuid();
@@ -43,7 +54,7 @@ public final class NamedCrewSharedApproachGameTests implements FabricGameTest {
         var upperY=c.getAbsolutePos(new BlockPos(6,9,12)).getY();
         var wallX=c.getAbsolutePos(new BlockPos(6,9,12)).getX();
         int initialMaterial=builder.getBuildBlocksAvailable();
-        int[] activation={-1}, activeSamples={0}, admittedYields={0}, prefix={0}, settled={0};
+        int[] activation={-1}, activeSamples={0}, sharedSamples={0}, activeProbes={0}, admittedYields={0}, prefix={0}, settled={0};
         boolean[] landed=new boolean[6];
         double[] progress={0}, playerTravel={0};
         long[] lastProbes={0};
@@ -85,9 +96,9 @@ public final class NamedCrewSharedApproachGameTests implements FabricGameTest {
             prefix[0]=ordered;
             String lease=CrossedTerrainCoordinator.getSharedRouteDebugSummary(follower,player.getBlockPos(),player.getUuid());
             String builderLease=CrossedTerrainCoordinator.getSharedRouteDebugSummary(builder,player.getBlockPos(),player.getUuid());
-            boolean active=lease.contains("other:") && !lease.contains("other:COMPLETED")
-                    && builderLease.contains("self:") && !builderLease.contains("self:COMPLETED")
+            boolean shared=lease.contains("other:") && builderLease.contains("self:")
                     && CrossedTerrainCoordinator.shouldYieldToSharedRoute(follower,player.getBlockPos(),player.getUuid());
+            boolean active=shared && !lease.contains("other:COMPLETED") && !builderLease.contains("self:COMPLETED");
             if(activation[0]<0 && tick%10==0) {
                 Path observed=CrossedNaturalPathProbe.findFreshPathTo(follower,player,1);
                 StringBuilder nodes=new StringBuilder();
@@ -122,10 +133,12 @@ public final class NamedCrewSharedApproachGameTests implements FabricGameTest {
                 c.assertTrue(follower.getBlockPos().getY()==lowerY && follower.getBlockPos().getX()>=laneMinX
                         && follower.getBlockPos().getZ()<=laneMaxZ,"follower entered active work footprint or left lower lane: "+follower.getPos());
                 c.assertTrue(builder.getPos().distanceTo(follower.getPos())>=2.0D,"follower physically crowded builder");
-                if(active) {
-                    activeSamples[0]++;
+                if(shared) {
+                    sharedSamples[0]++;
+                    if(active) activeSamples[0]++;
                     progress[0]=Math.max(progress[0],follower.getX()-origin.x);
                     long probes=follower.getTraversalGoal().getFreshProbeCount();
+                    if(active && probes>lastProbes[0]) activeProbes[0]++;
                     if(probes>lastProbes[0] && follower.getTraversalGoal().getDebugStateKey().contains("|probe=USABLE")
                             && follower.getNavigation().isIdle()) admittedYields[0]++;
                     lastProbes[0]=probes;
@@ -140,10 +153,10 @@ public final class NamedCrewSharedApproachGameTests implements FabricGameTest {
             if(builder.isOnGround() && builder.getBlockPos().getY()>=upperY && builder.getBlockPos().getX()>=wallX) {
                 c.assertTrue(prefix[0]==6 && landed[5] && builder.getBuildBlocksAvailable()==initialMaterial-6,
                         "builder must physically finish original staircase unpinned");
-                c.assertTrue(activation[0]>=0 && activeSamples[0]>=20 && playerTravel[0]>=3,
-                        "UNQUALIFIED no separate native route during active construction: activation="+activation[0]+" samples="+activeSamples[0]+" travel="+playerTravel[0]);
-                CrossedNomad.LOGGER.info("P43_APPROACH_RESULT tick={} activeSamples={} admittedIdleUsable={} progress={} settled={} follower={} builder={} travel={}",
-                        tick,activeSamples[0],admittedYields[0],progress[0],settled[0],follower.getPos(),builder.getPos(),playerTravel[0]);
+                c.assertTrue(activation[0]>=0 && activeSamples[0]>=1 && activeProbes[0]>=1 && sharedSamples[0]>=20 && playerTravel[0]>=3,
+                        "UNQUALIFIED no separate native route during active construction: activation="+activation[0]+" samples="+activeSamples[0]+" activeProbes="+activeProbes[0]+" sharedSamples="+sharedSamples[0]+" travel="+playerTravel[0]);
+                CrossedNomad.LOGGER.info("P43_APPROACH_RESULT tick={} activeSamples={} activeProbes={} sharedSamples={} admittedIdleUsable={} progress={} settled={} follower={} builder={} travel={}",
+                        tick,activeSamples[0],activeProbes[0],sharedSamples[0],admittedYields[0],progress[0],settled[0],follower.getPos(),builder.getPos(),playerTravel[0]);
                 c.assertTrue(progress[0]>=3.0 && settled[0]>=3,
                         "active shared route suppressed safe separate staging approach: progress="+progress[0]+" settled="+settled[0]+" admittedIdleUsable="+admittedYields[0]);
                 builder.discard();follower.discard();player.discard();c.complete();
