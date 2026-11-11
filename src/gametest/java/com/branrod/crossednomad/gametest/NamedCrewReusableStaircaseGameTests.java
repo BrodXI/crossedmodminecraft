@@ -103,6 +103,12 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             }
         });
     }
+
+    @GameTest(templateName = ARENA, batchId = "p43_front_wall_crown_underheight", tickLimit = 220, required = true)
+    public void p43FrontWallCrownUnderheightLosesActualTargetStand(TestContext c) {
+        NamedCrewP43FrontWallCrownGameTests.run(c);
+    }
+
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
