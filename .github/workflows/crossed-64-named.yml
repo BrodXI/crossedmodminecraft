@@ -49,6 +49,16 @@ on:
         required: false
         default: 'crossed-w11-pair-52'
         type: string
+      profile_other_run_id:
+        description: 'Optional separate candidate single-run W11 receipt for read-only comparison'
+        required: false
+        default: ''
+        type: string
+      profile_other_artifact:
+        description: 'Exact candidate single-run artifact name when comparing separate receipts'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -73,14 +83,23 @@ jobs:
           java-version: '21'
       - uses: actions/download-artifact@v4
         with:
-          run-id: ${{ inputs.profile_run_id }}
-          name: ${{ inputs.profile_artifact }}
+          run-id: ${{ matrix.arm == 'candidate' && inputs.profile_other_run_id != '' && inputs.profile_other_run_id || inputs.profile_run_id }}
+          name: ${{ matrix.arm == 'candidate' && inputs.profile_other_run_id != '' && inputs.profile_other_artifact || inputs.profile_artifact }}
           github-token: ${{ github.token }}
           path: profile-input
-      - run: |
+      - env:
+          PROFILE_OTHER_RUN_ID: ${{ inputs.profile_other_run_id }}
+        run: |
           arm="${{ matrix.arm }}"
-          sha256sum "profile-input/$arm/server.jfr" "profile-input/$arm/w11-ticks.csv"
-          java tools/cloud64/NativeScratchProfileAudit.java "profile-input/$arm/server.jfr" "profile-input/$arm/w11-ticks.csv"
+          if [ -n "$PROFILE_OTHER_RUN_ID" ]; then
+            mapfile -t recordings < <(find profile-input -type f -name server.jfr)
+            test "${#recordings[@]}" -eq 1
+            root="$(dirname "${recordings[0]}")"
+          else
+            root="profile-input/$arm"
+          fi
+          sha256sum "$root/server.jfr" "$root/w11-ticks.csv"
+          java tools/cloud64/NativeScratchProfileAudit.java "$root/server.jfr" "$root/w11-ticks.csv"
   source-locked-64-named:
     if: inputs.scenario != 'w11-pair' && inputs.scenario != 'w11-pair-profile-audit'
     runs-on: ubuntu-24.04
