@@ -18,6 +18,78 @@ import net.minecraft.world.GameMode;
 public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    @GameTest(templateName = ARENA, batchId = "named_water_exit_wet_waypoint_blocked", tickLimit = 300, required = true)
+    public void namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked(TestContext c) {
+        pool(c);
+        for (int x = 6; x < 23; x++) {
+            for (int y = 2; y <= 10; y++) {
+                c.setBlockState(new BlockPos(x, y, 2), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x, y, 10), Blocks.BEDROCK);
+            }
+        }
+        PlayerEntity runner = runner(c, new Vec3d(27.5, 6.0, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(17.5, 5.25, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        int[] ticks = {0}, blockedAt = {-1};
+        BlockPos[] blocked = {null};
+        net.minecraft.util.math.Box[] column = {null};
+        boolean[] changedRoute = {false};
+        java.util.regex.Pattern action = java.util.regex.Pattern.compile("terrain WATER_EXIT (\\d+)/(\\d+) @(-?\\d+),(-?\\d+),(-?\\d+)");
+        c.runAtEveryTick(() -> {
+            try {
+                int tick = ++ticks[0];
+                Vec3d n = c.getRelative(named.getPos());
+                Vec3d r = c.getRelative(runner.getPos());
+                runner.move(MovementType.SELF, new Vec3d(r.x < 28.5 ? .025 : 0, 0, 0));
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive(), "same live runner");
+                String state = named.getTraversalGoal().getDebugSummary();
+                java.util.regex.Matcher m = action.matcher(state);
+                if (blockedAt[0] < 0 && named.isTouchingWater() && m.find()) {
+                    BlockPos destination = new BlockPos(Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)));
+                    if (c.getWorld().getFluidState(destination).isIn(net.minecraft.registry.tag.FluidTags.WATER)
+                            && destination.getX() + .5 - named.getX() >= .75
+                            && Math.abs(destination.getZ() + .5 - named.getZ()) < .3
+                            && Math.abs(destination.getY() + .25 - named.getY()) < .6) {
+                        BlockPos relative = BlockPos.ofFloored(c.getRelative(Vec3d.ofBottomCenter(destination)));
+                        column[0] = new net.minecraft.util.math.Box(destination.getX(), destination.getY()-3,
+                                destination.getZ(), destination.getX()+1, destination.getY()+6, destination.getZ()+1);
+                        c.assertTrue(!named.getBoundingBox().intersects(column[0]), "obstruction must not spawn inside actor");
+                        for (int y = 2; y <= 10; y++) {
+                            c.setBlockState(new BlockPos(relative.getX(), y, relative.getZ()), Blocks.BEDROCK);
+                        }
+                        blocked[0] = destination;
+                        blockedAt[0] = tick;
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_WET_EXIT_BLOCK t={} actor={} state={}", tick, n, state);
+                    }
+                }
+                if (blockedAt[0] >= 0) {
+                    c.assertTrue(!named.getBoundingBox().contract(.001).intersects(column[0]),
+                            "swim steering must never enter the newly blocked column");
+                    c.assertTrue(c.getWorld().getBlockState(blocked[0]).isOf(Blocks.BEDROCK), "obstruction remains intact");
+                    java.util.regex.Matcher live = action.matcher(state);
+                    if (tick > blockedAt[0] && (!live.find()
+                            || !new BlockPos(Integer.parseInt(live.group(3)), Integer.parseInt(live.group(4)),
+                                    Integer.parseInt(live.group(5))).equals(blocked[0]))) {
+                        changedRoute[0] = true;
+                    }
+                    if (tick == blockedAt[0] + 3) {
+                        c.assertTrue(changedRoute[0], "actual blocked wet waypoint must lose its authority promptly: " + state);
+                    }
+                    if (changedRoute[0] && n.x >= 23 && named.isOnGround() && !named.isTouchingWater()
+                            && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_WET_EXIT_BLOCK_REPLAN t={} actor={}", tick, n);
+                        named.discard(); runner.discard(); c.complete();
+                    }
+                }
+                if (tick == 30) { c.assertTrue(blockedAt[0] >= 0, "must block an actual owned wet waypoint"); }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName = ARENA, batchId = "named_water_exit_wet_waypoint", tickLimit = 300, required = true)
     public void namedTraversesOwnedWetExitWaypointAtSwimPace(TestContext c) {
         pool(c);
