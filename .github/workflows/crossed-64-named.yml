@@ -79,6 +79,7 @@ jobs:
             python3 tools/cloud64/run_terrace64_bounded.py --verify-only
             python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
           elif [ "${{ inputs.scenario }}" = terrace64-bounded-diag ]; then
+            git fetch --no-tags --depth=1 origin 1cb9e7b23b3c87e2b906f707fe28f4fab5afae74
             python3 tools/cloud64/run_terrace64_bounded_diag.py --verify-only
           elif [ "${{ inputs.scenario }}" = natural-steep ]; then
             python3 -m pip install nbtlib==2.0.4
