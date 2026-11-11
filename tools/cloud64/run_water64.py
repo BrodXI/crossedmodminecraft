@@ -19,7 +19,9 @@ def verify_source():
     for path, expected in locked.items():
         actual = subprocess.check_output(["git","rev-parse","HEAD:"+path],cwd=w.ROOT,text=True).strip()
         w.check(actual==expected,"Production/build tree differs from "+SOURCE+": "+path)
-    subprocess.run(["git","diff","--exit-code","HEAD","--",*locked],cwd=w.ROOT,check=True)
+    # The existing cloud workflow chmods gradlew before launching. Its bytes,
+    # and every production/build tree's bytes, still must match.
+    subprocess.run(["git","-c","core.filemode=false","diff","--exit-code","HEAD","--",*locked],cwd=w.ROOT,check=True)
     w.check(w.cloud.sha(FIXTURE.read_bytes()) == FIXTURE_SHA, "Water fixture lock mismatch")
 
 def stage_fixture(_):
