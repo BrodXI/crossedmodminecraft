@@ -1,6 +1,8 @@
 package com.branrod.crossednomad.entity.ai;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
@@ -12,11 +14,129 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /** Geometry-only FRONT_WALL certificate regressions. Full pursuit still needs an autonomous stress fixture. */
 public final class NamedCrewSupportedCrownCertificateGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
+
+    /** Physical W11 opportunity: a grounded actor has only four target-side
+     * cells of projection, but the supported crown admits a return from z12.
+     * Two original, material-empty followers must subsequently use the paid
+     * world route. No plan injection or actor chase teleport is permitted. */
+    @GameTest(templateName = ARENA, batchId = "p43_w11_four_projection_autonomous_reuse", tickLimit = 1040, required = true)
+    public void fourBlockProjectionMustBuildReusableRouteForMovingSurvivalAndFollowers(TestContext c) {
+        setupTerrace(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawnLiveActor(c, player, new BlockPos(5, 2, 6));
+        NamedCrewCrossedEntity a = spawnLiveActor(c, player, new BlockPos(3, 2, 6));
+        NamedCrewCrossedEntity b = spawnLiveActor(c, player, new BlockPos(2, 2, 5));
+        for (NamedCrewCrossedEntity follower : List.of(a, b)) {
+            follower.setAiDisabled(true);
+            while (follower.consumeBuildBlock()) { /* Real material exhaustion. */ }
+        }
+        List<NamedCrewCrossedEntity> actors = List.of(builder, a, b);
+        UUID[] ids = {builder.getUuid(), a.getUuid(), b.getUuid()};
+        Vec3d[] previous = {builder.getPos(), a.getPos(), b.getPos()};
+        Vec3d[] lastPlayer = {player.getPos()};
+        double[] travel = {0.0D};
+        int[] builderUpper = {-1}, aUpper = {-1}, bUpper = {-1};
+        int initialMaterial = builder.getBuildBlocksAvailable();
+        BlockPos initialPillar = c.getAbsolutePos(new BlockPos(5, 2, 6));
+        int deckY = c.getAbsolutePos(new BlockPos(6, 9, 10)).getY();
+        int wallX = c.getAbsolutePos(new BlockPos(6, 9, 10)).getX();
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            player.move(MovementType.SELF, new Vec3d(tick % 100 < 50 ? 0.055D : -0.055D, -0.08D, 0.0D));
+            travel[0] += player.getPos().distanceTo(lastPlayer[0]);
+            lastPlayer[0] = player.getPos();
+            c.assertTrue(!player.isCreative() && !player.isSpectator(), "target must remain Survival");
+            for (int i = 0; i < actors.size(); i++) {
+                NamedCrewCrossedEntity actor = actors.get(i);
+                c.assertTrue(actor.isAlive() && actor.getUuid().equals(ids[i]) && actor.getTarget() == player,
+                        "original actor, target and identity must remain live: " + i);
+                c.assertTrue(actor.getPos().distanceTo(previous[i]) <= 1.15D,
+                        "actor was displaced without normal physics: " + i);
+                c.assertTrue(!c.getWorld().getBlockCollisions(actor,
+                                actor.getBoundingBox().contract(0.015D)).iterator().hasNext(),
+                        "actor intersects real terrain: " + i);
+                previous[i] = actor.getPos();
+            }
+            c.assertTrue(!c.getWorld().getBlockState(initialPillar).isOf(Blocks.COBBLESTONE),
+                    "a private, unshareable pillar won over an independently supported side climb");
+            int placed = 0, initialForwardPrefix = 0;
+            for (int z = 7; z <= 12; z++) for (int y = 2; y <= 8; y++) {
+                BlockPos p = c.getAbsolutePos(new BlockPos(5, y, z));
+                if (!c.getWorld().getBlockState(p).isOf(Blocks.COBBLESTONE)) continue;
+                placed++;
+                c.assertTrue((z >= 7 && y == z - 5) || (z == 10 && y == 7),
+                        "support outside physically supported side climb: " + p);
+            }
+            for (int i = 0; i < 6; i++) {
+                if (c.getWorld().getBlockState(c.getAbsolutePos(new BlockPos(5, 2 + i, 7 + i)))
+                        .isOf(Blocks.COBBLESTONE)) initialForwardPrefix++;
+                else break;
+            }
+            c.assertTrue(initialMaterial - builder.getBuildBlocksAvailable() == placed,
+                    "all paid supports must be real and material-accounted: " + placed);
+            if (tick % 40 == 0) {
+                CrossedNomad.LOGGER.info("P43_W11_FOUR_TRACE tick={} prefix={} paid={} builder={} state={}",
+                        tick, initialForwardPrefix, placed, builder.getPos(),
+                        builder.getTraversalGoal().getDebugStateKey());
+            }
+            if (builderUpper[0] < 0 && builder.isOnGround()
+                    && builder.getBlockPos().getY() >= deckY && builder.getBlockPos().getX() >= wallX) {
+                c.assertTrue(initialForwardPrefix >= 4 && placed >= 5,
+                        "builder must actually construct the supported side ascent, not a private column");
+                builderUpper[0] = tick;
+                for (NamedCrewCrossedEntity follower : List.of(a, b)) {
+                    follower.setAiDisabled(false);
+                    follower.setTarget(player);
+                }
+            }
+            if (builderUpper[0] >= 0) {
+                c.assertTrue(a.getBuildBlocksAvailable() == 0 && b.getBuildBlocksAvailable() == 0,
+                        "original followers must traverse without fresh material");
+                if (aUpper[0] < 0 && a.isOnGround() && a.getBlockPos().getY() >= deckY
+                        && a.getBlockPos().getX() >= wallX) aUpper[0] = tick;
+                if (bUpper[0] < 0 && b.isOnGround() && b.getBlockPos().getY() >= deckY
+                        && b.getBlockPos().getX() >= wallX) bUpper[0] = tick;
+                if (aUpper[0] >= 0 && bUpper[0] >= 0) {
+                    c.assertTrue(travel[0] >= 5.0D, "moving Survival player must travel physically");
+                    CrossedNomad.LOGGER.info("P43_W11_FOUR_PASS builder={} followerA={} followerB={} paid={} travel={}",
+                            builderUpper[0], aUpper[0], bUpper[0], placed, travel[0]);
+                    for (NamedCrewCrossedEntity mob : actors) mob.discard();
+                    player.discard();
+                    c.complete();
+                }
+                if (tick - builderUpper[0] >= 500) {
+                    c.throwGameTestException("original material-empty followers could not reuse the built route: "
+                            + a.getPos() + " / " + b.getPos());
+                }
+            } else if (tick >= 500) {
+                c.throwGameTestException("four-projection builder never reached the real deck: "
+                        + builder.getPos() + " " + builder.getTraversalGoal().getDebugStateKey());
+            }
+        });
+    }
+
+    private static NamedCrewCrossedEntity spawnLiveActor(TestContext c, PlayerEntity player, BlockPos p) {
+        NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, p);
+        GameTestEntityAccess.restoreDefaultGoals(actor);
+        GameTestEntityAccess.clearTargetGoals(actor);
+        actor.refreshPositionAndAngles(c.getAbsolute(new Vec3d(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D)),
+                -90.0F, 0.0F);
+        actor.setPersistent();
+        actor.setOnGround(true);
+        actor.refreshBuildBlockBudget();
+        actor.setTarget(player);
+        return actor;
+    }
 
     @GameTest(templateName = ARENA, batchId = "p43_supported_wall_crown", tickLimit = 160, required = true)
     public void descendingSurvivalTargetKeepsPhysicallySupportedUpperCrownReachable(TestContext c) {
