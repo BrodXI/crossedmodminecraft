@@ -202,6 +202,15 @@ public final class CrossedTraversalGoal extends Goal {
 	private long nextProbeAt;
 	private long freshProbeCount;
 	private BlockPos frontWallWitnessStand;
+	private record CompletedStairReuse(BlockPos base, Direction side, Direction face, int steps,
+			BlockPos entry) { }
+	private CompletedStairReuse completedStairReuse;
+	private TraversalObjective completedStairObjective;
+	private Path completedStairPath;
+	private long completedStairRequest;
+	private long completedStairStartedAt;
+	private long completedStairProgressAt;
+	private Vec3d completedStairProgressPos;
 	private TraversalObjective frontWallWitnessObjective;
 	private BlockPos frontWallWitnessEnd;
 	// Evidence for another fresh search, never an executable plan suffix.
@@ -740,6 +749,12 @@ public final class CrossedTraversalGoal extends Goal {
 							&& !retainGroundPursuit && canHoldForwardPursuitWalk(next, now);
 					boolean retainCompletedStep = (changed || targetDrift)
 							&& canContinueCompletedStepWalk(next, now);
+				boolean retainCompletedStair = canRetainCompletedStairReuse(next, now);
+				if (this.completedStairReuse != null && !retainCompletedStair) {
+					if (ownsCompletedStairRequest()) { stopOwnedPath(); }
+					else { clearCompletedStairReuse(); }
+					this.nextProbeAt = 0L;
+				}
 						// A real same-player diagonal move changes the generic objective
 						// anchor, but must not stop the exact Goal-owned, still-safe
 						// post-step upward route before its stricter owner/support/lease
@@ -749,7 +764,7 @@ public final class CrossedTraversalGoal extends Goal {
 								&& canRetainPostStepSpur(next, now);
 					boolean invalidated = (changed || targetDrift || rejoinDrift)
 									&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
-									&& !retainPostStepSpur
+									&& !retainPostStepSpur && !retainCompletedStair
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
 						if (invalidated) {
 							// Coordinate drift of the SAME chased player does not change
@@ -933,10 +948,12 @@ public final class CrossedTraversalGoal extends Goal {
 						// impossible. Never consume a second global probe unit for it.
 						boolean potentialSpurProbe = !liveComplete
 								&& canReservePostStepSpurProbe(next, now);
+						CompletedStairReuse localStair = !liveComplete && !retainCompletedStair
+								? findCompletedStairReuse(next) : null;
 					int probeCost = freshProbeAdmissionCost(
 						this.sourceProbeReserved, next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH,
 							arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0)
-							+ (potentialSpurProbe ? 1 : 0);
+								+ (potentialSpurProbe ? 1 : 0) + (localStair != null ? 1 : 0);
 				if (!(this.mob.getWorld() instanceof ServerWorld world)
 						|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor)
 						|| !this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
@@ -1061,6 +1078,13 @@ public final class CrossedTraversalGoal extends Goal {
 						// Let a separately certified alternative compete without its stale ETA.
 						recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
 				if (v3Selection == V3Selection.STARTED) { return; }
+				// A complete player route always wins. Otherwise, a short real
+				// completed stair to the target's level can beat a lower detour.
+				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
+						&& (retainCompletedStair && canRetainCompletedStairReuse(next, now)
+							|| localStair != null && tryStartCompletedStairReuse(world, next, localStair, fresh, now))) {
+					return;
+				}
 				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
 						&& tryStartCompletedStepContinuation(world, next, now)) {
 					return;
@@ -4476,6 +4500,161 @@ public final class CrossedTraversalGoal extends Goal {
 		return true;
 	}
 
+	/** Find only a real monotone cobblestone staircase against a solid face.
+	 * This is a bounded geometry hint, not a route or a mutation permit. */
+	private CompletedStairReuse findCompletedStairReuse(TraversalObjective next) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !this.mob.isOnGround()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()) { return null; }
+		BlockPos actor = this.mob.getBlockPos();
+		int rise = next.position().getY() - actor.getY();
+		if (rise < 3 || rise > 9 || horizontalDistanceSquared(actor, next.position()) < 32.0D * 32.0D
+				|| !completedStairTargetValid(next)) {
+			return null;
+		}
+		// Search only the immediate floor, then the exact upward support chain.
+		// Cobblestone-first filtering keeps the empty-floor case cheap.
+		CompletedStairReuse best = null;
+		double bestDistance = Double.POSITIVE_INFINITY;
+		for (int dx = -4; dx <= 4; dx++) {
+			for (int dz = -4; dz <= 4; dz++) {
+				BlockPos support = actor.add(dx, 0, dz);
+				if (!world.isChunkLoaded(new ChunkPos(support).toLong())
+						|| !world.getBlockState(support).isOf(Blocks.COBBLESTONE)) { continue; }
+				for (Direction side : Direction.Type.HORIZONTAL) {
+					BlockPos base = support.offset(side.getOpposite());
+					if (horizontalDistanceSquared(actor, base) > 25.0D) { continue; }
+					for (Direction face : Direction.Type.HORIZONTAL) {
+						if (face.getAxis() == side.getAxis()) { continue; }
+						BlockPos entry = base.offset(side, rise - 1).up(rise).offset(face);
+						CompletedStairReuse stair = new CompletedStairReuse(base, side, face, rise - 1, entry);
+						double distance = actor.getSquaredDistance(base);
+						if (distance < bestDistance && completedStairToward(stair, next)
+								&& completedStairGeometry(world, stair)) {
+							best = stair;
+							bestDistance = distance;
+						}
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	private boolean completedStairTargetValid(TraversalObjective next) {
+		return next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.isValidLiveTarget(player) && player.getBlockPos().equals(next.position())
+				&& this.mob.getWorld().getRegistryKey().equals(next.dimension())
+				&& this.pendingAction == null && !this.plannedRouteReserved
+				&& !service().isActive() && this.v3Route == null && !this.parkourReplay.isActive()
+				&& !this.parkourRoute.isActive() && !this.movementKit.isActive()
+				&& !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& !CrossedTerrainCoordinator.shouldYieldToSharedRoute(this.mob, next.position(), next.token());
+	}
+
+	private static boolean completedStairToward(CompletedStairReuse stair, TraversalObjective next) {
+		BlockPos target = next.position();
+		return target.getY() >= stair.entry().getY()
+				&& CrossedTerrainPlanner.crossesFrontWallPlane(stair.base(), target, stair.face())
+				&& stair.entry().getSquaredDistance(target) < stair.base().getSquaredDistance(target);
+	}
+
+	private boolean completedStairGeometry(ServerWorld world, CompletedStairReuse stair) {
+		if (!isSafeParkourStand(world, stair.base()) || !isSafeParkourStand(world, stair.entry())) { return false; }
+		for (int i = 1; i <= stair.steps(); i++) {
+			BlockPos stand = stair.base().offset(stair.side(), i).up(i);
+			BlockPos wall = stand.offset(stair.face());
+			if (!world.isChunkLoaded(new ChunkPos(stand).toLong())
+					|| !world.isChunkLoaded(new ChunkPos(wall).toLong())
+					|| !world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+					|| !world.getBlockState(wall).isSolidBlock(world, wall)
+					|| !world.getBlockState(wall.down()).isSolidBlock(world, wall.down())
+					|| !isSafeParkourStand(world, stand)) { return false; }
+		}
+		return true;
+	}
+
+	private boolean validCompletedStairPath(Path path, CompletedStairReuse stair) {
+		if (path == null || path.isFinished() || !path.reachesTarget()
+				|| path.getEnd() == null || !stair.entry().equals(path.getEnd().getBlockPos())
+				|| !stair.entry().equals(path.getTarget()) || path.getLength() > 24
+				|| !isSafe(path)) { return false; }
+		int height = stair.base().getY();
+		for (int i = Math.max(0, path.getCurrentNodeIndex()); i < path.getLength(); i++) {
+			int y = path.getNode(i).y;
+			if (y < height || y > stair.entry().getY()) { return false; }
+			height = y;
+		}
+		return true;
+	}
+
+	private boolean tryStartCompletedStairReuse(ServerWorld world, TraversalObjective next,
+			CompletedStairReuse stair, Path fresh, long now) {
+		// The optional native probe was reserved atomically with the fresh player
+		// probe. Never override an ascending partial or another MOVE owner.
+		if (fresh == null || fresh.reachesTarget() || fresh.getEnd() == null
+				|| highestRemainingPathNodeY(fresh) >= stair.entry().getY()
+				|| !completedStairTargetValid(next) || !completedStairToward(stair, next)
+				|| !completedStairGeometry(world, stair)
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) { return false; }
+		Path current = this.mob.getNavigation().getCurrentPath();
+		if (current != null && (current != this.ownedPath
+				|| request.crossedNomad$getRequestRevision() != this.ownedRequest)) { return false; }
+		Path local = CrossedNaturalPathProbe.findFreshPathTo(this.mob, stair.entry(), 0);
+		if (!validCompletedStairPath(local, stair)) { return false; }
+		long before = request.crossedNomad$getRequestRevision();
+		if (!this.mob.getNavigation().startMovingAlong(local, next.speed())) { return false; }
+		Path installed = this.mob.getNavigation().getCurrentPath();
+		if (!validCompletedStairPath(installed, stair)) {
+			if (request.crossedNomad$getRequestRevision() != before) { this.mob.getNavigation().stop(); }
+			return false;
+		}
+		rememberOwnedPath(0, false);
+		this.completedStairReuse = stair;
+		this.completedStairObjective = next;
+		this.completedStairPath = installed;
+		this.completedStairRequest = this.ownedRequest;
+		this.completedStairStartedAt = now;
+		this.completedStairProgressAt = now;
+		this.completedStairProgressPos = this.mob.getPos();
+		resetEscalationEvidence();
+		return true;
+	}
+
+	private boolean ownsCompletedStairRequest() {
+		return this.completedStairPath != null && this.ownedPath == this.completedStairPath
+				&& this.ownedRequest == this.completedStairRequest
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == this.completedStairRequest;
+	}
+
+	private boolean canRetainCompletedStairReuse(TraversalObjective next, long now) {
+		CompletedStairReuse stair = this.completedStairReuse;
+		if (stair == null || !ownsCompletedStairRequest() || !completedStairTargetValid(next)
+				|| !sameLivePursuitForTerminalHold(this.completedStairObjective, next)
+				|| !completedStairToward(stair, next) || now - this.completedStairStartedAt > 120L
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| this.mob.getNavigation().getCurrentPath() != this.completedStairPath
+				|| !completedStairGeometry(world, stair) || !validCompletedStairPath(this.completedStairPath, stair)
+				|| !CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, this.completedStairPath,
+						this.mob.getMaximumPlannedDrop())) { return false; }
+		if (this.mob.getPos().squaredDistanceTo(this.completedStairProgressPos) >= 0.0225D) {
+			this.completedStairProgressPos = this.mob.getPos();
+			this.completedStairProgressAt = now;
+		}
+		return now - this.completedStairProgressAt <= 15L;
+	}
+
+	private void clearCompletedStairReuse() {
+		this.completedStairReuse = null;
+		this.completedStairObjective = null;
+		this.completedStairPath = null;
+		this.completedStairProgressPos = null;
+	}
+
 	private boolean tryStartCompletedStepContinuation(ServerWorld world, TraversalObjective next, long now) {
 		if (this.constructionContinuationBuiltAt == Long.MIN_VALUE
 				|| this.pendingAction != null || this.parkourReplay.isActive()
@@ -6550,6 +6729,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void stopOwnedPath() {
+		clearCompletedStairReuse();
 		this.pursuitWalkRoute.clear();
 		if (this.ownedPath != null && this.mob.getNavigation() instanceof CrossedNavigationRequest request
 				&& request.crossedNomad$getRequestRevision() == this.ownedRequest) {
@@ -6566,6 +6746,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void rememberOwnedPath(int distance, boolean taskApproach) {
+		clearCompletedStairReuse();
 		// Every successfully issued replacement has a new owner snapshot. A
 		// newly certified complete player route must NEVER inherit stale spur
 		// metadata that could stop it on the next tick. Starting a new spur
