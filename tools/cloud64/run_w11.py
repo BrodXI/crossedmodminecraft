@@ -42,6 +42,23 @@ def check(value, why):
         raise RuntimeError(why)
 
 
+def verify_checked_out_source():
+    """New immutable scenarios measure the exact clean dispatched commit."""
+    check(not os.environ.get("CROSSED64_CANDIDATE", "").strip(),
+          "This scenario requires an exact committed source, not an archive overlay")
+    head = cloud.git_sha()
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        check(head == os.environ.get("GITHUB_SHA"), "Dispatched source commit mismatch")
+    paths = ("src", "build.gradle", "settings.gradle", "gradle.properties", "gradle", "gradlew")
+    subprocess.run(["git", "-c", "core.filemode=false", "diff", "--exit-code", "HEAD", "--", *paths],
+                   cwd=ROOT, check=True)
+    for options in (("--others", "--exclude-standard"), ("--others", "--ignored", "--exclude-standard")):
+        extra = subprocess.check_output(["git", "ls-files", *options, "--", *paths], cwd=ROOT, text=True)
+        check(not extra.strip(), "Uncommitted source/build files: " + extra)
+    return {"commit": head, "git_trees": {p: subprocess.check_output(
+        ["git", "rev-parse", "HEAD:" + p], cwd=ROOT, text=True).strip() for p in paths}}
+
+
 def once(text, old, new):
     check(text.count(old) == 1, "Unexpected instrumentation anchor: " + old)
     return text.replace(old, new, 1)
@@ -284,19 +301,23 @@ def summarize(runtime, fixture_dir):
     return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
 
 
-def run():
+def run(*, fixture_source=None, fixture_stage=stage_fixture, observer_patches=patches,
+        summarizer=summarize, fixture_lock=None, source_verifier=None):
     # Reuse cloud helper guard before any source or world mutation.
     check(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and sys.platform=="linux" and Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()==ROOT.resolve(), "Cloud-only execution")
     check(not EVIDENCE.exists(), "Existing evidence directory")
-    paths, sites = patches()
+    exact_source = source_verifier() if source_verifier is not None else None
+    paths, sites = observer_patches()
     source=cloud.active_source_receipt(); source["commit"]=cloud.git_sha()
     EVIDENCE.mkdir(parents=True)
     fixture_dir=EVIDENCE/"fixture"; fixture_dir.mkdir()
-    fixture=stage_fixture((ASSETS/"fixture.py").read_text(encoding="utf8"))
+    fixture=fixture_stage((ASSETS/"fixture.py").read_text(encoding="utf8") if fixture_source is None else fixture_source)
     fixture_path=fixture_dir/"fixture.py"; fixture_path.write_text(fixture,encoding="utf8")
     shutil.copy2(ROOT/"tools/cloud64/rcon_client.py",fixture_dir/"rcon_client.py")
     for path, data in paths.items(): path.write_text(data,encoding="utf8")
     receipt={"unmodified_source":source,"staged_source":cloud.active_source_receipt(),"asset_locks":LOCKS,"actual_fixture_sha256":cloud.sha(fixture_path.read_bytes()),"staged_files":{p.relative_to(ROOT).as_posix():cloud.sha(p.read_bytes()) for p in paths},**sites,"carpet_sha256":cloud.CARPET_SHA256}
+    if fixture_lock is not None: receipt["original_fixture"] = fixture_lock
+    if exact_source is not None: receipt["checked_out_source"] = exact_source
     (EVIDENCE/"source-lock.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf8")
     runtime,password=cloud.setup_ephemeral_server()
     env=dict(os.environ,CROSSED64_RCON_HOST="127.0.0.1",CROSSED64_RCON_PORT="25673",CROSSED64_RCON_PASSWORD=password,CROSSED64_EVIDENCE_DIR=str(fixture_dir),CROSSED64_RUNTIME=str(runtime))
@@ -309,7 +330,7 @@ def run():
                 result=subprocess.run([sys.executable,"-u",str(fixture_path)],cwd=fixture_dir,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=600)
             check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
             check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
-            metrics=summarize(runtime,fixture_dir)
+            metrics=summarizer(runtime,fixture_dir)
             measured_profile=runtime/"w11-measured.jfr"
             check(measured_profile.is_file() and measured_profile.stat().st_size > 0, "Missing in-JVM measurement recording")
             shutil.copy2(measured_profile,EVIDENCE/"server.jfr")
@@ -338,6 +359,7 @@ def run():
                 raise
             metrics["shutdown_qualified"]=True
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            check(metrics["fixture_qualified"], "Physical fixture unqualified; measured raw evidence retained")
             print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
         finally:
             if proc and proc.poll() is None:
