@@ -20,6 +20,7 @@
       "com.branrod.crossednomad.entity.ai.VillageDisruptionGameTests",
       "com.branrod.crossednomad.entity.ai.Phase5GameTests",
       "com.branrod.crossednomad.entity.ai.Phase5TargetingGameTests",
+      "com.branrod.crossednomad.entity.ai.NamedCrewSupportedCrownCertificateGameTests",
       "com.branrod.crossednomad.entity.ai.NamedSectorLeadershipGameTests",
       "com.branrod.crossednomad.gametest.CrossedWorldModificationPolicyGameTests",
       "com.branrod.crossednomad.entity.ai.OperationIdentityPrecedenceGameTests",
