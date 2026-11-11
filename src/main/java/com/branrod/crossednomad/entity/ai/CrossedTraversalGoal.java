@@ -2711,6 +2711,7 @@ public final class CrossedTraversalGoal extends Goal {
 										&& next.target() instanceof PlayerEntity
 										&& this.mob.getTarget() == next.target()
 									&& (canRetainDistantVerifiedPillar(next)
+										|| canRetainCertifiedFrontWallStep(next)
 										|| (this.construction.isActiveExactPillar()
 											|| canRetainVerifiedConstructionSourceApproach())
 											&& locallyRelevantMovingPlayerPillarDestination(
@@ -2719,6 +2720,33 @@ public final class CrossedTraversalGoal extends Goal {
 											|| canRetainVerifiedConstructionSourceApproach())
 											&& locallyRelevantMovingPlayerStepDestination(
 													planned.position(), next.position(), this.pendingAction)));
+		}
+
+		/**
+		 * A distant runner can cross two cells during the windup of the first
+		 * certified front-wall stair step. Keep only this already reserved local
+		 * mutation under the original stair witness, never a generic remote step.
+		 * Fresh objective probes, lease refresh, snapshot and exact executor
+		 * checks still decide whether the placement may actually commit.
+		 */
+		private boolean canRetainCertifiedFrontWallStep(TraversalObjective next) {
+			FrontWallStairWitness w = this.frontWallStair;
+			long now = this.mob.getWorld().getTime();
+			if (w == null || w.completed() || w.face() == null || w.side() == null
+					|| this.pendingAction == null || this.pendingAction.type() != ActionType.PLACE_STEP
+					|| !this.plannedRouteReserved || !this.mob.isOnGround()
+					|| !liveFrontWallStair(next, now)
+					|| !this.construction.atSource(w.action())) {
+				return false;
+			}
+			BlockPos source = w.action().sourcePos();
+			BlockPos target = next.position();
+			int rise = target.getY() - source.getY();
+			long sideDistance = ((long) target.getX() - source.getX()) * w.side().getOffsetX()
+					+ ((long) target.getZ() - source.getZ()) * w.side().getOffsetZ();
+			return rise >= 2 && sideDistance >= rise - 1
+					&& CrossedTerrainPlanner.crossesFrontWallPlane(source, target, w.face())
+					&& terrainContextValid(now);
 		}
 
 		/**
