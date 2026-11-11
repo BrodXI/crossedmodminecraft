@@ -200,6 +200,9 @@ public final class CrossedTraversalGoal extends Goal {
 	private Vec3d progressPosition;
 	private long nextProbeAt;
 	private long freshProbeCount;
+	private BlockPos frontWallWitnessStand;
+	private TraversalObjective frontWallWitnessObjective;
+	private BlockPos frontWallWitnessEnd;
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -393,6 +396,7 @@ public final class CrossedTraversalGoal extends Goal {
 			case CLIMB -> "CLIMB";
 			case WATER -> "WATER_EXIT";
 			case TERRAIN -> "TERRAIN_EXACT";
+			case FRONT_WALL -> "FRONT_WALL";
 			case TERRAIN_BREAK -> "TERRAIN_BREAK";
 			case PARKOUR -> "PARKOUR";
 		};
@@ -1046,6 +1050,44 @@ public final class CrossedTraversalGoal extends Goal {
 				// not overwrite the separately admitted vanilla/world failure evidence:
 				// existing proven terrain fallbacks must not be starved forever by a
 				// repeatedly deferred optional custom search.
+				TerrainPlan frontWallPlan = null;
+				BlockPos detourEnd = usefulPartial && !fresh.reachesTarget()
+						&& highestRemainingPathNodeY(fresh) < next.position().getY()
+						? fresh.getEnd().getBlockPos() : null;
+				// The alternative competes only with a real incomplete detour. Once
+				// selected, a second fresh failure may confirm the same source witness,
+				// but ordinary failed probes retain the original exact terrain planner.
+				if (detourEnd == null && !usefulPartial
+						&& this.mob.getBlockPos().equals(this.frontWallWitnessStand)
+						&& sameRetainedPillarObjective(this.frontWallWitnessObjective, next)
+						&& this.frontWallWitnessObjective.position().getSquaredDistance(next.position()) <= 49.0D) {
+					detourEnd = this.frontWallWitnessEnd;
+				}
+				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
+						&& detourEnd != null
+						&& !isConstructionContinuation(fresh, this.constructionContinuationStand)) {
+					frontWallPlan = certifyFrontWallPreference(world, next, detourEnd, now);
+					if (frontWallPlan != null && usefulPartial) {
+						// The incomplete lower route cannot reach the live player, while this
+						// current stand has a complete certified upper approach. Only the
+						// separately admitted fresh natural probe becomes FAILED here.
+						if (!frontWallPlan.start().equals(this.frontWallWitnessStand)
+								|| !sameRetainedPillarObjective(this.frontWallWitnessObjective, next)
+								|| this.frontWallWitnessObjective.position().getSquaredDistance(next.position()) > 49.0D) {
+							resetEscalationEvidence();
+						}
+						this.frontWallWitnessStand = frontWallPlan.start();
+						this.frontWallWitnessObjective = next;
+						this.frontWallWitnessEnd = detourEnd;
+						usefulPartial = false;
+						stopOwnedPath();
+					}
+				}
+				if (frontWallPlan == null) {
+					this.frontWallWitnessStand = null;
+					this.frontWallWitnessObjective = null;
+					this.frontWallWitnessEnd = null;
+				}
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
@@ -1238,7 +1280,7 @@ public final class CrossedTraversalGoal extends Goal {
 					return;
 				}
 					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
-				if (this.pendingAction == null) { planTerrain(world, now); }
+				if (this.pendingAction == null) { planTerrain(world, now, frontWallPlan); }
 			if (this.pendingAction != null) {
 				approachOrExecute(world, now);
 				return;
@@ -1989,7 +2031,56 @@ public final class CrossedTraversalGoal extends Goal {
 				end == plan.actions().size() && plan.reachesGoal());
 	}
 
+	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !this.mob.canPillarToReach()
+				|| now < this.nextTerrainPlanAt) {
+			return null;
+		}
+		BlockPos start = this.mob.getBlockPos();
+		int rise = next.position().getY() - start.getY();
+		if (rise < 1 || rise == 1 && committedPillarBaseY(world) == Integer.MIN_VALUE
+				|| rise > PressureSettings.getTerrainVerticalPlanRange()
+				|| rise > this.mob.getBuildBlocksAvailable()) { return null; }
+		// Cheap geometric gate before consuming the unchanged shared planner allowance.
+		boolean face = false;
+		for (Direction direction : Direction.Type.HORIZONTAL) {
+			BlockPos wall = start.offset(direction);
+			if (wall.getSquaredDistance(next.position()) >= start.getSquaredDistance(next.position())
+					|| !CrossedTerrainPlanner.crossesFrontWallPlane(start, detourEnd, direction)
+					|| !world.isChunkLoaded(new ChunkPos(wall).toLong())) { continue; }
+			if (world.getBlockState(wall).isSolidBlock(world, wall)
+					&& (rise == 1 || world.getBlockState(wall.up()).isSolidBlock(world, wall.up()))) {
+				face = true;
+				break;
+			}
+		}
+		if (!face || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return null; }
+		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
+		failures.addAll(this.breach.failedActions(now));
+		failures.addAll(this.opening.failedActions(now));
+		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", true, false, false, failures,
+				next.arrivalDistanceSquared(), committedPillarBaseY(world));
+		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
+		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
+				next.arrivalDistanceSquared()).orElse(null);
+		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
+				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
+		return plan;
+	}
+
 	private void planTerrain(ServerWorld world, long now) {
+		planTerrain(world, now, null);
+	}
+
+	private void planTerrain(ServerWorld world, long now, TerrainPlan frontWallPlan) {
 		boolean constructionAllowed = allowsConstruction(this.objective)
 				|| allowsRecentSearchConstruction(this.objective, this.mob.getArchetype(),
 						this.mob.getLastKnownTargetPos(),
@@ -2008,7 +2099,7 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !constructionAllowed && !allowsBreaching(this.objective)) {
 			return;
 		}
-		if (!tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
+		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2028,7 +2119,7 @@ public final class CrossedTraversalGoal extends Goal {
 				constructionAllowed, false, exactOpeningAllowed, failures,
 				exactGoalRangeSquared, committedPillarBaseY);
 		long p43TerrainStarted = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
-		TerrainPlan plan = CrossedTerrainPlanner.findExactMutationPlan(this.mob, this.objective.position(),
+		TerrainPlan plan = frontWallPlan != null ? frontWallPlan : CrossedTerrainPlanner.findExactMutationPlan(this.mob, this.objective.position(),
 				constructionAllowed, false, exactOpeningAllowed, failures,
 				exactGoalRangeSquared, 1, committedPillarBaseY).orElse(null);
 		long p43TerrainElapsed = this.p43GameTestTelemetryEnabled
@@ -4248,6 +4339,9 @@ public final class CrossedTraversalGoal extends Goal {
 	 * just-built support, so it can never outlive that evidence: every reset retires it too.
 	 */
 	private void resetEscalationEvidence() {
+		this.frontWallWitnessStand = null;
+		this.frontWallWitnessObjective = null;
+		this.frontWallWitnessEnd = null;
 		clearConstructionContinuation();
 		this.escalation.reset();
 	}
@@ -6523,7 +6617,7 @@ public final class CrossedTraversalGoal extends Goal {
 										&& otherId < selfId);
 	}
 
-	private enum PlannerSite { V3, CLIMB, WATER, TERRAIN, TERRAIN_BREAK, PARKOUR }
+	private enum PlannerSite { V3, CLIMB, WATER, TERRAIN, TERRAIN_BREAK, PARKOUR, FRONT_WALL }
 
 	private record PlannerAuthority(TraversalObjective.Kind kind, UUID token,
 			net.minecraft.registry.RegistryKey<net.minecraft.world.World> dimension,

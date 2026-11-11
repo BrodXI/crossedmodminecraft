@@ -993,6 +993,129 @@ final class CrossedTerrainPlanner {
 		return isGoal(terrain, Node.start(shore, heuristic(shore, objective)), objective, capabilities);
 	}
 
+	private static Optional<TerrainPlan> findFrontWallTopOut(
+			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps,
+			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
+		long dx = (long) objective.getX() - start.getX();
+		long dz = (long) objective.getZ() - start.getZ();
+		int rise = objective.getY() - start.getY();
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		if (rise < 1 || rise > caps.verticalRange() || rise > caps.maxPlacements()
+				|| rise > caps.maxActions()
+				|| exceedsManhattanHorizon(dx, dz, horizon)) {
+			return Optional.empty();
+		}
+		// This shortcut is specifically an exterior wall ascent, not a free-standing
+		// tower. Every pillar and the landing are checked by the existing geometry.
+		boolean besideWall = false;
+		for (Direction direction : HORIZONTAL_DIRECTIONS) {
+			BlockPos wall = start.offset(direction);
+			Cell low = terrain.cell(wall);
+			Cell high = terrain.cell(wall.up());
+			if ((long) direction.getOffsetX() * dx + (long) direction.getOffsetZ() * dz > 0
+					&& low.loaded() && low.solid() && !low.hazardous()
+					&& (rise == 1 || high.loaded() && high.solid() && !high.hazardous())) {
+				besideWall = true;
+				break;
+			}
+		}
+		Cell floor = terrain.cell(start.down());
+		Cell feet = terrain.cell(start);
+		Cell head = terrain.cell(start.up());
+		if (!besideWall || !floor.loaded() || !floor.solid() || floor.hazardous()
+				|| !feet.loaded() || !feet.passable() || feet.hazardous()
+				|| !head.loaded() || !head.passable() || head.hazardous() || !terrain.bodyClear(start)) {
+			return Optional.empty();
+		}
+		// The same bounded direct-vertical allowance used by the existing retry.
+		PlannerWorkBudget work = outerWork.slice(Math.min(outerWork.remaining(),
+				Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8))));
+		Capabilities pillar = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+				caps.maxPlacements(), 0, caps.maxSafeDrop(), 0, caps.verticalRange(),
+				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		Node top = Node.start(start, heuristic(start, objective));
+		PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
+		Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
+		SearchBudget generated = new SearchBudget(rise);
+		for (int step = 0; step < rise; step++) {
+			if (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
+					objective, start, pillar, forbidden, generated)) { return Optional.empty(); }
+			top = queue.poll();
+			if (top == null) { return Optional.empty(); }
+		}
+		// Both axis orderings are deterministic witnesses. A route must walk on
+		// real solid support from the pillar top all the way to a valid goal stand.
+		Set<List<Direction>> routes = new LinkedHashSet<>(2);
+		routes.add(axisOrderedRoute(dx, dz, true, horizon));
+		routes.add(axisOrderedRoute(dx, dz, false, horizon));
+		for (List<Direction> route : routes) {
+			BlockPos cursor = top.feet();
+			if (route.isEmpty()) { continue; }
+			Direction first = route.get(0);
+			if (!crossesFrontWallPlane(start, detourEnd, first)) { continue; }
+			BlockPos face = start.offset(first);
+			boolean fullFace = true;
+			for (int y = 0; y < rise; y++) {
+				if (!work.tryConsume()) { return Optional.empty(); }
+				Cell wall = terrain.cell(face.up(y));
+				if (!wall.loaded() || !wall.solid() || wall.hazardous() || wall.openable()) {
+					fullFace = false;
+					break;
+				}
+			}
+			if (!fullFace) { continue; }
+			for (Direction direction : route) {
+				if (!work.tryConsume()) { return Optional.empty(); }
+				BlockPos next = cursor.offset(direction);
+				Cell nextFloor = terrain.cell(next.down());
+				Cell nextFeet = terrain.cell(next);
+				Cell nextHead = terrain.cell(next.up());
+				if (!nextFloor.loaded() || !nextFloor.solid() || nextFloor.hazardous() || nextFloor.openable()
+						|| !nextFeet.loaded() || !nextFeet.passable() || nextFeet.hazardous()
+						|| !nextHead.loaded() || !nextHead.passable() || nextHead.hazardous()
+						|| terrain.occupied(next) || !terrain.bodyClear(next, top.placed(), top.broken(), top.opened())
+						|| !terrain.landTransitionClear(cursor, next, top.placed(), top.broken(), top.opened())
+						|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
+				cursor = next;
+				if (isVirtualGoal(terrain, cursor, objective, caps, top.placed(), top.broken(), top.opened())) {
+					return Optional.of(reconstruct(top, start, objective, outerWork.totalUsed(), false));
+				}
+			}
+		}
+		return Optional.empty();
+	}
+
+	/** Read-only proof. Caller must hold a planner slot and separately admit fresh natural probes. */
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
+		if (mob == null || objective == null || detourEnd == null || detourEnd.getY() >= objective.getY()
+				|| !mob.isOnGround() || mob.isInFluid()
+				|| mob.hasVehicle() || mob.getWorld().isClient()
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(mob.getWorld())
+				|| !mob.canPillarToReach()) {
+			return Optional.empty();
+		}
+		int materials = Math.min(mob.getBuildBlocksAvailable(), PressureSettings.getTerrainMaxActionsPerPlan());
+		Capabilities caps = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+				materials, 0, mob.getMaximumPlannedDrop(), PressureSettings.getTerrainHorizontalPlanRadius(),
+				PressureSettings.getTerrainVerticalPlanRange(), PressureSettings.getTerrainMaxExpandedNodes(),
+				PressureSettings.getTerrainMaxActionsPerPlan(), Math.max(1.0D, goalRangeSquared), 1);
+		WorldTerrainView terrain = new WorldTerrainView(mob, caps);
+		BlockPos start = mob.getBlockPos();
+		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
+		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
+		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
+				forbidden == null ? Set.of() : Set.copyOf(forbidden), work);
+	}
+
+	/** A lower detour must actually go past the face, not just end along it. */
+	static boolean crossesFrontWallPlane(BlockPos source, BlockPos end, Direction face) {
+		return source != null && end != null && face.getAxis().isHorizontal()
+				&& ((long) end.getX() - source.getX()) * face.getOffsetX()
+					+ ((long) end.getZ() - source.getZ()) * face.getOffsetZ() > 0;
+	}
+
 	private static Optional<TerrainPlan> findPlanSinglePass(
 			TerrainView terrain,
 			BlockPos start,
