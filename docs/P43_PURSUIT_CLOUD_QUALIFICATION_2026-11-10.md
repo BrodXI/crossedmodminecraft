@@ -67,6 +67,37 @@ and flat AB repetition
 [42951969492](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951969492)
 were dispatched but not yet concluded at this recording.
 
+**Reverse-order reproducibility results:** water BA
+[42951965684](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951965684)
+QUALIFIED both arms, within10 **11,705→15,598 /30,720 (38.10%→50.77%)**,
+allocation **8.423→5.498 MB/tick**, TPS **18.106→20.012**, MSPT
+**51.259→46.569 ms**. Flat AB
+[42951969492](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951969492)
+QUALIFIED both arms, within10 **19,377→25,884 /30,720 (63.08%→84.26%)**,
+allocation **4.910→4.506 MB/tick**, mean MSPT **37.809→34.051 ms**,
+TPS both ~20.018. Thus both orderings support flat and water pursuit gains
+and allocation reductions, not uniform per-metric improvements.
+
+Terrace BA
+[42951972962](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42951972962)
+QUALIFIED both arms but both remain zero near10/upper; TPS **8.993→8.686**,
+MSPT **108.177→112.365 ms**, allocation **29.739→32.490 MB/tick**.
+Both AB and BA show *directionally worse* terrace TPS, average MSPT, and
+allocation for `98f5269` versus `6d99e47`. From the exact archived 480-tick
+per-arm `w11-ticks.csv`, control→candidate planner admissions rise **580→735**
+in terrace AB and **609→713** in terrace BA; planner-active ticks **165→259**
+and **179→220**, respectively. This correlates with allocation worsening,
+but the source of those additional admissions must still be proven before a
+performance fix. Do not promote this branch as a universal resource gain.
+
+Finally, the one W11 BA retry
+[42952120416](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952120416)
+also failed unchanged fixture safety: candidate first arm's real Survival
+runner reached `(53.8964,84,4.3301)` beyond z≤3.5; no control arm was
+started. Both AB and BA remain **invalid** and archived; no further retries
+or post-hoc fixture boundary adjustment. Keep independent qualified W11
+`98f5269` result 0 near10/upper as the release blocker.
+
 Further causal work remains independent and **not integrated**: W11 actor38
 six-step floor stair first two support cells were physically occupied by other
 original Named for every one of 51 consecutive source samples; the existing
