@@ -208,6 +208,16 @@ public final class CrossedTraversalGoal extends Goal {
 			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed) {}
 	private FrontWallStairWitness frontWallStair;
 	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+	private int w11StairCertLogs, w11StairGateLogs, w11StairLifecycleLogs;
+	void w11StairTrace(boolean cert, String event, String detail) {
+		boolean gate = cert && !event.equals("CERT_RESULT") && !event.equals("PROOF_REJECT");
+		if ((gate ? this.w11StairGateLogs >= 12 : (cert ? this.w11StairCertLogs : this.w11StairLifecycleLogs) >= 64)
+				|| this.mob.getCommandTags().stream().noneMatch(tag -> tag.startsWith("V7M"))) { return; }
+		if (gate) { this.w11StairGateLogs++; } else if (cert) { this.w11StairCertLogs++; } else { this.w11StairLifecycleLogs++; }
+		CrossedNomad.LOGGER.info("P43_W11_STAIR event={} tick={} tags={} actor={} grounded={} target={} material={} detail={}",
+				event, this.mob.getWorld().getTime(), this.mob.getCommandTags(), this.mob.getPos(), this.mob.isOnGround(),
+				this.mob.getTarget() == null ? null : this.mob.getTarget().getPos(), this.mob.getBuildBlocksAvailable(), detail);
+	}
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -647,6 +657,12 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		long now = this.mob.getWorld().getTime();
 			if (this.frontWallStair != null && !liveFrontWallStair(next, now)) {
+				FrontWallStairWitness w = this.frontWallStair;
+				w11StairTrace(false, "WITNESS_INVALID", "completed=" + w.completed() + " action=" + w.action()
+						+ " original=" + w.objective().position() + " current=" + next.position()
+						+ " drift2=" + w.objective().position().getSquaredDistance(next.position())
+						+ " expires=" + w.expiresAt() + " identity=" + sameRetainedPillarObjective(w.objective(), next)
+						+ " pending=" + this.pendingAction + " fluid=" + this.mob.isInFluid());
 				this.frontWallStair = null;
 				this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 			}
@@ -2067,7 +2083,9 @@ public final class CrossedTraversalGoal extends Goal {
 		int rise = next.position().getY() - start.getY();
 		if (rise < 1 || rise == 1 && committedPillarBaseY(world) == Integer.MIN_VALUE
 				|| rise > PressureSettings.getTerrainVerticalPlanRange()
-				|| rise > this.mob.getBuildBlocksAvailable()) { return null; }
+				|| rise > this.mob.getBuildBlocksAvailable()) {
+			w11StairTrace(true, "CERT_RISE_REJECT", "rise=" + rise + " detour=" + detourEnd); return null;
+		}
 		// Cheap geometric gate before consuming the unchanged shared planner allowance.
 		boolean face = false;
 		for (Direction direction : Direction.Type.HORIZONTAL) {
@@ -2081,7 +2099,10 @@ public final class CrossedTraversalGoal extends Goal {
 				break;
 			}
 		}
-		if (!face || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return null; }
+		if (!face) { w11StairTrace(true, "CERT_FACE_REJECT", "rise=" + rise + " detour=" + detourEnd); return null; }
+		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) {
+			w11StairTrace(true, "CERT_BUDGET_DENIED", "rise=" + rise + " detour=" + detourEnd); return null;
+		}
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
@@ -2090,6 +2111,8 @@ public final class CrossedTraversalGoal extends Goal {
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
 				next.arrivalDistanceSquared()).orElse(null);
+		w11StairTrace(true, "CERT_RESULT", "rise=" + rise + " detour=" + detourEnd + " result="
+				+ (plan == null ? "none" : firstMutation(plan) + " side=" + stairSide(plan) + " placements=" + plan.placements()));
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return plan;
@@ -2166,6 +2189,8 @@ public final class CrossedTraversalGoal extends Goal {
 		// have won their normal precedence checks. No extra planner admission.
 		TerrainPlan plan = certifyFrontWallPreference(world, next, w.detourEnd(), now);
 		Direction side = stairSide(plan);
+		w11StairTrace(false, "RECERT", "previous=" + w.action() + " result=" + (plan == null ? "none" : firstMutation(plan))
+				+ " side=" + side + " expected=" + w.side());
 		return side == w.side() && stairFace(plan, side) == w.face()
 				&& plan.start().equals(w.action().standPos()) ? plan : null;
 	}
@@ -2237,12 +2262,15 @@ public final class CrossedTraversalGoal extends Goal {
 		FrontWallStairWitness previous = this.frontWallStair;
 		BlockPos detour = previous != null && previous.completed() ? previous.detourEnd() : this.frontWallWitnessEnd;
 		if (side == null || detour == null || !action.equals(firstMutation(plan))) {
+			if (previous != null) { w11StairTrace(false, "WITNESS_REPLACED", "previous=" + previous.action() + " next=" + action); }
 			this.frontWallStair = null;
 			return;
 		}
 		Direction face = stairFace(plan, side);
 		this.frontWallStair = new FrontWallStairWitness(this.objective, detour.toImmutable(), face, side,
 				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false);
+		w11StairTrace(false, "WITNESS_RESERVED", "action=" + action + " side=" + side + " face=" + face
+				+ " detour=" + detour + " original=" + this.objective.position());
 	}
 
 	private void planTerrain(ServerWorld world, long now) {
@@ -2979,6 +3007,10 @@ public final class CrossedTraversalGoal extends Goal {
 		exact.tick();
 		if (!exact.isActive()) {
 			boolean completed = exact.completedExactly();
+			if (finishedAction != null && CrossedConstructionService.isConstruction(finishedAction.type())) {
+				w11StairTrace(false, completed ? "ACTUAL_COMMIT" : "ACTION_NOT_COMPLETED", "action=" + finishedAction
+						+ " stair=" + (this.frontWallStair != null) + " service=" + exact.debug());
+			}
 			FrontWallStairWitness w = this.frontWallStair;
 			if (w != null && !w.completed() && w.action().equals(finishedAction)) {
 				this.frontWallStair = completed ? new FrontWallStairWitness(w.objective(), w.detourEnd(),
@@ -3027,7 +3059,10 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void cancelTerrainTask(String reason) {
-		if (this.frontWallStair != null && !this.frontWallStair.completed()) { this.frontWallStair = null; }
+		if (this.frontWallStair != null && !this.frontWallStair.completed()) {
+			w11StairTrace(false, "WITNESS_CANCEL", "reason=" + reason + " action=" + this.frontWallStair.action());
+			this.frontWallStair = null;
+		}
 		if (this.pendingAction != null) {
 			long now = this.mob.getWorld().getTime();
 			this.lastTerrainCancellation = reason;

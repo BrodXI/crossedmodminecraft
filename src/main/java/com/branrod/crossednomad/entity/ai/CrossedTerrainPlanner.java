@@ -1008,6 +1008,7 @@ final class CrossedTerrainPlanner {
 		if (!caps.canBuildUp() || steps < 1 || rise > caps.verticalRange()
 				|| steps > caps.horizontalRadius() || steps > caps.maxPlacements()
 				|| 2 * steps + 1 > caps.maxActions() || exceedsManhattanHorizon(dx, dz, horizon)) {
+			traceW11StairProof(terrain, "caps/horizon rise=" + rise + " steps=" + steps + " dx=" + dx + " dz=" + dz);
 			return Optional.empty();
 		}
 		// Do not consume the existing pillar proof's bounded allowance on a failed
@@ -1018,6 +1019,7 @@ final class CrossedTerrainPlanner {
 		Capabilities stair = new Capabilities(false, true, false, false, BreakTier.NONE, false,
 				caps.maxPlacements(), 0, caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
 				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		boolean attempted = false;
 		for (Direction face : HORIZONTAL_DIRECTIONS) {
 			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
 					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
@@ -1026,6 +1028,7 @@ final class CrossedTerrainPlanner {
 			for (Direction side : HORIZONTAL_DIRECTIONS) {
 				if (side.getAxis() == face.getAxis()
 						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
+				attempted = true;
 				Node top = Node.start(start, heuristic(start, objective));
 				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
 				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
@@ -1036,19 +1039,31 @@ final class CrossedTerrainPlanner {
 					// Support is alongside a solid, real wall, not a free-standing
 					// floating zigzag; the staircase never reverses or overhangs itself.
 					if (!work.tryConsume() || !solidWallCell(terrain.cell(next.offset(face).down()))
-							|| !solidWallCell(terrain.cell(next.offset(face)))) { valid = false; break; }
+							|| !solidWallCell(terrain.cell(next.offset(face)))) {
+						traceW11StairProof(terrain, "wall/work step=" + i + " next=" + next + " face=" + face + " side=" + side);
+						valid = false; break;
+					}
 					if (!work.tryConsume() || !addTransition(terrain, queue, labels, top, next, MoveKind.UP,
-							objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) { valid = false; break; }
+							objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) {
+						traceW11StairProof(terrain, "step-transition step=" + i + " next=" + next + " face=" + face + " side=" + side
+								+ " occupiedStand=" + terrain.occupied(next) + " occupiedBlock=" + terrain.blockOccupied(next.down()));
+						valid = false; break;
+					}
 					top = queue.poll();
 					if (top == null || top.incomingActions().size() != 2
 							|| top.incomingActions().getFirst().type() != ActionType.PLACE_STEP
-							|| top.incomingActions().getLast().type() != ActionType.MOVE) { valid = false; break; }
+							|| top.incomingActions().getLast().type() != ActionType.MOVE) {
+						traceW11StairProof(terrain, "step-shape step=" + i + " next=" + next + " face=" + face + " side=" + side);
+						valid = false; break;
+					}
 				}
 				if (!valid || top == null) { continue; }
 				BlockPos entry = top.feet().offset(face).up();
 				if (!work.tryConsume() || !solidWallCell(terrain.cell(entry.down()))
 						|| !addTransition(terrain, queue, labels, top, entry, MoveKind.UP,
-								objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) { continue; }
+								objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) {
+					traceW11StairProof(terrain, "top-out entry=" + entry + " face=" + face + " side=" + side); continue;
+				}
 				Node landing = queue.poll();
 				if (landing == null || landing.incomingActions().size() != 1
 						|| landing.incomingActions().getFirst().type() != ActionType.MOVE) { continue; }
@@ -1074,9 +1089,15 @@ final class CrossedTerrainPlanner {
 						}
 					}
 				}
+				traceW11StairProof(terrain, "upper-corridor entry=" + entry + " face=" + face + " side=" + side);
 			}
 		}
+		if (!attempted) { traceW11StairProof(terrain, "no-face-or-side rise=" + rise + " dx=" + dx + " dz=" + dz); }
 		return Optional.empty();
+	}
+
+	private static void traceW11StairProof(TerrainView terrain, String detail) {
+		if (terrain instanceof WorldTerrainView view) { view.mob.getTraversalGoal().w11StairTrace(true, "PROOF_REJECT", detail); }
 	}
 	private static boolean solidWallCell(Cell cell) {
 		return cell.loaded() && cell.solid() && !cell.hazardous() && !cell.openable();
