@@ -599,6 +599,31 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// ISOLATED TEST-ONLY W11 physics trace. Original W11 geometry/actors,
+		// AI decisions, ownership and tick scheduling are unchanged. Trace only
+		// the two exact original UUID-tagged actors that exhibited an upper
+		// ascent or pillar regression in the 64-Named source-locked receipts.
+		if (this.mob.getWorld() instanceof ServerWorld traceWorld
+				&& this.mob.getX() > 15.4D && this.mob.getX() < 18.6D
+				&& this.mob.getY() >= 80.8D && this.mob.getY() <= 84.8D
+				&& (this.mob.getCommandTags().contains("V7M34")
+					|| this.mob.getCommandTags().contains("V7M39"))) {
+			var tracePath = this.mob.getNavigation().getCurrentPath();
+			var traceSupport = this.mob.getBlockPos().down();
+			CrossedNomad.LOGGER.info(
+					"P43_W11_UPPER_FIRST_WRONG tick={} tag={} pos={} velocity={} grounded={} "
+							+ "support={} supportState={} wallAtFeet={} wallAtHead={} "
+							+ "pathEnd={} pathFinished={} pathReaches={} goal={}",
+					traceWorld.getTime(),
+					this.mob.getCommandTags().contains("V7M34") ? "34" : "39",
+					this.mob.getPos(), this.mob.getVelocity(), this.mob.isOnGround(),
+					traceSupport, traceWorld.getBlockState(traceSupport).getBlock(),
+					traceWorld.getBlockState(this.mob.getBlockPos().east()).getBlock(),
+					traceWorld.getBlockState(this.mob.getBlockPos().east().up()).getBlock(),
+					tracePath == null || tracePath.getEnd() == null ? null : tracePath.getEnd().getBlockPos(),
+					tracePath == null || tracePath.isFinished(),
+					tracePath != null && tracePath.reachesTarget(), getDebugSummary());
+		}
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
