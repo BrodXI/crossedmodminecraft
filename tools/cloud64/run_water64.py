@@ -89,7 +89,12 @@ def patches():
     paths[p] = stage_water_telemetry(paths[p])
     return paths, {**sites, "observer_mode": "water64_open_bank_v1"}
 
-def summarize(runtime, fixture_dir):
+def v1_runner_bounds(frame, position, exit_tick):
+    x,y,z = position
+    return 14<=x<=100 and 72.9<=y<=80 and abs(z-.5)<=3
+
+
+def summarize(runtime, fixture_dir, *, runner_bounds=v1_runner_bounds, actor_bounds=None):
     ticks, actors, ids = w.closed(runtime)
     check = w.check
     witness = json.loads((fixture_dir/"summary-unprofiled-post.json").read_text())
@@ -123,6 +128,8 @@ def summarize(runtime, fixture_dir):
             check(int(a["slot"])==i and int(a["tick"])==ix[f], "Misordered actor frame")
             p=xyz(a); d=float(a["dist"])
             check(math.isfinite(d) and abs(math.dist(p,pos[f])-d)<1e-6 and p[1]>=72.9, "Invalid actor position/distance")
+            if actor_bounds is not None:
+                check(actor_bounds(p), "Actor left physical fixture")
             step=math.dist(previous[i],p); previous[i]=p
             v["travel"]+=step; v["max_tick_step"]=max(v["max_tick_step"],step); v["min_y"]=min(v["min_y"],p[1])
             v["max_fluid_height"]=max(v["max_fluid_height"],float(a["fluid_height"]))
@@ -139,7 +146,7 @@ def summarize(runtime, fixture_dir):
         per_tick.append(frame)
     travel=sum(math.dist(a,b) for a,b in zip(pos,pos[1:]))
     max_runner_step=max(math.dist(a,b) for a,b in zip(pos,pos[1:]))
-    check(all(14<=x<=100 and 72.9<=y<=80 and abs(z-.5)<=3 for x,y,z in pos), "Runner left physical fixture")
+    check(all(runner_bounds(f,p,exit_tick) for f,p in enumerate(pos)), "Runner left physical fixture")
     check(max_runner_step<=1.1 and max(a["max_tick_step"] for a in per_actor)<=1.1, "Nonphysical position discontinuity")
     check(enter<exit_tick<440 and sum(wet)>=30 and sum(swim)>=10 and max(depth)>=.5 and travel>=45 and pos[exit_tick][0]>=50, f"Runner failed real entry/swim/exit: enter={enter}, exit={exit_tick}, wet={sum(wet)}, swim={sum(swim)}, travel={travel}")
     for ph in phases.values():
