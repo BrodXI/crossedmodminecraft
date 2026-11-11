@@ -208,6 +208,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private record FrontWallStairWitness(TraversalObjective objective, BlockPos detourEnd,
 			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed) {}
 	private FrontWallStairWitness frontWallStair;
+	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -528,6 +529,7 @@ public final class CrossedTraversalGoal extends Goal {
 	@Override
 	public void stop() {
 		this.frontWallStair = null;
+		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
@@ -647,7 +649,9 @@ public final class CrossedTraversalGoal extends Goal {
 		long now = this.mob.getWorld().getTime();
 			if (this.frontWallStair != null && !liveFrontWallStair(next, now)) {
 				this.frontWallStair = null;
+				this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 			}
+			if (tickFrontWallStairReplayCenter(next, now)) { return; }
 		if (this.villageDisruption.isActive()) {
 			if (next.kind() != TraversalObjective.Kind.VILLAGE_DISRUPTION) {
 				this.villageDisruption.cancel();
@@ -2182,6 +2186,68 @@ public final class CrossedTraversalGoal extends Goal {
 		Direction side = stairSide(plan);
 		return side == w.side() && stairFace(plan, side) == w.face()
 				&& plan.start().equals(w.action().standPos()) ? plan : null;
+	}
+
+	/** A completed exact stair replay may touch the landing with its footprint
+	 * before the floored actor cell enters it. Retire the jump and settle only
+	 * that same paid support; a foreign navigation command cannot be displaced. */
+	private boolean armFrontWallStairReplayCenter(ServerWorld world, PlayerParkourTrail.Link link,
+			BlockPos actualGroundedStand, PlayerEntity player, long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.completed() || now > w.expiresAt()
+				|| w.objective().target() != player || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !sameRetainedPillarObjective(w.objective(), this.objective)
+				|| w.objective().position().getSquaredDistance(player.getBlockPos()) > 49.0D
+				|| player.getBlockPos().getY() != w.objective().position().getY()
+				|| !w.action().sourcePos().equals(link.launch()) || !w.action().standPos().equals(link.landing())
+				|| !link.landing().equals(actualGroundedStand) || !this.mob.isOnGround()
+				|| !world.isChunkLoaded(new ChunkPos(w.action().blockPos()).toLong())
+				|| !world.getBlockState(w.action().blockPos()).isOf(Blocks.COBBLESTONE)
+				|| !isSafeParkourStand(world, link.landing()) || !overlapsOriginalTerminalSupport(world, link.landing())
+				|| this.mob.getNavigation().getCurrentPath() != null
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) { return false; }
+		stopParkourRunUpMotion();
+		this.frontWallStairReplayCenterRequest = request.crossedNomad$getRequestRevision();
+		return true;
+	}
+
+	private boolean tickFrontWallStairReplayCenter(TraversalObjective next, long now) {
+		if (this.frontWallStairReplayCenterRequest == Long.MIN_VALUE) { return false; }
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.completed() || !liveFrontWallStair(next, now)
+				|| this.pendingAction != null || !this.mob.isOnGround() || this.mob.hurtTime > 0
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != this.frontWallStairReplayCenterRequest
+				|| this.mob.getNavigation().getCurrentPath() != null
+				|| !isSafeParkourStand(world, w.action().standPos())
+				|| !overlapsOriginalTerminalSupport(world, w.action().standPos())
+				|| Math.abs(this.mob.getY() - w.action().standPos().getY()) > 0.05D) {
+			this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+			return false;
+		}
+		BlockPos stand = w.action().standPos();
+		Vec3d center = Vec3d.ofBottomCenter(stand);
+		if (world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)
+				.stretch(center.x - this.mob.getX(), 0.0D, center.z - this.mob.getZ())).iterator().hasNext()) {
+			this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+			return false;
+		}
+		this.objective = next;
+		stopParkourRunUpMotion();
+		if (this.mob.getPos().squaredDistanceTo(center) > 0.30D * 0.30D) {
+			this.mob.getMoveControl().moveTo(center.x, center.y, center.z, 0.8D);
+			return true;
+		}
+		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+		this.centeredDistantBuiltStep = stand.toImmutable();
+		this.centeredDistantBuiltObjective = next;
+		this.centeredDistantBuiltAt = now;
+		this.recentlyGainedStand = stand.toImmutable();
+		this.recentlyGainedObjective = next;
+		this.recentlyGainedAt = now;
+		this.nextProbeAt = 0L;
+		return true;
 	}
 
 	private void rememberFrontWallStair(TerrainPlan plan, TerrainAction action, long now) {
@@ -5621,8 +5687,10 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 			case COMPLETE -> {
 				logParkourReplay("COMPLETE", link, world.getTime());
+			boolean stairCenter = false;
 				if (this.activeCompletedStepReplay) {
 					this.activeCompletedStepReplay = false;
+				stairCenter = armFrontWallStairReplayCenter(world, link, actualGroundedStand, player, now);
 					// A real supported touchdown retires the jump before residual
 					// horizontal momentum can carry the actor off this narrow step.
 					if (this.mob.isOnGround() && this.mob.getBlockPos().equals(link.landing())
@@ -5652,7 +5720,7 @@ public final class CrossedTraversalGoal extends Goal {
 				this.nextProbeAt = 0L;
 				this.arrived = false;
 				resetEscalationEvidence();
-				return false;
+				return stairCenter;
 			}
 			case ABORT -> {
 				this.activeCompletedStepReplay = false;
