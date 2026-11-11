@@ -22,6 +22,13 @@ class W11StairDiagnosticTests(unittest.TestCase):
         self.assertNotIn("getVelocity().", observer)
         self.assertNotIn("setVelocity(", observer)
 
+    def test_source_lock_fails_closed_without_historical_commit_object(self):
+        # The GitHub-hosted checkout need contain only current HEAD:src.
+        with patch.object(diag.subprocess, "check_output",
+                          return_value="0000000000000000000000000000000000000000\n"):
+            with self.assertRaises(RuntimeError):
+                diag.assert_source_identical()
+
     def test_csv_receipt_fails_closed_when_actor_observation_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             fixture = Path(tmp) / "fixture"

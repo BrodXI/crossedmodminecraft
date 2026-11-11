@@ -16,16 +16,20 @@ import subprocess
 import run_w11 as w11
 
 SOURCE = "968bb06978dc7414aa69bafdcdb0f5e2c4287b7e"
+SOURCE_TREE = "4c33601ee6f287b2e0bfbacaeabb0d32ee26bc6f"
 DIAG_NAME = "w11-stair-diagnostic.csv"
 
 
 def assert_source_identical():
-    def tree(rev):
-        return subprocess.check_output(
-            ["git", "rev-parse", f"{rev}:src"], cwd=w11.ROOT, text=True
-        ).strip()
-    w11.check(tree("HEAD") == tree(SOURCE),
-              "W11 diagnostic requires exact 968bb06 production/tests source tree")
+    # GitHub checkout is shallow and may not contain the old commit object.
+    # A Git tree object name is content-addressed, so checking HEAD:src
+    # against this exact historical tree proves identical source bytes
+    # without a network fetch or a weakened filename/line-count heuristic.
+    tree = subprocess.check_output(
+        ["git", "rev-parse", "HEAD:src"], cwd=w11.ROOT, text=True
+    ).strip()
+    w11.check(tree == SOURCE_TREE,
+              "W11 diagnostic requires exact 968bb06 source Git tree")
 
 
 def patches():
