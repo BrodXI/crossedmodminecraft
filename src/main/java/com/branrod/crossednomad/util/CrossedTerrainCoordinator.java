@@ -412,6 +412,35 @@ public final class CrossedTerrainCoordinator {
 		return result.append(']').toString();
 	}
 
+	/** Diagnostic only: exact current shared lease owners, not movement permission. */
+	public static synchronized String w11StagingRouteWitness(Crossed mob, BlockPos objective, UUID token) {
+		if (!(mob.getWorld() instanceof ServerWorld world)) { return "-"; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return "-"; }
+		StringBuilder out = new StringBuilder();
+		for (RouteLease route : state.routesNearAny(mob.getUuid(), mob.getBlockPos(), objective, MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(mob.getUuid()) || !routesShareObjective(route, objective, token)
+					|| !routesShareCorridor(route, mob.getBlockPos(), mob.getBlockPos(), route.corridorRadius())) { continue; }
+			if (!out.isEmpty()) { out.append('|'); }
+			out.append(route.owner()).append('/').append(route.actionType()).append('/').append(route.sequence())
+					.append('/').append(route.expiresAt()).append('/').append(w11Cell(route.actionBlock()))
+					.append('/').append(w11Cell(route.standCell())).append('/');
+			for (BlockPos cell : route.corridorCells()) { out.append(w11Cell(cell)).append(';'); }
+			out.append('/');
+			if (world.getEntity(route.owner()) instanceof Crossed owner) {
+				out.append(owner.getX()).append(',').append(owner.getY()).append(',').append(owner.getZ())
+						.append(',').append(owner.getWidth()).append(',').append(owner.getHeight()).append('/')
+						.append(owner.getTraversalGoal() == null ? "-" : owner.getTraversalGoal().w11StagingOwnerWitness());
+			} else { out.append("-/-"); }
+		}
+		return out.isEmpty() ? "-" : out.toString();
+	}
+
+	private static String w11Cell(BlockPos p) {
+		return p.getX() + "," + p.getY() + "," + p.getZ();
+	}
+
 	/** Package-visible core for deterministic ownership and handoff tests. */
 	static boolean shouldYieldToSharedRoute(
 			DimensionState dimensionState,

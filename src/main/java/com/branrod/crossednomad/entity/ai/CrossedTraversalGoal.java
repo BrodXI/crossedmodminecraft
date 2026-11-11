@@ -1227,6 +1227,24 @@ public final class CrossedTraversalGoal extends Goal {
 						return;
 				}
 			if (sharedRoutePreemptsUsefulPartial(complete, usefulPartial, sharedRouteConflict)) {
+				if (next.target() != null && next.target().getCommandTags().contains("crossed_w11_perf_active")) {
+					StringBuilder nodes = new StringBuilder();
+					StringBuilder swept = new StringBuilder();
+					Vec3d previous = this.mob.getPos();
+					for (int i = Math.max(0, fresh.getCurrentNodeIndex()); i < fresh.getLength() && i < 64; i++) {
+						BlockPos cell = fresh.getNode(i).getBlockPos();
+						Vec3d center = Vec3d.ofBottomCenter(cell);
+						if (!nodes.isEmpty()) { nodes.append(';'); }
+						nodes.append(cell.getX()).append(',').append(cell.getY()).append(',').append(cell.getZ());
+						swept.append(w11StagingSweep(world, previous, center) ? '1' : '0');
+						previous = center;
+					}
+					CrossedNomad.LOGGER.info("W13_STAGE tick={} actor={} pos={},{},{} width={} height={} target={},{},{} length={} index={} nodes={} sweep={} owners={}",
+							now, this.mob.getUuid(), this.mob.getX(), this.mob.getY(), this.mob.getZ(),
+							this.mob.getWidth(), this.mob.getHeight(), next.position().getX(), next.position().getY(), next.position().getZ(),
+							fresh.getLength(), fresh.getCurrentNodeIndex(), nodes, swept,
+							CrossedTerrainCoordinator.w11StagingRouteWitness(this.mob, next.position(), next.token()));
+				}
 				cancelTerrainTask("shared-route-useful-partial");
 							stopOwnedPath();
 					resetTerrainPlanBackoff(now);
@@ -6857,6 +6875,39 @@ public final class CrossedTraversalGoal extends Goal {
 	public boolean isCrowdPassageYielding() { return this.crowdYieldUntil > this.mob.getWorld().getTime(); }
 	public boolean hasArrived() { return this.arrived; }
 	public long getFreshProbeCount() { return this.freshProbeCount; }
+	/** W11 diagnostic only: live, exact owner action and certified stair direction. */
+	public String w11StagingOwnerWitness() {
+		TerrainAction a = this.pendingAction;
+		FrontWallStairWitness w = this.frontWallStair;
+		return (a == null ? "none" : a.type() + ":" + w11Cell(a.sourcePos()) + ":" + w11Cell(a.standPos()))
+				+ "~" + (w == null ? "none" : w.action().type() + ":" + w11Cell(w.action().sourcePos())
+						+ ":" + w11Cell(w.action().standPos()) + ":" + w.side() + ":" + w.face() + ":" + w.completed()
+						+ ":" + w.expiresAt())
+				+ "~" + this.retainedPillarBaseY + ":" + w11Cell(this.retainedPillarStand);
+	}
+
+	private static String w11Cell(BlockPos p) {
+		return p == null ? "-" : p.getX() + "," + p.getY() + "," + p.getZ();
+	}
+
+	/** Conservative full-footprint, same-level segment. Diagnostic, no authority. */
+	private boolean w11StagingSweep(ServerWorld world, Vec3d from, Vec3d to) {
+		if (Math.abs(from.y - to.y) > .05D) { return false; }
+		Box body = this.mob.getBoundingBox().contract(.001D).offset(
+				from.x - this.mob.getX(), from.y - this.mob.getY(), from.z - this.mob.getZ());
+		Box sweep = body.union(body.offset(to.subtract(from)));
+		int y = MathHelper.floor(to.y) - 1;
+		for (int x = MathHelper.floor(sweep.minX); x <= MathHelper.floor(sweep.maxX); x++) {
+			for (int z = MathHelper.floor(sweep.minZ); z <= MathHelper.floor(sweep.maxZ); z++) {
+				BlockPos support = new BlockPos(x, y, z);
+				if (!world.isChunkLoaded(new ChunkPos(support).toLong()) || !world.isInBuildLimit(support)
+						|| !world.getWorldBorder().contains(support)) { return false; }
+				BlockState s = world.getBlockState(support);
+				if (!s.isFullCube(world, support) || CrossedTerrainGeometry.isHazardous(s) || !s.getFluidState().isEmpty()) { return false; }
+			}
+		}
+		return !world.getBlockCollisions(this.mob, sweep).iterator().hasNext();
+	}
 	public int getFullSafetyScanCount() { return this.fullSafetyScanCount; }
 		public TraversalObjective getObjective() { return this.objective; }
 		public String getDebugStateKey() {
