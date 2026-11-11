@@ -1039,6 +1039,19 @@ final class CrossedTerrainPlanner {
 				boolean valid = true;
 				for (int i = 0; i < steps; i++) {
 					BlockPos next = top.feet().offset(side).up();
+					// A short top-out return must not place a new block in the
+					// headroom of an already-built stair. The builder can reach the
+					// crown before this closure, but followers would be trapped by
+					// their former landing's newly solid head cell. Only real loaded
+					// cobblestone two below the proposed support is relevant.
+					BlockPos formerSupport = next.down(3);
+					if (terrain instanceof WorldTerrainView worldView
+							&& terrain.cell(formerSupport).loaded()
+							&& isClearLoadedCell(terrain.cell(next.down(2)))
+							&& worldView.world.getBlockState(formerSupport).isOf(Blocks.COBBLESTONE)) {
+						valid = false;
+						break;
+					}
 					// Support is alongside a solid, real wall, not a free-standing
 					// floating zigzag; the staircase never reverses or overhangs itself.
 					if (!work.tryConsume() || !solidWallCell(terrain.cell(next.offset(face).down()))
