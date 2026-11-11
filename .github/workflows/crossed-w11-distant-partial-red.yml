@@ -1,0 +1,55 @@
+name: W11 distant legal-stair physical RED (test only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crossed-w11-legal-red-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-physical-red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Lock unchanged exact 968bb06 production source and one registered fixture
+        run: |
+          test "$(git rev-parse HEAD:src/main)" = e0f7052d65b6d356338e17edfa02a4f6f830fd29
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("src/gametest/resources/fabric.mod.json")
+          d=json.loads(p.read_text(encoding="utf8"))
+          test="com.branrod.crossednomad.entity.ai.NamedCrewW11DistantPartialRedGameTests"
+          assert d["entrypoints"]["fabric-gametest"].count(test)==1
+          assert Path("src/gametest/java/com/branrod/crossednomad/entity/ai/NamedCrewW11DistantPartialRedGameTests.java").exists()
+          d["entrypoints"]["fabric-gametest"]=[test]
+          p.write_text(json.dumps(d),encoding="utf8")
+          print("W11_SOURCE_LOCK_VERIFIED exact_original_main_tree=e0f7052d65b6d356338e17edfa02a4f6f830fd29")
+          print("W11_ONE_GAME_TEST_ONLY",test)
+          PY
+      - name: One real Minecraft seven-high lower-wall moving-Survival GameTest
+        run: |
+          chmod +x gradlew
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - name: Preserve focused physical RED and precondition receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: w11-single-distant-partial-${{ github.run_number }}
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+          if-no-files-found: warn
+          retention-days: 7
