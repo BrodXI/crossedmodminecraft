@@ -43,12 +43,17 @@ transition before production changes. No extra Minecraft test was run.
 All physical fixtures keep original identities, measured ticks, moving
 Survival player and bounded 4/32 planner/probe caps. No JAR was installed.
 
-An isolated test-only W11 crowd diagnosis `63cd361` retains exactly the
+An isolated test-only W11 crowd diagnosis `c49b923` retains exactly the
 production `968bb06` source and original 64×480 moving-player geometry,
 adding bounded source-locked nearby-actor Goal/navigation state and physical
-x15..17 cobblestone observations. Source guard and 42/42 lightweight tests
-passed; cloud [42969248417](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969248417)
-was dispatched, without a verified physical verdict yet. Observer overhead
+x15..17 cobblestone observations. First cloud
+[42969248417](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969248417)
+failed before Minecraft because a shallow Git checkout omitted the historical
+commit; corrected verifier compares immutable Git `HEAD:src` tree with exact
+historical `4c33601ee6f287b2e0bfbacaeabb0d32ee26bc6f`, and **43/43
+lightweight tests** pass. Corrected cloud
+[42969565504](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969565504)
+dispatched, physical verdict not yet verified. Observer overhead
 precludes comparing this run's TPS/MSPT or allocated bytes to historical runs.
 
 Tree canopy has a useful independent width control: wide eight-lane
@@ -58,11 +63,17 @@ passed the actual 1/1 Minecraft GameTest with every original Named crossing
 real unsupported air and a 29.3-block moving Survival target. Narrow
 three-wide leaf approach/two unsupported-gap test-only commit `4a96acb`
 [42968614747](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968614747)
-is **RED** at tick44: original actor20 landed after gap1 but later had no
-foot support at local `(16.778,8,9.319)` with an onGround flag still true.
-Bounding-box minZ≈9.018 exceeded middle crown boundary z9.0. This is not
-yet proof of falling or of crowd-impulse versus steering cause. Do not
-relax acceptance or alter production on the single observed frame alone.
+fails a strict footprint assertion at tick44 for original actor20 after gap1
+at local `(16.778,8,9.319)`, onGround true and AABB minZ≈9.018 beyond
+the crown z9. Same-geometry passive diagnostic
+[42969299257](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969299257)
+on isolated `904ca51` shows genuine overlapping mob push impulses but no
+actual actor20 fall: after second airborne gap t70, real grounded support
+at t80 and through t85. The first strict assertion instead triggers for
+actor24 t43, AABB minX11.990825 overlapping last leaf x11 by 0.009175,
+where the TEST helper's arbitrary 0.01 inset discards genuine contact.
+**Production bug not proven; the stronger support test predicate needs
+real 1.21.1 voxel-shape/box semantics** before labeling any future RED.
 
 New independent hypothesis **test-only**, not a claimed fix: exact
 `a62346e` on branch `cloud/p43-overshoot-stair-red-20261111` adds 3

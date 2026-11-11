@@ -56,14 +56,19 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   witness. Retained artifact `crossed-64-w11-145`, original source commit
   `968bb06`, no fixture changes or physical rerun.
 - **Isolated W11 cause-capture**, not a production fix: branch
-  `worker/p43-w11-stairdiag-prime-20261111` commit `63cd361`, checked-out
+  `worker/p43-w11-stairdiag-prime-20261111` commit `c49b923`, checked-out
   `src` tree identical to `968bb06`, adds only a manual workflow override
   plus test-only Python observer/harness checks. Bounded actual-nearby-actor
   Goal/debug navigation states and physical x15..17 cobblestone snapshots
-  during the unchanged original 64×480 W11. Source guard and **42/42 Python
-  tests passed**; dispatched cloud
-  [42969248417](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969248417),
-  outcome not yet verified. Additional observer overhead invalidates any
+  during the unchanged original 64×480 W11. First
+  [42969248417](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969248417)
+  failed **infrastructure preflight before Minecraft** because GitHub's
+  shallow checkout omitted historical `968bb06` Git object. Revised exact
+  immutable `HEAD:src` tree equality against historical Git tree
+  `4c33601ee6f287b2e0bfbacaeabb0d32ee26bc6f` survives shallow clone
+  without weakening content matching, and **43/43 Python tests passed**.
+  Corrected cloud [42969565504](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969565504)
+  dispatched; physical outcome pending verification. Observer overhead invalidates any
   independent performance A/B claim from this diagnostic.
 - **Crowded leaf crown** test-only source identical to `98f5269`:
   initial wide eight-lane single-gap 64-actor
@@ -71,11 +76,17 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   passed 1/1 required GameTest with 64/64 actual unsupported-air crossings.
   Narrow three-wide leaf neck, two ordered two-cell gaps test-only commit
   `4a96acb` [42968614747](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968614747)
-  is genuine physical RED at t44 for original actor20 after first gap:
-  middle-grounded=true, position `(16.778,8,9.319)`, onGround=true but
-  minZ≈9.018 exceeded middle leaf crown boundary z9.0. Could be a
-  transient airborne transition rather than actual fall; need bounded
-  collision/velocity/neighbor trace before changing production.
+  fails a strict footprint assertion at t44 for original actor20 after gap1
+  (position `(16.778,8,9.319)`, onGround=true, footprint beyond crown).
+  **Actual fall or production bug is NOT proven**. Same fixture's bounded
+  diagnostic [42969299257](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969299257)
+  (`904ca51`; report branch HEAD `f0c6c36`) witnessed actor20 land safely
+  after gap2 by t80, no fall, despite genuine ordinary nearby push impulses.
+  First observed failure moved to actor24 at t43, whose AABB overlaps real
+  supported leaf by **0.009175 block**, but test helper insets by 0.01 and
+  falsely reports no support. Correct the TEST collision-footprint predicate
+  against exact vanilla voxel collision geometry, preserve genuine airborne
+  gap and safe landing acceptance, and then re-evaluate before production edits.
 - **Unchanged bounded real terrace** exact source
   [42961094785](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961094785)
   valid 480 ticks, 64 original identities and physical runner phases:
@@ -102,6 +113,37 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   isolated test-only evidence should record admitted FRONT_WALL/TERRAIN_EXACT/
   TERRAIN_BREAK site time, allocated bytes, direct/adjacent top-out attempts,
   outcomes and bounded work before changing production logic.
+- Follow-up **test-only, single-arm site-causal diagnosis** actual source
+  `98f5269`, isolated instrumentation commit `64064ec`, Java gate
+  [42968700814](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968700814)
+  664/664 JUnit and remapJar green, original 64×480 terrace
+  [42968884407](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42968884407)
+  source-lock and exact physical fixture **qualified** (0/30720 near10,
+  no upper). Of 15.013GB instrumented server-thread allocations,
+  `TERRAIN_EXACT` **277 admitted calls, zero plans, 4.147GB and 9.472s**;
+  `TERRAIN_BREAK` **277 calls, zero plans, 5.065GB and 11.713s**; combined
+  9.212GB (**61.4%**) and 21.185s. `FRONT_WALL` only 117 calls/1 plan,
+  5.94MB and 0.126s; direct/adjacent staircase 116 each/zero plans.
+  This **localizes actual cost** to failed EXACT/BREAK calculations, but
+  single-arm instrumentation does NOT prove repeated-state redundancy or
+  isolate differences from control; matched speed/resource gains unproven.
+  Independent test-only fingerprints of live actor stand, target course,
+  terrain revisions, permissions and FAILED validity are being qualified
+  before any bounded negative-cadence fix. Never introduce a global cache.
+- Water64-v2 dry-air exit defect now independently **physical RED** against
+  exact `98f5269` production source, test-only `fced52f` +105 new GameTest
+  lines (unchanged other source), focused
+  [42969343574](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42969343574):
+  Java JUnit **664/664**, all eight old water GameTests green, new
+  `namedCrowdCannotKeepClimbingInAirAfterEnteringDryBank` fails with original
+  named slot11 at t88, actual dry air/ungrounded and exactly +0.025Y for
+  eight consecutive ticks while WATER_EXIT remains owner. On archived
+  64-water source-lock, 5 actors show 27–33 dry-air +0.025 vertical ticks,
+  three 38-tick dry→ground delays. Cause: `CROSS_AFTER_ASCENT` continues
+  upward thrust after dry foot/arrival; can exceed vertical ±0.2 landing
+  tolerance within corridor up to +0.85. Precise owner-level fix must stop
+  unwarranted lift on actual dry support, preserve wet ledge authority,
+  collision and fresh geometry, then unchanged focused/full/64 AB qualification.
 - **Next separate test-only overshoot hypothesis:** branch
   `cloud/p43-overshoot-stair-red-20261111` commit `a62346e`, source
   `src/main` identical to `968bb06`, 3 new required tests. It examines
