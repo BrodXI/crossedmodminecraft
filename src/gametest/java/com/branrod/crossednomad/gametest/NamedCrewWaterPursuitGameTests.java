@@ -18,6 +18,60 @@ import net.minecraft.world.GameMode;
 public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    @GameTest(templateName = ARENA, batchId = "named_water_dry_continuity", tickLimit = 260, required = true)
+    public void namedContinuesAcrossPoolAfterFastRunnerLeavesWater(TestContext c) {
+        pool(c);
+        // Make the side banks impassable; the far bank is the natural exit.
+        for (int x = 6; x < 23; x++) {
+            for (int y = 2; y <= 10; y++) {
+                c.setBlockState(new BlockPos(x, y, 2), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x, y, 10), Blocks.BEDROCK);
+            }
+        }
+        PlayerEntity runner = runner(c, new Vec3d(20.5, 4.25, 6.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(8.5, 4.25, 6.5));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        boolean[] sawSwim = {false};
+        int[] dryTicks = {0};
+        double[] dryStartX = {0};
+        c.runAtEveryTick(() -> {
+            try {
+                Vec3d r = c.getRelative(runner.getPos());
+                Vec3d n = c.getRelative(named.getPos());
+                sawSwim[0] |= ((CrossedGroundMoveControl) named.getMoveControl()).isSwimPursuitActive();
+                // The runner leaves before the pursuer is within the existing
+                // eight-block exit-search radius. All movement is collision-limited.
+                if (sawSwim[0]) {
+                    double dx = r.x < 28.0 ? 0.23 : 0.0;
+                    double dy = r.x < 24.0 && r.y < 6.05 ? 0.14 : 0.0;
+                    runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
+                }
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive(), "same live pursuit must persist");
+                if (sawSwim[0] && r.x >= 23.0 && r.y >= 5.95 && !runner.isTouchingWater()) {
+                    if (dryTicks[0]++ == 0) {
+                        dryStartX[0] = n.x;
+                        c.assertTrue(named.isTouchingWater() && n.x < 15.0,
+                                "runner must leave while Named is beyond far-bank exit range: " + n);
+                    }
+                    if (dryTicks[0] == 40) {
+                        String evidence = "startX=" + dryStartX[0] + " now=" + n + " runner=" + r;
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_DRY_CONTINUITY {}", evidence);
+                        c.assertTrue(n.x - dryStartX[0] >= 5.0,
+                                "wet Named must continue physically toward the far bank after target dries: " + evidence);
+                    }
+                    if (dryTicks[0] >= 40 && n.x >= 23.0 && named.isOnGround() && !named.isTouchingWater()
+                            && CrossedNavigationHelper.isReadyForMelee(named, runner)) {
+                        named.discard(); runner.discard(); c.complete();
+                    }
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName = ARENA, batchId = "named_water_depth_pursuit", tickLimit = 300, required = true)
     public void namedDescendsAndReascendsToMovingSurvivalSwimmer(TestContext c) {
         pool(c);
