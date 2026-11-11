@@ -7,26 +7,41 @@ import unittest
 import compare_w11_pair as pair
 import run_w11 as w11
 from test_w11 import make_evidence
+from test_flat64 import make_evidence as make_flat_evidence
 
 
-def arm(root, sha, tree, clean=True):
+def arm(root, sha, tree, clean=True, scenario="w11"):
     root.mkdir()
-    fixture = make_evidence(root)
-    measured = w11.summarize(root, fixture)
+    runner, measured_name, verdict_name, shutdown_key, _ = pair.scenario_contract(scenario)
+    fixture = (make_evidence if scenario == "w11" else make_flat_evidence)(root)
+    measured = runner.summarize(root, fixture)
     (root / "server.jfr").write_bytes(b"synthetic profile hash only")
-    measured.update(shutdown_qualified=False, source_lock={
+    measured.update(**{shutdown_key:False}, source_lock={
         "unmodified_source": {"commit": sha, "active_source_tree_sha256": tree},
-        "asset_locks": w11.LOCKS, "actual_fixture_sha256": "same fixture",
-    }, raw_sha256={n: w11.cloud.sha((root / n).read_bytes()) for n in w11.NAMES},
+        "asset_locks": runner.LOCKS, "actual_fixture_sha256": "same fixture",
+    }, raw_sha256={n: w11.cloud.sha((root / n).read_bytes()) for n in runner.NAMES},
         jfr_sha256=w11.cloud.sha((root / "server.jfr").read_bytes()),
         mean_jvm_cpu_load_fraction=.5, mean_machine_cpu_load_fraction=.6)
-    (root / "w11-measured-verdict.json").write_text(json.dumps(measured), encoding="utf8")
+    (root / measured_name).write_text(json.dumps(measured), encoding="utf8")
     (root / "arm-exit-code.txt").write_text("0" if clean else "1")
     if clean:
-        (root / "w11-verdict.json").write_text(json.dumps(dict(measured, shutdown_qualified=True)), encoding="utf8")
+        (root / verdict_name).write_text(json.dumps(dict(measured, **{shutdown_key:True})), encoding="utf8")
 
 
 class W11PairTests(unittest.TestCase):
+    def test_flat_pair_uses_flat_geometry_and_strict_clean_receipt(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            arm(root / "control", "a"*40, "control tree", scenario="flat64")
+            arm(root / "candidate", "b"*40, "candidate tree", scenario="flat64")
+            result = pair.compare(root, "a"*40, "b"*40, "AB", "flat64")
+            self.assertTrue(result["pair_qualified"])
+            self.assertEqual(result["scenario"], "flat64")
+            self.assertEqual(result["control"]["metrics"]["flat_ground_pairs"], 30720)
+            self.assertNotIn("upper_ground_pairs", result["control"]["metrics"])
+            (root/"candidate"/"flat64-verdict.json").unlink()
+            self.assertFalse(pair.compare(root, "a"*40, "b"*40, "BA", "flat64")["pair_qualified"])
+
     def test_exact_pair_recomputes_and_reports_deltas(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
