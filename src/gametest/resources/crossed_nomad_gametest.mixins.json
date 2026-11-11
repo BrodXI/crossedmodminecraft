@@ -5,6 +5,7 @@
   "mixins": [
 	"NavigationProbeCounterMixin",
     "CrossedGameTestMixin",
+    "CanopyActor20PhysicsMixin",
     "GameTestStateFailureCleanupMixin"
   ],
   "injectors": {

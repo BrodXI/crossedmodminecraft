@@ -2,6 +2,8 @@ package com.branrod.crossednomad.gametest;
 
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -103,6 +105,7 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 				evidence[i] = new ActorEvidence(mob, context.getRelative(mob.getPos()));
 			}
 			checkSpawnPreconditions(context, runner, mobs);
+			CanopyActor20Probe.start(mobs[20]);
 		} catch (RuntimeException | AssertionError error) {
 			cleanup(runner, mobs);
 			throw error;
@@ -115,6 +118,10 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 		final double[] runnerMinX = {previousRunner[0].x};
 		final double[] runnerMaxX = {previousRunner[0].x};
 		final int[] runnerMovingTicks = {0};
+		final String[] diagnosticFirstSupportViolation = {null};
+		final double[] diagnosticLowestActor20Feet = {Double.POSITIVE_INFINITY};
+		final int[] diagnosticActor20SupportedRecovery = {-1};
+		final int[] diagnosticActor20TrueFall = {-1};
 		context.runAtEveryTick(() -> {
 			try {
 				long tick = context.getTick();
@@ -168,9 +175,27 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 					}
 					if (local.y < 7.70D || (mob.isOnGround() && !supported)
 							|| intersectsBlocks(context, mob)) {
-						failure(context, "actual Named fall, unsupported ground, or embedded body tick=" + tick,
-								frame.report(i) + " actual=" + local + " onGround=" + mob.isOnGround()
-										+ " support=" + supported);
+						String violation = "actor=" + i + " tick=" + tick + " " + frame.report(i)
+								+ " actual=" + local + " onGround=" + mob.isOnGround()
+								+ " support=" + supported + " embedded=" + intersectsBlocks(context, mob);
+						if (diagnosticFirstSupportViolation[0] == null) {
+							diagnosticFirstSupportViolation[0] = violation;
+							LOGGER.error("P43_CROWD_PROBE_FIRST_VIOLATION {}", violation);
+						}
+						// Diagnostic-only exception deferral; the original required RED
+						// is preserved verbatim in 4a96acb. Observe actual follow-on
+						// gravity, fall and possible supported recovery before failing.
+						if (tick > 85L) failure(context, "physical failure after bounded trace", violation);
+					}
+					if (i == 20) {
+						diagnosticLowestActor20Feet[0] = Math.min(diagnosticLowestActor20Feet[0], local.y);
+						if (tick >= 44 && diagnosticActor20SupportedRecovery[0] < 0
+								&& mob.isOnGround() && supported) diagnosticActor20SupportedRecovery[0] = (int) tick;
+						if (diagnosticActor20TrueFall[0] < 0 && local.y < 7.70D)
+							diagnosticActor20TrueFall[0] = (int) tick;
+						if (tick >= 39 && tick <= 66 || tick == 70 || tick == 75 || tick == 80 || tick == 85) {
+							traceActor20(context, tick, mob, frame, local, step, supported, mobs);
+						}
 					}
 					if (mob.isOnGround() && supported) frame.groundedTicks++;
 					if (!mob.isOnGround() && !supported) frame.airborneTicks++;
@@ -205,6 +230,19 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 					LOGGER.info("P43_MULTI_CANOPY_TRACE tick={} originalActors={} realTwoGapCrossings={}"
 							+ " runner={} runnerTravel={} runnerMovingTicks={}", tick, ACTORS, crossings,
 							actualRunner, fmt(runnerDistance[0]), runnerMovingTicks[0]);
+				}
+				if (tick == 85L) {
+					LOGGER.error("P43_CROWD_PROBE_VERDICT originalFirst={} actor20LowestFeet={}"
+							+ " actor20TrueFallTick={} actor20SupportedRecoveryTick={}"
+							+ " actor20AtEnd={} actor20VelAtEnd={} actor20GroundAtEnd={} actor20FootSupportAtEnd={}",
+							 diagnosticFirstSupportViolation[0], fmt(diagnosticLowestActor20Feet[0]),
+							 diagnosticActor20TrueFall[0], diagnosticActor20SupportedRecovery[0],
+							 context.getRelative(mobs[20].getPos()), mobs[20].getVelocity(),
+							 mobs[20].isOnGround(), hasFootSupport(context, mobs[20]));
+					if (diagnosticFirstSupportViolation[0] != null) {
+						failure(context, "preserved original first physical violation after diagnosis",
+								diagnosticFirstSupportViolation[0]);
+					}
 				}
 				if (tick == END_TICK) {
 					if (runnerDistance[0] < 18.0D || runnerLast20[0] < 1.5D
@@ -339,10 +377,47 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 	}
 
 	private static void cleanup(PlayerEntity runner, NamedCrewCrossedEntity[] mobs) {
+		CanopyActor20Probe.end();
 		for (NamedCrewCrossedEntity mob : mobs) {
 			if (mob != null) mob.discard();
 		}
 		runner.discard();
+	}
+
+	private static void traceActor20(TestContext context, long tick,
+			NamedCrewCrossedEntity actor, ActorEvidence frame, Vec3d local, Vec3d step,
+			boolean supported, NamedCrewCrossedEntity[] mobs) {
+		Box bounds = actor.getBoundingBox();
+		List<String> neighbors = new ArrayList<>();
+		List<NamedCrewCrossedEntity> sorted = new ArrayList<>();
+		for (int i = 0; i < ACTORS; i++) if (i != 20) sorted.add(mobs[i]);
+		sorted.sort(Comparator.comparingDouble(other -> other.squaredDistanceTo(actor)));
+		for (int j = 0; j < Math.min(6, sorted.size()); j++) {
+			NamedCrewCrossedEntity other = sorted.get(j);
+			Vec3d relative = context.getRelative(other.getPos());
+			boolean overlap = bounds.intersects(other.getBoundingBox());
+			neighbors.add("{" + "uuid=" + other.getUuid() + " p=" + relative
+					+ " d=" + fmt(other.distanceTo(actor))
+					+ " v=" + other.getVelocity() + " overlap=" + overlap
+					+ " ground=" + other.isOnGround() + " supported=" + hasFootSupport(context, other) + "}");
+		}
+		StringBuilder underside = new StringBuilder();
+		for (int x = (int) Math.floor(local.x - 0.3D); x <= (int) Math.floor(local.x + 0.3D); x++) {
+			for (int z = (int) Math.floor(local.z - 0.3D); z <= (int) Math.floor(local.z + 0.3D); z++) {
+				if (!underside.isEmpty()) underside.append(',');
+				underside.append(x).append('/').append(z).append('=')
+						.append(context.getBlockState(new BlockPos(x, 7, z)).getBlock().getTranslationKey());
+			}
+		}
+		LOGGER.info("P43_CROWD_PROBE_FRAME tick={} actor20={} uuid={} step={} velocity={}"
+					+ " ground={} horizontalCollision={} support={} body=({},{},{},{},{},{})"
+					+ " supportCell={} activeNear={} neighbors={} goal={}",
+					tick, local, frame.uuid, step, actor.getVelocity(),
+					actor.isOnGround(), actor.horizontalCollision, supported,
+					fmt(bounds.minX), fmt(bounds.minY), fmt(bounds.minZ),
+					fmt(bounds.maxX), fmt(bounds.maxY), fmt(bounds.maxZ),
+					underside, neighbors.size(), neighbors,
+					actor.getTraversalGoal().getDebugSummary());
 	}
 
 	private static void fixtureFailure(TestContext context, String reason) {
