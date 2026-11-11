@@ -5734,7 +5734,7 @@ final class CrossedTerrainPlanner {
 				return cached;
 			}
 			boolean occupied = computeOccupied(feetPos);
-			this.occupancyCache.put(key, occupied);
+			this.occupancyCache.put(key.longValue(), Boolean.valueOf(occupied));
 			return occupied;
 		}
 
