@@ -568,3 +568,32 @@ support to three (t23,58,86, materials16->13). At t100 a new probe becomes
 USABLE, then actor falls lower t120 and starts unrelated pillar t142. Need
 exact route-choice trace before further changes. No suppression of valid
 complete paths or fixture weakening.
+
+## Strict front staging physical baseline and stair handoff
+
+Exact staging `3336bea` (same production as `32cd162`) W11
+[42933456555](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933456555)
+qualified its 480x64 atomic frames AND normal shutdown with original UUIDs.
+Near10 130/30720, near6 121/30720, upper grounded 245, all successful
+near samples from slot39 only. Runner travel131.715 blocks. TPS7.291,
+mean/P95/P99 MSPT132.897/310.977/426.479, allocation15.633MB/tick,
+mean/peak heap499.672/636.486MB, GC70/1312ms, planner/probe peaks4/32.
+This confirms individual physical ascent, not multi-Named pursuit success.
+Terrace [42933460562](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933460562)
+also qualifies fixture and original identities, but 0/864 near10 (72 rows
+of 12 tagged actors), closest23.702, final all64 ground at y77, runner
+112.34 displacement and y84 to73. Observed13.612 TPS; rolling ending mean
+18.9ms is not whole-campaign latency. Independent exact-source terrace
+[42933755880](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933755880)
+likewise 0/900 near10, closest23.804, TPS8.785. No meaningful recovery.
+
+Stair `26d8926` diagnostic [42933588467](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933588467)
+shows actual replay COMPLETE on paid step3 (grounded Y+3, footprint on Z10,
+feet floored Z9), then same-tick wrong lower partial due to coordinate-only
+landing check. Exact `5131942` retains only the matching paid support/replay
+landing and request revision, brakes and centers via existing swept-safe
+ground movement; no teleport, generic route veto, extra materials or changed
+fixture. Focused [42933965802](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933965802)
+GREEN: six correct paid placements at t23,58,86,123,158,187, budget16->10,
+builder upper t211; original zero-material followers upper t305/329; moving
+Survival player travel18.15. Full suite and unchanged W11 still required.
