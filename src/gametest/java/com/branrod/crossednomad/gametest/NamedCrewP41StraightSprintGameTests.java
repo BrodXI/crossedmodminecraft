@@ -3,11 +3,13 @@ package com.branrod.crossednomad.gametest;
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
+import com.branrod.crossednomad.entity.ai.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.registry.ModEntities;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -22,6 +24,77 @@ import net.minecraft.world.GameMode;
 public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
     private static final double NON_SPRINT_CAP = 0.30D;
+
+    @GameTest(templateName = ARENA, batchId = "p43_front_wall_early_physical_topout", tickLimit = 520, required = true)
+    public void p43FrontWallEarlyPhysicalTopOut(TestContext c) {
+        floor(c);
+        // A seven-high exterior face with a long, fully supported upper deck.
+        // The lower side remains walkable in Z, offering a useful partial that
+        // cannot reach the far Survival player.
+        for (int x = 6; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        }
+        BlockPos start = new BlockPos(5, 2, 3);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5D, 9.0D, 10.5D)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, start);
+        GameTestEntityAccess.restoreDefaultGoals(mob);
+        GameTestEntityAccess.clearTargetGoals(mob);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5D, 2.0D, 3.5D)), -90.0F, 0.0F);
+        mob.setPersistent();
+        mob.setOnGround(true);
+        mob.refreshBuildBlockBudget();
+        mob.setTarget(player);
+        Path initial = CrossedNaturalPathProbe.findFreshPathTo(mob, player, 1);
+        c.assertTrue(initial != null && !initial.reachesTarget() && initial.getEnd() != null
+                        && initial.getEnd().y == c.getAbsolutePos(start).getY()
+                        && !initial.getEnd().getBlockPos().equals(c.getAbsolutePos(start)),
+                "fixture requires a real incomplete, displaced lower-side vanilla path");
+        final Vec3d[] previousMob = {mob.getPos()}, previousPlayer = {player.getPos()};
+        final double[] travel = {0.0D};
+        final int[] firstPillar = {-1}, upper = {-1}, near = {-1};
+        final int lowerY = c.getAbsolutePos(start).getY();
+        final int upperY = c.getAbsolutePos(new BlockPos(6, 9, 3)).getY();
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            if (tick > 480) return;
+            // Real collision-constrained movement throughout; no position forcing
+            // after either initial spawn.
+            double dz = tick % 100 < 50 ? -.065D : .065D;
+            double dx = tick % 120 < 60 ? -.035D : .035D;
+            player.move(MovementType.SELF, new Vec3d(dx, -.08D, dz));
+            travel[0] += player.getPos().distanceTo(previousPlayer[0]);
+            previousPlayer[0] = player.getPos();
+            Vec3d position = mob.getPos();
+            c.assertTrue(mob.isAlive() && mob.getTarget() == player
+                            && position.distanceTo(previousMob[0]) <= 1.15D
+                            && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "unsafe actor motion during seven-high exterior ascent");
+            previousMob[0] = position;
+            if (firstPillar[0] < 0 && mob.getTraversalGoal().getConstructionStarts() > 0) {
+                firstPillar[0] = tick;
+                c.assertTrue(mob.getBlockPos().getY() >= lowerY && mob.getBlockPos().getY() <= lowerY + 1,
+                        "first construction must originate on the lower wall-side stand");
+            }
+            if (upper[0] < 0 && mob.isOnGround() && mob.getBlockPos().getY() >= upperY
+                    && mob.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(6, 9, 3)).getX()) {
+                upper[0] = tick;
+            }
+            if (upper[0] >= 0 && near[0] < 0 && position.distanceTo(player.getPos()) <= 10.0D) near[0] = tick;
+            if (tick == 480) {
+                CrossedNomad.LOGGER.info("P43_FRONT_WALL first={} upper={} near10={} travel={} actor={} target={}",
+                        firstPillar[0], upper[0], near[0], travel[0], mob.getPos(), player.getPos());
+                c.assertTrue(firstPillar[0] >= 0 && firstPillar[0] <= 80 && upper[0] >= 0
+                                && near[0] >= 0 && travel[0] >= 15.0D,
+                        "early wall ascent, real upper-deck arrival and moving-target interception required");
+                mob.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
 
     @GameTest(templateName = ARENA, batchId = "p41_sprint_01_open_ground", tickLimit = 300, required = true)
     public void p41s01StraightKeptWalkKeepsSprintSpeedAndAlignment(TestContext c) {
