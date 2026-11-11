@@ -74,7 +74,8 @@ jobs:
       - name: Read-only immutable fixture lock preflight
         run: |
           if [ "${{ inputs.scenario }}" = w11 ]; then
-            python3 tools/cloud64/run_w11.py --verify-only
+            # This branch is an isolated read-only W11 stair diagnostic.
+            python3 tools/cloud64/run_w11_stairdiag.py --verify-only
             python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
           elif [ "${{ inputs.scenario }}" = terrace64 ]; then
             python3 tools/cloud64/run_terrace64.py --verify-only
@@ -101,7 +102,7 @@ jobs:
         run: |
           chmod +x gradlew
           if [ "${{ inputs.scenario }}" = w11 ]; then
-            python3 -u tools/cloud64/run_w11.py
+            python3 -u tools/cloud64/run_w11_stairdiag.py
           elif [ "${{ inputs.scenario }}" = terrace64 ]; then
             python3 -u tools/cloud64/run_terrace64.py
           elif [ "${{ inputs.scenario }}" = terrace64-bounded ]; then
