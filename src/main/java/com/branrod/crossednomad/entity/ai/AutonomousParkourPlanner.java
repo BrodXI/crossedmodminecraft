@@ -297,6 +297,32 @@ final class AutonomousParkourPlanner {
 		return source.add(Integer.signum(dx), 0, Integer.signum(dz));
 	}
 
+	/**
+	 * Reject a landing by its exact packed coordinate before allocating it. The first-step
+	 * positions are immutable and scoped to one takeoff; only their coordinates are reused.
+	 * The caller still asks the existing stand-state budget for every eligible hypothesis.
+	 */
+	static BlockPos firstGapStep(BlockPos source, LongOpenHashSet excluded, BlockPos[] firstSteps,
+			int dx, int dy, int dz) {
+		if (excluded.contains(BlockPos.asLong(source.getX() + dx, source.getY() + dy, source.getZ() + dz))) {
+			return null;
+		}
+		int absX = Math.abs(dx);
+		int absZ = Math.abs(dz);
+		int stepX = absX >= absZ ? Integer.signum(dx) : 0;
+		int stepZ = absZ >= absX ? Integer.signum(dz) : 0;
+		if ((stepX == 0 && stepZ == 0) || (dx == stepX && dy == 0 && dz == stepZ)) {
+			return null;
+		}
+		int index = (stepX + 1) * 3 + stepZ + 1;
+		BlockPos first = firstSteps[index];
+		if (first == null) {
+			first = source.add(stepX, 0, stepZ);
+			firstSteps[index] = first;
+		}
+		return first;
+	}
+
 	private static double distance(BlockPos first, BlockPos second) {
 		double dx = first.getX() - second.getX();
 		double dy = first.getY() - second.getY();
@@ -801,6 +827,7 @@ final class AutonomousParkourPlanner {
 			Map<BlockPos, List<Candidate>> candidatesPerLanding = new HashMap<>();
 			for (Takeoff takeoff : takeoffs(node)) {
 				BlockPos source = takeoff.cell();
+				BlockPos[] firstSteps = new BlockPos[9];
 				for (int dy = MIN_VERTICAL_DELTA; dy <= MAX_VERTICAL_DELTA; dy++) {
 					for (int dx = -HORIZONTAL_REACH; dx <= HORIZONTAL_REACH; dx++) {
 						for (int dz = -HORIZONTAL_REACH; dz <= HORIZONTAL_REACH; dz++) {
@@ -811,7 +838,6 @@ final class AutonomousParkourPlanner {
 												dy, extendedRunUp, this.request.sprintJumps())) {
 								continue;
 							}
-							BlockPos landing = source.add(dx, dy, dz);
 								// Reject ordinary supported movement before probing a distant landing.
 								// A first-step stand check is cached across every hypothetical landing
 								// in that heading; verifying all landing stands first was consuming
@@ -819,9 +845,12 @@ final class AutonomousParkourPlanner {
 								// UNKNOWN must remain UNKNOWN, never evidence of a gap. The exact
 								// landing still needs its independently certified safe stand and
 								// physical jump corridor before a candidate can be published.
-								if (excludedLandings.contains(landing.asLong())
-										|| !startsAcrossKnownGap(source, landing)
-										|| !safeStand(landing)) {
+								BlockPos first = firstGapStep(source, excludedLandings, firstSteps, dx, dy, dz);
+								if (first == null || standState(first) != StandState.UNSAFE) {
+									continue;
+								}
+								BlockPos landing = source.add(dx, dy, dz);
+								if (!safeStand(landing)) {
 								continue;
 							}
 							Candidate candidate = new Candidate(source, landing.toImmutable(), dx, dz, takeoff.runUp(),
@@ -932,18 +961,6 @@ final class AutonomousParkourPlanner {
 					}
 				}
 				return false;
-			}
-
-			/**
-			 * Planning may only infer a gap from a stand probe that actually returned unsafe.
-			 * Budget exhaustion is UNKNOWN and must fail closed instead of masquerading as air.
-			 */
-			private boolean startsAcrossKnownGap(BlockPos source, BlockPos landing) {
-				BlockPos first = firstHorizontalStep(source, landing);
-				if (first == null) {
-					return false;
-				}
-				return !first.equals(landing) && standState(first) == StandState.UNSAFE;
 			}
 
 		/** Better candidate first: lower rank, shorter run-up, then coordinates. */

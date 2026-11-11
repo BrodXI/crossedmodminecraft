@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.entity.ai;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
@@ -217,6 +218,73 @@ final class AutonomousParkourPlannerTest {
 				}
 			}
 		}
+	}
+
+	@Test
+	void packedGapPrefilterMatchesOriginalCoordinatesAndExclusionAtWorldAndPackingBounds() {
+		List<BlockPos> sources = List.of(new BlockPos(0, 10, 0), new BlockPos(-300, -64, 451),
+				new BlockPos(29_999_999, 319, -29_999_999),
+				new BlockPos((1 << 25) - 1, 2047, -(1 << 25)),
+				new BlockPos(-(1 << 25), -2048, (1 << 25) - 1),
+				new BlockPos(Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE));
+		for (BlockPos source : sources) {
+			LongOpenHashSet excluded = new LongOpenHashSet();
+			for (int dy = -2; dy <= 1; dy++) {
+				for (int dx = -4; dx <= 4; dx++) {
+					for (int dz = -4; dz <= 4; dz++) {
+						if (Math.floorMod(dx + 2 * dy + 3 * dz, 5) == 0) {
+							excluded.add(source.add(dx, dy, dz).asLong());
+						}
+					}
+				}
+			}
+			BlockPos[] firstSteps = new BlockPos[9];
+			java.util.Map<BlockPos, BlockPos> firstObjects = new java.util.HashMap<>();
+			for (int dy = -2; dy <= 1; dy++) {
+				for (int dx = -4; dx <= 4; dx++) {
+					for (int dz = -4; dz <= 4; dz++) {
+						BlockPos landing = source.add(dx, dy, dz);
+						BlockPos expected = excluded.contains(landing.asLong()) ? null : originalGapFirstStep(source, landing);
+						BlockPos actual = AutonomousParkourPlanner.firstGapStep(source, excluded, firstSteps, dx, dy, dz);
+						assertEquals(expected, actual, "gap prefilter changed at " + source + " -> " + landing);
+						if (actual != null) {
+							BlockPos previous = firstObjects.putIfAbsent(actual, actual);
+							if (previous != null) {
+									assertSame(previous, actual, "same takeoff and heading must reuse the immutable coordinate");
+							}
+						}
+					}
+				}
+			}
+			assertEquals(8, firstObjects.size(), "fixture must exercise all eight first-step headings");
+		}
+	}
+
+	@Test
+	void excludedLandingDoesNotMaterializeOrInspectAFirstStep() {
+		BlockPos source = new BlockPos(-20, 70, 12);
+		LongOpenHashSet excluded = new LongOpenHashSet();
+		excluded.add(source.add(3, 0, 1).asLong());
+		BlockPos[] firstSteps = new BlockPos[9];
+		assertEquals(null, AutonomousParkourPlanner.firstGapStep(source, excluded, firstSteps, 3, 0, 1));
+		assertTrue(java.util.Arrays.stream(firstSteps).allMatch(java.util.Objects::isNull),
+				"an excluded landing must not create or inspect the first-step coordinate");
+		BlockPos first = AutonomousParkourPlanner.firstGapStep(source, excluded, firstSteps, 4, -1, 1);
+		assertEquals(source.east(), first);
+		assertSame(first, AutonomousParkourPlanner.firstGapStep(source, excluded, firstSteps, 3, 1, 0));
+	}
+
+	/** Exact pre-change firstHorizontalStep and landing-identity gate, independent of the new helper. */
+	private static BlockPos originalGapFirstStep(BlockPos source, BlockPos landing) {
+		int dx = landing.getX() - source.getX();
+		int dz = landing.getZ() - source.getZ();
+		if (dx == 0 && dz == 0) return null;
+		int absX = Math.abs(dx);
+		int absZ = Math.abs(dz);
+		BlockPos first = absX > absZ ? source.add(Integer.signum(dx), 0, 0)
+				: absZ > absX ? source.add(0, 0, Integer.signum(dz))
+				: source.add(Integer.signum(dx), 0, Integer.signum(dz));
+		return first.equals(landing) ? null : first;
 	}
 
 	@Test
