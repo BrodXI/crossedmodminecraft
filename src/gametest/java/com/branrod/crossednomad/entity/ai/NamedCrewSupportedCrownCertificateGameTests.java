@@ -97,6 +97,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         BlockPos oldPillar = c.getAbsolutePos(new BlockPos(5, 2, 6));
         boolean[] landed = new boolean[6];
         int[] prefix = {0};
+        boolean[] fifthStepCertLogged = {false};
         Vec3d[] lastActor = {actor.getPos()};
         Vec3d[] lastPlayer = {player.getPos()};
         double[] playerTravel = {0.0D};
@@ -127,6 +128,18 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                 CrossedNomad.LOGGER.info("P43_OVERSHOOT_STAIR_COMMIT tick={} count={} actor={} target={}",
                         tick, currentPrefix, actor.getPos(), player.getPos());
             }
+            if (!fifthStepCertLogged[0] && prefix[0] == 5 && landed[4]
+                    && actor.isOnGround() && actor.getBlockPos().equals(c.getAbsolutePos(new BlockPos(5, 7, 11)))) {
+                fifthStepCertLogged[0] = true;
+                var certified = CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
+                        c.getAbsolutePos(new BlockPos(18, 2, 10)), Set.of(), 0.0D);
+                CrossedNomad.LOGGER.info("P43_OVERSHOOT_FIFTH_STAND tick={} actor={} target={} nextSide={} vertical={} certificate={} state={}",
+                        tick, actor.getPos(), player.getPos(),
+                        c.getWorld().getBlockState(c.getAbsolutePos(new BlockPos(5, 7, 12))),
+                        c.getWorld().getBlockState(c.getAbsolutePos(new BlockPos(5, 7, 11))),
+                        certified.map(p -> "actions=" + p.actions() + " endpoint=" + p.endpoint()).orElse("NONE"),
+                        actor.getTraversalGoal().getDebugStateKey());
+            }
             if (prefix[0] == 6 && landed[5] && actor.isOnGround()
                     && actor.getBlockPos().getY() >= c.getAbsolutePos(new BlockPos(0, 9, 0)).getY()
                     && actor.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(6, 9, 12)).getX()) {
@@ -139,10 +152,17 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                 player.discard();
                 c.complete();
             }
-            if (tick >= 660) c.throwGameTestException(
-                    "real six-step overshoot staircase failed: prefix=" + prefix[0]
+            if (tick >= 660) {
+                StringBuilder extraBlocks = new StringBuilder();
+                for (int z = 6; z <= 13; z++) for (int y = 2; y <= 8; y++) {
+                    BlockPos pos = new BlockPos(5, y, z);
+                    if (c.getBlockState(pos).isOf(Blocks.COBBLESTONE)) extraBlocks.append(pos).append(' ');
+                }
+                c.throwGameTestException("real six-step overshoot staircase failed: prefix=" + prefix[0]
                             + " actor=" + actor.getPos() + " target=" + player.getPos()
+                            + " fifthCertified=" + fifthStepCertLogged[0] + " allPlaced=" + extraBlocks
                             + " state=" + actor.getTraversalGoal().getDebugStateKey());
+            }
         });
     }
 
