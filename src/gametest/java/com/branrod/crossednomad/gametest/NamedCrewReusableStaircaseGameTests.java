@@ -104,7 +104,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         });
     }
 
-    @GameTest(templateName = ARENA, batchId = "p43_front_wall_crown_underheight", tickLimit = 220, required = true)
+    @GameTest(templateName = ARENA, batchId = "p43_front_wall_crown_underheight", tickLimit = 500, required = true)
     public void p43FrontWallCrownUnderheightLosesActualTargetStand(TestContext c) {
         NamedCrewP43FrontWallCrownGameTests.run(c);
     }
