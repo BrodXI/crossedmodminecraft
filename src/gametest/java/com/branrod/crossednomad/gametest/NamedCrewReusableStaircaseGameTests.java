@@ -103,6 +103,58 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             }
         });
     }
+    @GameTest(templateName = ARENA, batchId = "p43_reusable_staircase_distant_runner", tickLimit = 160, required = true)
+    public void namedRetainsFirstCertifiedStepWhileDistantRunnerMoves(TestContext c) {
+        for (int x=1;x<=30;x++) for (int z=2;z<=13;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+        }
+        for (int x=6;x<=30;x++) for(int z=6;z<=13;z++) for(int y=2;y<=8;y++) {
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),player);
+        UUID identity=builder.getUuid();
+        BlockPos first=c.getAbsolutePos(new BlockPos(5,2,7));
+        int initialMaterial=builder.getBuildBlocksAvailable();
+        int[] reservedAt={-1};
+        BlockPos[] originalTarget={null};
+        Vec3d[] previous={builder.getPos()};
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            String state=builder.getTraversalGoal().getDebugStateKey();
+            c.assertTrue(builder.isAlive()&&builder.getUuid().equals(identity)&&builder.getTarget()==player,
+                    "original actor/target identity changed");
+            c.assertTrue(builder.getPos().distanceTo(previous[0])<=1.15D,
+                    "nonphysical actor displacement: "+builder.getPos());
+            previous[0]=builder.getPos();
+            if(reservedAt[0]<0&&state.contains("action=PLACE_STEP:"+first)
+                    &&state.contains("routeReserved=true")){
+                reservedAt[0]=tick;
+                originalTarget[0]=player.getBlockPos();
+                CrossedNomad.LOGGER.info("P43_STAIR_RUNNER_RESERVED tick={} player={} {}",tick,player.getPos(),state);
+            }
+            if(reservedAt[0]>=0){
+                if(tick-reservedAt[0]<12) player.move(MovementType.SELF,new Vec3d(-.28,-.08,0));
+                boolean built=c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE);
+                double drift=player.getBlockPos().getSquaredDistance(originalTarget[0]);
+                if(!built&&drift>=4&&state.contains("action=none")&&state.contains("cancel=objective-changed-or-target-drift")){
+                    c.throwGameTestException("distant runner invalidated exact reserved stair at tick "+tick
+                            +" driftSquared="+drift+" actor="+builder.getPos()+" player="+player.getPos()+" "+state);
+                }
+                if(built&&builder.isOnGround()&&builder.getBlockPos().equals(first.up())){
+                    c.assertTrue(drift>=4,"runner must move beyond generic construction drift");
+                    c.assertTrue(builder.getBuildBlocksAvailable()==initialMaterial-1,"exact first paid step");
+                    CrossedNomad.LOGGER.info("P43_STAIR_RUNNER_PASS tick={} reservedAt={} driftSquared={}",tick,reservedAt[0],drift);
+                    builder.discard();player.discard();c.complete();
+                }
+                if(tick-reservedAt[0]>=100)c.throwGameTestException("reserved first step did not land: "+state);
+            }else if(tick>=55)c.throwGameTestException("no autonomous exact first staircase reservation: "+state);
+        });
+    }
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
