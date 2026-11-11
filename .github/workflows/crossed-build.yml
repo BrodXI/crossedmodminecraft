@@ -22,6 +22,11 @@ on:
         required: false
         type: boolean
         default: false
+      fingerprint:
+        description: 'Stage fingerprint observer on isolated exact terrace source for Java gate'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -44,10 +49,15 @@ jobs:
       - name: Verify Gradle wrapper
         run: test -f gradle/wrapper/gradle-wrapper.jar && chmod +x gradlew
       - name: Stage isolated opt-in planner site observer
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sitealloc }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sitealloc && !inputs.fingerprint }}
         run: |
           python3 tools/cloud64/run_terrace64_sitealloc.py --verify-only
           python3 tools/cloud64/run_terrace64_sitealloc.py --stage-only
+      - name: Stage isolated exact terrain fingerprint observer
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.fingerprint }}
+        run: |
+          python3 tools/cloud64/run_terrace64_fingerprint.py --verify-only
+          python3 tools/cloud64/run_terrace64_fingerprint.py --stage-only
       - name: Compile, JUnit-test and remap playable mod JAR (no GameTests)
         run: ./gradlew test remapJar --no-daemon --console=plain --stacktrace
       - name: Keep test reports and JARs
@@ -60,5 +70,6 @@ jobs:
             build/reports/tests/**
             build/test-results/test/**
             build/cloud64/sitealloc-java-source-lock.json
+            build/cloud64/fingerprint-java-source-lock.json
           if-no-files-found: warn
           retention-days: 7
