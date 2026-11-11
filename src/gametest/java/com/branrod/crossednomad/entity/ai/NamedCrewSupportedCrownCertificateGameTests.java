@@ -125,6 +125,30 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_w11_unowned_backward_stair_negative", tickLimit = 40, required = true)
+    public void originalStoneFloorMustNotInventBackwardStairAuthority(TestContext c) {
+        setupTerrace(c);
+        for (int y = 2; y <= 5; y++) c.setBlockState(new BlockPos(5, y, 10), Blocks.STONE);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(5, 6, 10));
+        actor.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5D, 6.0D, 10.5D)), -90.0F, 0.0F);
+        actor.setAiDisabled(true);
+        actor.setPersistent();
+        actor.setOnGround(true);
+        actor.refreshBuildBlockBudget();
+        actor.setTarget(player);
+        c.assertTrue(c.getWorld().getBlockState(actor.getBlockPos().down()).isOf(Blocks.STONE),
+                "source floor must be original stone, not a previously paid and landed support");
+        var plan = CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
+                c.getAbsolutePos(new BlockPos(18, 6, 10)), Set.of(), 0.0D);
+        c.assertTrue(plan.isEmpty() || plan.get().actions().isEmpty()
+                        || plan.get().actions().getFirst().type() != CrossedTerrainPlanner.ActionType.PLACE_STEP,
+                "a previously unbuilt natural floor must never gain a backward staircase mutation");
+        c.complete();
+    }
+
     private static NamedCrewCrossedEntity spawnLiveActor(TestContext c, PlayerEntity player, BlockPos p) {
         NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, p);
         GameTestEntityAccess.restoreDefaultGoals(actor);

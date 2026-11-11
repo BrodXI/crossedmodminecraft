@@ -1021,8 +1021,17 @@ final class CrossedTerrainPlanner {
 			BlockPos wall = start.offset(face);
 			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
 			for (Direction side : HORIZONTAL_DIRECTIONS) {
+				// A paid, physically supported side staircase may safely overrun the
+				// player's lateral cell by at most two blocks, then return across
+				// the real upper crown. The complete prefix/upper route is certified
+				// below; continue backward only from a genuine built cobble landing.
+				long sideProgress = (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz;
+				long minimumProgress = steps - 2L;
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
-						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
+						|| sideProgress < minimumProgress
+						|| sideProgress <= 0 && (!(terrain instanceof WorldTerrainView worldView)
+								|| !terrain.cell(start.down()).loaded()
+								|| !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE))) { continue; }
 				Node top = Node.start(start, heuristic(start, objective));
 				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
 				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
