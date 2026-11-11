@@ -16,6 +16,12 @@ on:
       - '.github/workflows/**'
   pull_request:
   workflow_dispatch:
+    inputs:
+      sitealloc:
+        description: 'Stage temporary 98f5269 terrace site/allocation observer for cloud Java validation'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +43,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify Gradle wrapper
         run: test -f gradle/wrapper/gradle-wrapper.jar && chmod +x gradlew
+      - name: Stage isolated opt-in planner site observer
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sitealloc }}
+        run: |
+          python3 tools/cloud64/run_terrace64_sitealloc.py --verify-only
+          python3 tools/cloud64/run_terrace64_sitealloc.py --stage-only
       - name: Compile, JUnit-test and remap playable mod JAR (no GameTests)
         run: ./gradlew test remapJar --no-daemon --console=plain --stacktrace
       - name: Keep test reports and JARs
@@ -48,5 +59,6 @@ jobs:
             build/libs/*.jar
             build/reports/tests/**
             build/test-results/test/**
+            build/cloud64/sitealloc-java-source-lock.json
           if-no-files-found: warn
           retention-days: 7
