@@ -209,6 +209,14 @@ public final class CrossedTraversalGoal extends Goal {
 			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed) {}
 	private FrontWallStairWitness frontWallStair;
 	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+	private long w11StairAdmissionTraceUntil = Long.MIN_VALUE;
+	private void w11StairAdmissionTrace(long now, String gate, String details) {
+		if (now > this.w11StairAdmissionTraceUntil) { return; }
+		CrossedNomad.LOGGER.info("W11_STAIR_ADMISSION tick={} actor={} tags={} pos={} gate={} confirmed={} probe={} nextPlan={} pending={} witness={} details={}",
+				now, this.mob.getId(), this.mob.getCommandTags(), this.mob.getPos(), gate,
+				this.escalation.isConfirmed(), this.lastProbe, this.nextTerrainPlanAt, this.pendingAction,
+				this.frontWallWitnessStand, details);
+	}
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -1086,6 +1094,10 @@ public final class CrossedTraversalGoal extends Goal {
 						&& detourEnd != null
 						&& !isConstructionContinuation(fresh, this.constructionContinuationStand)) {
 					frontWallPlan = certifyFrontWallPreference(world, next, detourEnd, now);
+					if (stairSide(frontWallPlan) != null && this.mob.getCommandTags().stream().anyMatch(t -> t.startsWith("V7M"))) {
+						this.w11StairAdmissionTraceUntil = now + 24L;
+						w11StairAdmissionTrace(now, "cert", "first=" + firstMutation(frontWallPlan) + " useful=" + usefulPartial + " detour=" + detourEnd);
+					}
 					if (frontWallPlan != null && usefulPartial) {
 						// The incomplete lower route cannot reach the live player, while this
 						// current stand has a complete certified upper approach. Only the
@@ -1141,6 +1153,7 @@ public final class CrossedTraversalGoal extends Goal {
 					this.escalation.recordFreshProbe(now, this.lastProbe);
 					clearConstructionContinuation();
 				}
+				w11StairAdmissionTrace(now, "record", "complete=" + complete + " liveComplete=" + liveComplete + " useful=" + usefulPartial + " exhausted=" + exhaustedFrontier + " shared=" + sharedRouteConflict + " plan=" + firstMutation(frontWallPlan));
 				if (complete) {
 						this.frontWallStair = null;
 					// A complete vanilla route is newer topology evidence than any
@@ -1300,12 +1313,14 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
+				w11StairAdmissionTrace(now, "shared-yield", "");
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
 					return;
 				}
 					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
+				w11StairAdmissionTrace(now, "plan-gate", "plan=" + firstMutation(frontWallPlan));
 				if (this.pendingAction == null) { planTerrain(world, now, frontWallPlan); }
 			if (this.pendingAction != null) {
 				approachOrExecute(world, now);
@@ -2288,6 +2303,7 @@ public final class CrossedTraversalGoal extends Goal {
 					now + Math.max(1, PressureSettings.getTerrainReplanCooldownTicks()));
 		}
 		this.worldModificationRestricted = !modificationAllowed;
+		w11StairAdmissionTrace(now, "plan-entry", "plan=" + firstMutation(frontWallPlan) + " constructionAllowed=" + constructionAllowed + " modificationAllowed=" + modificationAllowed);
 		if (now < this.nextTerrainPlanAt || !modificationAllowed || !PressureSettings.isTerrainTraversalEnabled()
 				|| !constructionAllowed && !allowsBreaching(this.objective)) {
 			return;
@@ -2372,11 +2388,13 @@ public final class CrossedTraversalGoal extends Goal {
 						this.objective.position(),
 						this.objective.token(),
 						action.type())) {
+					w11StairAdmissionTrace(now, "reserve-denied", "action=" + action);
 					this.taskTerrain.clear();
 					deferTerrainContentionRetry(now);
 					return;
 				}
 				this.plannedRouteReserved = true;
+				w11StairAdmissionTrace(now, "reserved", "action=" + action);
 				this.pendingAction = action;
 				rememberFrontWallStair(plan == frontWallPlan ? plan : null, action, now);
 				clearConstructionContinuation();
@@ -4639,6 +4657,7 @@ public final class CrossedTraversalGoal extends Goal {
 	 * just-built support, so it can never outlive that evidence: every reset retires it too.
 	 */
 	private void resetEscalationEvidence() {
+		w11StairAdmissionTrace(this.mob.getWorld().getTime(), "reset", "");
 		this.frontWallWitnessStand = null;
 		this.frontWallWitnessObjective = null;
 		this.frontWallWitnessEnd = null;
