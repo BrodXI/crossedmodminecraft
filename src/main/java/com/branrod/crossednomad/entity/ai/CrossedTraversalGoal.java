@@ -3396,10 +3396,28 @@ public final class CrossedTraversalGoal extends Goal {
 	public boolean hasPendingOpening() {
 		return this.pendingAction != null && CrossedOpeningService.isOpening(this.pendingAction.type());
 	}
-	public boolean isBreachActive() { return this.breach.isActive(); }
+	public boolean isBreachActive() {
+		if (this.breach.isActive()) { w4TraceWaterCrowdMutation("breach"); }
+		return this.breach.isActive();
+	}
 	public int getBreachStarts() { return this.breachStarts; }
 	public int getActiveBreakWindupTicks() { return this.breach.activeBreakWindupTicks(); }
-	public boolean isConstructionActive() { return this.construction.isActive(); }
+	public boolean isConstructionActive() {
+		if (this.construction.isActive()) { w4TraceWaterCrowdMutation("construction"); }
+		return this.construction.isActive();
+	}
+	/** Isolated bounded read-only diagnostic for a crowd-test failure; not production. */
+	private static int w4WaterCrowdMutationLogs;
+	private void w4TraceWaterCrowdMutation(String kind) {
+		if (w4WaterCrowdMutationLogs >= 24) { return; }
+		w4WaterCrowdMutationLogs++;
+		CrossedNomad.LOGGER.info(
+				"W4_WATER_CROWD_MUTATION kind={} tick={} mobId={} mobPos={} targetPos={} probe={} pending={} objective={} waterActive={} constructionStarts={} breachStarts={} summary={}",
+				kind, this.mob.getWorld().getTime(), this.mob.getId(), this.mob.getPos(),
+				this.mob.getTarget() == null ? null : this.mob.getTarget().getPos(),
+				this.lastProbe, this.pendingAction, this.objective, this.waterExit.isActive(),
+				this.constructionStarts, this.breachStarts, getDebugSummary());
+	}
 	/** Called only with a live indexed action claim; a planned corridor is insufficient. */
 	public boolean ownsLivePillarClearance(BlockPos base, UUID token) {
 		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
