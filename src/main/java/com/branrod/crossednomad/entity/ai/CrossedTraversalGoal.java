@@ -124,6 +124,7 @@ public final class CrossedTraversalGoal extends Goal {
 	/** A lower, incomplete walking path is not infinite progress toward a player in a crown. */
 	private final CrossedElevatedPartialStallWatch elevatedPartialStallWatch = new CrossedElevatedPartialStallWatch();
 	private final CrossedExhaustedFrontierWatch exhaustedFrontierWatch = new CrossedExhaustedFrontierWatch();
+	private final CrossedSameLevelTerminalWatch sameLevelTerminalWatch = new CrossedSameLevelTerminalWatch();
 	private TraversalObjective elevatedPartialObjective;
 	private boolean pursuitRecoveryPending;
 	private int stalledPursuitRecoveries;
@@ -501,6 +502,7 @@ public final class CrossedTraversalGoal extends Goal {
 	public void start() {
 		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
+		this.sameLevelTerminalWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
 		clearFailedV3Execution();
@@ -524,6 +526,7 @@ public final class CrossedTraversalGoal extends Goal {
 	public void stop() {
 		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
+		this.sameLevelTerminalWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
 		clearFailedV3Execution();
@@ -759,7 +762,10 @@ public final class CrossedTraversalGoal extends Goal {
 					this.waterExit.resetFailures();
 				this.nextTerrainPlanAt = now;
 					this.failedTerrainPlanAttempts = 0;
-					if (!retainPursuitFailureEvidence) { resetEscalationEvidence(); }
+					if (!retainPursuitFailureEvidence) {
+						this.sameLevelTerminalWatch.clear();
+						resetEscalationEvidence();
+					}
 					this.progressPosition = this.mob.getPos();
 			this.nextProbeAt = 0L;
 			this.arrived = false;
@@ -839,7 +845,7 @@ public final class CrossedTraversalGoal extends Goal {
 				live = null;
 			}
 					boolean liveComplete = safeLive && isCompleteAfterSafetyCheck(live, next);
-					if (liveComplete) { this.exhaustedFrontierWatch.clear(); }
+					if (liveComplete) { this.exhaustedFrontierWatch.clear(); this.sameLevelTerminalWatch.clear(); }
 					if (liveComplete
 							|| next.kind() != TraversalObjective.Kind.PURSUIT
 							|| !(next.target() instanceof PlayerEntity)
@@ -1097,9 +1103,11 @@ public final class CrossedTraversalGoal extends Goal {
 						if (continuationPartial && exhaustedFrontier
 								&& canContinueCompletedStepWalk(next, now)) {
 							this.exhaustedFrontierWatch.clear();
+							this.sameLevelTerminalWatch.clear();
 							exhaustedFrontier = false;
 						}
-							if (exhaustedFrontier && this.exhaustedFrontierWatch.consumeNewExhaustion()) {
+							if (exhaustedFrontier && (this.exhaustedFrontierWatch.consumeNewExhaustion()
+									|| this.sameLevelTerminalWatch.consumeNewExhaustion())) {
 								// Do not clear a verified construction continuation before
 								// it has had its independent precedence check above.
 								resetEscalationEvidence();
@@ -3407,12 +3415,68 @@ public final class CrossedTraversalGoal extends Goal {
 				|| this.mob.getTarget() != frontierPlayer || !this.mob.isValidLiveTarget(frontierPlayer)
 				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
 			this.exhaustedFrontierWatch.clear();
+			clearSameLevelTerminalEvidence();
 			return false;
 		}
-		return this.exhaustedFrontierWatch.observeCertifiedSuffix(frontierPlayer.getUuid(),
+		boolean levelExhausted = observeSameLevelTerminal(fresh, frontierPlayer, now);
+		boolean elevatedExhausted = this.exhaustedFrontierWatch.observeCertifiedSuffix(frontierPlayer.getUuid(),
 				this.mob.getPos(), frontierPlayer.getPos(), fresh.getEnd().getBlockPos(),
 				fresh.getLength() - Math.max(0, fresh.getCurrentNodeIndex()),
 				highestRemainingPathNodeY(fresh), now);
+		return levelExhausted || elevatedExhausted;
+	}
+
+	/** Read only the bounded neighborhood of a real, spent, owned terminal. */
+	private boolean observeSameLevelTerminal(Path fresh, PlayerEntity player, long now) {
+		BlockPos terminal = fresh.getEnd().getBlockPos();
+		int remaining = fresh.getLength() - Math.max(0, fresh.getCurrentNodeIndex());
+		boolean previouslyExhausted = this.sameLevelTerminalWatch.isExhausted();
+		if (this.constructionContinuationStand != null || remaining < 1 || remaining > 4
+				|| highestRemainingPathNodeY(fresh) != terminal.getY()
+				|| Math.abs(player.getY() - terminal.getY()) >= 1.0D
+				|| Math.abs(this.mob.getY() - terminal.getY()) >= 0.75D
+				|| this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(terminal)) > 9.0D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) {
+			clearSameLevelTerminalEvidence();
+			return false;
+		}
+		Path owned = this.ownedPath;
+		boolean ownedTerminal = owned != null && !this.ownedTaskApproach && !this.ownedRangedReposition
+				&& !owned.reachesTarget() && owned.getEnd() != null
+				&& terminal.equals(owned.getEnd().getBlockPos())
+				&& owned.getCurrentNodeIndex() >= owned.getLength() - 1
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == this.ownedRequest;
+		if (!ownedTerminal && !this.sameLevelTerminalWatch.tracks(terminal)) {
+			clearSameLevelTerminalEvidence();
+			return false;
+		}
+		List<BlockState> geometry = new java.util.ArrayList<>(36);
+		for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+			for (int dy = -1; dy <= 2; dy++) {
+				BlockPos sample = terminal.add(dx, dy, dz);
+				if (!world.isChunkLoaded(new ChunkPos(sample).toLong())) {
+					clearSameLevelTerminalEvidence();
+					return false;
+				}
+				geometry.add(world.getBlockState(sample));
+			}
+		}
+		boolean exhausted = this.sameLevelTerminalWatch.observe(player.getUuid(), world.getRegistryKey(),
+				this.mob.getPos(), player.getPos(), terminal, geometry,
+				sameLevelTerminalRevision(world, terminal), ownedTerminal, now);
+		if (previouslyExhausted && !exhausted) this.escalation.reset();
+		return exhausted;
+	}
+
+	private static long sameLevelTerminalRevision(ServerWorld world, BlockPos terminal) {
+		return ParkourTerrainRevision.revision(world, terminal.add(-1, -1, -1), terminal.add(1, 2, 1));
+	}
+
+	private void clearSameLevelTerminalEvidence() {
+		if (this.sameLevelTerminalWatch.isExhausted() && this.pendingAction == null
+				&& this.constructionContinuationStand == null) this.escalation.reset();
+		this.sameLevelTerminalWatch.clear();
 	}
 
 	/** Real maximum of the complete remaining suffix; length is not height. */
@@ -3588,8 +3652,17 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.pendingAction == null && !this.mob.isInFluid() && !this.mob.hasVehicle()) {
 			this.exhaustedFrontierWatch.observePhysicalTick(frontierPlayer.getUuid(), pos,
 					frontierPlayer.getPos(), this.mob.isOnGround(), now);
+			BlockPos terminal = this.sameLevelTerminalWatch.trackedTerminal();
+			if (terminal != null && this.mob.getWorld() instanceof ServerWorld terminalWorld) {
+				boolean exhausted = this.sameLevelTerminalWatch.isExhausted();
+				this.sameLevelTerminalWatch.observePhysicalTick(frontierPlayer.getUuid(), terminalWorld.getRegistryKey(),
+						pos, frontierPlayer.getPos(), this.mob.isOnGround(),
+						sameLevelTerminalRevision(terminalWorld, terminal), now);
+				if (exhausted && !this.sameLevelTerminalWatch.isExhausted()) this.escalation.reset();
+			}
 		} else {
 			this.exhaustedFrontierWatch.clear();
+			this.sameLevelTerminalWatch.clear();
 		}
 		Vec3d direction = live != null && !live.isFinished()
 				? Vec3d.ofBottomCenter(live.getCurrentNodePos()).subtract(pos)
@@ -3605,7 +3678,8 @@ public final class CrossedTraversalGoal extends Goal {
 					&& (this.elevatedPartialStallWatch.suppressesHorizontalProgress(
 							player.getUuid(), pos, player.getPos(), this.mob.isOnGround(), now)
 						|| this.exhaustedFrontierWatch.suppressesHorizontalProgress(
-							player.getUuid(), pos, player.getPos(), this.mob.isOnGround(), now));
+							player.getUuid(), pos, player.getPos(), this.mob.isOnGround(), now)
+					|| this.sameLevelTerminalWatch.suppressesProgress(now));
 		if (progressed || this.progressPosition == null) {
 			this.progressPosition = pos;
 		}
