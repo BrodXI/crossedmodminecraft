@@ -459,3 +459,89 @@ step at tick60 after detouring toward the side. It remains RED, prefix1 at
 tick480; original followers were never released. The next discriminator is
 the exact post-placement ownership/continuation transition, not looser
 geometry or injected movement. No staircase production integration.
+
+## Latest exact terrain staging and causal evidence
+
+Strict front-wall source `32cd162` completed
+[42930509926](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930509926):
+664 JUnit and 499/499 required GameTests. The unchanged strict discriminator
+first places at the original front stand on tick15, tops out on tick134 and
+reaches near10 on tick151. The earlier baseline fails this exact test. This
+source is integrated only into terrain staging `6c88373`, whose entire `src/`
+tree is identical to `32cd162`; the separately qualified 498-test branch and
+installed JAR remain unchanged. Harness preflight counts all seven planner
+and three probe sites; 29/29 synthetic contracts pass.
+
+Actual W11 collision diagnosis `8ce9bfe`
+[42932212700](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932212700)
+records 16/16 placement rejects with stateAllowed=true, vanillaPlace=false,
+material available. Earliest actor345 at t365 clears its own base (feet78.1661,
+required78.015) but four living Named intersect the base. Pinned Yarn 1.21.1
+source confirms CollisionView.canPlace delegates to the exact voxel shape test
+using !removed && intersectionChecked, while the existing transient predicate
+uses isCollidable (false for these Named). Diagnostic fixture later fails
+runner deck bounds; this is causal evidence, not a qualified W11 result.
+Test-only `a5499f9` [42931788082](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931788082)
+is a genuine supported crowd RED: 499/500, sole new test fails. At t11 the
+original builder has a real committed jump/claim; three live same-target
+Named enter the base, with three actual supported exits. At t15 the builder
+loses the exact claim with POLICY_CHANGED, AIR and all16 material retained.
+Others clear over t16--26 (one reenters at t23); original base never placed
+by t131, although two other blocks are later built. Fix must cover blockers
+arriving after commitment and preserve the final vanilla placement check,
+real landing, exact bounded claim and permissions. No collision bypass.
+
+Stair diagnostic `87c960f` [42932271266](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932271266)
+confirms first paid step t23, complete local FOLLOW_BUILT_STEP t24, physically
+grounded t36 and stable t40. At t42/46/55 new target paths are incomplete,
+downhill-first and correctly not useful; the generic front-wall witness is
+still anchored to the old stand and is erased. Generic terrain then selects
+a remote PLACE_STEP t55 and the actor leaves paid support t58. The next
+candidate must retain only a bounded exact staircase continuation across real
+grounded landings and re-certify the live remaining geometry/material; complete
+safe native/V3 paths remain authoritative. Both prior staircase arms RED.
+
+Exact terrace baseline `590a154` [42931639153](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931639153)
+qualifies its immutable physical fixture but has 0/924 near10 over 77 RCON
+samples of 12 tagged actors, all64 final original safe, TPS9.175. Player moves
+110.023 blocks down from y84 to y77; crowd ends x11.505..33.700 near south wall.
+Diagnostic `cf53f21` [42932412353](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932412353)
+confirms actual natural low-roof pocket near x34,z-16..-18 (Y77 air, Y78 stone,
+north plateau). V7M0 physically finishes a partial at (33,77,-16) t577 then
+reissues another to the same terminal t580 on same-target drift; V7M16 all68
+observed probes USABLE despite repeated equivalent frontier. Same-level
+target excludes elevated watch; endpoint history resets on coordinate drift.
+Need bounded same-live-target stalled-terminal witness, retaining fresh FAILED
+and safe natural/terrain authority, not forced excavation. No production fix yet.
+
+Flat strict same-host pair [42931901308](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931901308)
+qualified both arms: near10 16063/30720 -> 19274/30720, mean first catch
+228.453 -> 178.188 ticks, near6 13775 -> 17012, TPS20.022 ->20.034,
+mean/P95/P99 MSPT41.179/96.600/140.655 ->40.524/89.502/123.378,
+allocation5.525 ->4.537 MB/tick, mean heap490.976 ->448.608 MB, peak
+628.989 ->570.950 MB. Candidate `0220483` nevertheless fails its exact new
+required sprint test in full [42931337827](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931337827)
+(498/499, old tests green). Focused-only diagnostic `fb9c37c` passes 4/4,
+different eligibility timing; not equivalent to full gate. Full short-circuit
+diagnostic is required before any additional behavior correction. Keep isolated.
+
+Same-host native-scratch JFR audit [42932070026](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932070026)
+identifies a new dominant weighted allocation 6.252GB CallbackInfoReturnable
+in Fabric's actual PathContext.getNodeType hook, absent among control's top
+sites. The scratch savings are outweighed by this materialized callback;
+different sampled inline frame boundaries are observed, not a proven compiler
+causality. Do not bypass Fabric's live world/position-dependent provider hooks
+or promote scratch. Prefer mod-owned, measured exact-equivalent improvements.
+
+Shutdown diagnostic `988a5b5` [42931542759](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42931542759)
+successfully attaches to the actual measured game JVM after timeout. Server
+thread runnable in vanilla ServerChunkLoadingManager.tryUnloadChunk ->
+unloadChunks -> MinecraftServer.shutdown, not Crossed planning. Pinned source
+requeues when holder.isSavable() is false (nonzero reference count or incomplete
+saving future). Harness-only `2939053` releases the ephemeral Carpet runner
+and forced tickets after the measured verdict/final UUID witness, verifies
+zero players and at least 100 normal game ticks, then requires normal stop
+and process exit0 as before. 29/29 contracts; cloud lifecycle
+[42932907846](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42932907846)
+is pending. No fixture, measurement, or production behavior changes; no
+claim that the shutdown problem has been fixed until actual exit succeeds.
