@@ -993,6 +993,95 @@ final class CrossedTerrainPlanner {
 		return isGoal(terrain, Node.start(shore, heuristic(shore, objective)), objective, capabilities);
 	}
 
+	/** A narrow, monotonically rising staircase along a real exterior face.
+	 * Each proposed support is a normal PLACE_STEP/MOVE transition, with the
+	 * original virtual geometry, occupancy, material and forbidden-action checks.
+	 * The last rise is a natural step onto the wall itself. No speculative
+	 * placement is returned unless the entire upper approach is certified. */
+	private static Optional<TerrainPlan> findReusableFrontWallStaircase(
+			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
+			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
+		int rise = objective.getY() - start.getY();
+		int steps = rise - 1;
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		long dx = (long) objective.getX() - start.getX(), dz = (long) objective.getZ() - start.getZ();
+		if (!caps.canBuildUp() || steps < 1 || rise > caps.verticalRange()
+				|| steps > caps.horizontalRadius() || steps > caps.maxPlacements()
+				|| 2 * steps + 1 > caps.maxActions() || exceedsManhattanHorizon(dx, dz, horizon)) {
+			return Optional.empty();
+		}
+		// Do not consume the existing pillar proof's bounded allowance on a failed
+		// staircase. Both witnesses still charge the same outer planner budget.
+		int pillarAllowance = Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8));
+		PlannerWorkBudget work = outerWork.slice(Math.min(pillarAllowance,
+				Math.max(0, outerWork.remaining() - pillarAllowance)));
+		Capabilities stair = new Capabilities(false, true, false, false, BreakTier.NONE, false,
+				caps.maxPlacements(), 0, caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
+				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
+			BlockPos wall = start.offset(face);
+			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
+			for (Direction side : HORIZONTAL_DIRECTIONS) {
+				if (side.getAxis() == face.getAxis()
+						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
+				Node top = Node.start(start, heuristic(start, objective));
+				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
+				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
+				SearchBudget generated = new SearchBudget(rise);
+				boolean valid = true;
+				for (int i = 0; i < steps; i++) {
+					BlockPos next = top.feet().offset(side).up();
+					// Support is alongside a solid, real wall, not a free-standing
+					// floating zigzag; the staircase never reverses or overhangs itself.
+					if (!work.tryConsume() || !solidWallCell(terrain.cell(next.offset(face).down()))
+							|| !solidWallCell(terrain.cell(next.offset(face)))) { valid = false; break; }
+					if (!work.tryConsume() || !addTransition(terrain, queue, labels, top, next, MoveKind.UP,
+							objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) { valid = false; break; }
+					top = queue.poll();
+					if (top == null || top.incomingActions().size() != 2
+							|| top.incomingActions().getFirst().type() != ActionType.PLACE_STEP
+							|| top.incomingActions().getLast().type() != ActionType.MOVE) { valid = false; break; }
+				}
+				if (!valid || top == null) { continue; }
+				BlockPos entry = top.feet().offset(face).up();
+				if (!work.tryConsume() || !solidWallCell(terrain.cell(entry.down()))
+						|| !addTransition(terrain, queue, labels, top, entry, MoveKind.UP,
+								objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) { continue; }
+				Node landing = queue.poll();
+				if (landing == null || landing.incomingActions().size() != 1
+						|| landing.incomingActions().getFirst().type() != ActionType.MOVE) { continue; }
+				long tx = (long) objective.getX() - entry.getX(), tz = (long) objective.getZ() - entry.getZ();
+				if (exceedsManhattanHorizon(tx, tz, horizon)) { continue; }
+				for (boolean xFirst : new boolean[] {true, false}) {
+					BlockPos cursor = entry;
+					if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
+						return Optional.of(reconstruct(landing, start, objective, outerWork.totalUsed(), false));
+					}
+					for (Direction direction : axisOrderedRoute(tx, tz, xFirst, horizon)) {
+						if (!work.tryConsume()) { return Optional.empty(); }
+						BlockPos next = cursor.offset(direction);
+						Cell feet = terrain.cell(next), head = terrain.cell(next.up());
+						if (!solidWallCell(terrain.cell(next.down())) || !isClearLoadedCell(feet)
+								|| !isClearLoadedCell(head) || terrain.occupied(next)
+								|| !terrain.bodyClear(next, landing.placed(), landing.broken(), landing.opened())
+								|| !terrain.landTransitionClear(cursor, next, landing.placed(), landing.broken(), landing.opened())
+								|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
+						cursor = next;
+						if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
+							return Optional.of(reconstruct(landing, start, objective, outerWork.totalUsed(), false));
+						}
+					}
+				}
+			}
+		}
+		return Optional.empty();
+	}
+	private static boolean solidWallCell(Cell cell) {
+		return cell.loaded() && cell.solid() && !cell.hazardous() && !cell.openable();
+	}
+
 	private static Optional<TerrainPlan> findFrontWallTopOut(
 			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps,
 			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
@@ -1097,7 +1186,7 @@ final class CrossedTerrainPlanner {
 			return Optional.empty();
 		}
 		int materials = Math.min(mob.getBuildBlocksAvailable(), PressureSettings.getTerrainMaxActionsPerPlan());
-		Capabilities caps = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+		Capabilities caps = new Capabilities(false, mob.canBuildToReach(), true, false, BreakTier.NONE, false,
 				materials, 0, mob.getMaximumPlannedDrop(), PressureSettings.getTerrainHorizontalPlanRadius(),
 				PressureSettings.getTerrainVerticalPlanRange(), PressureSettings.getTerrainMaxExpandedNodes(),
 				PressureSettings.getTerrainMaxActionsPerPlan(), Math.max(1.0D, goalRangeSquared), 1);
@@ -1105,8 +1194,11 @@ final class CrossedTerrainPlanner {
 		BlockPos start = mob.getBlockPos();
 		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
 		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
+		Set<TerrainActionKey> blocked = forbidden == null ? Set.of() : Set.copyOf(forbidden);
+		Optional<TerrainPlan> staircase = findReusableFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, work);
+		if (staircase.isPresent()) { return staircase; }
 		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
-				forbidden == null ? Set.of() : Set.copyOf(forbidden), work);
+				blocked, work);
 	}
 
 	/** A lower detour must actually go past the face, not just end along it. */
