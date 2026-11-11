@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       crown_focus:
-        description: 'Run only the supported-crown certificate regressions (not full qualification)'
+        description: 'On this isolated worker5 branch, run only the legal-corner W11 physical successor'
         required: false
         type: boolean
         default: false
@@ -59,8 +59,9 @@ jobs:
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED staircase only; not a full suite'
           elif [ "${{ inputs.crown_focus }}" = true ]; then
-            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.entity.ai.NamedCrewSupportedCrownCertificateGameTests"]; p.write_text(json.dumps(d))'
-            echo 'FOCUSED supported wall crown only; not a full suite'
+            test "$(git rev-parse HEAD:src/main)" = e0f7052d65b6d356338e17edfa02a4f6f830fd29
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); test="com.branrod.crossednomad.entity.ai.NamedCrewW11SupportedCornerStallGameTests"; assert d["entrypoints"]["fabric-gametest"].count(test)==1; d["entrypoints"]["fabric-gametest"]=[test]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED source-locked W11 legal-corner physical single GameTest; not a full suite'
           elif [ "${{ inputs.water_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED water only; not a full suite'
