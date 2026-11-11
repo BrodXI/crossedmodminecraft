@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: false
+      canopy_crowd_focus:
+        description: 'Run only the 64-Named moving-target physical canopy regression'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,6 +61,9 @@ jobs:
           elif [ "${{ inputs.water_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED water only; not a full suite'
+          elif [ "${{ inputs.canopy_crowd_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewMultiCanopyCrowdGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED 64-Named canopy crowd only; not a full suite'
           fi
           ./gradlew runGameTest --no-daemon --console=plain --stacktrace
       - name: Keep GameTest reports, metadata, and logs
