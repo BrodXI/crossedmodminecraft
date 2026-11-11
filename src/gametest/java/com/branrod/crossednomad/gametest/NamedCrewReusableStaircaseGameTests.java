@@ -155,6 +155,46 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             }else if(tick>=55)c.throwGameTestException("no autonomous exact first staircase reservation: "+state);
         });
     }
+    @GameTest(templateName = ARENA, batchId = "p43_reusable_staircase_offcenter_floor", tickLimit = 160, required = true)
+    public void namedCentersOnOriginalFloorBeforeFirstReusableStep(TestContext c) {
+        for (int x=1;x<=30;x++) for (int z=2;z<=13;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+        }
+        for (int x=6;x<=30;x++) for(int z=6;z<=13;z++) for(int y=2;y<=8;y++) {
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),player);
+        builder.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5,2,6.85)),-90,0);
+        builder.setOnGround(true);builder.addCommandTag("crossed_nomad.terrain_debug");
+        UUID identity=builder.getUuid();
+        BlockPos source=c.getAbsolutePos(new BlockPos(5,2,6));
+        BlockPos first=c.getAbsolutePos(new BlockPos(5,2,7));
+        net.minecraft.util.math.Box placement=new net.minecraft.util.math.Box(first);
+        c.assertTrue(builder.getBoundingBox().intersects(placement),"fixture starts with builder-only overlap");
+        c.assertTrue(!builder.getBoundingBox().offset(0,0,-.35).intersects(placement),"centered source clears first support");
+        c.assertTrue(!c.getWorld().getBlockCollisions(builder,builder.getBoundingBox().offset(0,0,-.35).contract(.015)).iterator().hasNext(),"centered source is physically clear");
+        int initialMaterial=builder.getBuildBlocksAvailable();
+        Vec3d[] previous={builder.getPos()};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            String state=builder.getTraversalGoal().getDebugStateKey();
+            c.assertTrue(builder.isAlive()&&builder.getUuid().equals(identity)&&builder.getTarget()==player,"original actor/target identity changed");
+            c.assertTrue(builder.getPos().distanceTo(previous[0])<=1.15D,"nonphysical actor displacement");
+            previous[0]=builder.getPos();
+            if(tick%5==0)CrossedNomad.LOGGER.info("P43_STAIR_OFFCENTER tick={} actor={} state={}",tick,builder.getPos(),state);
+            if(c.getWorld().getBlockState(source).isOf(Blocks.COBBLESTONE))c.throwGameTestException("solitary pillar consumed original staircase entrance at tick "+tick+" actor="+builder.getPos()+" "+state);
+            if(c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE)&&builder.isOnGround()&&builder.getBlockPos().equals(first.up())){
+                c.assertTrue(builder.getBuildBlocksAvailable()==initialMaterial-1,"exact first paid step from original floor");
+                CrossedNomad.LOGGER.info("P43_STAIR_OFFCENTER_PASS tick={} actor={}",tick,builder.getPos());
+                builder.discard();player.discard();c.complete();
+            }
+            if(tick>=100)c.throwGameTestException("no first reusable step from original floor actor="+builder.getPos()+" "+state);
+        });
+    }
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
