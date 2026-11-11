@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -22,7 +21,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
     @GameTest(templateName = ARENA, batchId = "p43_supported_wall_crown", tickLimit = 160, required = true)
     public void descendingSurvivalTargetKeepsPhysicallySupportedUpperCrownReachable(TestContext c) {
         setupTerrace(c);
-        ServerPlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(29.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
         player.setInvulnerable(true);
         player.setOnGround(true);
@@ -40,7 +39,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
             }
             travel[0] += player.getPos().distanceTo(lastPlayer[0]);
             lastPlayer[0] = player.getPos();
-            c.assertTrue(player.interactionManager.getGameMode() == GameMode.SURVIVAL
+            c.assertTrue(!player.isCreative() && !player.isSpectator()
                             && actor.getTarget() == player && actor.isOnGround()
                             && !c.getWorld().getBlockCollisions(player,
                                     player.getBoundingBox().contract(0.01D)).iterator().hasNext(),
@@ -70,7 +69,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
     public void noCertificateWhenHigherCrownHasActualSolidEntry(TestContext c) {
         setupTerrace(c);
         c.setBlockState(new BlockPos(6, 9, 10), Blocks.BEDROCK);
-        ServerPlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(31.5D, 8.0D, 10.5D)), 0.0F, 0.0F);
         player.setOnGround(true);
         NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player);
