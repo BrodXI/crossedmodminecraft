@@ -577,19 +577,27 @@ final class CrossedTerrainActionExecutor {
 				|| Math.abs(getStandY(destination) - standY) > 0.001D) {
 			return false;
 		}
-		// A colliding crowd can push the body sideways onto a *different* safe
-		// bank cell than the claimed landing. Use its actual freshly checked feet
-		// cell; the original destination, corridor and claim remain authoritative.
-		BlockPos actualDryFeet = this.mob.getBlockPos();
-		if (!isLiveStandStaticallySafe(actualDryFeet)
-				|| Math.abs(getStandY(actualDryFeet) - standY) > 0.001D) {
-			return false;
-		}
-		// The whole body must be over the supported dry tile. A footprint still
-		// straddling the wet lip retains the original upward crossing assistance.
+		// Crowd collisions can leave the body across several adjacent dry cells.
+		// Require fresh, same-height, full-cube dry support under *every* actual
+		// footprint cell. Any wet lip, partial support or unloaded edge keeps the
+		// original upward crossing assistance and its existing route claim.
 		Box body = this.mob.getBoundingBox();
-		return body.minX >= actualDryFeet.getX() && body.maxX <= actualDryFeet.getX() + 1.0D
-				&& body.minZ >= actualDryFeet.getZ() && body.maxZ <= actualDryFeet.getZ() + 1.0D;
+		World world = this.mob.getWorld();
+		int feetY = this.mob.getBlockPos().getY();
+		int maxX = (int) Math.floor(Math.nextDown(body.maxX));
+		int maxZ = (int) Math.floor(Math.nextDown(body.maxZ));
+		for (int x = (int) Math.floor(body.minX); x <= maxX; x++) {
+			for (int z = (int) Math.floor(body.minZ); z <= maxZ; z++) {
+				BlockPos actualFeet = new BlockPos(x, feetY, z);
+				BlockPos floor = actualFeet.down();
+				if (!isLiveStandStaticallySafe(actualFeet)
+						|| Math.abs(getStandY(actualFeet) - standY) > 0.001D
+						|| !world.getBlockState(floor).isFullCube(world, floor)) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/** One-tick movement grant, not a route or a new movement owner. */
