@@ -1212,7 +1212,7 @@ final class CrossedTerrainPlanner {
 	 * and that the builder can physically center on its original grounded stand. */
 	static boolean canCenterForAdjacentStepSupport(Crossed mob, BlockPos source, BlockPos support) {
 		if (!(mob.getWorld() instanceof ServerWorld world)
-				|| !mob.isOnGround() || mob.isInFluid() || mob.hasVehicle()
+				|| !mob.isOnGround() || mob.isInFluid() || mob.hasVehicle() || mob.hasPassengers()
 				|| !source.equals(mob.getBlockPos()) || source.getY() != support.getY()
 				|| Math.abs(source.getX() - support.getX()) + Math.abs(source.getZ() - support.getZ()) != 1
 				|| !world.isChunkLoaded(new ChunkPos(source).toLong())
