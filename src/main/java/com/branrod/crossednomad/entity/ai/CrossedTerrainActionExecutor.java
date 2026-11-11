@@ -1556,7 +1556,14 @@ final class CrossedTerrainActionExecutor {
 		double placementCenteringDistanceSquared = squaredHorizontalDistanceToCenter(action.sourcePos());
 		this.lastPlacementCenteringEvaluationAt = now;
 		this.lastPlacementCenteringDistanceSquared = placementCenteringDistanceSquared;
-		if (shouldContinuePlacementCentering(
+		// The normal center radius can still leave the builder's body inside an
+		// adjacent step. Before windup, physically clear that exact support if
+		// the same live source/policy/other-body proof still holds.
+		boolean clearOwnStepOverlap = action.type() == ActionType.PLACE_STEP
+				&& this.initializedActionIndex != this.actionIndex
+				&& this.mob.getBoundingBox().intersects(new Box(action.blockPos()))
+				&& CrossedTerrainPlanner.canCenterForAdjacentStepSupport(this.mob, action.sourcePos(), action.blockPos());
+		if (clearOwnStepOverlap || shouldContinuePlacementCentering(
 				this.placementSourceCentered,
 				Math.abs(this.mob.getY() - getStandY(action.sourcePos())),
 				placementCenteringDistanceSquared)) {
