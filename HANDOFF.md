@@ -1,5 +1,72 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-11-10 ~23:50 EST - SUPPORTED CROWN RED→GREEN; 518/518 FULL; 64 CROWD STILL BLOCKED
+
+**New isolated source, not installed:** branch `cloud/p43-crown-cert-retry-20261110`,
+exact commit `968bb06978dc7414aa69bafdcdb0f5e2c4287b7e`, based on qualified
+`98f5269`. It adds a narrowly bounded `CrossedTerrainPlanner` certificate:
+when a real moving Survival target walks one block down just beyond a SOLID
+upper wall crown, and real loaded adjacent upper feet/headroom + support
+are clear, the planner can certify **one extra physically paid pillar step**.
+The same existing geometry, occupancy, mutation authority, placement budget,
+max actions/height, complete vanilla precedence and 4/32 shared caps remain.
+It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
+
+- **Causal static/physical certificate RED:** source `019457c`
+  [42959173460](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42959173460)
+  had a valid original y9 crown plan, original grounded player moved with
+  `MovementType.SELF` to a real y8 supported shelf, and the fresh unmodified
+  planner returned `Optional.empty` for an otherwise safe y9 crown.
+  The focused corrected [42959807724](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42959807724)
+  passed 2/2. The final exact source Java/JUnit
+  [42960103398](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42960103398)
+  **SUCCESS**, full GameTest
+  [42960103453](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42960103453)
+  **518/518 required passed**, with blocked-crown and insufficient-material
+  negatives. No existing tests skipped/weakened.
+- **Separate genuine autonomous pursuit** test-only commit `1f96b17`
+  [42961498158](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961498158)
+  **5/5 focused GameTests**. Real AI Named places first support t15;
+  stationary-height but physically moving Survival target: builder reaches
+  upper y9 at t112; moving Survival target genuinely descends to y8 at t35:
+  same builder pays 7 supports, ascends to upper y9 at t115. No injected
+  path, Actor MOVE, position or velocity; user-authenticated target identity
+  retained. This proves solo physical vertical pursuit, **not** 64-crowd.
+- **Unchanged actual 64-Named W11** exact source
+  [42961098702](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961098702)
+  valid source+480 consecutive ticks, **144/30,720 (0.46875%) near10,
+  139 near6, 266 upper-ground actor-ticks**, TPS **10.745**, mean/P95/P99
+  MSPT **90.209/200.660/293.770**, allocation **15,032,412 bytes/tick**,
+  peaks 4 planner / 32 probe. Raw 33,600 actor rows independently audited:
+  **all 144 near10 and all upper actor-ticks belong to the SAME slot39**.
+  Only **1/64** reached the deck; 63 remain trapped below. This is not
+  meaningful group pursuit success or a matched W11 performance claim.
+- **Unchanged bounded real terrace** exact source
+  [42961094785](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961094785)
+  valid 480 ticks, 64 original identities and physical runner phases:
+  **0/30,720 near10, 0 upper**, TPS **6.967**, mean/P95/P99 MSPT
+  **140.153/374.225/536.951**, allocation **32,079,531 bytes/tick**.
+  **Same-host locked terrace AB**
+  [42961102579](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961102579),
+  control `98f5269`→candidate `968bb06`, both valid, **0 near10/upper**
+  both, TPS **8.909→8.504** and mean MSPT **109.306→114.924 ms** (worse);
+  allocation **45,980,241→45,952,930 bytes/tick** nearly unchanged.
+  Therefore NO claim of crowd-performance improvement.
+- **Next separate test-only overshoot hypothesis:** branch
+  `cloud/p43-overshoot-stair-red-20261111` commit `a62346e`, source
+  `src/main` identical to `968bb06`, 3 new required tests. It examines
+  a genuine safe 6-step staircase that extends only 2 blocks beyond the
+  lateral player projection and physically returns across the supported
+  roof. Focused cloud
+  [42962288329](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42962288329)
+  initially pending; do not treat any failed fixture precondition as RED.
+
+**Release CLOSED; no installed/production JAR changed.** The near10 goal
+still fails spectacularly under 64 actors on cliffs and terrace, even though
+isolated 518/518 logic and single Named vertical movement work. Do not
+promote the crown fix until genuine shared crowd ascent and performance
+improve on unchanged fixtures.
+
 ## 2026-11-10 late evening - VERIFIED COMBINED WATER, SPRINT, STAIR CANDIDATE; CROWD ASCENT STILL RED
 
 Canonical repository remains `BrodXI/crossedmodminecraft`. Current documentary

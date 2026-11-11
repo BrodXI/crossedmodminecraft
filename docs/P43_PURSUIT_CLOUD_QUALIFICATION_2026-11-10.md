@@ -1,5 +1,45 @@
 # P43 pursuit cloud qualification, 2026-11-10
 
+## Latest source: supported wall crown source 968bb06, exact cloud 518/518; 64-crowd still fails
+
+Isolated GitHub branch `cloud/p43-crown-cert-retry-20261110`, exact
+`968bb06978dc7414aa69bafdcdb0f5e2c4287b7e`, extends independently
+qualified `98f5269` with ONLY a geometry-and-budget certified higher
+front-wall crown for a player stepping one block down from the real top.
+Full Java21/JUnit [42960103398](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42960103398)
+SUCCESS, Minecraft [42960103453](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42960103453)
+**518/518 required GameTests PASS**. Focused RED at original source
+[42959173460](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42959173460)
+proves original high crown exists, real Survival player moves to lower
+grounded step, but old `certifyFrontWallTopOut` becomes empty; focused
+corrected [42959807724](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42959807724)
+2/2 PASS. Material-shortage and blocked-headroom negatives preserved.
+Further test-only autonomous physically moving Survival [42961498158](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961498158)
+**5/5 PASS**: solo Named physically ascends with 7 paid supports at t112
+when runner stays upper, and t115 when runner really drops y9→y8 at t35.
+This is real solo movement, not shared group proof.
+
+| Source-locked physical 64-Named scenario | Proximity | Upper access | Resource evidence |
+| --- | --- | --- | --- |
+| W11 [42961098702](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961098702), 968bb06 | 144/30,720 (0.46875%) near10; 139 near6 | 266 actor-ticks, **all from the single slot39** | 10.745 TPS, mean/P95/P99 MSPT 90.209/200.660/293.770 ms, allocation 15,032,412 bytes/tick |
+| Terrace64-bounded [42961094785](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961094785), 968bb06 | **0/30,720 near10** | **0 upper** | 6.967 TPS, mean/P95/P99 140.153/374.225/536.951 ms, allocation 32,079,531 bytes/tick |
+| Same-host terrace AB [42961102579](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42961102579), control98f→candidate968 | Both **0/30,720** | Both **0 upper** | TPS 8.909→8.504 worse; mean MSPT 109.306→114.924 worse; allocation 45,980,241→45,952,930 bytes/tick approximately flat |
+
+W11 raw original 33,600 actor rows and JSON were independently checked:
+**slot39 alone** supplied all 144 within10 and ~266 upper samples.
+The presence of one climber cannot be generalized to 64-Named chase.
+All physical fixtures keep original identities, measured ticks, moving
+Survival player and bounded 4/32 planner/probe caps. No JAR was installed.
+
+New independent hypothesis **test-only**, not a claimed fix: exact
+`a62346e` on branch `cloud/p43-overshoot-stair-red-20261111` adds 3
+required tests for a six-step staircase that slightly overshoots the target
+by two lateral blocks and returns across certified real supported upper
+ground; old source rejects when side projection is less than required steps.
+Focused [42962288329](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42962288329)
+was pending at writing. No production source changed on this branch.
+**Release remains closed pending reproducible crowd ascent and resources.**
+
 ## Latest verified isolated integration (late 2026-11-10): 515/515 green; crowd cliff/terrace fail
 
 The latest independently staged (not deployed) GitHub source is
