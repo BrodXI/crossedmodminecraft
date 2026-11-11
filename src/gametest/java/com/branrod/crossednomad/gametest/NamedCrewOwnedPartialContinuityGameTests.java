@@ -577,6 +577,135 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
         });
     }
 
+    /**
+     * Actual low-ceiling terminal, two collision-capable Named, native paths
+     * and a physically moving same-level Survival player. The test isolates
+     * Goal classification from terrain execution, then opens a new frontier.
+     */
+    @GameTest(templateName = ARENA, batchId = "p43_same_level_spent_terminal_physical",
+            tickLimit = 220, required = true)
+    public void spentSameLevelTerminalRetiresWithoutRejectingNewFrontier(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+        }
+        for (int x = 1; x <= 30; x++) for (int y = 2; y <= 9; y++) {
+            c.setBlockState(new BlockPos(x, y, 1), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, y, 14), Blocks.BEDROCK);
+        }
+        for (int z = 2; z <= 13; z++) for (int y = 2; y <= 9; y++) {
+            if (y != 2 || z != 7) c.setBlockState(new BlockPos(15, y, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(20, y, z), Blocks.BEDROCK);
+        }
+        for (int x = 9; x <= 14; x++) for (int y = 2; y <= 9; y++) {
+            c.setBlockState(new BlockPos(x, y, 6), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, y, 8), Blocks.BEDROCK);
+        }
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(26.5, 2, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(11, 2, 7));
+        NamedCrewCrossedEntity rear = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(10, 2, 7));
+        for (NamedCrewCrossedEntity actor : List.of(mob, rear)) {
+            GameTestEntityAccess.restoreDefaultGoals(actor);
+            GameTestEntityAccess.clearTargetGoals(actor);
+            for (var configured : GameTestEntityAccess.configuredGoals(actor)) {
+                GameTestEntityAccess.removeGoal(actor, configured);
+            }
+            actor.setPersistent();
+            actor.setOnGround(true);
+            actor.setTarget(player);
+        }
+        CrossedTraversalGoal goal = mob.getTraversalGoal();
+        Vec3d start = mob.getPos();
+        TraversalObjective initialObjective = new TraversalObjective(TraversalObjective.Kind.PURSUIT,
+                player.getUuid(), c.getWorld().getRegistryKey(), player.getBlockPos(), player,
+                1.0D, 1.0D, true);
+        setGoalField(goal, "objective", initialObjective);
+        Path initial = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob, player, 1);
+        c.assertTrue(initial != null && !initial.reachesTarget() && initial.getLength() >= 2
+                        && (boolean) invokeGoal(goal, "isSafe", new Class<?>[]{Path.class}, initial),
+                "same-level fixture requires an actual safe non-reaching native approach");
+        c.assertTrue(mob.getNavigation().startMovingAlong(initial, 1.0D), "native approach command required");
+        invokeGoal(goal, "rememberOwnedPath", new Class<?>[]{int.class, boolean.class}, 1, false);
+        Path rearPath = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(rear, player, 1);
+        c.assertTrue(rearPath != null && rear.getNavigation().startMovingAlong(rearPath, 1.0D),
+                "rear Named must approach under real navigation");
+        BlockPos terminal = initial.getEnd().getBlockPos();
+        final long[] first = {-1}, last = {-1};
+        final int[] observed = {0};
+        final double[] travel = {0};
+        final Vec3d[] previous = {player.getPos()}, previousActor = {mob.getPos()};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            if (tick > 190) return;
+            double x = c.getRelative(player.getPos()).x;
+            player.move(MovementType.SELF, new Vec3d(x >= 29 ? -.07D : x <= 25 ? .07D
+                    : tick % 100 < 50 ? .07D : -.07D, -.1D, 0));
+            travel[0] += player.getPos().distanceTo(previous[0]);
+            previous[0] = player.getPos();
+            c.assertTrue(mob.isAlive() && rear.isAlive() && mob.getTarget() == player
+                            && rear.getTarget() == player && player.isOnGround()
+                            && mob.getPos().distanceTo(previousActor[0]) <= 1.2D,
+                    "same-level physical continuity and exact Survival identity required");
+            previousActor[0] = mob.getPos();
+            long now = c.getWorld().getTime();
+            TraversalObjective objective = new TraversalObjective(TraversalObjective.Kind.PURSUIT,
+                    player.getUuid(), c.getWorld().getRegistryKey(), player.getBlockPos(), player,
+                    1.0D, 1.0D, true);
+            setGoalField(goal, "objective", objective);
+            Path live = mob.getNavigation().getCurrentPath();
+            invokeGoal(goal, "observeProgress", new Class<?>[]{long.class, Path.class}, now, live);
+            if (first[0] < 0 && goalPath(goal) == live && live != null
+                    && live.getCurrentNodeIndex() >= live.getLength() - 1 && mob.isOnGround()
+                    && mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(terminal)) <= 2.25D) {
+                first[0] = tick;
+            }
+            if (first[0] >= 0 && observed[0] < 4 && (last[0] < 0 || tick - last[0] >= 10)) {
+                Path fresh = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob, player, 1);
+                c.assertTrue(fresh != null && !fresh.reachesTarget() && terminal.equals(fresh.getEnd().getBlockPos())
+                                && fresh.getLength() <= 4 && mob.isOnGround()
+                                && (boolean) invokeGoal(goal, "isSafe", new Class<?>[]{Path.class}, fresh),
+                        "same-level physical witness must have fresh short safe paths to the original terminal");
+                boolean exhausted = (boolean) invokeGoal(goal, "observeExhaustedFrontier",
+                        new Class<?>[]{Path.class, TraversalObjective.class, boolean.class, boolean.class, long.class},
+                        fresh, objective, false, false, now);
+                observed[0]++;
+                last[0] = tick;
+                CrossedNomad.LOGGER.info("P43_SAME_LEVEL_TERMINAL tick={} observed={} exhausted={} actor={} runner={} end={} nodes={} owner={} rear={}",
+                        tick, observed[0], exhausted, mob.getPos(), player.getPos(), terminal,
+                        fresh.getLength(), goalPath(goal) == live, rear.getPos());
+                c.assertTrue(exhausted == (observed[0] == 4),
+                        "P43_SAME_LEVEL_TERMINAL_RED: spent terminal classification after real repeat "
+                                + observed[0] + " exhausted=" + exhausted);
+                if (observed[0] == 4) {
+                    c.assertTrue(mob.getPos().distanceTo(start) >= 0.5 && travel[0] >= 2,
+                            "must observe real approach and moving runner before exhaustion");
+                    // An independently opened corridor reveals a DIFFERENT
+                    // incomplete native frontier. Never poison it with the old witness.
+                    for (int y = 2; y <= 9; y++) c.setBlockState(new BlockPos(15, y, 7), Blocks.AIR);
+                    Path onward = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob, player, 1);
+                    c.assertTrue(onward != null && onward.getEnd() != null && !onward.reachesTarget()
+                                    && onward.getEnd().getBlockPos().getX() > terminal.getX()
+                                    && (boolean) invokeGoal(goal, "isSafe", new Class<?>[]{Path.class}, onward),
+                            "opened geometry must reveal a real new safe native frontier");
+                    c.assertTrue(!(boolean) invokeGoal(goal, "observeExhaustedFrontier",
+                                    new Class<?>[]{Path.class, TraversalObjective.class, boolean.class, boolean.class, long.class},
+                                    onward, objective, false, false, now),
+                            "new viable frontier must not inherit the spent endpoint");
+                    c.assertTrue((boolean) invokeGoal(goal, "isUsefulPartial",
+                                    new Class<?>[]{Path.class, TraversalObjective.class}, onward, objective),
+                            "new viable native partial must remain useful");
+                    c.assertTrue(goal.getConstructionStarts() == 0 && goal.getBreachStarts() == 0,
+                            "evidence alone must not execute any mutation");
+                    mob.discard(); rear.discard(); player.discard(); c.complete();
+                }
+            }
+            if (tick == 190) c.throwGameTestException("same-level physical fixture never observed four real terminal probes");
+        });
+    }
+
     private static Path longLowerCandidate(TestContext c, PlayerEntity player,
             boolean near, boolean complete, boolean rising) {
         List<PathNode> nodes = new ArrayList<>();
