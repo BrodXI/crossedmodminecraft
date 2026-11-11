@@ -1,5 +1,23 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-11-10 20:27 EST - GITHUB INTEGRATION 503 GREEN; GROUP PURSUIT STILL BLOCKED
+
+Canonical private GitHub repository `BrodXI/crossedmodminecraft`, staging
+`cloud/p43-terrain-integration-20261110`, exact production/test source
+`1cb9e7b23b3c87e2b906f707fe28f4fab5afae74`. Use GitHub Actions for all heavy
+Java/Gradle/Minecraft runs; do not develop from the old dirty local feature
+branch or deploy this incomplete staging. See
+`docs/P43_PURSUIT_CLOUD_QUALIFICATION_2026-11-10.md` for exact current receipts.
+
+- Exact combined full [42935854673](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935854673): **503/503 required Minecraft GameTests**, Java21 JUnit success. Includes exhaustion cadence, upper landing, real swim, overhead break, strict front wall, early sprint, reusable stairs and bounded pillar collision retry.
+- Actual integrated flat same-host BA [42936050051](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936050051): 51.52->62.68% near10, all64 catch, mean first catch230.36->178.89 ticks, allocation6.186->5.317MB/tick, ~20TPS both; mean MSPT and mean heap higher. Still below 80% full-window target.
+- Exact integrated W11 [42935858362](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935858362): physically qualified, clean exit, only128/30720 near10 and244 upper-ground pairs; group ascent unacceptable. Reusable stairs pass a real builder+two followers test but fail to generalize to W11. Isolated pillar recovery169 near10/410 upper, two actors reach top.
+- Real single-Named natural dark/birch 100% near10, genuine steep mountain97.4%, sustained swimming160/160. Separate real 64-water open-bank on exact `c00cf35` [42936109148](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936109148) qualified but only27.4% near10 and35 exit; investigate wet-target-only swim loss and physical shoreline continuity.
+- Original terrace atomic [42936065075](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936065075) invalid route bounds despite full raw identity; retain original and qualify separate locked continuous bounded player fixture. Do not merge failed same-level terminal watch `9d73f2e`.
+- Native scratch and isolated mod-owned parkour allocation candidates rejected for nonrepeatable/worse aggregate performance. Diagnostic-only `dae18b3` actual W11 [42939343022](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939343022) records probe causes without changing production.
+- **Release closed.** Current work: focused autonomous shoreline RED and correction, staircase proof/admission, follower shared-route reuse, valid bounded terrace and exact probe cadence diagnosis. No installed JAR or default branch change. No test weakening, artificial movement, cap/stat increases or collision bypass.
+
+
 ## 2026-11-09 09:23 EST - P43 PRIMITIVE CANDIDATE FULL 481 GREEN, 64-NAMED MATCHED CLIFF BENCHMARK RUNNING
 
 **New verified development gate, NOT a release:** exact-R4c-derived p43 immutable primitive overlay experiment at `build/pursuit43-r4c-primitive-overlays-20261109`, Goal **unchanged p41** SHA `0E2B91199516BDF2CC8AFCA753DE8FD1EE314CAF2D05C99F86DA00614D60F6A9`, changed `CrossedTerrainPlanner.java` SHA `68A496F5E39B1CD00F6F586979C1D660854D8CFAF980F3DD4B4EEF766419B563`, new isolated JUnit overlay test; **265/265 source files matched complete lock** `p43-primitive-source-lock-before-fulljunit-20261109.json` SHA `34C40F154F5B820EDF505262B074524FF79698A3071B952250BF75F20E7A1861`.

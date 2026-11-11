@@ -597,3 +597,166 @@ fixture. Focused [42933965802](https://github.com/BrodXI/crossedmodminecraft/act
 GREEN: six correct paid placements at t23,58,86,123,158,187, budget16->10,
 builder upper t211; original zero-material followers upper t305/329; moving
 Survival player travel18.15. Full suite and unchanged W11 still required.
+
+## Combined staging: qualified focused fixes, outstanding crowd pursuit
+
+Exact stair candidate `5131942` full [42934252847](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934252847)
+passed 664/664 JUnit and 500/500 required physical tests. Unchanged reusable
+stair re-passed within the full suite (builder t211, zero-material followers
+t306/317, six paid supports, runner17.49 blocks). Isolated W11 `443a5cf`
+[42935419446](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935419446)
+qualified both fixture and clean shutdown: near10 114/30720, near6 107,
+upper226 (slot38 210, slot39 16), TPS14.465, mean/P95/P99 MSPT66.694/158.012/235.322,
+allocation11.465MB/tick, heap483.243MB. Only slot38 caught. This is not a
+group improvement. Diagnostic `ff4240d` [42935977667](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935977667)
+records certificate/witness/action/actual drift reasons; no fixture changes.
+
+Corrected sprint `a2ff4ee` full [42933475623](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933475623)
+passed all 499 required physical tests and JUnit. Unchanged strict prompt-sprint
+regression eligible t8, lease grant by t11, gap18.928, two sprint ticks.
+Independent strict same-host BA [42934554514](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934554514)
+control `1cbb7a9` -> `c8a9c2f` exact candidate source: near10 16471->18742,
+near6 13871->17487, mean first catch221.734->187.156 ticks, max302->285,
+postcatch99.649->100%, all64 catch. TPS20.0305->20.0301, mean/P95/P99
+MSPT32.034/78.545/107.838 ->30.221/71.421/97.347; allocation6.091->5.172
+MB/tick, mean heap488.238->467.727MB. Full-window 61.01% still below 80%.
+No movement stat/range change. Sprint and stairs were integrated as `3ed2357`;
+combined 501-test [42935434565](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935434565)
+pending. Exact combined W11 [42935438620](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935438620)
+clean qualified fixture but **0/30720 near10, 0 upper**; TPS11.385, mean84.726,
+P95194.146ms, mean heap629.869MB, allocation35.598MB/tick. The two separate
+sources differ only in sprint production code/test; this one cloud pair
+does not prove causality. Allocation elevated in all five phase windows
+29.00/37.46/36.95/37.66/34.56MB vs stair-only9.85/11.57/12.12/12.13/10.89,
+despite similar actual probe units and planner admissions. Exact JFR audit
+required before attributing to sprint, native hooks, or runtime compilation.
+
+Pillar recovery `4d02fda` [42933452095](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933452095)
+passed 500/500. Final bounded expiry successor `1c00dff`
+[42934707457](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934707457)
+passed 501/501 required and JUnit. Same supported positive fixture: t11
+committed original jump/claim, t15 abort landing, t22 actual floor landing,
+t23 centering, t24 all three blockers clear, t25 retry, t29 paid original
+base (16->15), t33 grounded on it; no material lost on abort. Separate
+negative original isolated-column fixture: t53 claim, t101 bounded release
+while still occupied; no unsupported clearance, placement, or expenditure.
+Both integrated in `1cb9e7b` (single Goal stop cleanup conflict resolved by
+preserving both staircase and pillar cleanup). Static registration 503
+required tests, 664 JUnit annotations; source/site checks pass. Exact final
+combined full [42935854673](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935854673),
+W11 [42935858362](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935858362),
+isolated pillar W11 [42935818625](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935818625),
+and same-host flat BA [42936050051](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936050051)
+control `c00cf35` -> `1cb9e7b` pending at this checkpoint. No installed JAR
+or default branch change, no release qualification claim.
+
+Terrace `9d73f2e` [42934207545](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934207545)
+is behavioral RED again (0/828 near10, closest23.937, maxX33.7/maxY80.252,
+TPS8.035). Its focused baseline failed precondition, not intended assertion;
+do not promote even if unit tests pass. Need trace witness start/clear and
+actual planner result. New passive atomic terrace harness `adc1be5`
+[42936065075](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936065075)
+uses original SHA9857a6be archive, no changed geometry or player movement;
+first control on `2939053` (498-test source, not current stage), full 480x64
+observer and clean shutdown. Existing legacy fixture only samples12 actors.
+
+Parkour allocation candidate `d1192c1` full
+[42933570757](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933570757)
+passed 668/668 JUnit and 498/498 GameTests. Independent original control
+[42933708351](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42933708351)
+and candidate ordered oracle identical for four mixed/exhausted traces,
+including exact 2048 stand budget. Same-host AB
+[42934626543](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934626543)
+control `2939053` vs `d1192c1`: TPS8.037->8.443, mean120.227->114.713ms,
+allocation14.021->13.805MB/tick, heap478.337->453.087MB, peak848.298->574.620MB,
+both zero proximity. Exact window JFR [42935525348](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935525348)
+target coordinate allocation sampled weight212.592->56.036MB (-73.64%),
+all parkour sampled511.887->363.194MB, no proven parkour CPU gain. BA
+[42935565406](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935565406)
+pending; isolated until repeatable and combined qualification.
+
+Water64 separate fixture initial `863731c` failed setup (chmod mode-only
+guard); `519b7ea` [42934536231](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42934536231)
+480x64 raw valid identity but no swimming-pose runner and out-of-bounds
+lateral drift; `e1a4ed1` [42935128435](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935128435)
+failed numeric Carpet heading argument mismatch, no water entry. Corrected
+coordinate look `7f1a9e7` [42935514825](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935514825)
+actual 119 wet ticks, 84 vanilla swim-pose ticks, max fluid height1.692,
+far shore grounded t160, but knockback after reversal exits strict z bounds
+at t429. No qualified water64 run yet; original geometry/failed raw retained.
+Correct only legitimate input controls, or explicitly separate and lock a
+physical lane variant without substituting its results for original fixture.
+
+## Later exact receipts: 503 required physical tests green, release still blocked
+
+The integrated source `1cb9e7b23b3c87e2b906f707fe28f4fab5afae74` passed
+[42935854673](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935854673):
+Java 21 JUnit BUILD SUCCESSFUL and **503/503 required Minecraft GameTests**,
+including the independently qualified staircase, sprint and bounded pillar
+collision recovery tests. Build/JUnit [42935856940](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935856940)
+also succeeded. The exact preceding `3ed2357` combined full gate
+[42935434565](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935434565)
+and build/JUnit [42935434511](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935434511)
+completed successfully. No installation or release promotion.
+
+Exact `1cb9e7b` unchanged W11 [42935858362](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935858362)
+qualified fixture, all 64 original UUIDs, 480 consecutive frames, caps 4/32,
+and clean shutdown; 128/30720 near10, 124 near6, 244 upper-ground pairs.
+TPS 8.639, mean/P95/P99 MSPT 112.362/259.369/379.977, allocation 15.677MB/tick,
+mean/peak heap 510.996/967.705MB. One actor (slot36) reached the top. The
+isolated final pillar safety source `1c00dff` exact qualified W11
+[42936199149](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936199149)
+had 169 near10, 164 near6, 410 upper-ground (two actors), TPS8.45,
+mean/P95 MSPT114.81/266.35, allocation14.65MB/tick. Neither demonstrates
+adequate group pursuit. The isolated pillar's preceding run42935818625
+was runner-Z-invalid, not a qualified performance comparison.
+
+Same-host exact integrated flat BA [42936050051](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936050051)
+control `c00cf35` vs candidate `1cb9e7b`, identical fixture a746cd9e, both
+qualified clean: near10 15826->19255/30720 (51.52->62.68%, +21.67%), near6
+13307->17042, mean first catch230.359->178.891 ticks, max328->296,
+postcatch99.05->99.92%, all64 catch. TPS20.031->20.018; mean MSPT32.848->35.521,
+P95 79.745->75.613, P99 110.678->94.375; allocation6.186->5.317 MB/tick
+(-14.04%), mean heap531.4->548.3MB, peak861.8->733.5MB, JVM CPU84.23->90.30%.
+This confirms the integrated ground pursuit improvement and allocation reduction,
+not an across-the-board performance gain or the 80% full-window goal.
+
+Isolated parkour allocation `d1192c1` BA [42935565406](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935565406)
+also qualified both arms, but allocation13.874->15.817MB/tick, TPS8.238->8.071,
+mean117.275->119.857ms, P95 295.334->353.720, P99 404.291->573.086. The targeted
+coordinate allocation fell 65.6% BA (73.6% AB), but whole-server benefit did
+not reproduce. Hold isolated; do not merge. Exact JFR audit `8dcae6f` also
+found Fabric PathContext.getNodeType CallbackInfoReturnable materialization
+in combined `3ed2357` vs isolated `443a5cf`; separate runs cannot establish
+sprint causality. No Fabric hook bypass. See worker audit
+`docs/P43_W11_NATIVE_SCRATCH_ALLOCATION_AUDIT_2026-11-10.md` on its branch.
+
+Worker water64 open-bank `b994e68` [42936109148](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936109148)
+and separate lane `776ce9d` [42936173150](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936173150)
+finally qualify real moving Survival and 480x64 original identities, genuine
+swimming, dry far shore, caps and clean shutdown on exact production `c00cf35`.
+Open-bank: near10 8417/30720=27.40%, approach25%, water57.66%, shore14.88%;
+all64 actually wet and swimming, 35 exit, nine never near10. Actual player
+entry23, shore158, wet121/swim84, travel139.06; TPS20.016, mean37.750ms,
+allocation6.889MB/tick. At frame150 all64 wet but zero active swim, 39 outside
+the existing 8-block exit radius; at frame240 59 wet and only three far-shore
+grounded. Separate lane near10 26.243%, 32 exits; not a matched comparison.
+Investigate exact same-target swim-to-shore continuity, then late occupancy.
+No fixture relaxation, no forced movement, no production change yet.
+
+Atomic original terrace [42936065075](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936065075)
+on `2939053` produced 480x64 raw observations and clean exit but **FAILED**
+strict player-route qualification: first x>=141 at frame398, 82/480 outside
+the constructed route. Raw zero near10/upper is diagnostic only. Preserve
+original geometry/receipt; a separately locked bounded runner path is needed
+before qualifying the latest integrated source. Do not weaken original gate.
+
+Isolated W11 probe reason diagnostic `dae18b3` branch
+`cloud/p43-probe-reason-audit-20261110` keeps production `src/` identical to
+`1cb9e7b`. It records admitted main probes' prior cadence deadline, last fresh
+tick, actual path ownership/safety/completion/remaining nodes, target drift,
+task and movement flags in bounded extra observer CSV. Static site verification
+and 29 Python harness tests green; actual cloud diagnostic
+[42939343022](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939343022)
+dispatched. Diagnostic timing is not a benchmark. Determine real premature
+probe causes before changing any freshness or cadence.
