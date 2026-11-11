@@ -11,6 +11,7 @@ on:
         options:
           - cliff
           - terrace
+          - terrace64
           - w11
           - w11-pair
           - flat64-pair
@@ -69,6 +70,9 @@ jobs:
           if [ "${{ inputs.scenario }}" = w11 ]; then
             python3 tools/cloud64/run_w11.py --verify-only
             python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [ "${{ inputs.scenario }}" = terrace64 ]; then
+            python3 tools/cloud64/run_terrace64.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
           elif [ "${{ inputs.scenario }}" = natural-steep ]; then
             python3 -m pip install nbtlib==2.0.4
             python3 tools/cloud64/run_steep.py --verify-only
@@ -83,6 +87,8 @@ jobs:
           chmod +x gradlew
           if [ "${{ inputs.scenario }}" = w11 ]; then
             python3 -u tools/cloud64/run_w11.py
+          elif [ "${{ inputs.scenario }}" = terrace64 ]; then
+            python3 -u tools/cloud64/run_terrace64.py
           elif [ "${{ inputs.scenario }}" = natural-steep ]; then
             python3 -u tools/cloud64/run_steep.py
           elif [[ "${{ inputs.scenario }}" == natural-* ]]; then
