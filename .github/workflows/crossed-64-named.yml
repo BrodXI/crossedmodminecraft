@@ -13,6 +13,7 @@ on:
           - terrace
           - w11
           - w11-pair
+          - w11-pair-profile-audit
           - natural-mountain
           - natural-dark
           - natural-birch
@@ -41,14 +42,37 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: crossed-64-named-${{ github.ref }}-${{ inputs.scenario }}
   cancel-in-progress: false
 
 jobs:
+  w11-pair-profile-audit:
+    if: inputs.scenario == 'w11-pair-profile-audit'
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        arm: [control, candidate]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 42930821749
+          name: crossed-w11-pair-52
+          github-token: ${{ github.token }}
+          path: profile-input
+      - run: |
+          arm="${{ matrix.arm }}"
+          sha256sum "profile-input/$arm/server.jfr" "profile-input/$arm/w11-ticks.csv"
+          java tools/cloud64/NativeScratchProfileAudit.java "profile-input/$arm/server.jfr" "profile-input/$arm/w11-ticks.csv"
   source-locked-64-named:
-    if: inputs.scenario != 'w11-pair'
+    if: inputs.scenario != 'w11-pair' && inputs.scenario != 'w11-pair-profile-audit'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
