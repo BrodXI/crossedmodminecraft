@@ -86,9 +86,9 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             }
             if(tick%20==0)CrossedNomad.LOGGER.info("P43_STAIR_TRACE tick={} builder={} action={} prefix={} a={} b={}",tick,builder.getPos(),builder.getTerrainDebugSummary(),prefix,a.getPos(),b.getPos());
             for(var event:builder.getTraversalGoal().p43DrainGameTestEvents()){
-                if(tick<=100)CrossedNomad.LOGGER.info("P43_STAIR_EVENT tick={} event={}",tick,event);
+                if(tick<=160)CrossedNomad.LOGGER.info("P43_STAIR_EVENT tick={} event={}",tick,event);
             }
-            if(tick>=18&&tick<=90){
+            if(tick>=18&&tick<=160){
                 var path=builder.getNavigation().getCurrentPath();
                 CrossedNomad.LOGGER.info("P43_STAIR_DETAIL tick={} actor={} block={} ground={} velocity={} landed={} path={} action={}",
                         tick,builder.getPos(),builder.getBlockPos(),builder.isOnGround(),builder.getVelocity(),java.util.Arrays.toString(landed),
