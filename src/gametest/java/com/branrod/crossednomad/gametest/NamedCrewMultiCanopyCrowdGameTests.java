@@ -28,9 +28,9 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Required in-world collision-pressure acceptance: 64 independent Named bodies
- * chase one genuinely moving Survival player across a two-block unsupported
- * gap between real leaf crowns. Every Named must show its own physical jump
- * and landing; proximity achieved by a different actor cannot mask a fall.
+ * chase one genuinely moving Survival player through a narrow crown approach
+ * and two separate, two-block unsupported leaf gaps. Every Named must show
+ * both physical jumps and landings; another actor cannot mask a fall.
  *
  * <p>Only the runner receives bounded collision-resolved SELF input. Named
  * movement, jumps, pushes and ground flags are entirely engine/AI driven.
@@ -47,12 +47,17 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 		final UUID uuid;
 		Vec3d previous;
 		boolean supportedSource;
-		boolean airborneGap;
-		boolean supportedLanding;
+		boolean airborneFirstGap;
+		boolean supportedMiddleCrown;
+		boolean airborneSecondGap;
+		boolean supportedFarCrown;
 		int airborneTicks;
 		int groundedTicks;
+		int nearTenTicks;
 		double farthestX;
 		double lowestY = Double.POSITIVE_INFINITY;
+		double closestDistance = Double.POSITIVE_INFINITY;
+		double finalDistance;
 
 		ActorEvidence(NamedCrewCrossedEntity mob, Vec3d initial) {
 			uuid = mob.getUuid();
@@ -61,20 +66,23 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 		}
 
 		String report(int index) {
-			return "actor=" + index + " source=" + supportedSource + " gapAir=" + airborneGap
-					+ " farLanding=" + supportedLanding + " airTicks=" + airborneTicks
+			return "actor=" + index + " source=" + supportedSource
+					+ " firstAir=" + airborneFirstGap + " middle=" + supportedMiddleCrown
+					+ " secondAir=" + airborneSecondGap + " far=" + supportedFarCrown
+					+ " airTicks=" + airborneTicks
 					+ " groundTicks=" + groundedTicks + " farthestX=" + fmt(farthestX)
-					+ " minY=" + fmt(lowestY);
+					+ " minY=" + fmt(lowestY) + " near10=" + nearTenTicks
+					+ " closest=" + fmt(closestDistance) + " finalDistance=" + fmt(finalDistance);
 		}
 	}
 
 	@GameTest(templateName = ARENA, batchId = "p43_multi_named_canopy_physical",
 			tickLimit = 410, required = true)
-	public void sixtyFourNamedMustPhysicallyCrossLeafGapBehindMovingSurvivalTarget(TestContext context) {
+	public void sixtyFourNamedMustPhysicallyCrossTwoCrownsBehindMovingSurvivalTarget(TestContext context) {
 		createCanopy(context);
 		PlayerEntity runner = context.createMockPlayer(GameMode.SURVIVAL);
 		runner.setInvulnerable(true);
-		runner.refreshPositionAndAngles(context.getAbsolute(v(22.5D, 8.0D, 7.5D)), 0.0F, 0.0F);
+		runner.refreshPositionAndAngles(context.getAbsolute(v(27.0D, 8.0D, 7.5D)), 0.0F, 0.0F);
 
 		NamedCrewCrossedEntity[] mobs = new NamedCrewCrossedEntity[ACTORS];
 		ActorEvidence[] evidence = new ActorEvidence[ACTORS];
@@ -82,7 +90,7 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 			for (int i = 0; i < ACTORS; i++) {
 				int col = i % 8;
 				int row = i / 8;
-				Vec3d spawn = v(4.4D + col * 0.92D, 8.0D, 4.4D + row * 0.92D);
+				Vec3d spawn = v(4.3D + col * 0.72D, 8.0D, 4.4D + row * 0.92D);
 				NamedCrewCrossedEntity mob = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
 						new BlockPos((int) spawn.x, 8, (int) spawn.z));
 				mobs[i] = mob;
@@ -110,9 +118,9 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 		context.runAtEveryTick(() -> {
 			try {
 				long tick = context.getTick();
-				// Reversals keep the target actually moving on the landing crown.
+				// Reversals keep the target actually moving on the far leaf crown.
 				// Entity.move resolves collisions; there is no per-tick reposition.
-				double targetX = ((tick / 48L) & 1L) == 0L ? 26.5D : 21.5D;
+				double targetX = ((tick / 35L) & 1L) == 0L ? 29.0D : 26.0D;
 				Vec3d beforeRunner = context.getRelative(runner.getPos());
 				double dx = Math.max(-0.10D, Math.min(0.10D, targetX - beforeRunner.x));
 				runner.move(MovementType.SELF, new Vec3d(dx, -0.12D, 0.0D));
@@ -129,13 +137,13 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 						|| runnerStep > 0.24D || Math.abs(actualRunner.y - beforeRunner.y) > 0.45D
 						|| !runner.isOnGround() || !hasFootSupport(context, runner)
 						|| Math.abs(actualRunner.y - 8.0D) > 0.20D
-						|| actualRunner.x < 19.8D || actualRunner.x > 28.2D
+						|| actualRunner.x < 25.3D || actualRunner.x > 29.7D
 						|| Math.abs(actualRunner.z - 7.5D) > 0.75D
 						|| intersectsBlocks(context, runner)) {
 					fixtureFailure(context, "moving Survival runner lost collision-grounded crown course"
 							+ " tick=" + tick + " previous=" + beforeRunner + " actual=" + actualRunner);
 				}
-				verifyGapRemainsUnsupported(context);
+				verifyGapRemainsUnsupported(context, false);
 
 				int crossings = 0;
 				for (int i = 0; i < ACTORS; i++) {
@@ -146,6 +154,9 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 					boolean supported = hasFootSupport(context, mob);
 					frame.farthestX = Math.max(frame.farthestX, local.x);
 					frame.lowestY = Math.min(frame.lowestY, local.y);
+					frame.finalDistance = local.distanceTo(actualRunner);
+					frame.closestDistance = Math.min(frame.closestDistance, frame.finalDistance);
+					if (frame.finalDistance <= 10.0D) frame.nearTenTicks++;
 					if (!mob.isAlive() || !mob.getUuid().equals(frame.uuid)
 							|| mob.getTarget() != runner || !mob.isValidLiveTarget(runner)) {
 						failure(context, "lost real original actor or live runner target at tick=" + tick,
@@ -163,47 +174,67 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 					}
 					if (mob.isOnGround() && supported) frame.groundedTicks++;
 					if (!mob.isOnGround() && !supported) frame.airborneTicks++;
-					if (mob.isOnGround() && supported && local.x < 12.50D
+					if (mob.isOnGround() && supported && local.x < 12.0D
 							&& Math.abs(local.y - 8.0D) <= 0.20D) {
 						frame.supportedSource = true;
 					}
 					if (frame.supportedSource && !mob.isOnGround() && !supported
-							&& local.x > 13.35D && local.x < 14.65D
+							&& local.x > 12.35D && local.x < 13.65D
 							&& local.y >= 7.80D && local.y < 9.8D) {
-						frame.airborneGap = true;
+						frame.airborneFirstGap = true;
 					}
-					if (frame.airborneGap && mob.isOnGround() && supported
-							&& local.x >= 15.45D && Math.abs(local.y - 8.0D) <= 0.20D) {
-						frame.supportedLanding = true;
+					if (frame.airborneFirstGap && mob.isOnGround() && supported
+							&& local.x >= 14.45D && local.x <= 22.75D
+							&& Math.abs(local.y - 8.0D) <= 0.20D) {
+						frame.supportedMiddleCrown = true;
 					}
-					if (frame.supportedLanding) crossings++;
+					if (frame.supportedMiddleCrown && !mob.isOnGround() && !supported
+							&& local.x > 23.35D && local.x < 24.65D
+							&& local.y >= 7.80D && local.y < 9.8D) {
+						frame.airborneSecondGap = true;
+					}
+					if (frame.airborneSecondGap && mob.isOnGround() && supported
+							&& local.x >= 25.45D && Math.abs(local.y - 8.0D) <= 0.20D) {
+						frame.supportedFarCrown = true;
+					}
+					if (frame.supportedFarCrown) crossings++;
 					frame.previous = local;
 				}
 
 				if (tick % 40L == 0L || tick == END_TICK) {
-					LOGGER.info("P43_MULTI_CANOPY_TRACE tick={} originalActors={} realGapCrossings={}"
+					LOGGER.info("P43_MULTI_CANOPY_TRACE tick={} originalActors={} realTwoGapCrossings={}"
 							+ " runner={} runnerTravel={} runnerMovingTicks={}", tick, ACTORS, crossings,
 							actualRunner, fmt(runnerDistance[0]), runnerMovingTicks[0]);
 				}
 				if (tick == END_TICK) {
 					if (runnerDistance[0] < 18.0D || runnerLast20[0] < 1.5D
-							|| runnerMovingTicks[0] < 180 || runnerMaxX[0] < 26.0D
-							|| runnerMinX[0] > 22.0D) {
+							|| runnerMovingTicks[0] < 180
+							|| runnerMinX[0] > 26.3D || runnerMaxX[0] < 28.7D) {
 						fixtureFailure(context, "runner never completed an active, reversing physical chase"
 									+ " travel=" + fmt(runnerDistance[0]) + " last20=" + fmt(runnerLast20[0])
 									+ " minX=" + fmt(runnerMinX[0]) + " maxX=" + fmt(runnerMaxX[0])
 									+ " movingTicks=" + runnerMovingTicks[0]);
 					}
+					int allNearTen = 0;
+					int minimumNearTenTicks = Integer.MAX_VALUE;
+					double greatestFinalDistance = 0.0D;
 					for (int i = 0; i < ACTORS; i++) {
 						ActorEvidence frame = evidence[i];
-						if (!frame.supportedSource || !frame.airborneGap || !frame.supportedLanding) {
-							failure(context, "one original Named never safely completed its real crown gap jump",
+						if (frame.nearTenTicks > 0) allNearTen++;
+						minimumNearTenTicks = Math.min(minimumNearTenTicks, frame.nearTenTicks);
+						greatestFinalDistance = Math.max(greatestFinalDistance, frame.finalDistance);
+						if (!frame.supportedSource || !frame.airborneFirstGap
+								|| !frame.supportedMiddleCrown || !frame.airborneSecondGap
+								|| !frame.supportedFarCrown) {
+							failure(context, "one original Named never completed both real crown gap jumps",
 									frame.report(i) + " crossingActors=" + crossings + "/" + ACTORS);
 						}
 					}
-					LOGGER.info("P43_MULTI_CANOPY_PASS all={} physicalGapCrossings={} runnerTravel={}"
-								+ " runnerLast20={}", ACTORS, crossings, fmt(runnerDistance[0]),
-								fmt(runnerLast20[0]));
+					LOGGER.info("P43_MULTI_CANOPY_PASS all={} physicalTwoGapCrossings={}"
+								+ " actorsNear10={} minNear10Ticks={} greatestFinalDistance={}"
+								+ " runnerTravel={} runnerLast20={}", ACTORS, crossings,
+								allNearTen, minimumNearTenTicks, fmt(greatestFinalDistance),
+								fmt(runnerDistance[0]), fmt(runnerLast20[0]));
 					cleanup(runner, mobs);
 					context.complete();
 				}
@@ -239,14 +270,23 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 		if (!hasFootSupport(context, runner) || intersectsBlocks(context, runner)) {
 			fixtureFailure(context, "moving Survival player spawn was not supported on real leaf crown");
 		}
-		verifyGapRemainsUnsupported(context);
+		for (int x : new int[] {9, 10, 11, 14, 22, 25, 30}) {
+			if (!context.getBlockState(new BlockPos(x, 7, 7)).isOf(Blocks.OAK_LEAVES)) {
+				fixtureFailure(context, "physically supported centerline is missing its leaf crown x=" + x);
+			}
+		}
+		verifyGapRemainsUnsupported(context, true);
 	}
 
-	private static void verifyGapRemainsUnsupported(TestContext context) {
-		for (int x = 13; x <= 14; x++) {
-			for (int z = 4; z <= 11; z++) {
-				if (!context.getBlockState(new BlockPos(x, 7, z)).isAir()) {
-					fixtureFailure(context, "air gap was bridged at x=" + x + " z=" + z);
+	private static void verifyGapRemainsUnsupported(TestContext context, boolean initial) {
+		for (int x : new int[] {12, 13, 23, 24}) {
+			for (int y = 5; y <= 9; y++) {
+				for (int z = 4; z <= 11; z++) {
+					if (!context.getBlockState(new BlockPos(x, y, z)).isAir()) {
+						String reason = "unsupported gap bridged at " + new BlockPos(x, y, z);
+						if (initial) fixtureFailure(context, reason);
+						else failure(context, "a Named modified the physical jump corridor", reason);
+					}
 				}
 			}
 		}
@@ -275,13 +315,17 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 			}
 		}
 		for (int x = 3; x <= 30; x++) {
-			if (x == 13 || x == 14) continue;
+			if (x == 12 || x == 13 || x == 23 || x == 24) continue;
 			for (int z = 4; z <= 11; z++) {
+				// All 64 mobs start supported on a wide source crown; the
+				// three-wide neck and two narrow middle spans force real
+				// crowd passage, while preserving a physically safe route.
+				if (x >= 10 && x <= 22 && (z < 6 || z > 8)) continue;
 				context.setBlockState(new BlockPos(x, 7, z), Blocks.OAK_LEAVES.getDefaultState()
 						.with(LeavesBlock.PERSISTENT, true));
 			}
 		}
-		for (int x : new int[] {7, 22}) {
+		for (int x : new int[] {7, 18, 28}) {
 			for (int y = 2; y <= 6; y++) {
 				context.setBlockState(new BlockPos(x, y, 7), Blocks.OAK_LOG);
 			}
