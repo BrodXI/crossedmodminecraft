@@ -262,6 +262,9 @@ public final class CrossedTraversalGoal extends Goal {
 	private final CrossedOpeningService opening;
 	private final CrossedWaterExitService waterExit;
 	private CrossedSwimPursuit.Detour swimDetour;
+	private SwimExitWitness swimExitWitness;
+	private record SwimExitWitness(TraversalObjective objective, Vec3d wetPosition, long wetAt,
+			Vec3d lastTargetPosition, long lastTargetAt) {}
 	private int swimDetourSteeringTicks;
 	private final CrossedVillageDisruptionService villageDisruption;
 	private int breachStarts;
@@ -509,6 +512,7 @@ public final class CrossedTraversalGoal extends Goal {
 	@Override
 	public void start() {
 		this.swimDetour = null;
+		this.swimExitWitness = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
@@ -535,6 +539,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 		clearPillarClearance();
 		this.swimDetour = null;
+		this.swimExitWitness = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
@@ -815,8 +820,13 @@ public final class CrossedTraversalGoal extends Goal {
 				return;
 			}
 			if (this.waterExit.isActive()) {
+				this.swimExitWitness = null;
 				stopOwnedPath();
 				tickWaterExitTask(now);
+				return;
+			}
+			if (tryNamedDrySwimContinuation(next, now)) {
+				this.arrived = false;
 				return;
 			}
 					// A supported post-step spur remains an ordinary Goal-owned vanilla
@@ -2047,6 +2057,57 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.ownedPath != null) { stopOwnedPath(); }
 		resetEscalationEvidence();
 		control.steerSwimming(player, aim, next.speed());
+		this.swimExitWitness = new SwimExitWitness(next, player.getPos(), now, player.getPos(), now);
+		return true;
+	}
+
+	/**
+	 * A previously certified swimmer may still be far from the bank when its
+	 * live target leaves water. Follow only the witnessed wet position, one
+	 * ordinary collision-certified swim slice at a time. Do not start a new
+	 * exit search from the wrong end of the pool while this progress is possible.
+	 */
+	private boolean tryNamedDrySwimContinuation(TraversalObjective next, long now) {
+		SwimExitWitness witness = this.swimExitWitness;
+		if (witness == null) { return false; }
+		// A failed authorization is final for this wet observation. Reacquisition
+		// requires a new actual wet-target swim command, not a dry target refresh.
+		this.swimExitWitness = null;
+		if (next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !sameLivePursuitForTerminalHold(witness.objective(), next)
+				|| witness.objective().destructiveEntryAllowed() != next.destructiveEntryAllowed()
+				|| !(this.mob.getMoveControl() instanceof CrossedGroundMoveControl control)
+				|| !CrossedSwimPursuit.isDryTarget(this.mob, player)
+				|| !this.mob.isTouchingWater() || this.mob.hasVehicle()
+				|| this.pendingAction != null || this.waterExit.isActive()
+				|| isCommittedPhysicalEdgeTransition() || this.parkourRoute.isActive()
+				|| this.v3Route != null || isTerrainServiceSteering()
+				|| now < witness.wetAt() || now - witness.wetAt() > 100L
+				|| now <= witness.lastTargetAt() || now - witness.lastTargetAt() > 2L
+				|| player.getPos().distanceTo(witness.lastTargetPosition())
+						> 1.1D * (now - witness.lastTargetAt())) {
+			return false;
+		}
+		// Preserve an independently valid complete route and all foreign MOVE
+		// ownership. Only an owned, incomplete route may yield to this swim slice.
+		if (!this.mob.getNavigation().isIdle()) {
+			Path live = this.mob.getNavigation().getCurrentPath();
+			if (this.ownedPath == null
+					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
+					|| isComplete(live, next)) {
+				return false;
+			}
+		}
+		Vec3d aim = CrossedSwimPursuit.aimToExitWitness(this.mob, player, witness.wetPosition());
+		if (aim == null) { return false; }
+		if (this.ownedPath != null) { stopOwnedPath(); }
+		revokePlannerTicket();
+		resetEscalationEvidence();
+		control.steerSwimmingToExit(player, aim, next.speed(), witness.wetPosition());
+		this.swimExitWitness = new SwimExitWitness(next, witness.wetPosition(), witness.wetAt(),
+				player.getPos(), now);
 		return true;
 	}
 

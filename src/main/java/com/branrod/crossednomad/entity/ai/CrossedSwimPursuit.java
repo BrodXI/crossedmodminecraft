@@ -35,12 +35,46 @@ final class CrossedSwimPursuit {
                 || !(mob.getWorld() instanceof ServerWorld world)) {
             return null;
         }
+        return certifiedAim(mob, world, player.getPos());
+    }
+
+    static boolean isDryTarget(Crossed mob, PlayerEntity player) {
+        return mob.getArchetype() == CrossedArchetype.NAMED_CREW
+                && player != null && mob.isValidLiveTarget(player) && !player.hasVehicle()
+                && mob.getWorld() instanceof ServerWorld world
+                && loaded(world, player.getBlockPos())
+                && world.getFluidState(player.getBlockPos()).isEmpty();
+    }
+
+    static boolean isLiveWetWitness(Crossed mob, Vec3d witness) {
+        if (witness == null || !(mob.getWorld() instanceof ServerWorld world)) { return false; }
+        BlockPos feet = BlockPos.ofFloored(witness);
+        return loaded(world, feet) && world.getFluidState(feet).isIn(FluidTags.WATER);
+    }
+
+    /** Continue toward the exact last wet position, never toward dry air.
+     * Close to that position, the existing water-exit planner owns the bank. */
+    static Vec3d aimToExitWitness(Crossed mob, PlayerEntity player, Vec3d witness) {
+        if (!isDryTarget(mob, player) || !isLiveWetWitness(mob, witness)
+                || !mob.isTouchingWater() || mob.hasVehicle()
+                || !(mob.getWorld() instanceof ServerWorld world)
+                || mob.getPos().squaredDistanceTo(witness) <= MAX_LOOKAHEAD * MAX_LOOKAHEAD) {
+            return null;
+        }
+        Vec3d aim = certifiedAim(mob, world, witness);
+        // If the target reverses away from this bank, the old witness may no
+        // longer justify progress. Let the ordinary route owner reconsider.
+        return aim != null && aim.squaredDistanceTo(player.getPos())
+                < mob.getPos().squaredDistanceTo(player.getPos()) ? aim : null;
+    }
+
+    private static Vec3d certifiedAim(Crossed mob, ServerWorld world, Vec3d destination) {
         Vec3d start = mob.getPos();
-        Vec3d delta = player.getPos().subtract(start);
+        Vec3d delta = destination.subtract(start);
         double distance = delta.length();
         if (!Double.isFinite(distance)) { return null; }
         Vec3d end = distance > MAX_LOOKAHEAD
-                ? start.add(delta.multiply(MAX_LOOKAHEAD / distance)) : player.getPos();
+                ? start.add(delta.multiply(MAX_LOOKAHEAD / distance)) : destination;
         return safeWaterLine(mob, world, start, end) ? end : null;
     }
 
