@@ -113,6 +113,45 @@ cadence candidate `cd652d0`, which severely worsens matched W11 allocation
 and TPS despite logical tests passing. **No release or installation** is
 authorized by these partial gains.
 
+**Exact late-terrace independent runtime obstruction:** worker13 diagnostic
+[42952409779](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952409779)
+QUALIFIED on tools-only `db75b659`, original production `1cb9e7b`, 480/480
+unchanged measured frames, 64 original Named, post-window read-only actor
+snapshot at tick863. M0 physically at `(33.70,77,-15.30)`, current body
+unobstructed/supported, 12 overlapping other entities, `sharedConflict=false`
+and no owned path; native player target and real stair-stand probes to
+`(55,77,0)`, `(54,78,0)`, `(43,83,0)` all return the **same one-node partial
+at `(33,77,-16)`**. World VoxelShape checks for all x34..56 and z−18,−17,−16
+show actual full-cube stone/ore/dirt at actor-head y78; z−15 remains blocked
+through x54. The apparent clear lower patch x55..56 is disconnected. Thus
+there is no valid natural side approach, even in an observed actor without
+shared lease conflict; **no staging/lease relaxation** is supported. This
+late hillside issue is independent of earlier `FRONT_WALL` topout witness
+loss at y84→83 when the moving player steps onto terrace stairs. Worker10's
+lease run42951050616 ended before its intended logging ticks and does not
+prove a lease owner, source or TTL. Future work must test physically legal
+terrain traversal or certified crown ascent, not invent a route through rock.
+
+**Independent physically usable completed-stair follower reuse, not a crowd
+solution:** source `1c3f36257d7aacb3b6706fa1f2d1444ae2203fb9`, isolated
+from production `98f5269`, adds bounded Goal-owned recognition of an existing
+monotonic cobblestone staircase only when a fresh **complete safe vanilla**
+path to its supported upper stand exists, retaining exactly owned request,
+target and terrain region/revision and retiring at real touchdown. Focused
+[42952336162](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952336162)
+2/2 autonomous physical tests passed, including two actual followers topout
+at t546/t566 and a blocked-geometry revocation negative. Full
+[42952638783](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42952638783)
+**517/517 required GameTests pass**. Exact same-host terrace AB
+[42953389277](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42953389277)
+both arms valid, near10=0/30,720, upper=0 both; control98f→candidate1c3
+TPS **7.859→8.503**, MSPT **124.279→114.632ms**, allocation
+**35.032→28.303MB/tick**, mean heap **534.6→476.3MB** improved;
+P95 **296.75→319.24ms** and P99 **438.49→498.90ms** worsened.
+These are one paired sample and zero crowd ascent. Keep candidate isolated
+while solving the actual entry obstruction. Initial attempt42953255123 was
+invalid preflight from abbreviated SHA and ran no physical arm.
+
 Working branch: `cloud/p43-exhausted-budget-cadence-20261110` (successor to
 `cloud/p43-pursuit-combined-20261110`). This is an integrated
 engineering candidate, not a release. All Java/Minecraft qualification in this
