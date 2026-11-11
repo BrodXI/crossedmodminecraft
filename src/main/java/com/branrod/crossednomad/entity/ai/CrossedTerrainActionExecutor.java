@@ -1824,11 +1824,27 @@ final class CrossedTerrainActionExecutor {
 				}
 
 				if (!CrossedWorldModificationPolicy.canPlace(world, base, placement, this.mob)) {
+					if (Boolean.getBoolean("crossed_nomad.w11_perf")) {
+						com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+								"[FW5] tick={} mob={} base={} actorBox={} stateAllowed={} vanillaPlace={} entities={}",
+								now, this.mob.getId(), base, this.mob.getBoundingBox(),
+								CrossedWorldModificationPolicy.canPlaceAfterActorMoves(world, base, placement, this.mob),
+								world.canPlace(placement, base, net.minecraft.block.ShapeContext.of(this.mob)),
+								world.getOtherEntities(this.mob, new Box(base), e -> true).stream()
+										.map(e -> e.getId() + ":" + e.getType() + ":collidable=" + e.isCollidable()
+												+ ":canHit=" + e.canHit() + ":alive=" + e.isAlive()
+												+ ":" + e.getBoundingBox()).toList());
+					}
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 					return;
 				}
 				Crossed materialOwner = this.mob.consumeConstructionMaterial();
 				if (materialOwner == null) {
+					if (Boolean.getBoolean("crossed_nomad.w11_perf")) {
+						com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+								"[FW5] tick={} mob={} base={} materialOwner=null blocks={}",
+								now, this.mob.getId(), base, this.mob.getBuildBlocksAvailable());
+					}
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 					return;
 				}
