@@ -17,6 +17,8 @@ on:
           - w11
           - w11-pair
           - flat64-pair
+          - water64-pair
+          - terrace64-bounded-pair
           - natural-mountain
           - natural-dark
           - natural-birch
@@ -52,7 +54,7 @@ concurrency:
 
 jobs:
   source-locked-64-named:
-    if: inputs.scenario != 'w11-pair' && inputs.scenario != 'flat64-pair'
+    if: ${{ !endsWith(inputs.scenario, '-pair') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -122,7 +124,7 @@ jobs:
           retention-days: 7
 
   matched-physical:
-    if: inputs.scenario == 'w11-pair' || inputs.scenario == 'flat64-pair'
+    if: endsWith(inputs.scenario, '-pair')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -146,10 +148,18 @@ jobs:
           case "$PAIR_SCENARIO" in
             w11-pair) runner=w11 ;;
             flat64-pair) runner=flat64 ;;
+            water64-pair) runner=water64 ;;
+            terrace64-bounded-pair) runner=terrace64_bounded ;;
             *) exit 1 ;;
           esac
           git fetch --no-tags --depth=1 origin "$CONTROL_SHA" "$CANDIDATE_SHA"
           git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- "tools/cloud64/run_$runner.py" tools/cloud64/run_cloud64.py tools/cloud64/rcon_client.py "tools/cloud64/$runner" "tools/cloud64/test_$runner.py" build.gradle settings.gradle gradle.properties gradle/wrapper gradlew
+          if [[ "$runner" == water64 || "$runner" == terrace64_bounded ]]; then
+            git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- tools/cloud64/run_w11.py tools/cloud64/w11 tools/cloud64/test_w11.py
+          fi
+          if [[ "$runner" == terrace64_bounded ]]; then
+            git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- tools/cloud64/run_terrace64.py tools/cloud64/test_terrace64.py research/p43-research-evidence-text-20261109.tar.gz
+          fi
           pair_root="$RUNNER_TEMP/crossed-$runner-pair-$GITHUB_RUN_ID"
           mkdir -p "$pair_root" paired-evidence
           git worktree add --detach "$pair_root/control" "$CONTROL_SHA"
@@ -178,6 +188,8 @@ jobs:
             (
               set -e
               cd "$root"
+              # Each arm is explicitly pinned to its own full source commit, not the workflow ref.
+              if [[ "$arm" == control ]]; then export GITHUB_SHA="$CONTROL_SHA"; else export GITHUB_SHA="$CANDIDATE_SHA"; fi
               chmod +x gradlew
               python3 "tools/cloud64/run_$PAIR_RUNNER.py" --verify-only
               python3 -m unittest discover -s tools/cloud64 -p "test_$PAIR_RUNNER.py"

@@ -5,6 +5,8 @@ from pathlib import Path
 
 import run_w11 as w11
 import run_flat64 as flat64
+import run_water64 as water64
+import run_terrace64_bounded as terrace64_bounded
 
 
 METRICS = (
@@ -18,6 +20,13 @@ METRICS = (
 def scenario_contract(scenario):
     if scenario == "w11":
         return w11, "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", METRICS
+    if scenario == "terrace64_bounded":
+        return terrace64_bounded, "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", METRICS
+    if scenario == "water64":
+        keys = tuple(k for k in METRICS if k not in ("upper_ground_pairs", "gc_count_delta", "gc_ms_delta"))
+        keys += ("actors_entered_water", "actors_swim_active", "actors_exited_after_water",
+                 "actors_never_near10", "runner_travel", "runner_swimming_ticks")
+        return water64, "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", keys
     w11.check(scenario == "flat64", "Unknown paired scenario")
     return flat64, "flat64-preclose-metrics.json", "flat64-verdict.json", "clean_shutdown", tuple(
         "flat_ground_pairs" if key == "upper_ground_pairs" else key for key in METRICS)
@@ -28,13 +37,25 @@ def read_arm(root, expected_sha, scenario="w11"):
     measured = json.loads((root / measured_name).read_text(encoding="utf8"))
     receipt = measured["source_lock"]
     w11.check(receipt["unmodified_source"]["commit"] == expected_sha, "Wrong arm commit")
-    w11.check(receipt["asset_locks"] == runner.LOCKS, "Wrong fixture lock")
+    exact_scenario = scenario in ("water64", "terrace64_bounded")
+    base = w11 if exact_scenario else runner
+    w11.check(receipt["asset_locks"] == base.LOCKS, "Wrong fixture lock")
+    if exact_scenario:
+        w11.check(receipt["checked_out_source"]["commit"] == expected_sha, "Wrong checked-out source lock")
+        w11.check(receipt["original_fixture"] == runner.LOCK, "Wrong scenario fixture lock")
+        fixture_sha = runner.LOCK["fixture_sha256"]
+        w11.check(receipt["actual_fixture_sha256"] == fixture_sha and
+                  w11.cloud.sha((root / "fixture" / "fixture.py").read_bytes()) == fixture_sha,
+                  "Staged scenario fixture hash mismatch")
     w11.check(measured[shutdown_key] is False, "Invalid pre-shutdown verdict")
     w11.check(all(w11.cloud.sha((root / n).read_bytes()) == measured["raw_sha256"][n]
-                  for n in runner.NAMES), "Raw arm evidence hash mismatch")
+                  for n in base.NAMES), "Raw arm evidence hash mismatch")
     w11.check(w11.cloud.sha((root / "server.jfr").read_bytes()) == measured["jfr_sha256"],
               "Arm JFR hash mismatch")
     actual = runner.summarize(root, root / "fixture")
+    w11.check(actual["fixture_qualified"] == measured["fixture_qualified"], "Recomputed qualification differs")
+    if scenario == "water64":
+        w11.check(actual["phases"] == measured["phases"], "Recomputed water phase metrics differ")
     for key in keys:
         if key in actual:
             w11.check(actual[key] == measured[key], "Recomputed arm metric differs: " + key)
@@ -43,10 +64,11 @@ def read_arm(root, expected_sha, scenario="w11"):
     if final.is_file():
         verdict = json.loads(final.read_text(encoding="utf8"))
         w11.check(verdict == dict(measured, **{shutdown_key: True}), "Final verdict differs from measured arm")
-        qualified = (root / "arm-exit-code.txt").read_text().strip() == "0"
+        qualified = actual["fixture_qualified"] and (root / "arm-exit-code.txt").read_text().strip() == "0"
     return {"sha": expected_sha, "source_tree": receipt["unmodified_source"]["active_source_tree_sha256"],
             "fixture_sha": receipt["actual_fixture_sha256"], "qualified": qualified,
-            "metrics": {key: measured[key] for key in keys}}
+            "metrics": {key: measured[key] for key in keys},
+            **({"phases": actual["phases"]} if scenario == "water64" else {})}
 
 
 def compare(root, control_sha, candidate_sha, order, scenario="w11"):
@@ -60,6 +82,9 @@ def compare(root, control_sha, candidate_sha, order, scenario="w11"):
               "interpretation": "One same-host pair, not proof of repeatability or promotion."}
     if qualified:
         result["candidate_minus_control"] = {key: b["metrics"][key] - a["metrics"][key] for key in a["metrics"]}
+        if scenario == "water64":
+            result["phase_near10_fraction_delta"] = {p: b["phases"][p]["near10_fraction"] - a["phases"][p]["near10_fraction"]
+                                                    for p in a["phases"]}
     return result
 
 
@@ -69,7 +94,7 @@ if __name__ == "__main__":
     p.add_argument("control_sha")
     p.add_argument("candidate_sha")
     p.add_argument("order", choices=("AB", "BA"))
-    p.add_argument("--scenario", choices=("w11", "flat64"), default="w11")
+    p.add_argument("--scenario", choices=("w11", "flat64", "water64", "terrace64_bounded"), default="w11")
     a = p.parse_args()
     result = compare(a.root, a.control_sha, a.candidate_sha, a.order, a.scenario)
     (a.root / "pair-summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf8")
