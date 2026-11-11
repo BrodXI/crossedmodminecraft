@@ -36,6 +36,11 @@ final class NamedCrewP43FrontWallCrownGameTests {
         }
 
         BlockPos start = new BlockPos(5, 2, 10);
+        int plateauFeetY = c.getAbsolutePos(new BlockPos(0, 9, 0)).getY();
+        int stairFeetY = c.getAbsolutePos(new BlockPos(0, 8, 0)).getY();
+        int stairMinX = c.getAbsolutePos(new BlockPos(31, 8, 10)).getX();
+        int crownMaxX = c.getAbsolutePos(new BlockPos(30, 9, 10)).getX();
+        double stairTargetX = c.getAbsolute(new Vec3d(31.5D, 8.0D, 10.5D)).x;
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(29.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
         player.setInvulnerable(true);
@@ -77,7 +82,8 @@ final class NamedCrewP43FrontWallCrownGameTests {
 
         c.runAtEveryTick(() -> {
             int tick = (int) c.getTick();
-            if (player.getBlockPos().getY() <= 8 && player.getPos().x >= 31.0D && player.isOnGround()) {
+            if (player.getBlockPos().getY() == stairFeetY && player.getBlockPos().getX() >= stairMinX
+                    && player.isOnGround()) {
                 playerReachedLowerStep[0] = true;
             }
             for (Map<String, Object> event : mob.getTraversalGoal().p43DrainGameTestEvents()) {
@@ -88,16 +94,16 @@ final class NamedCrewP43FrontWallCrownGameTests {
                 String type = String.valueOf(event.get("type"));
                 int expanded = event.get("expandedNodes") instanceof Number number
                         ? number.intValue() : Integer.MIN_VALUE;
-                if ("RESULT".equals(type) && objectiveY == 9 && expanded >= 0 && firstCrownPlanTick[0] < 0) {
+                if ("RESULT".equals(type) && objectiveY == plateauFeetY && expanded >= 0 && firstCrownPlanTick[0] < 0) {
                     firstCrownPlanTick[0] = tick;
                     CrossedNomad.LOGGER.info("P43_CROWN_Y9_CERT tick={} nodes={} snapshot={}",
                             tick, expanded, event.get("snapshot"));
                 }
-                if (playerReachedLowerStep[0] && objectiveY == 8 && "ADMITTED".equals(type)) {
+                if (playerReachedLowerStep[0] && objectiveY == stairFeetY && "ADMITTED".equals(type)) {
                     lowerAdmitted[0]++;
-                } else if (playerReachedLowerStep[0] && objectiveY == 8 && "DENIED".equals(type)) {
+                } else if (playerReachedLowerStep[0] && objectiveY == stairFeetY && "DENIED".equals(type)) {
                     lowerDenied[0]++;
-                } else if (playerReachedLowerStep[0] && objectiveY == 8 && "RESULT".equals(type)) {
+                } else if (playerReachedLowerStep[0] && objectiveY == stairFeetY && "RESULT".equals(type)) {
                     lowerResults[0]++;
                     lowerPlanNodes[0] = expanded;
                     lowerSnapshot[0] = String.valueOf(event.get("snapshot"));
@@ -108,14 +114,16 @@ final class NamedCrewP43FrontWallCrownGameTests {
 
             // The player starts moving only after the real AI has certified the
             // seven-high wall at y9. Every subsequent block is reached by SELF motion.
-            if (firstCrownPlanTick[0] >= 0 && player.getBlockPos().getY() > 8
-                    && player.getPos().x < 31.5D) {
+            if (firstCrownPlanTick[0] >= 0 && player.getBlockPos().getY() > stairFeetY
+                    && player.getPos().x < stairTargetX) {
                 movingPlayer[0] = true;
             }
-            if (movingPlayer[0] && player.getBlockPos().getY() > 8 && player.getPos().x < 31.5D) {
+            if (movingPlayer[0] && player.getBlockPos().getY() > stairFeetY
+                    && player.getPos().x < stairTargetX) {
                 player.move(MovementType.SELF, new Vec3d(.22D, -.08D, 0.0D));
             }
-            if (player.getBlockPos().getY() <= 8 && player.getPos().x >= 31.0D && player.isOnGround()) {
+            if (player.getBlockPos().getY() == stairFeetY && player.getBlockPos().getX() >= stairMinX
+                    && player.isOnGround()) {
                 playerReachedLowerStep[0] = true;
                 movingPlayer[0] = false;
             }
@@ -131,8 +139,8 @@ final class NamedCrewP43FrontWallCrownGameTests {
                 firstConstructionTick[0] = tick;
             }
             if (playerReachedLowerStep[0] && upperCrownTick[0] < 0 && mob.isOnGround()
-                    && mob.getBlockPos().getY() >= c.getAbsolutePos(new BlockPos(6, 9, 10)).getY()
-                    && mob.getBlockPos().getX() <= c.getAbsolutePos(new BlockPos(30, 9, 10)).getX()) {
+                    && mob.getBlockPos().getY() >= plateauFeetY
+                    && mob.getBlockPos().getX() <= crownMaxX) {
                 upperCrownTick[0] = tick;
             }
             if (upperCrownTick[0] >= 0 && nearPlayerTick[0] < 0
