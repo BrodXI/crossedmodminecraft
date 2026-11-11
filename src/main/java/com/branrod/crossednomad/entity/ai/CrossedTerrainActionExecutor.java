@@ -555,16 +555,33 @@ final class CrossedTerrainActionExecutor {
 					waterExitVerticalVelocity(steeringPhase, velocity.y),
 					correctionZ);
 		} else if (steeringPhase == WaterExitSteeringPhase.CROSS_AFTER_ASCENT) {
-			Vec3d velocity = this.mob.getVelocity();
 			// Once a swimmer rises above a full-block bank, vanilla water buoyancy
 			// disappears before its body has crossed the ledge. Hold a small bounded
 			// upward component for this single horizontal segment so gravity cannot pull
-			// it back into the pool at the block boundary.
-			this.mob.setVelocity(
-					velocity.x,
-					waterExitVerticalVelocity(steeringPhase, velocity.y),
-					velocity.z);
+			// it back into the pool at the block boundary. Once the entire real body
+			// is over a freshly certified dry landing, let gravity settle it onto the
+			// stand instead of lifting it beyond the arrival-height tolerance.
+			if (!isFullyOverDryWaterExitLanding(destination, destinationY)) {
+				Vec3d velocity = this.mob.getVelocity();
+				this.mob.setVelocity(
+						velocity.x,
+						waterExitVerticalVelocity(steeringPhase, velocity.y),
+						velocity.z);
+			}
 		}
+	}
+
+	private boolean isFullyOverDryWaterExitLanding(BlockPos destination, double standY) {
+		if (this.mob.isTouchingWater() || this.mob.getY() < standY
+				|| !isLiveStandStaticallySafe(destination)
+				|| Math.abs(getStandY(destination) - standY) > 0.001D) {
+			return false;
+		}
+		// Fully supported inside this one verified stand cell. Any footprint still
+		// over the wet lip retains its original upward crossing assistance.
+		Box body = this.mob.getBoundingBox();
+		return body.minX >= destination.getX() && body.maxX <= destination.getX() + 1.0D
+				&& body.minZ >= destination.getZ() && body.maxZ <= destination.getZ() + 1.0D;
 	}
 
 	/** One-tick movement grant, not a route or a new movement owner. */
