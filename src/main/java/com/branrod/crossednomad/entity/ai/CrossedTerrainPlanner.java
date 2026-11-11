@@ -1038,7 +1038,7 @@ final class CrossedTerrainPlanner {
 					if (!work.tryConsume() || !solidWallCell(terrain.cell(next.offset(face).down()))
 							|| !solidWallCell(terrain.cell(next.offset(face)))) { valid = false; break; }
 					if (!work.tryConsume() || !addTransition(terrain, queue, labels, top, next, MoveKind.UP,
-							objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) { valid = false; break; }
+							objective, start, stair, forbidden, generated, Integer.MIN_VALUE, i == 0)) { valid = false; break; }
 					top = queue.poll();
 					if (top == null || top.incomingActions().size() != 2
 							|| top.incomingActions().getFirst().type() != ActionType.PLACE_STEP
@@ -1048,7 +1048,7 @@ final class CrossedTerrainPlanner {
 				BlockPos entry = top.feet().offset(face).up();
 				if (!work.tryConsume() || !solidWallCell(terrain.cell(entry.down()))
 						|| !addTransition(terrain, queue, labels, top, entry, MoveKind.UP,
-								objective, start, stair, forbidden, generated, Integer.MIN_VALUE)) { continue; }
+								objective, start, stair, forbidden, generated, Integer.MIN_VALUE, false)) { continue; }
 				Node landing = queue.poll();
 				if (landing == null || landing.incomingActions().size() != 1
 						|| landing.incomingActions().getFirst().type() != ActionType.MOVE) { continue; }
@@ -1371,8 +1371,8 @@ final class CrossedTerrainPlanner {
 				for (int directionIndex = 0; directionIndex < HORIZONTAL_DIRECTIONS.length; directionIndex++) {
 					Direction direction = orderedDirectionAt(directionOrder, directionIndex);
 					BlockPos horizontal = current.feet().offset(direction);
-					addTransition(terrain, open, bestLabels, current, horizontal, MoveKind.LEVEL, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY);
-					addTransition(terrain, open, bestLabels, current, horizontal.up(), MoveKind.UP, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY);
+					addTransition(terrain, open, bestLabels, current, horizontal, MoveKind.LEVEL, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY, false);
+					addTransition(terrain, open, bestLabels, current, horizontal.up(), MoveKind.UP, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY, false);
 
 				int maximumDrop = Math.min(Math.max(0, capabilities.maxSafeDrop()), Math.max(0, capabilities.verticalRange()));
 
@@ -1381,7 +1381,7 @@ final class CrossedTerrainPlanner {
 					// Consider every safe landing. Stopping at the first syntactically valid
 					// drop made builders place an unnecessary one-block-lower ledge instead
 					// of noticing natural ground two or three blocks below it.
-						addTransition(terrain, open, bestLabels, current, lower, MoveKind.DOWN, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY);
+						addTransition(terrain, open, bestLabels, current, lower, MoveKind.DOWN, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY, false);
 				}
 			}
 
@@ -1705,7 +1705,8 @@ final class CrossedTerrainPlanner {
 			Capabilities capabilities,
 			Set<TerrainActionKey> forbiddenActions,
 			SearchBudget generationBudget,
-			int inheritedPillarBaseY) {
+			int inheritedPillarBaseY,
+			boolean firstFrontWallStairStep) {
 		if (!insideBounds(stand, searchStart, capabilities) || current.feet().equals(stand)) {
 			return false;
 		}
@@ -1837,7 +1838,8 @@ final class CrossedTerrainPlanner {
 
 			if (!canPlace
 					|| placements >= capabilities.maxPlacements()
-					|| !floor.buildable()
+					|| (!floor.buildable() && !(firstFrontWallStairStep
+							&& terrain.centeredFirstStairBuildable(current.feet(), stand.down())))
 					|| terrain.blockOccupied(stand.down())
 					// A lower ledge is reachable one block below the current edge. Deeper
 					// placements would let the search place blocks several metres away and
@@ -4912,6 +4914,11 @@ final class CrossedTerrainPlanner {
 			return cell(blockPos).buildable();
 		}
 
+		/** Exact first front-wall step after the actor physically centers on its current source. */
+		default boolean centeredFirstStairBuildable(BlockPos source, BlockPos support) {
+			return false;
+		}
+
 		/**
 		 * Validates a mob-sized body against real collision geometry at a stable
 		 * standing height. Synthetic test views and virtual edits use the discrete
@@ -6384,6 +6391,33 @@ final class CrossedTerrainPlanner {
 					blockPos,
 					Blocks.COBBLESTONE.getDefaultState(),
 					this.mob);
+		}
+
+		@Override
+		public boolean centeredFirstStairBuildable(BlockPos source, BlockPos support) {
+			// Only a builder overlapping its own adjacent first support may use this
+			// planning proof. The exact executor already centers before starting work.
+			if (!this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+					|| !source.equals(this.mob.getBlockPos()) || source.getY() != support.getY()
+					|| Math.abs(source.getX() - support.getX()) + Math.abs(source.getZ() - support.getZ()) != 1
+					|| !isLoaded(support) || !isDiscreteStandValid(source)
+					|| Math.abs(this.mob.getY() - source.getY()) > 0.05D) {
+				return false;
+			}
+			Box block = new Box(support);
+			Box body = this.mob.getBoundingBox();
+			double dx = source.getX() + 0.5D - this.mob.getX();
+			double dz = source.getZ() + 0.5D - this.mob.getZ();
+			if (!body.intersects(block) || body.offset(dx, 0.0D, dz).intersects(block)
+					|| this.world.getBlockCollisions(this.mob,
+							body.contract(0.01D).stretch(dx, 0.0D, dz)).iterator().hasNext()) {
+				return false;
+			}
+			// Same exact vanilla entity intersection check as placement, excluding
+			// only the builder that must first move clear. No other Named is ignored.
+			return this.world.doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(block))
+					&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob);
 		}
 
 		private Cell classify(BlockPos pos) {
