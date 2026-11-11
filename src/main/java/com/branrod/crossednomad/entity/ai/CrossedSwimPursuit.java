@@ -98,6 +98,15 @@ final class CrossedSwimPursuit {
         return false;
     }
 
+    /** A local exit executor may reuse this geometry check, not target authority. */
+    static boolean isCertifiedWetExitSegment(Crossed mob, Vec3d end) {
+        return mob.isTouchingWater() && !mob.hasVehicle()
+                && mob.getWorld() instanceof ServerWorld world
+                && isLiveWetWitness(mob, mob.getPos())
+                && mob.getPos().squaredDistanceTo(end) <= MAX_LOOKAHEAD * MAX_LOOKAHEAD
+                && safeWaterLine(mob, world, mob.getPos(), end);
+    }
+
     private static boolean safeWaterLine(Crossed mob, ServerWorld world, Vec3d start, Vec3d end) {
         Vec3d delta = end.subtract(start);
         int steps = Math.max(1, (int) Math.ceil(delta.length() / 0.35));
