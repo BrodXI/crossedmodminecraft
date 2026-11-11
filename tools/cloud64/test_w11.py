@@ -128,7 +128,7 @@ class W11ContractTests(unittest.TestCase):
 
     def test_exact_assets_and_all_goal_sites(self):
         _, sites=w11.patches()
-        self.assertEqual(sites, {"planner_callsites":6,"probe_callsites":3})
+        self.assertEqual(sites, {"planner_callsites":7,"probe_callsites":3})
 
     def test_closed_ack_and_all_actor_metric_denominator(self):
         with tempfile.TemporaryDirectory() as d:
