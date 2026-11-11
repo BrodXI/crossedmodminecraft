@@ -44,6 +44,7 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
         int upperY=c.getAbsolutePos(new BlockPos(6,9,12)).getY(), wallX=c.getAbsolutePos(new BlockPos(6,9,12)).getX();
         int[] committed={0}, builderUpper={-1}, aUpper={-1}, bUpper={-1}, released={-1};
         boolean[] returning={false};
+        boolean[] lowerAdmissionWitness={false,false};
         BlockPos localDeck=c.getAbsolutePos(new BlockPos(6,9,12));
         double farX=c.getAbsolute(new Vec3d(70.5,9,12.5)).x;
         double returnX=c.getAbsolute(new Vec3d(66.5,9,12.5)).x;
@@ -102,6 +103,18 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
                 c.assertTrue(prefix==6&&landed[5],"builder reached deck without six real stair touchdowns");
                 c.assertTrue(builder.getBuildBlocksAvailable()==initialMaterial-6,"six supports must consume six materials");
                 builderUpper[0]=tick;
+                // Preserve the original builder arena until its six real supports
+                // are paid and physically traversed. Then complete the surrounding
+                // floor strip so a follower's lower route cannot leave the fixture
+                // and fall onto the underlying superflat world. No ascent support
+                // or deck is added here.
+                for(int x=0;x<=91;x++) for(int z=0;z<=14;z++) {
+                    c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+                    c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+                    if(x==0||x==91||z==0||z==14) for(int y=2;y<=4;y++) {
+                        c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+                    }
+                }
                 CrossedNomad.LOGGER.info("W12_FAR_STAIR_BUILDER_TOP tick={} builder={} player={}",tick,builder.getPos(),player.getPos());
             }
             if(builderUpper[0]<0&&tick>=480)c.throwGameTestException("stair builder failed top-out: prefix="+prefix+" actor="+builder.getPos()+" action="+builder.getTerrainDebugSummary());
@@ -115,11 +128,29 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
                     CrossedNomad.LOGGER.info("W12_FAR_STAIR_WITNESS tick={} actor={} player={} local={} far={} safe={}",tick,follower.getPos(),player.getPos(),describe(local),describe(distant),safe);
                     c.assertTrue(safe,"FIXTURE_INVALID: no complete safe vanilla path to actual upper deck");
                     c.assertTrue(distant==null || !distant.reachesTarget(),"FIXTURE_INVALID: live target is still inside native complete path horizon");
-                    emptyMaterial(follower);follower.setAiDisabled(false);follower.setTarget(player);
+                    // Initialize the same empty budget at actual release, rather
+                    // than leaving an old recovery timer from the builder phase.
+                    follower.refreshBuildBlockBudget();emptyMaterial(follower);
+                    follower.setAiDisabled(false);follower.setTarget(player);
                 }
                 released[0]=tick;
             }
             if(released[0]>=0){
+                var followers=List.of(a,b);
+                for(int i=0;i<followers.size();i++) {
+                    var follower=followers.get(i);
+                    c.assertTrue(follower.getY()>=upperY-7-.05D,"FIXTURE_INVALID: follower left supported floor: "+follower.getPos());
+                    Path nav=follower.getNavigation().getCurrentPath();
+                    if(!lowerAdmissionWitness[i] && nav!=null && !nav.reachesTarget() && nav.getEnd()!=null
+                            && nav.getEnd().getBlockPos().getY()<upperY && follower.isOnGround()) {
+                        Path local=CrossedNaturalPathProbe.findFreshPathTo(follower,localDeck,0);
+                        if(local!=null && local.reachesTarget() && local.getEnd()!=null && local.getEnd().getBlockPos().equals(localDeck)
+                                && CrossedNavigationHelper.isEntireTerrainSafePath(follower,local,follower.getMaximumPlannedDrop())) {
+                            lowerAdmissionWitness[i]=true;
+                            CrossedNomad.LOGGER.info("W12_FAR_STAIR_LOWER_ADMISSION tick={} uuid={} actor={} player={} local={} actualNav={} route={}",tick,follower.getUuid(),follower.getPos(),player.getPos(),describe(local),describe(nav),com.branrod.crossednomad.util.CrossedTerrainCoordinator.getSharedRouteDebugSummary(follower,player.getBlockPos(),player.getUuid()));
+                        }
+                    }
+                }
                 if(tick%20==0){
                     for(var follower:List.of(a,b)){
                         Path local=CrossedNaturalPathProbe.findFreshPathTo(follower,localDeck,0);
@@ -136,7 +167,10 @@ public final class NamedCrewFarStaircaseReuseGameTests implements FabricGameTest
                     CrossedNomad.LOGGER.info("P43_STAIR_PASS builder={} followers={},{} supportCount={} travel={}",builderUpper[0],aUpper[0],bUpper[0],prefix,playerTravel[0]);
                     for(var mob:actors)mob.discard();player.discard();c.complete();
                 }
-                if(tick-released[0]>=400)c.throwGameTestException("W12_FAR_STAIR_REUSE_RED: material-empty followers failed actual completed staircase reuse after qualified distant release: "+a.getPos()+" / "+b.getPos()+" player="+player.getPos());
+                if(tick-released[0]>=400){
+                    c.assertTrue((aUpper[0]<0&&lowerAdmissionWitness[0])||(bUpper[0]<0&&lowerAdmissionWitness[1]),"FIXTURE_INVALID: no stuck follower with observed lower-path admission while a complete safe local upper path existed");
+                    c.throwGameTestException("W12_FAR_STAIR_REUSE_RED: material-empty followers failed actual completed staircase reuse after qualified distant release: "+a.getPos()+" / "+b.getPos()+" player="+player.getPos()+" upperTicks="+aUpper[0]+","+bUpper[0]);
+                }
             }
         });
     }
