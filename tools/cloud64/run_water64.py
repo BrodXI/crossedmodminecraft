@@ -65,9 +65,12 @@ def stage_telemetry(source):
         // steering component. No position, velocity or physics overrides.
         if (frames % 4 == 0) {
             double lateral = Math.max(-2.0, Math.min(2.0, (0.5-p.getZ())/1.5));
-            double yaw = Math.toDegrees(Math.atan2(-1.0, forward ? lateral : -lateral));
-            double pitch = shoreJump && !landed ? -20.0 : 0.0;
-            carpet(server,String.format(java.util.Locale.ROOT,"player V7P0 look %.3f %.3f",yaw,pitch));
+            double dz = 8.0*(forward ? lateral : -lateral);
+            double dy = shoreJump && !landed ? Math.hypot(8.0,dz)*Math.tan(Math.toRadians(20.0)) : 0.0;
+            // Carpet 1.4.147's numeric RotationArgument path forwards Vec2
+            // pitch/yaw in reverse order. Its coordinate lookAt uses EYES.
+            carpet(server,String.format(java.util.Locale.ROOT,"player V7P0 look at %.3f %.3f %.3f",
+                    p.getX()+8.0,p.getEyeY()+dy,p.getZ()+dz));
         }''')
     s = replace(s, "        SURVIVAL[f] = p.interactionManager.getGameMode() == GameMode.SURVIVAL;",
         """        SURVIVAL[f] = p.interactionManager.getGameMode() == GameMode.SURVIVAL;
