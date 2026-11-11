@@ -5476,7 +5476,8 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 							+ " goal=" + goal.getDebugSummary());
 					double[][] offsets = {{-0.18D, -0.18D}, {-0.18D, 0.18D}, {0.16D, 0.0D}};
 					for (int i = 0; i < blockers.length; i++) {
-						var b = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, context.getRelativePos(cell));
+						BlockPos local = BlockPos.ofFloored(context.getRelative(Vec3d.ofBottomCenter(cell)));
+						var b = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, local);
 						GameTestEntityAccess.restoreDefaultGoals(b);
 						GameTestEntityAccess.clearTargetGoals(b);
 						b.setPersistent();
