@@ -6,6 +6,7 @@ from pathlib import Path
 import run_w11 as w11
 import run_flat64 as flat64
 import run_water64 as water64
+import run_water64_open_bank_v2 as water64_v2
 import run_terrace64_bounded as terrace64_bounded
 
 
@@ -15,6 +16,7 @@ METRICS = (
     "mean_server_thread_alloc_bytes_per_tick", "gc_count_delta", "gc_ms_delta",
     "mean_jvm_cpu_load_fraction", "mean_machine_cpu_load_fraction",
 )
+WATER_SCENARIOS = {"water64": water64, "water64_open_bank_v2": water64_v2}
 
 
 def scenario_contract(scenario):
@@ -22,11 +24,11 @@ def scenario_contract(scenario):
         return w11, "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", METRICS
     if scenario == "terrace64_bounded":
         return terrace64_bounded, "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", METRICS
-    if scenario == "water64":
+    if scenario in WATER_SCENARIOS:
         keys = tuple(k for k in METRICS if k not in ("upper_ground_pairs", "gc_count_delta", "gc_ms_delta"))
         keys += ("actors_entered_water", "actors_swim_active", "actors_exited_after_water",
                  "actors_never_near10", "runner_travel", "runner_swimming_ticks")
-        return water64, "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", keys
+        return WATER_SCENARIOS[scenario], "w11-measured-verdict.json", "w11-verdict.json", "shutdown_qualified", keys
     w11.check(scenario == "flat64", "Unknown paired scenario")
     return flat64, "flat64-preclose-metrics.json", "flat64-verdict.json", "clean_shutdown", tuple(
         "flat_ground_pairs" if key == "upper_ground_pairs" else key for key in METRICS)
@@ -37,7 +39,7 @@ def read_arm(root, expected_sha, scenario="w11"):
     measured = json.loads((root / measured_name).read_text(encoding="utf8"))
     receipt = measured["source_lock"]
     w11.check(receipt["unmodified_source"]["commit"] == expected_sha, "Wrong arm commit")
-    exact_scenario = scenario in ("water64", "terrace64_bounded")
+    exact_scenario = scenario in WATER_SCENARIOS or scenario == "terrace64_bounded"
     base = w11 if exact_scenario else runner
     w11.check(receipt["asset_locks"] == base.LOCKS, "Wrong fixture lock")
     if exact_scenario:
@@ -54,7 +56,7 @@ def read_arm(root, expected_sha, scenario="w11"):
               "Arm JFR hash mismatch")
     actual = runner.summarize(root, root / "fixture")
     w11.check(actual["fixture_qualified"] == measured["fixture_qualified"], "Recomputed qualification differs")
-    if scenario == "water64":
+    if scenario in WATER_SCENARIOS:
         w11.check(actual["phases"] == measured["phases"], "Recomputed water phase metrics differ")
     for key in keys:
         if key in actual:
@@ -68,7 +70,7 @@ def read_arm(root, expected_sha, scenario="w11"):
     return {"sha": expected_sha, "source_tree": receipt["unmodified_source"]["active_source_tree_sha256"],
             "fixture_sha": receipt["actual_fixture_sha256"], "qualified": qualified,
             "metrics": {key: measured[key] for key in keys},
-            **({"phases": actual["phases"]} if scenario == "water64" else {})}
+            **({"phases": actual["phases"]} if scenario in WATER_SCENARIOS else {})}
 
 
 def compare(root, control_sha, candidate_sha, order, scenario="w11"):
@@ -82,7 +84,7 @@ def compare(root, control_sha, candidate_sha, order, scenario="w11"):
               "interpretation": "One same-host pair, not proof of repeatability or promotion."}
     if qualified:
         result["candidate_minus_control"] = {key: b["metrics"][key] - a["metrics"][key] for key in a["metrics"]}
-        if scenario == "water64":
+        if scenario in WATER_SCENARIOS:
             result["phase_near10_fraction_delta"] = {p: b["phases"][p]["near10_fraction"] - a["phases"][p]["near10_fraction"]
                                                     for p in a["phases"]}
     return result
@@ -94,7 +96,7 @@ if __name__ == "__main__":
     p.add_argument("control_sha")
     p.add_argument("candidate_sha")
     p.add_argument("order", choices=("AB", "BA"))
-    p.add_argument("--scenario", choices=("w11", "flat64", "water64", "terrace64_bounded"), default="w11")
+    p.add_argument("--scenario", choices=("w11", "flat64", "terrace64_bounded", *WATER_SCENARIOS), default="w11")
     a = p.parse_args()
     result = compare(a.root, a.control_sha, a.candidate_sha, a.order, a.scenario)
     (a.root / "pair-summary.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf8")
