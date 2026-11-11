@@ -1208,6 +1208,34 @@ final class CrossedTerrainPlanner {
 					+ ((long) end.getZ() - source.getZ()) * face.getOffsetZ() > 0;
 	}
 
+	/** Live proof that an adjacent full support is blocked only by the builder,
+	 * and that the builder can physically center on its original grounded stand. */
+	static boolean canCenterForAdjacentStepSupport(Crossed mob, BlockPos source, BlockPos support) {
+		if (!(mob.getWorld() instanceof ServerWorld world)
+				|| !mob.isOnGround() || mob.isInFluid() || mob.hasVehicle()
+				|| !source.equals(mob.getBlockPos()) || source.getY() != support.getY()
+				|| Math.abs(source.getX() - support.getX()) + Math.abs(source.getZ() - support.getZ()) != 1
+				|| !world.isChunkLoaded(new ChunkPos(source).toLong())
+				|| !world.isChunkLoaded(new ChunkPos(support).toLong())
+				|| Math.abs(mob.getY() - source.getY()) > 0.05D
+				|| CrossedTerrainGeometry.findStandY(world, source, mob.getWidth()) != source.getY()) {
+			return false;
+		}
+		Box block = new Box(support);
+		Box body = mob.getBoundingBox();
+		double dx = source.getX() + 0.5D - mob.getX();
+		double dz = source.getZ() + 0.5D - mob.getZ();
+		if (!body.intersects(block) || body.offset(dx, 0.0D, dz).intersects(block)
+				|| world.getBlockCollisions(mob, body.contract(0.01D).stretch(dx, 0.0D, dz)).iterator().hasNext()) {
+			return false;
+		}
+		// The ordinary full placement check still runs after the actor moves.
+		// This collision proof excludes only the builder, never another Named.
+		return world.doesNotIntersectEntities(mob, VoxelShapes.cuboid(block))
+				&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+						world, support, Blocks.COBBLESTONE.getDefaultState(), mob);
+	}
+
 	private static Optional<TerrainPlan> findPlanSinglePass(
 			TerrainView terrain,
 			BlockPos start,
@@ -6395,29 +6423,7 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public boolean centeredFirstStairBuildable(BlockPos source, BlockPos support) {
-			// Only a builder overlapping its own adjacent first support may use this
-			// planning proof. The exact executor already centers before starting work.
-			if (!this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
-					|| !source.equals(this.mob.getBlockPos()) || source.getY() != support.getY()
-					|| Math.abs(source.getX() - support.getX()) + Math.abs(source.getZ() - support.getZ()) != 1
-					|| !isLoaded(support) || !isDiscreteStandValid(source)
-					|| Math.abs(this.mob.getY() - source.getY()) > 0.05D) {
-				return false;
-			}
-			Box block = new Box(support);
-			Box body = this.mob.getBoundingBox();
-			double dx = source.getX() + 0.5D - this.mob.getX();
-			double dz = source.getZ() + 0.5D - this.mob.getZ();
-			if (!body.intersects(block) || body.offset(dx, 0.0D, dz).intersects(block)
-					|| this.world.getBlockCollisions(this.mob,
-							body.contract(0.01D).stretch(dx, 0.0D, dz)).iterator().hasNext()) {
-				return false;
-			}
-			// Same exact vanilla entity intersection check as placement, excluding
-			// only the builder that must first move clear. No other Named is ignored.
-			return this.world.doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(block))
-					&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
-							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob);
+			return isDiscreteStandValid(source) && canCenterForAdjacentStepSupport(this.mob, source, support);
 		}
 
 		private Cell classify(BlockPos pos) {
