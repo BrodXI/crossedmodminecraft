@@ -1003,6 +1003,7 @@ final class CrossedTerrainPlanner {
 		if (rise < 1 || rise > caps.verticalRange() || rise > caps.maxPlacements()
 				|| rise > caps.maxActions()
 				|| exceedsManhattanHorizon(dx, dz, horizon)) {
+			fwDiagnostic("BOUNDS", start, objective, "horizon=" + horizon + " rise=" + rise);
 			return Optional.empty();
 		}
 		// This shortcut is specifically an exterior wall ascent, not a free-standing
@@ -1025,6 +1026,7 @@ final class CrossedTerrainPlanner {
 		if (!besideWall || !floor.loaded() || !floor.solid() || floor.hazardous()
 				|| !feet.loaded() || !feet.passable() || feet.hazardous()
 				|| !head.loaded() || !head.passable() || head.hazardous() || !terrain.bodyClear(start)) {
+			fwDiagnostic("SOURCE", start, objective, "beside=" + besideWall);
 			return Optional.empty();
 		}
 		// The same bounded direct-vertical allowance used by the existing retry.
@@ -1039,7 +1041,7 @@ final class CrossedTerrainPlanner {
 		SearchBudget generated = new SearchBudget(rise);
 		for (int step = 0; step < rise; step++) {
 			if (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
-					objective, start, pillar, forbidden, generated)) { return Optional.empty(); }
+					objective, start, pillar, forbidden, generated)) { fwDiagnostic("PILLAR", start, objective, "step=" + step + " occupied=" + terrain.blockOccupied(top.feet()) + " next=" + terrain.occupied(top.feet().up())); return Optional.empty(); }
 			top = queue.poll();
 			if (top == null) { return Optional.empty(); }
 		}
@@ -1062,7 +1064,7 @@ final class CrossedTerrainPlanner {
 					break;
 				}
 			}
-			if (!fullFace) { continue; }
+			if (!fullFace) { fwDiagnostic("FACE", start, objective, face); continue; }
 			for (Direction direction : route) {
 				if (!work.tryConsume()) { return Optional.empty(); }
 				BlockPos next = cursor.offset(direction);
@@ -1074,7 +1076,7 @@ final class CrossedTerrainPlanner {
 						|| !nextHead.loaded() || !nextHead.passable() || nextHead.hazardous()
 						|| terrain.occupied(next) || !terrain.bodyClear(next, top.placed(), top.broken(), top.opened())
 						|| !terrain.landTransitionClear(cursor, next, top.placed(), top.broken(), top.opened())
-						|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
+						|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { fwDiagnostic("WALK", start, objective, next); break; }
 				cursor = next;
 				if (isVirtualGoal(terrain, cursor, objective, caps, top.placed(), top.broken(), top.opened())) {
 					return Optional.of(reconstruct(top, start, objective, outerWork.totalUsed(), false));
@@ -1082,6 +1084,12 @@ final class CrossedTerrainPlanner {
 			}
 		}
 		return Optional.empty();
+	}
+
+	private static void fwDiagnostic(String stage, BlockPos start, BlockPos objective, Object detail) {
+		if (Boolean.getBoolean("crossed_nomad.w11_perf")) {
+			com.branrod.crossednomad.CrossedNomad.LOGGER.info("[FWGEOM] stage={} start={} target={} detail={}", stage, start, objective, detail);
+		}
 	}
 
 	/** Read-only proof. Caller must hold a planner slot and separately admit fresh natural probes. */

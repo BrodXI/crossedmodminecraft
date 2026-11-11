@@ -202,6 +202,13 @@ public final class CrossedTraversalGoal extends Goal {
 	private long freshProbeCount;
 	private BlockPos frontWallWitnessStand;
 	private TraversalObjective frontWallWitnessObjective;
+	private int frontWallTraceBits;
+	private void frontWallTrace(int bit, String stage, TraversalObjective target, long now) {
+		if (!Boolean.getBoolean("crossed_nomad.w11_perf") || (frontWallTraceBits & bit) != 0) { return; }
+		frontWallTraceBits |= bit;
+		CrossedNomad.LOGGER.info("[FWTRACE] stage={} tick={} mob={} pos={} target={} confirmed={}", stage, now,
+				this.mob.getId(), this.mob.getPos(), target.position(), this.escalation.isConfirmed());
+	}
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -1055,6 +1062,7 @@ public final class CrossedTraversalGoal extends Goal {
 								&& highestRemainingPathNodeY(fresh) <= this.mob.getBlockPos().getY())
 						&& !isConstructionContinuation(fresh, this.constructionContinuationStand)) {
 					frontWallPlan = certifyFrontWallPreference(world, next, now);
+					if (frontWallPlan != null) { frontWallTrace(16, "CERTIFIED", next, now); }
 					if (frontWallPlan != null && usefulPartial) {
 						// The incomplete lower route cannot reach the live player, while this
 						// current stand has a complete certified upper approach. Only the
@@ -1067,6 +1075,7 @@ public final class CrossedTraversalGoal extends Goal {
 						this.frontWallWitnessStand = frontWallPlan.start();
 						this.frontWallWitnessObjective = next;
 						usefulPartial = false;
+						frontWallTrace(32, "VETO", next, now);
 						stopOwnedPath();
 					}
 				}
@@ -1100,6 +1109,7 @@ public final class CrossedTraversalGoal extends Goal {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
 					this.escalation.recordFreshProbe(now, this.lastProbe);
+					if (frontWallPlan != null && this.escalation.isConfirmed()) { frontWallTrace(64, "CONFIRMED", next, now); }
 					clearConstructionContinuation();
 				}
 				if (complete) {
@@ -2047,7 +2057,10 @@ public final class CrossedTraversalGoal extends Goal {
 				break;
 			}
 		}
-		if (!face || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return null; }
+		if (!face) { return null; }
+		frontWallTrace(1, "FACE", next, now);
+		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { frontWallTrace(2, "DENIED", next, now); return null; }
+		frontWallTrace(4, "ADMITTED", next, now);
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
@@ -2056,6 +2069,7 @@ public final class CrossedTraversalGoal extends Goal {
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), failures,
 				next.arrivalDistanceSquared()).orElse(null);
+		if (plan == null) { frontWallTrace(8, "NO_CERT", next, now); }
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return plan;
@@ -2170,6 +2184,7 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 				this.plannedRouteReserved = true;
 				this.pendingAction = action;
+				if (frontWallPlan != null) { frontWallTrace(128, "RESERVED", this.objective, now); }
 				clearConstructionContinuation();
 				clearTerminalEdgeHold();
 					this.pendingConstructionObjective = CrossedConstructionService.isConstruction(action.type())
