@@ -287,6 +287,64 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             if(tick>=120)c.throwGameTestException("no safe original-floor alternate staircase step: "+state);
         });
     }
+    @GameTest(templateName = ARENA, batchId = "p43_reusable_staircase_source_recertification", tickLimit = 100, required = true)
+    public void namedRechecksShiftedStairAfterOtherBodyMovesIntoItsSecondSupport(TestContext c) {
+        for (int x=1;x<=30;x++) for (int z=2;z<=15;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+        }
+        for (int x=6;x<=30;x++) for(int z=6;z<=14;z++) for(int y=2;y<=8;y++) {
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,13.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,7),player);
+        NamedCrewCrossedEntity blocker=spawn(c,new BlockPos(5,2,9),player);
+        blocker.setAiDisabled(true);emptyMaterial(blocker);
+        UUID[] identities={builder.getUuid(),blocker.getUuid()};
+        BlockPos original=c.getAbsolutePos(new BlockPos(5,2,7));
+        BlockPos alternate=c.getAbsolutePos(new BlockPos(5,2,6));
+        var directSecond=new net.minecraft.util.math.Box(c.getAbsolutePos(new BlockPos(5,3,9)));
+        var shiftedSecond=new net.minecraft.util.math.Box(c.getAbsolutePos(new BlockPos(5,3,8)));
+        c.assertTrue(blocker.getBoundingBox().intersects(directSecond)
+                && !blocker.getBoundingBox().intersects(shiftedSecond),"initial obstruction belongs only to direct second support");
+        int material=builder.getBuildBlocksAvailable();
+        int[] reservedAt={-1};
+        Vec3d[] previous={builder.getPos()};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            String state=builder.getTraversalGoal().getDebugStateKey();
+            c.assertTrue(builder.getUuid().equals(identities[0])&&blocker.getUuid().equals(identities[1])
+                    && builder.getTarget()==player&&builder.isAlive()&&blocker.isAlive(),"original live identities");
+            c.assertTrue(builder.getPos().distanceTo(previous[0])<=1.15,"physical builder motion");
+            previous[0]=builder.getPos();
+            if(reservedAt[0]<0&&state.contains("action=PLACE_STEP:"+original)
+                    &&state.contains("source="+alternate)&&state.contains("routeReserved=true")){
+                c.assertTrue(!builder.getBlockPos().equals(alternate),"reservation precedes source arrival");
+                reservedAt[0]=tick;
+                // A real other body moves through collision-checked vanilla movement.
+                // No terrain changes, target replacement or plan injection.
+                Vec3d before=blocker.getPos();
+                blocker.move(MovementType.SELF,new Vec3d(0,0,-.4));
+                c.assertTrue(blocker.getPos().distanceTo(before)<=.401
+                        &&blocker.getBoundingBox().intersects(shiftedSecond),"other body physically enters shifted support");
+            }
+            if(reservedAt[0]>=0){
+                c.assertTrue(blocker.getBoundingBox().intersects(shiftedSecond),"live obstruction remains");
+                c.assertTrue(c.getWorld().getBlockState(original).isAir()
+                        &&builder.getBuildBlocksAvailable()==material,"no stale-certified mutation or payment");
+                if(state.contains("cancel=front-wall-source-recertification-failed")){
+                    c.assertTrue(builder.isOnGround()&&builder.getBlockPos().equals(alternate),"actual source reached before recheck");
+                    c.assertTrue(state.contains("constructionStarts=0"),"exact construction never started");
+                    CrossedNomad.LOGGER.info("P43_STAIR_SOURCE_RECERT_NEGATIVE_PASS tick={} reservedAt={} actor={} blocker={}",
+                            tick,reservedAt[0],builder.getPos(),blocker.getPos());
+                    builder.discard();blocker.discard();player.discard();c.complete();
+                }
+            }
+            if(tick>=70)c.throwGameTestException("no live source recertification rejection: "+state);
+        });
+    }
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
