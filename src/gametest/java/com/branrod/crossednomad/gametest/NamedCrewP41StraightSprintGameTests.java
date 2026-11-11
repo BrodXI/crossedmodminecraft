@@ -58,6 +58,7 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         mob.setOnGround(true);
         mob.refreshBuildBlockBudget();
         mob.setTarget(player);
+        mob.addCommandTag("p43_sprint_focus_debug");
         final int[] firstEligible = {-1}, consecutive = {0}, initialSprint = {-1};
         final Vec3d[] last = {mob.getPos()};
         c.runAtEveryTick(() -> {
@@ -69,6 +70,8 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
                     && mob.isPhase3ASafeFastGround(player) && gap >= 6.0D && gap <= 20.0D
                     && mob.getMoveControl() instanceof CrossedGroundMoveControl control
                     && control.hasCertifiedLevelGroundCorridorTo(player.getPos());
+            CrossedNomad.LOGGER.info("[P43SprintTestObserve] tick={} now={} eligible={} sprint={} straightTicks={} actor={} target={}",
+                    tick, c.getWorld().getTime(), eligible, mob.isSprinting(), goal.getStraightSprintTicks(), mob.getPos(), player.getPos());
             if (eligible) {
                 if (firstEligible[0] < 0) {
                     firstEligible[0] = tick;
