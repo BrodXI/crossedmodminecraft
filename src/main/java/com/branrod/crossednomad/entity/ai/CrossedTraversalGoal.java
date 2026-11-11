@@ -200,6 +200,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private TraversalObjective objectiveAnchor;
 	private Vec3d progressPosition;
 	private long nextProbeAt;
+	private final CrossedSharedWaitCadence sharedWaitCadence = new CrossedSharedWaitCadence();
 	private long freshProbeCount;
 	private BlockPos frontWallWitnessStand;
 	private TraversalObjective frontWallWitnessObjective;
@@ -508,6 +509,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void start() {
+		this.sharedWaitCadence.clear();
 		this.swimDetour = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
@@ -531,6 +533,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void stop() {
+		this.sharedWaitCadence.clear();
 		this.frontWallStair = null;
 		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 		clearPillarClearance();
@@ -651,6 +654,9 @@ public final class CrossedTraversalGoal extends Goal {
 			return;
 		}
 		long now = this.mob.getWorld().getTime();
+		CrossedSharedWaitCadence.Decision sharedWait = this.sharedWaitCadence.observe(
+				this.mob, raw, next, now, this.nextProbeAt, sharedWaitIdle());
+		if (sharedWait == CrossedSharedWaitCadence.Decision.REVOKE) { this.nextProbeAt = 0L; }
 			if (this.frontWallStair != null && !liveFrontWallStair(next, now)) {
 				this.frontWallStair = null;
 				this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
@@ -780,7 +786,9 @@ public final class CrossedTraversalGoal extends Goal {
 					this.failedTerrainPlanAttempts = 0;
 					if (!retainPursuitFailureEvidence) { resetEscalationEvidence(); }
 					this.progressPosition = this.mob.getPos();
-			this.nextProbeAt = 0L;
+			// Only the original cadence deadline survives; all ordinary invalidation above
+			// and below still runs. This witness carries no failed-probe or task authority.
+			if (sharedWait != CrossedSharedWaitCadence.Decision.HOLD) { this.nextProbeAt = 0L; }
 			this.arrived = false;
 			clearPathSafetyCertification();
 			resetCrowdPassageState();
@@ -1230,6 +1238,7 @@ public final class CrossedTraversalGoal extends Goal {
 				cancelTerrainTask("shared-route-useful-partial");
 							stopOwnedPath();
 					resetTerrainPlanBackoff(now);
+					this.sharedWaitCadence.arm(this.mob, raw, next, now, this.nextProbeAt, sharedWaitIdle());
 					return;
 				}
 			if (complete || usefulPartial && !exhaustedFrontier) {
@@ -1303,6 +1312,7 @@ public final class CrossedTraversalGoal extends Goal {
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
+					this.sharedWaitCadence.arm(this.mob, raw, next, now, this.nextProbeAt, sharedWaitIdle());
 					return;
 				}
 					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
@@ -6547,6 +6557,18 @@ public final class CrossedTraversalGoal extends Goal {
 	private void resetCrowdPassageState() {
 		clearCrowdPassageYield();
 		this.nextCrowdPassageAttemptAt = 0L;
+	}
+
+	private boolean sharedWaitIdle() {
+		Path live = this.mob.getNavigation().getCurrentPath();
+		return this.pendingAction == null && this.ownedPath == null && !this.arrived
+				&& (live == null || live.isFinished()) && !this.ownedTaskApproach
+				&& !this.ownedRangedReposition && !this.construction.isActive()
+				&& !this.breach.isActive() && !this.opening.isActive() && !this.waterExit.isActive()
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive()
+				&& !this.movementKit.isActive() && this.v3Route == null
+				&& this.frontWallStair == null && this.terminalEdgeHoldStand == null
+				&& !this.villageDisruption.isActive();
 	}
 
 	private void stopOwnedPath() {

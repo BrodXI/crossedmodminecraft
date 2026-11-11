@@ -25,6 +25,7 @@ public final class ParkourTerrainRevision {
 	}
 
 	public static void register() {
+		ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> noteChunkLifecycle(world));
 		ServerChunkEvents.CHUNK_UNLOAD.register((world, chunk) -> forgetChunk(world, chunk.getPos()));
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> clear());
 	}
@@ -42,10 +43,23 @@ public final class ParkourTerrainRevision {
 		return sections == null || min == null || max == null ? 0L : sections.revision(min, max);
 	}
 
+	/** A conservative world-local invalidator for bounded waits, including non-max section unloads. */
+	public static synchronized long chunkLifecycleRevision(World world) {
+		Sections sections = WORLDS.get(world);
+		return sections == null ? 0L : sections.lifecycleRevision;
+	}
+
+	private static synchronized void noteChunkLifecycle(World world) {
+		if (world != null) {
+			WORLDS.computeIfAbsent(world, ignored -> new Sections()).lifecycleRevision = ++counter;
+		}
+	}
+
 	static synchronized void forgetChunk(World world, ChunkPos chunk) {
-		Sections sections = world == null ? null : WORLDS.get(world);
-		if (sections != null && chunk != null) {
+		if (world != null && chunk != null) {
+			Sections sections = WORLDS.computeIfAbsent(world, ignored -> new Sections());
 			sections.forget(chunk);
+			sections.lifecycleRevision = ++counter;
 		}
 	}
 
@@ -58,6 +72,7 @@ public final class ParkourTerrainRevision {
 	 * remembered results are compared for equality, never ordered.
 	 */
 	static final class Sections {
+		private long lifecycleRevision;
 		private final Long2ObjectOpenHashMap<Int2LongOpenHashMap> chunks = new Long2ObjectOpenHashMap<>();
 
 		void record(BlockPos pos, long revision) {

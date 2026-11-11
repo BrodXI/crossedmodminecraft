@@ -367,6 +367,70 @@ public final class CrossedTerrainCoordinator {
 				objectiveToken);
 	}
 
+	/** Opaque identity of a single real shared route; grants no movement or mutation. */
+	public static final class SharedWaitWitness {
+		private final RouteLease lease;
+
+		private SharedWaitWitness(RouteLease lease) { this.lease = lease; }
+	}
+
+	/** Capture only an existing applicable lease, never create or refresh one. */
+	public static synchronized SharedWaitWitness captureSharedWait(
+			Crossed mob, BlockPos objective, UUID token) {
+		if (!(mob.getWorld() instanceof ServerWorld world) || token == null) { return null; }
+		cleanup(world);
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return null; }
+		for (RouteLease route : state.routesNearAny(mob.getUuid(), mob.getBlockPos(),
+				objective, MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (liveSharedWaitRoute(mob, world, route, objective, token)) {
+				return new SharedWaitWitness(route);
+			}
+		}
+		return null;
+	}
+
+	/** Revalidate the SAME lease by owner, sequence and geometry, not any substitute yield. */
+	public static synchronized boolean isSharedWaitLive(
+			Crossed mob, BlockPos objective, UUID token, SharedWaitWitness witness) {
+		if (witness == null || !(mob.getWorld() instanceof ServerWorld world)) { return false; }
+		cleanup(world);
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		RouteLease old = witness.lease;
+		RouteLease route = state == null ? null : state.route(old.owner());
+		return route != null && old.dimension().equals(route.dimension())
+				&& old.group().equals(route.group()) && old.sequence() == route.sequence()
+				&& Objects.equals(old.objectiveToken(), route.objectiveToken())
+				&& old.actionType().equals(route.actionType())
+				&& old.actionBlock().equals(route.actionBlock()) && old.standCell().equals(route.standCell())
+				&& old.corridorRadius() == route.corridorRadius()
+				&& old.corridorCells().equals(route.corridorCells())
+				&& old.committedCells().equals(route.committedCells())
+				&& liveSharedWaitRoute(mob, world, route, objective, token);
+	}
+
+	private static boolean liveSharedWaitRoute(Crossed mob, ServerWorld world, RouteLease route,
+			BlockPos objective, UUID token) {
+		BlockPos actor = mob.getBlockPos();
+		if (token == null || route.owner().equals(mob.getUuid()) || route.expiresAt() <= world.getTime()
+				|| !world.getRegistryKey().equals(route.dimension())
+				|| !routesShareObjective(route, objective, token)
+				|| !routesShareCorridor(route, actor, actor, route.corridorRadius())
+				|| !(world.getEntity(route.owner()) instanceof Crossed owner)
+				|| !owner.isAlive() || owner.getTarget() != mob.getTarget()
+				|| !isReservationCellValid(world, route.actionBlock())
+				|| !isReservationCellValid(world, route.standCell())) { return false; }
+		for (BlockPos cell : route.corridorCells()) {
+			if (!isReservationCellValid(world, cell)) { return false; }
+		}
+		for (BlockPos cell : route.committedCells()) {
+			if (!isReservationCellValid(world, cell)) { return false; }
+		}
+		return true;
+	}
+
 	/** Bounded server-side route state for diagnostics and regression failures. */
 	public static synchronized String getSharedRouteDebugSummary(
 			Crossed mob,
