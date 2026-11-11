@@ -195,6 +195,43 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             if(tick>=100)c.throwGameTestException("no first reusable step from original floor actor="+builder.getPos()+" "+state);
         });
     }
+    @GameTest(templateName = ARENA, batchId = "p43_reusable_staircase_other_body", tickLimit = 100, required = true)
+    public void namedDoesNotPlaceFirstStairThroughAnotherBody(TestContext c) {
+        for (int x=1;x<=30;x++) for (int z=2;z<=13;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+        }
+        for (int x=6;x<=30;x++) for(int z=6;z<=13;z++) for(int y=2;y<=8;y++) {
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),player);
+        builder.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5,2,6.85)),-90,0);builder.setOnGround(true);
+        NamedCrewCrossedEntity blocker=spawn(c,new BlockPos(5,2,7),player);
+        blocker.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5,2,7.75)),-90,0);
+        blocker.setAiDisabled(true);emptyMaterial(blocker);blocker.setOnGround(true);
+        UUID[] ids={builder.getUuid(),blocker.getUuid()};
+        BlockPos first=c.getAbsolutePos(new BlockPos(5,2,7));
+        net.minecraft.util.math.Box placement=new net.minecraft.util.math.Box(first);
+        c.assertTrue(builder.getBoundingBox().intersects(placement)&&blocker.getBoundingBox().intersects(placement),"both real bodies initially intersect first support");
+        int[] observed={0};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            c.assertTrue(builder.isAlive()&&blocker.isAlive()&&builder.getUuid().equals(ids[0])&&blocker.getUuid().equals(ids[1]),"original actor identity changed");
+            c.assertTrue(blocker.getBoundingBox().intersects(placement),"blocker left the placement witness");
+            c.assertTrue(c.getWorld().getBlockState(first).isAir(),"placement intersected another real Named body");
+            String state=builder.getTraversalGoal().getDebugStateKey();
+            c.assertTrue(!state.contains("action=PLACE_STEP:"+first),"reserved a first support through another real Named body");
+            if(state.contains("probe=FAILED"))observed[0]++;
+            if(tick>=35){
+                c.assertTrue(observed[0]>=10,"builder never attempted actual failed pursuit");
+                CrossedNomad.LOGGER.info("P43_STAIR_OTHER_BODY_PASS failedTicks={} blocker={} state={}",observed[0],blocker.getPos(),state);
+                builder.discard();blocker.discard();player.discard();c.complete();
+            }
+        });
+    }
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
