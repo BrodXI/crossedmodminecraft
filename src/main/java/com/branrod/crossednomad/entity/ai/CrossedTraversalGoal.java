@@ -1745,11 +1745,12 @@ public final class CrossedTraversalGoal extends Goal {
 				// swept-body certificate. No short-prefix permission through walls.
 				&& ground.hasCertifiedLevelGroundCorridorTo(player.getPos())
 				&& (hasLease || this.mob.isPhase3ASafeFastGround(player)
-						&& isComplete(this.ownedPath, this.objective))) {
+							&& isSafe(this.ownedPath))) {
 			if (!hasLease) {
-				// A complete, already-owned safe walk to the actual running player
-				// needs no optional V3 search or grid-cardinal SPRINT edge to obtain
-				// the very same bounded sprint state. Never alter path selection.
+				// Direct bearing already requires our live, complete navigation path.
+				// Its old melee endpoint may lag a moving player; the full current
+				// player corridor above independently certifies the sprint direction.
+				// Preserve path safety and never alter path selection.
 				this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
 				this.straightSprintFromOwnedWalk = true;
 			}
