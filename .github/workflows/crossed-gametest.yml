@@ -23,6 +23,11 @@ on:
         required: false
         type: boolean
         default: false
+      mixed_focus:
+        description: 'Isolated original 8-Named continuous water-to-leaf-to-ridge physical GameTest'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -64,6 +69,9 @@ jobs:
           elif [ "${{ inputs.water_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED water only; not a full suite'
+          elif [ "${{ inputs.mixed_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewMixedTerrainContinuityGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED multi-modal moving-Survival physical test only; not full suite'
           fi
           ./gradlew runGameTest --no-daemon --console=plain --stacktrace
       - name: Keep GameTest reports, metadata, and logs
