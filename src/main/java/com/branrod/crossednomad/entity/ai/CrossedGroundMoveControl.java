@@ -28,6 +28,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private int directGroundTicks;
 	private Vec3d swimAim;
 	private PlayerEntity swimTarget;
+	private Vec3d swimExitWitness;
 	private long swimCommandAt = Long.MIN_VALUE;
 	private double swimSpeed;
 
@@ -35,14 +36,24 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	void steerSwimming(PlayerEntity player, Vec3d aim, double speed) {
 		this.swimTarget = player;
 		this.swimAim = aim;
+		this.swimExitWitness = null;
 		this.swimSpeed = speed;
 		this.swimCommandAt = this.mob.getWorld().getTime();
+	}
+
+	/** The Goal has certified a wet-only local slice toward its last wet witness. */
+	void steerSwimmingToExit(PlayerEntity player, Vec3d aim, double speed, Vec3d witness) {
+		steerSwimming(player, aim, speed);
+		this.swimExitWitness = witness;
 	}
 
 	public boolean isSwimPursuitActive() {
 		return this.swimTarget != null && hasRecentSwimCommandFor(this.swimTarget)
 				&& this.mob.getTarget() == this.swimTarget
-				&& CrossedSwimPursuit.isWaterTarget(this.mob, this.swimTarget);
+				&& (CrossedSwimPursuit.isWaterTarget(this.mob, this.swimTarget)
+						|| this.swimExitWitness != null
+						&& CrossedSwimPursuit.isDryTarget(this.mob, this.swimTarget)
+						&& CrossedSwimPursuit.isLiveWetWitness(this.mob, this.swimExitWitness));
 	}
 
 	boolean hasRecentSwimCommandFor(PlayerEntity player) {
