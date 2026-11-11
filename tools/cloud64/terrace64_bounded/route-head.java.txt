@@ -1,0 +1,11 @@
+        // Real Carpet input only. Same initial eastward motion and actual jump
+        // trigger as the archived fixture; reverse well inside the lower deck.
+        if (forward && p.getX() >= 125.0) {
+            server.getCommandManager().executeWithPrefix(server.getCommandSource().withSilent(), "player V7P0 move backward");
+            forward = false;
+            reversals++;
+        } else if (!forward && p.getX() <= 65.0) {
+            server.getCommandManager().executeWithPrefix(server.getCommandSource().withSilent(), "player V7P0 move forward");
+            forward = true;
+            reversals++;
+        }

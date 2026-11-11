@@ -1,0 +1,43 @@
+name: Crossed terrace64 lower action admission diagnosis (manual)
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crossed-terrace64-lower-action-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lower-hillside-action-diagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify exact 480-frame fixture and diagnostic-only patch anchors
+        run: |
+          python3 tools/cloud64/run_terrace64_lower_action_diag.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_terrace64_bounded.py'
+      - name: Run unchanged autonomous terrace64 fixture with post-window lower-action tracing
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_terrace64_lower_action_diag.py
+      - name: Preserve source, planner, executor and route evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-terrace64-lower-action-${{ github.run_number }}
+          path: |
+            build/cloud64/**
+            run/logs/latest.log
+            run/debug/**
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
