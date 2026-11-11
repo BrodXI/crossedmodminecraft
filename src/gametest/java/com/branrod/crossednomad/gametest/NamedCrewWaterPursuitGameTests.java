@@ -5,12 +5,15 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.MovementType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 
@@ -448,6 +451,180 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 named.discard(); runner.discard(); throw failure;
             }
         });
+    }
+
+    /**
+     * Distinct shoreline diagnosis. Merely being out of contact with water is
+     * insufficient: a dry swimmer's body can still overhang the submerged lip.
+     * Admit the lift assertion only after the entire real AABB is above loaded,
+     * dry, same-height full-cube floor support, with the vanilla on-ground flag
+     * still false and the ordinary WATER_EXIT executor still active.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_water_fully_supported_dry_landing", tickLimit = 420, required = true)
+    public void namedFullyDrySupportedLandingStopsWaterExitLift(TestContext c) {
+        pool(c);
+        PlayerEntity runner = runner(c, new Vec3d(20.5, 4.25, 6.5));
+        final int crewSize = 20;
+        NamedCrewCrossedEntity[] crew = new NamedCrewCrossedEntity[crewSize];
+        Vec3d[] previous = new Vec3d[crewSize];
+        int[] budgets = new int[crewSize];
+        int[] liftStreak = new int[crewSize];
+        int[] supportedFirstAt = new int[crewSize];
+        boolean[] enteredWater = new boolean[crewSize];
+        boolean[] observedExit = new boolean[crewSize];
+        boolean[] gotDry = new boolean[crewSize];
+        boolean[] reachedGroundAfterSupport = new boolean[crewSize];
+        int[] tick = {0}, supportedAirTicks = {0}, maxLiftStreak = {0};
+        double[] bankDirection = {1.0};
+        for (int i = 0; i < crewSize; i++) {
+            double x = 7.5 + (i % 5) * 1.05;
+            double z = 4.8 + (i / 5) * 0.95;
+            crew[i] = named(c, runner, new Vec3d(x, 4.25, z));
+            previous[i] = crew[i].getPos();
+            budgets[i] = crew[i].getBuildBlocksAvailable();
+            supportedFirstAt[i] = -1;
+        }
+        c.runAtEveryTick(() -> {
+            try {
+                int now = ++tick[0];
+                Vec3d r = c.getRelative(runner.getPos());
+                // Same real moving-Survival player, untouched pool and crowd as
+                // the historical 20-Named fixture. No actor velocity injection.
+                double dx;
+                if (r.x < 23.25) {
+                    dx = 0.17;
+                } else {
+                    if (r.x >= 28.5) { bankDirection[0] = -1.0; }
+                    if (r.x <= 25.0) { bankDirection[0] = 1.0; }
+                    dx = bankDirection[0] * 0.05;
+                }
+                runner.move(MovementType.SELF, new Vec3d(dx, r.y < 6.05 ? 0.13 : 0, 0));
+                for (int i = 0; i < crewSize; i++) {
+                    NamedCrewCrossedEntity actor = crew[i];
+                    Vec3d pos = actor.getPos();
+                    Vec3d n = c.getRelative(pos);
+                    double dy = pos.y - previous[i].y;
+                    c.assertTrue(pos.distanceTo(previous[i]) <= 1.1,
+                            "no injected movement or teleport, original slot=" + i);
+                    previous[i] = pos;
+                    c.assertTrue(actor.isAlive() && actor.getTarget() == runner,
+                            "preserve actual Named identity and same live Survival target, slot=" + i);
+                    c.assertEquals(actor.getBuildBlocksAvailable(), budgets[i],
+                            "natural water escape must spend no materials, slot=" + i);
+                    c.assertTrue(!actor.getTraversalGoal().isConstructionActive()
+                                    && !actor.getTraversalGoal().isBreachActive(),
+                            "unchanged terrain permissions and natural travel, slot=" + i);
+                    enteredWater[i] |= actor.isTouchingWater();
+                    observedExit[i] |= enteredWater[i] && actor.isTouchingWater()
+                            && actor.getTraversalGoal().isWaterExitActive();
+                    gotDry[i] |= enteredWater[i] && !actor.isTouchingWater() && n.x >= 23.0;
+
+                    boolean exitOwns = enteredWater[i] && actor.getTraversalGoal().isWaterExitActive();
+                    double fullySupportedY = exitOwns
+                            ? fullyDryAirborneSupportY(c, actor) : Double.NaN;
+                    boolean supportedAirborne = Double.isFinite(fullySupportedY);
+                    if (supportedAirborne) {
+                        supportedAirTicks[0]++;
+                        if (supportedFirstAt[i] < 0) {
+                            supportedFirstAt[i] = now;
+                            com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                    "NAMED_FULL_DRY_SUPPORT_WITNESS slot={} tick={} pos={} standY={} wet={} ground={} WATER_EXIT={}",
+                                    i, now, n, fullySupportedY, actor.isTouchingWater(),
+                                    actor.isOnGround(), actor.getTraversalGoal().getDebugSummary());
+                        }
+                    }
+                    if (supportedAirborne && dy >= 0.024D && dy <= 0.026D) {
+                        liftStreak[i]++;
+                        maxLiftStreak[0] = Math.max(maxLiftStreak[0], liftStreak[i]);
+                        if (liftStreak[i] >= 8) {
+                            String evidence = "slot=" + i + " tick=" + now + " pos=" + n
+                                    + " standY=" + fullySupportedY + " wet=false ground=false"
+                                    + " full dry AABB support=true WATER_EXIT=true"
+                                    + " dy=" + dy + " consecutive=" + liftStreak[i];
+                            com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                    "NAMED_FULL_DRY_SUPPORT_RED {}", evidence);
+                            c.assertTrue(false,
+                                    "fully supported dry airborne Named must settle, not receive prolonged +.025 lift: "
+                                            + evidence);
+                        }
+                    } else {
+                        liftStreak[i] = 0;
+                    }
+                    if (supportedFirstAt[i] >= 0 && !actor.isTouchingWater()
+                            && actor.isOnGround() && n.x >= 23.0) {
+                        reachedGroundAfterSupport[i] = true;
+                    }
+                }
+                if (now == 340) {
+                    int wet = 0, exits = 0, dry = 0, witnesses = 0, grounded = 0;
+                    for (int i = 0; i < crewSize; i++) {
+                        if (enteredWater[i]) { wet++; }
+                        if (observedExit[i]) { exits++; }
+                        if (gotDry[i]) { dry++; }
+                        if (supportedFirstAt[i] >= 0) { witnesses++; }
+                        if (reachedGroundAfterSupport[i]) { grounded++; }
+                    }
+                    String evidence = "water=" + wet + "/" + crewSize
+                            + " exit=" + exits + "/" + crewSize + " dry=" + dry + "/" + crewSize
+                            + " supportedAirborneActors=" + witnesses + " supportedAirTicks=" + supportedAirTicks[0]
+                            + " groundedAfterSupport=" + grounded + " maxLiftStreak=" + maxLiftStreak[0]
+                            + " runner=" + c.getRelative(runner.getPos());
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("NAMED_FULL_DRY_SUPPORT_RESULT {}", evidence);
+                    c.assertTrue(wet == crewSize && exits >= 1 && dry >= 12,
+                            "unchanged pool, swimmer, natural shore and original cohort must be observed: " + evidence);
+                    c.assertTrue(witnesses > 0,
+                            "NON_RED_PRECONDITION: no real fully supported dry *airborne* WATER_EXIT state: " + evidence);
+                    c.assertTrue(grounded > 0,
+                            "NON_RED_PRECONDITION: witnessed dry-supported actor never physically landed: " + evidence);
+                    for (NamedCrewCrossedEntity actor : crew) { actor.discard(); }
+                    runner.discard();
+                    c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                for (NamedCrewCrossedEntity actor : crew) {
+                    if (actor != null) { actor.discard(); }
+                }
+                runner.discard();
+                throw failure;
+            }
+        });
+    }
+
+    /** Independent physical witness: full collision support below EVERY AABB floor cell. */
+    private static double fullyDryAirborneSupportY(TestContext c, NamedCrewCrossedEntity actor) {
+        if (actor.isTouchingWater() || actor.isOnGround()) { return Double.NaN; }
+        Box body = actor.getBoundingBox();
+        int feetY = BlockPos.ofFloored(actor.getPos()).getY();
+        double standY = feetY;
+        if (body.minY <= standY + 0.01D || body.minY > standY + 0.85D) {
+            return Double.NaN;
+        }
+        var world = c.getWorld();
+        for (int x = (int) Math.floor(body.minX); x <= (int) Math.floor(Math.nextDown(body.maxX)); x++) {
+            for (int z = (int) Math.floor(body.minZ); z <= (int) Math.floor(Math.nextDown(body.maxZ)); z++) {
+                BlockPos feet = new BlockPos(x, feetY, z);
+                BlockPos floor = feet.down();
+                BlockPos head = feet.up();
+                if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
+                        || !world.isChunkLoaded(new ChunkPos(feet).toLong())
+                        || !world.isChunkLoaded(new ChunkPos(head).toLong())) {
+                    return Double.NaN;
+                }
+                BlockState floorState = world.getBlockState(floor);
+                BlockState feetState = world.getBlockState(feet);
+                BlockState headState = world.getBlockState(head);
+                if (!floorState.isFullCube(world, floor) || floorState.isAir()
+                        || !floorState.getFluidState().isEmpty()
+                        || !feetState.getFluidState().isEmpty()
+                        || !headState.getFluidState().isEmpty()
+                        || !feetState.getCollisionShape(world, feet).isEmpty()
+                        || !headState.getCollisionShape(world, head).isEmpty()
+                        || Math.abs(floor.getY() + 1.0D - standY) > 0.001D) {
+                    return Double.NaN;
+                }
+            }
+        }
+        return standY;
     }
 
     private static PlayerEntity runner(TestContext c, Vec3d position) {
