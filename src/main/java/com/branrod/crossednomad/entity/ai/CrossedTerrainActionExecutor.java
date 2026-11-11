@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -84,6 +85,8 @@ final class CrossedTerrainActionExecutor {
 	private static final double PLACEMENT_SOURCE_CENTER_DISTANCE_SQUARED = 0.25D;
 	private static final double OPEN_DROP_CENTER_DISTANCE_SQUARED = 0.0001D;
 	private static final double PILLAR_CLEARANCE_EPSILON = 0.015D;
+	/** Test-only bounded diagnostic branch; never merge into release. */
+	private static int waterFootprintDiagnosticLines;
 	private final Crossed mob;
 	private TerrainPlan plan;
 	private BlockPos planObjectiveSource;
@@ -572,6 +575,29 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private boolean isFullyOverDryWaterExitLanding(BlockPos destination, double standY) {
+		if (this.mob.getY() >= standY + 0.2D && this.mob.getY() <= standY + 0.86D
+				&& this.mob.getWorld().getTime() % 4L == 0L
+				&& waterFootprintDiagnosticLines < 90) {
+			waterFootprintDiagnosticLines++;
+			Box observed = this.mob.getBoundingBox();
+			World liveWorld = this.mob.getWorld();
+			int feetY = this.mob.getBlockPos().getY();
+			List<String> cells = new ArrayList<>();
+			for (int x = (int) Math.floor(observed.minX); x <= (int) Math.floor(Math.nextDown(observed.maxX)); x++) {
+				for (int z = (int) Math.floor(observed.minZ); z <= (int) Math.floor(Math.nextDown(observed.maxZ)); z++) {
+					BlockPos f = new BlockPos(x, feetY, z);
+					BlockPos floor = f.down();
+					cells.add(f.toShortString() + ":safe=" + isLiveStandStaticallySafe(f)
+							+ ":standY=" + getStandY(f) + ":full="
+							+ liveWorld.getBlockState(floor).isFullCube(liveWorld, floor)
+							+ ":floor=" + liveWorld.getBlockState(floor).getBlock().getTranslationKey());
+				}
+			}
+			CrossedNomad.LOGGER.info("W4_DRY_FOOTPRINT mob={} worldTime={} pos={} wet={} ground={} dest={} destSafe={} destY={} standY={} bbox={} cells={}",
+					this.mob.getId(), liveWorld.getTime(), this.mob.getPos(), this.mob.isTouchingWater(),
+					this.mob.isOnGround(), destination, isLiveStandStaticallySafe(destination),
+					getStandY(destination), standY, observed, cells);
+		}
 		if (this.mob.isTouchingWater() || this.mob.getY() < standY
 				|| !isLiveStandStaticallySafe(destination)
 				|| Math.abs(getStandY(destination) - standY) > 0.001D) {
