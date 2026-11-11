@@ -4905,7 +4905,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private static boolean completedStairToward(CompletedStairReuse stair, TraversalObjective next) {
 		return stair != null && next != null
 				&& next.position().getY() >= stair.entry().getY()
-				&& crossesFrontWallPlane(stair.base(), next.position(), stair.face())
+				&& CrossedTerrainPlanner.crossesFrontWallPlane(stair.base(), next.position(), stair.face())
 				&& stair.entry().getSquaredDistance(next.position())
 						< stair.base().getSquaredDistance(next.position());
 	}
