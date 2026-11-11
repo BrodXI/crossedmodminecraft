@@ -203,6 +203,12 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos frontWallWitnessStand;
 	private TraversalObjective frontWallWitnessObjective;
 	private BlockPos frontWallWitnessEnd;
+	private void fwTrace(String stage, Object detail) {
+		if (Boolean.getBoolean("crossed_nomad.w11_perf")) {
+			CrossedNomad.LOGGER.info("[FW3] stage={} tick={} mob={} actor={} detail={}", stage,
+					this.mob.getWorld().getTime(), this.mob.getId(), this.mob.getBlockPos(), detail);
+		}
+	}
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -1067,6 +1073,7 @@ public final class CrossedTraversalGoal extends Goal {
 						&& detourEnd != null
 						&& !isConstructionContinuation(fresh, this.constructionContinuationStand)) {
 					frontWallPlan = certifyFrontWallPreference(world, next, detourEnd, now);
+					if (frontWallPlan != null) { fwTrace("CERT", next.position()); }
 					if (frontWallPlan != null && usefulPartial) {
 						// The incomplete lower route cannot reach the live player, while this
 						// current stand has a complete certified upper approach. Only the
@@ -1080,6 +1087,7 @@ public final class CrossedTraversalGoal extends Goal {
 						this.frontWallWitnessObjective = next;
 						this.frontWallWitnessEnd = detourEnd;
 						usefulPartial = false;
+						fwTrace("VETO", next.position());
 						stopOwnedPath();
 					}
 				}
@@ -2062,7 +2070,9 @@ public final class CrossedTraversalGoal extends Goal {
 				break;
 			}
 		}
-		if (!face || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return null; }
+		if (!face) { return null; }
+		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { fwTrace("DENIED", next.position()); return null; }
+		fwTrace("ADMITTED", next.position());
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
@@ -2071,6 +2081,7 @@ public final class CrossedTraversalGoal extends Goal {
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
 				next.arrivalDistanceSquared()).orElse(null);
+		if (plan == null) { fwTrace("NO_CERT", next.position()); }
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return plan;
@@ -2179,12 +2190,14 @@ public final class CrossedTraversalGoal extends Goal {
 						this.objective.position(),
 						this.objective.token(),
 						action.type())) {
+					if (frontWallPlan != null) { fwTrace("RESERVE_DENIED", action); }
 					this.taskTerrain.clear();
 					deferTerrainContentionRetry(now);
 					return;
 				}
 				this.plannedRouteReserved = true;
 				this.pendingAction = action;
+				if (frontWallPlan != null) { fwTrace("RESERVED", action); }
 				clearConstructionContinuation();
 				clearTerminalEdgeHold();
 					this.pendingConstructionObjective = CrossedConstructionService.isConstruction(action.type())
@@ -2765,6 +2778,7 @@ public final class CrossedTraversalGoal extends Goal {
 			stopOwnedPath();
 				TraversalObjective work = this.pendingBreachObjective == null ? this.objective : this.pendingBreachObjective;
 				if (service().start(work, this.pendingAction, this::mutationPermitted)) {
+					if (this.pendingAction.type() == ActionType.PILLAR_UP) { fwTrace("START", this.pendingAction); }
 					if (this.pendingAction.type() == ActionType.BREAK) { this.breachStarts++; }
 					else if (CrossedOpeningService.isOpening(this.pendingAction.type())) { this.openingStarts++; }
 					else { this.constructionStarts++; }
@@ -2809,6 +2823,10 @@ public final class CrossedTraversalGoal extends Goal {
 		exact.tick();
 		if (!exact.isActive()) {
 			boolean completed = exact.completedExactly();
+			if (finishedAction != null && finishedAction.type() == ActionType.PILLAR_UP) {
+				fwTrace("FINISH", "completed=" + completed + " action=" + finishedAction
+						+ " block=" + this.mob.getWorld().getBlockState(finishedAction.blockPos()));
+			}
 			long nextAttempt = exact.nextAttemptAt();
 				this.constructionContinuationStand = completed && finishedAction != null
 						&& (finishedAction.type() == ActionType.PLACE_BRIDGE || finishedAction.type() == ActionType.PLACE_STEP)
@@ -2853,6 +2871,10 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private void cancelTerrainTask(String reason) {
 		if (this.pendingAction != null) {
+			if (this.pendingAction.type() == ActionType.PILLAR_UP) {
+				fwTrace("CANCEL", reason + " action=" + this.pendingAction + " block="
+						+ this.mob.getWorld().getBlockState(this.pendingAction.blockPos()));
+			}
 			long now = this.mob.getWorld().getTime();
 			this.lastTerrainCancellation = reason;
 			this.lastTerrainCancellationAt = now;

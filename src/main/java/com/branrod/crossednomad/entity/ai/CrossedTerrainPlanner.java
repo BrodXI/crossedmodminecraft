@@ -1039,7 +1039,16 @@ final class CrossedTerrainPlanner {
 		SearchBudget generated = new SearchBudget(rise);
 		for (int step = 0; step < rise; step++) {
 			if (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
-					objective, start, pillar, forbidden, generated)) { return Optional.empty(); }
+					objective, start, pillar, forbidden, generated)) {
+				BlockPos at = top.feet();
+				if (Boolean.getBoolean("crossed_nomad.w11_perf")) {
+					com.branrod.crossednomad.CrossedNomad.LOGGER.info("[FW3GEOM] start={} objective={} step={} occupied={} next={} feet={} stand={} head={} buildable={}",
+							start, objective, step, terrain.blockOccupied(at), terrain.occupied(at.up()),
+							virtualCell(terrain, top, at), virtualCell(terrain, top, at.up()),
+							virtualCell(terrain, top, at.up(2)), isPillarPlacementBuildable(terrain, top, at));
+				}
+				return Optional.empty();
+			}
 			top = queue.poll();
 			if (top == null) { return Optional.empty(); }
 		}
