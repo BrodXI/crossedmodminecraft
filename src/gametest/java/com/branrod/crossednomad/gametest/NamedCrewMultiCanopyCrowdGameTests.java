@@ -53,6 +53,7 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 		boolean supportedFarCrown;
 		int airborneTicks;
 		int groundedTicks;
+		int consecutiveGroundWithoutContactTicks;
 		int nearTenTicks;
 		double farthestX;
 		double lowestY = Double.POSITIVE_INFINITY;
@@ -166,7 +167,16 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 						failure(context, "impossible one-tick Named displacement tick=" + tick,
 								frame.report(i) + " previous=" + frame.previous + " actual=" + local);
 					}
-					if (local.y < 7.70D || (mob.isOnGround() && !supported)
+					// isOnGround describes the prior resolved collision. At an edge
+					// departure it can remain true for one tick without current
+					// foot contact; that is not an observed fall. A second such
+					// tick is persistent unsupported grounding and remains RED.
+					if (mob.isOnGround() && !supported) {
+						frame.consecutiveGroundWithoutContactTicks++;
+					} else {
+						frame.consecutiveGroundWithoutContactTicks = 0;
+					}
+					if (local.y < 7.70D || frame.consecutiveGroundWithoutContactTicks >= 2
 							|| intersectsBlocks(context, mob)) {
 						failure(context, "actual Named fall, unsupported ground, or embedded body tick=" + tick,
 								frame.report(i) + " actual=" + local + " onGround=" + mob.isOnGround()
@@ -220,6 +230,9 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 					double greatestFinalDistance = 0.0D;
 					for (int i = 0; i < ACTORS; i++) {
 						ActorEvidence frame = evidence[i];
+						LOGGER.info("P43_MULTI_CANOPY_ACTOR_EVIDENCE {} endPosition={} endGround={} endSupport={}",
+								frame.report(i), context.getRelative(mobs[i].getPos()),
+								mobs[i].isOnGround(), hasFootSupport(context, mobs[i]));
 						if (frame.nearTenTicks > 0) allNearTen++;
 						minimumNearTenTicks = Math.min(minimumNearTenTicks, frame.nearTenTicks);
 						greatestFinalDistance = Math.max(greatestFinalDistance, frame.finalDistance);
@@ -294,9 +307,13 @@ public final class NamedCrewMultiCanopyCrowdGameTests implements FabricGameTest 
 
 	private static boolean hasFootSupport(TestContext context, Entity actor) {
 		Box body = actor.getBoundingBox();
-		Box underside = new Box(body.minX + 0.01D, body.minY - 0.13D,
-				body.minZ + 0.01D, body.maxX - 0.01D, body.minY - 0.002D,
-				body.maxZ - 0.01D);
+		// Vanilla 1.21.1 BlockCollisionSpliterator uses the full AABB and
+		// Box.intersects (full cubes) / VoxelShapes.matchesAnywhere(AND)
+		// (other shapes). Do not inset X/Z: even 0.009 blocks of leaf
+		// collision under the real body can physically support a Named.
+		Box underside = new Box(body.minX, body.minY - 0.13D,
+				body.minZ, body.maxX, body.minY - 0.002D,
+				body.maxZ);
 		return context.getWorld().getBlockCollisions(actor, underside).iterator().hasNext();
 	}
 
