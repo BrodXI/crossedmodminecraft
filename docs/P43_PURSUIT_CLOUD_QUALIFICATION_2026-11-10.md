@@ -37,7 +37,20 @@ required tests for a six-step staircase that slightly overshoots the target
 by two lateral blocks and returns across certified real supported upper
 ground; old source rejects when side projection is less than required steps.
 Focused [42962288329](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42962288329)
-was pending at writing. No production source changed on this branch.
+failed, including a pillar preference rather than the desired first stair.
+Follow-up focused [42963981828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42963981828)
+at test-only `b21d0b5` proved a distinct genuine **fifth-step continuity RED**:
+five ordered supports were built and physically touched by the solo actor;
+at tick150, with the actual moving Survival player still live, fresh
+`certifyFrontWallTopOut` returned a backward PLACE_STEP (local support
+`(5,7,10)`) rather than the missing sixth forward support `(5,7,12)`.
+The final real fixture contained six cobblestone blocks but only five
+*ordered* supports, and the actor independently reached the player
+(`arrived=true`); the required reusable staircase therefore correctly
+failed. Keep this RED and distinguish physical solo catch from reusable
+shared ascent. A direction/continuation owner-level correction requires
+live revalidation, not a relaxed success threshold. No production change
+or release result is established by these test-only experiments.
 **Release remains closed pending reproducible crowd ascent and resources.**
 
 ## Latest verified isolated integration (late 2026-11-10): 515/515 green; crowd cliff/terrace fail

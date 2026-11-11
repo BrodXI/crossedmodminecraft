@@ -59,7 +59,21 @@ It does NOT issue MOVE, construct without an owner, teleport, or raise stats.
   lateral player projection and physically returns across the supported
   roof. Focused cloud
   [42962288329](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42962288329)
-  initially pending; do not treat any failed fixture precondition as RED.
+  **FAILED** (including a pillar-preference regression). Later separate
+  focused test-only run
+  [42963981828](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42963981828)
+  at `b21d0b5` also **FAILED**, but proved a narrower real continuity issue:
+  at physical tick150 the original builder had committed and grounded on the
+  first five monotonically rising supports. Its fresh certificate then chose
+  a *backward* PLACE_STEP toward the previous side (from local `(5,7,11)` to
+  `(5,8,10)` feet), instead of the sixth forward support at `(5,7,12)`.
+  At failure the original five supports and a sixth nonmonotonic cobblestone
+  existed, prefix was still **5**, and the actor had physically reached the
+  moving target (`arrived=true`). This is a **genuine reusable-stair failure**,
+  not a failed setup precondition nor evidence of a successful six-step route.
+  The surviving source must retain/revalidate exact paid stair direction
+  through the final step without bypassing fresh geometry, target identity,
+  permission, action-budget or safe complete vanilla path precedence.
 
 **Release CLOSED; no installed/production JAR changed.** The near10 goal
 still fails spectacularly under 64 actors on cliffs and terrace, even though
