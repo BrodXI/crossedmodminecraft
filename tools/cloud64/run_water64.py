@@ -34,13 +34,22 @@ def stage_telemetry(source):
     s = replace(s, "p.getX()-30.5", "p.getX()-15.5")
     s = replace(s, "p.getY()-84", "p.getY()-77")
     s = replace(s, "private static int reversals;", """private static int reversals;
-    private static boolean shoreJump, landed;
+    private static boolean diveStarted, diveComplete, shoreJump, landed;
     private static final boolean[] PW = new boolean[MAX], PS = new boolean[MAX];
     private static final double[] PD = new double[MAX];
     private static final boolean[][] WET = new boolean[MAX][N], SWIM = new boolean[MAX][N];
     private static final double[][] DEPTH = new double[MAX][N];""")
     s = replace(s, '        if (forward && p.getX() >= 95.0) { carpet(server,"player V7P0 move backward"); forward=false; reversals++; }\n        else if (!forward && p.getX() <= 48.0) { carpet(server,"player V7P0 move forward"); forward=true; reversals++; }',
-    '''        if (!shoreJump && p.getX() >= 43.0) {
+    '''        // Genuine vanilla input: sprinting suppresses water gravity. Let
+        // the runner sink with sprint released until its eyes are submerged,
+        // then sprint again to engage the actual Minecraft swimming pose.
+        if (!diveStarted && p.isTouchingWater()) {
+            carpet(server,"player V7P0 unsprint"); diveStarted=true;
+        }
+        if (diveStarted && !diveComplete && p.isSubmergedInWater()) {
+            carpet(server,"player V7P0 sprint"); diveComplete=true;
+        }
+        if (!shoreJump && p.getX() >= 43.0) {
             carpet(server,"player V7P0 jump continuous"); shoreJump=true;
         }
         if (shoreJump && !landed && p.getX() >= 51.0 && p.isOnGround() && !p.isTouchingWater()) {
@@ -50,7 +59,16 @@ def stage_telemetry(source):
             landed=true;
         }
         if (landed && forward && p.getX() >= 76.0) { carpet(server,"player V7P0 move backward"); forward=false; reversals++; }
-        else if (landed && !forward && p.getX() <= 58.0) { carpet(server,"player V7P0 move forward"); forward=true; reversals++; }''')
+        else if (landed && !forward && p.getX() <= 58.0) { carpet(server,"player V7P0 move forward"); forward=true; reversals++; }
+        // Correct ordinary collision/attack drift using look input only.
+        // The backward leg retains backward movement, so invert the lateral
+        // steering component. No position, velocity or physics overrides.
+        if (frames % 4 == 0) {
+            double lateral = Math.max(-2.0, Math.min(2.0, (0.5-p.getZ())/1.5));
+            double yaw = Math.toDegrees(Math.atan2(-1.0, forward ? lateral : -lateral));
+            double pitch = shoreJump && !landed ? -20.0 : 0.0;
+            carpet(server,String.format(java.util.Locale.ROOT,"player V7P0 look %.3f %.3f",yaw,pitch));
+        }''')
     s = replace(s, "        SURVIVAL[f] = p.interactionManager.getGameMode() == GameMode.SURVIVAL;",
         """        SURVIVAL[f] = p.interactionManager.getGameMode() == GameMode.SURVIVAL;
         PW[f] = p.isTouchingWater(); PS[f] = p.isSwimming();
