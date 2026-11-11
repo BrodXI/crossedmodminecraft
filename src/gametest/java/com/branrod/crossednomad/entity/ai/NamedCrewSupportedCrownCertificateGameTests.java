@@ -34,8 +34,13 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         final Vec3d[] lastPlayer = {player.getPos()};
         final double[] travel = {0.0D};
         c.runAtEveryTick(() -> {
-            if (player.getBlockPos().getY() > c.getAbsolutePos(new BlockPos(0, 8, 0)).getY()) {
-                player.move(MovementType.SELF, new Vec3d(0.24D, -0.08D, 0.0D));
+            double lowerStandY = c.getAbsolutePos(new BlockPos(0, 8, 0)).getY();
+            // Keep actual gravity/collision motion until grounded on the lower
+            // stone support. The floored BlockPos changes before true touchdown.
+            if (!player.isOnGround() || Math.abs(player.getY() - lowerStandY) > 0.05D) {
+                double dx = player.getX() < c.getAbsolute(new Vec3d(31.5D, 8.0D, 10.5D)).x
+                        ? 0.24D : 0.0D;
+                player.move(MovementType.SELF, new Vec3d(dx, -0.08D, 0.0D));
             }
             travel[0] += player.getPos().distanceTo(lastPlayer[0]);
             lastPlayer[0] = player.getPos();
@@ -44,8 +49,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                             && !c.getWorld().getBlockCollisions(player,
                                     player.getBoundingBox().contract(0.01D)).iterator().hasNext(),
                     "the original moving Survival target and safe grounded Named must stay real");
-            if (player.isOnGround() && player.getBlockPos().getY()
-                    == c.getAbsolutePos(new BlockPos(0, 8, 0)).getY()
+            if (player.isOnGround() && Math.abs(player.getY() - lowerStandY) < 0.05D
                     && player.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(31, 8, 10)).getX()) {
                 c.assertTrue(travel[0] >= 1.5D, "the runner must physically walk off the crown");
                 var plan = CrossedTerrainPlanner.certifyFrontWallTopOut(actor, player.getBlockPos(),
