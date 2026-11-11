@@ -312,3 +312,36 @@ x24.95/z-15.29; by tick 240 x26.18/z-15.54 and nearly all remained on the
 lower side through the end. Later pillar attempts therefore do not solve
 the earlier preference for incomplete lower detours. Treat this as a
 separate route-choice problem and keep exact placement collision checks.
+
+### Follow-up integration and rejected performance promotion
+
+The separate `cloud/p43-combined-qualified-20261110` branch incorporates the
+four overhead-retention commits. `git diff --exit-code 41c3c70 HEAD -- src`
+verified identical production/test sources to the 498/498 green run. The
+branch keeps the natural steep-cliff harness and prior qualification receipts.
+It is a development candidate, not an installation or release.
+
+The flat endpoint-reuse repeat control [42926690642](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42926690642)
+allocated 5.518 MB/tick, with TPS 20.01 and mean MSPT 36.24. Candidate
+[42926694582](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42926694582)
+completed its physical fixture but stalled during world save; its retained
+480-tick receipt showed 12.313 MB/tick, TPS 18.35, mean MSPT 49.54.
+The same-source clean retry [42927309365](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42927309365)
+showed 4.555 MB/tick, TPS 18.44, mean MSPT 47.90, peak heap 1021 MB,
+near10 54.69%. The two clean pairs suggest lower allocation but do not
+establish overall CPU/latency improvement; the adverse physical receipt is
+not excluded. Keep `4895778` isolated.
+
+The native probe scratch candidate `1048935` on the integrated source passed
+497/497 required physical tests [42926338744](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42926338744).
+The revised W11 harness captures a named JFR recording in the server JVM after
+the unchanged measurement window and before acknowledgement. The clean control
+[42926944937](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42926944937)
+had TPS 13.562, mean MSPT 71.104, allocation 17.446 MB/tick, mean heap
+492.247 MB. Candidate [42926948528](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42926948528)
+retained a complete measured verdict and nonempty JFR: TPS 10.499,
+mean MSPT 91.236, allocation 12.892 MB/tick, heap 509.377 MB, both
+near10/upper 0. The subsequent 240-second world-save shutdown timed out.
+This is a failed end-to-end run, not a performance qualification or evidence
+of a clean server lifecycle. Keep native scratch isolated; do not promote
+merely because allocations fell about 26%.
