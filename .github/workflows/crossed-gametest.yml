@@ -9,7 +9,7 @@ on:
         type: string
         default: ''
       staircase_focus:
-        description: 'Run only the new staircase physical fixture (not full qualification)'
+        description: 'Run only the new shared wait physical fixtures (not full qualification)'
         required: false
         type: boolean
         default: false
@@ -46,8 +46,8 @@ jobs:
       - name: Launch complete Fabric headless GameTests (Java 21)
         run: |
           if [ "${{ inputs.staircase_focus }}" = true ]; then
-            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
-            echo 'FOCUSED staircase only; not a full suite'
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewSharedWaitCadenceGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED shared wait only; not a full suite'
           fi
           ./gradlew runGameTest --no-daemon --console=plain --stacktrace
       - name: Keep GameTest reports, metadata, and logs

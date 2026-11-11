@@ -5,6 +5,7 @@
   "mixins": [
 	"NavigationProbeCounterMixin",
     "CrossedGameTestMixin",
+    "SharedWaitObserverMixin",
     "GameTestStateFailureCleanupMixin"
   ],
   "injectors": {
