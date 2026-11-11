@@ -115,7 +115,7 @@ public final class NamedCrewMixedTerrainContinuityGameTests implements FabricGam
                 } else {
                     playerStaleGround[0] = 0;
                     playerAir[0]++;
-                    c.assertTrue(playerAir[0] <= 24,
+                    c.assertTrue(playerAir[0] <= 8,
                             "moving Survival runner left safe supported ridge");
                 }
                 c.assertTrue(runner.isAlive() && runner.getUuid().equals(runnerId)
