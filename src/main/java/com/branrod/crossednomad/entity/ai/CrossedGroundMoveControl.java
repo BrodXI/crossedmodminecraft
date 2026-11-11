@@ -31,9 +31,11 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private Vec3d swimExitWitness;
 	private long swimCommandAt = Long.MIN_VALUE;
 	private double swimSpeed;
+	private CrossedTerrainActionExecutor.WetExitSwimCommand wetExitSwim;
 
 	/** Called only by the scheduled traversal Goal after live water certification. */
 	void steerSwimming(PlayerEntity player, Vec3d aim, double speed) {
+		this.wetExitSwim = null;
 		this.swimTarget = player;
 		this.swimAim = aim;
 		this.swimExitWitness = null;
@@ -62,13 +64,17 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				&& this.mob.isTouchingWater() && player == this.swimTarget;
 	}
 
-	private void tickSwimming() {
+	void steerOwnedWetExit(CrossedTerrainActionExecutor.WetExitSwimCommand command) {
+		this.wetExitSwim = command;
+	}
+
+	private void tickSwimming(Vec3d aim, double speedMultiplier) {
 		// Vanilla LivingEntity.travel still performs collision-limited SELF movement,
 		// fluid drag and gravity. Apply bounded thrust, never position or no-gravity.
-		Vec3d delta = this.swimAim.subtract(this.mob.getPos());
+		Vec3d delta = aim.subtract(this.mob.getPos());
 		double distance = delta.length();
 		double speed = Math.min(0.30, this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED)
-				* this.swimSpeed * 0.82);
+				* speedMultiplier * 0.82);
 		Vec3d desired = distance > 0.001
 				? delta.multiply(Math.min(speed, distance * 0.45) / distance) : Vec3d.ZERO;
 		Vec3d velocity = this.mob.getVelocity();
@@ -79,7 +85,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		if (correction.length() > limit) { correction = correction.normalize().multiply(limit); }
 		this.mob.setVelocity(velocity.add(correction));
 		if (Math.abs(delta.x) + Math.abs(delta.z) > 0.001) {
-			float yaw = CrossedMotionModel.targetYaw(this.swimAim.x, this.swimAim.z,
+			float yaw = CrossedMotionModel.targetYaw(aim.x, aim.z,
 					this.mob.getX(), this.mob.getZ());
 			this.mob.setYaw(this.wrapDegrees(this.mob.getYaw(), yaw, 90.0F));
 		}
@@ -96,6 +102,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 
 	@Override
 	public void moveTo(double x, double y, double z, double speed) {
+		this.wetExitSwim = null;
 		super.moveTo(x, y, z, speed);
 		this.commandedSpeed = speed;
 	}
@@ -105,7 +112,14 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		CrossedTraversalGoal traversal = this.mob.getTraversalGoal();
 		if (this.swimCommandAt == this.mob.getWorld().getTime() && isSwimPursuitActive()) {
 			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
-			tickSwimming();
+			tickSwimming(this.swimAim, this.swimSpeed);
+			return;
+		}
+		CrossedTerrainActionExecutor.WetExitSwimCommand exit = this.wetExitSwim;
+		this.wetExitSwim = null;
+		if (exit != null && exit.owner().isWetExitSwimCommandValid(exit)) {
+			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
+			tickSwimming(exit.aim(), exit.speed());
 			return;
 		}
 		if (mustBrakeUncertifiedGroundEdge(traversal)) {

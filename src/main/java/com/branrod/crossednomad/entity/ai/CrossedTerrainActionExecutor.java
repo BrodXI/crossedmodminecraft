@@ -18,6 +18,7 @@ import com.branrod.crossednomad.pressure.DisturbanceManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+import com.branrod.crossednomad.util.CrossedNavigationRequest;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
@@ -32,6 +33,7 @@ import net.minecraft.block.enums.DoubleBlockHalf;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.pathing.NavigationType;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.registry.tag.FluidTags;
@@ -528,6 +530,22 @@ final class CrossedTerrainActionExecutor {
 				steeringY,
 				steeringZ,
 				WATER_EXIT_SPEED);
+		// Only the already-owned, same-height wet segment may reuse the
+		// Named's normal swim thrust. The dry landing and all vertical phases
+		// retain the exact original movement and claim/arrival contracts.
+		if (!dryShore && steeringPhase == WaterExitSteeringPhase.DIRECT
+				&& action.sourcePos().getY() == destination.getY()
+				&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request) {
+			Vec3d aim = new Vec3d(steeringX, steeringY, steeringZ);
+			WetExitSwimCommand command = new WetExitSwimCommand(this, this.plan, action,
+					this.actionStateGeneration, now, this.mob.getTraversalTargetRevision(),
+					this.mob.getTraversalEvidenceRevision(), request.crossedNomad$getRequestRevision(),
+					aim, WATER_EXIT_SPEED);
+			if (isWetExitSwimCommandValid(command)) {
+				control.steerOwnedWetExit(command);
+			}
+		}
 		if (steeringPhase == WaterExitSteeringPhase.ASCEND_AT_SOURCE) {
 			Vec3d velocity = this.mob.getVelocity();
 			double correctionX = Math.max(-0.08D, Math.min(0.08D, steeringX - this.mob.getX()));
@@ -547,6 +565,51 @@ final class CrossedTerrainActionExecutor {
 					waterExitVerticalVelocity(steeringPhase, velocity.y),
 					velocity.z);
 		}
+	}
+
+	/** One-tick movement grant, not a route or a new movement owner. */
+	record WetExitSwimCommand(CrossedTerrainActionExecutor owner, TerrainPlan plan,
+			TerrainAction action, int generation, long tick, long targetRevision,
+			long evidenceRevision, long navigationRevision, Vec3d aim, double speed) {}
+
+	boolean isWetExitSwimCommandValid(WetExitSwimCommand command) {
+		long now = this.mob.getWorld().getTime();
+		if (command.owner() != this || this.mode != Mode.WATER_EXIT
+				|| command.tick() != now || this.lastTerrainTickAt != now
+				|| this.plan != command.plan() || this.actionStateGeneration != command.generation()
+				|| !isValid(now) || this.initializedActionIndex != this.actionIndex
+				|| this.plan.actions().get(this.actionIndex) != command.action()
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| this.mob.getTraversalTargetRevision() != command.targetRevision()
+				|| this.mob.getTraversalEvidenceRevision() != command.evidenceRevision()
+				|| !this.mob.getNavigation().isIdle()
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != command.navigationRevision()
+				|| this.mob.getTraversalGoal() == null || !this.mob.getTraversalGoal().isWaterExitActive()
+				|| this.objective == null || this.objective.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(this.objective.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !CrossedSwimPursuit.isDryTarget(this.mob, player)) {
+			return false;
+		}
+		TraversalObjective live = this.mob.getTraversalGoal().getObjective();
+		if (live == null || live.kind() != this.objective.kind() || live.target() != player
+				|| !Objects.equals(live.token(), this.objective.token())
+				|| !live.dimension().equals(this.objective.dimension())
+				|| !Objects.equals(live.advisoryActionPos(), this.objective.advisoryActionPos())
+				|| live.destructiveEntryAllowed() != this.objective.destructiveEntryAllowed()) {
+			return false;
+		}
+		TerrainAction action = command.action();
+		BlockPos source = action.sourcePos(), destination = action.standPos();
+		Vec3d aim = command.aim();
+		return action.type() == ActionType.WATER_EXIT && source.getY() == destination.getY()
+				&& aim.equals(new Vec3d(destination.getX() + .5D, destination.getY() + .25D, destination.getZ() + .5D))
+				&& isLiveWaterWaypointSafe(destination) && isLiveWaterTransitionSafe(source, destination, false)
+				&& isWithinWaterExitCorridor(source, destination, WaterExitSteeringPhase.DIRECT, aim.y,
+						this.mob.getX(), this.mob.getY(), this.mob.getZ())
+				&& isLiveActualWaterSteeringSweepSafe(aim.x, aim.y, aim.z)
+				&& !hasWaterExitObstacle(destination)
+				&& CrossedSwimPursuit.isCertifiedWetExitSegment(this.mob, aim);
 	}
 
 	static double waterExitVerticalVelocity(WaterExitSteeringPhase phase, double currentY) {
