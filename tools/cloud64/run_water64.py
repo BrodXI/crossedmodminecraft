@@ -56,21 +56,24 @@ def stage_telemetry(source):
             carpet(server,"player V7P0 stop");
             carpet(server,"player V7P0 sprint");
             carpet(server,"player V7P0 move forward");
+            carpet(server,"player V7P0 jump continuous");
             landed=true;
         }
-        if (landed && forward && p.getX() >= 76.0) { carpet(server,"player V7P0 move backward"); forward=false; reversals++; }
-        else if (landed && !forward && p.getX() <= 58.0) { carpet(server,"player V7P0 move forward"); forward=true; reversals++; }
-        // Correct ordinary collision/attack drift using look input only.
-        // The backward leg retains backward movement, so invert the lateral
-        // steering component. No position, velocity or physics overrides.
-        if (frames % 4 == 0) {
-            double lateral = Math.max(-2.0, Math.min(2.0, (0.5-p.getZ())/1.5));
-            double dz = 8.0*(forward ? lateral : -lateral);
+        // Reverse by turning and running forward, as a real runner would.
+        // Sprint-jumps use vanilla movement and help escape melee contact.
+        if (landed && forward && p.getX() >= 76.0) { forward=false; reversals++; }
+        else if (landed && !forward && p.getX() <= 58.0) { forward=true; reversals++; }
+        // Correct ordinary collision/attack drift through look input only.
+        // After landing, respond every tick to lateral position and momentum.
+        // Velocity is observed, never set. No position or physics overrides.
+        if (landed || frames % 4 == 0) {
+            double lateral = landed ? Math.max(-4.0, Math.min(4.0, (0.5-p.getZ())/0.7 - 5.0*p.getVelocity().z)) : Math.max(-2.0, Math.min(2.0, (0.5-p.getZ())/1.5));
+            double dz = 8.0*lateral;
             double dy = shoreJump && !landed ? Math.hypot(8.0,dz)*Math.tan(Math.toRadians(20.0)) : 0.0;
             // Carpet 1.4.147's numeric RotationArgument path forwards Vec2
             // pitch/yaw in reverse order. Its coordinate lookAt uses EYES.
             carpet(server,String.format(java.util.Locale.ROOT,"player V7P0 look at %.3f %.3f %.3f",
-                    p.getX()+8.0,p.getEyeY()+dy,p.getZ()+dz));
+                    p.getX()+(forward ? 8.0 : -8.0),p.getEyeY()+dy,p.getZ()+dz));
         }''')
     s = replace(s, "        SURVIVAL[f] = p.interactionManager.getGameMode() == GameMode.SURVIVAL;",
         """        SURVIVAL[f] = p.interactionManager.getGameMode() == GameMode.SURVIVAL;
