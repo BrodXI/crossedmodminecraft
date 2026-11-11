@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2939053
+          ref: 2939053f8b2b8979744cc39909d1f4f318ea3c56
           fetch-depth: 0
       - uses: actions/setup-java@v5
         with:
