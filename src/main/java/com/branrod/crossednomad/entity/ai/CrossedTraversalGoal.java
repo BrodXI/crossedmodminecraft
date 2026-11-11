@@ -1686,6 +1686,21 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Goal-owned sprint on an exact owned walk; the full live certificate is rechecked every tick. */
 	private void updateStraightSprint(long now) {
+		if (this.mob.getCommandTags().contains("p43_sprint_focus_debug")
+				&& this.mob.getTarget() instanceof PlayerEntity p) {
+			Path live = this.mob.getNavigation().getCurrentPath();
+			boolean owner = isPhase3ADirectPlayerBearingAllowed();
+			boolean cert = this.mob.getMoveControl() instanceof CrossedGroundMoveControl ground
+					&& ground.hasCertifiedLevelGroundCorridorTo(p.getPos());
+			boolean complete = owner && isComplete(this.ownedPath, this.objective);
+			CrossedNomad.LOGGER.info("[P43SprintGateAudit] now={} actor={} player={} sprint={} playerSprint={} grounded={}/{} hurt={} owner={} cert={} broad={} complete={} endpointUsable={} pathEnd={} targetBlock={} objective={} lease={} v3={}",
+					now, this.mob.getPos(), p.getPos(), this.mob.isSprinting(), p.isSprinting(),
+					this.mob.isOnGround(), p.isOnGround(), this.mob.hurtTime, owner, cert,
+					this.mob.isPhase3ASafeFastGround(p), complete,
+					live != null && CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(this.mob, live, p),
+					live == null || live.getEnd() == null ? null : live.getEnd().getBlockPos(), p.getBlockPos(),
+					this.objective == null ? null : this.objective.position(), this.straightSprintUntil, this.v3Route != null);
+		}
 		if (this.v3Route != null) {
 			this.straightSprintUntil = Long.MIN_VALUE;
 			this.straightSprintFromOwnedWalk = false;

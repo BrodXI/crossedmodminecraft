@@ -58,6 +58,7 @@ public final class NamedCrewP41StraightSprintGameTests implements FabricGameTest
         mob.setOnGround(true);
         mob.refreshBuildBlockBudget();
         mob.setTarget(player);
+        mob.addCommandTag("p43_sprint_focus_debug");
         final int[] firstEligible = {-1}, consecutive = {0}, initialSprint = {-1};
         final Vec3d[] last = {mob.getPos()};
         c.runAtEveryTick(() -> {

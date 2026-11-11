@@ -39,7 +39,17 @@ jobs:
           chmod +x gradlew
           ./gradlew test --no-daemon --console=plain --stacktrace
       - name: Launch complete Fabric headless GameTests (Java 21)
-        run: ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+        run: |
+          # Diagnostic-only branch: keep complete source registration preflight
+          # above, run just the four actual P41 tests for this gate audit.
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('src/gametest/resources/fabric.mod.json')
+          d=json.loads(p.read_text())
+          d['entrypoints']['fabric-gametest']=['com.branrod.crossednomad.gametest.NamedCrewP41StraightSprintGameTests']
+          p.write_text(json.dumps(d))
+          PY
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
       - name: Keep GameTest reports, metadata, and logs
         if: always()
         uses: actions/upload-artifact@v4
