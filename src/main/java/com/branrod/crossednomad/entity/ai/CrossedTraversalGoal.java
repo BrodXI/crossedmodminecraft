@@ -1753,6 +1753,51 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Goal-owned sprint on an exact owned walk; the full live certificate is rechecked every tick. */
 	private void updateStraightSprint(long now) {
+		if (Boolean.getBoolean("crossed_nomad.w11_perf") && now % 10L == 0L
+				&& (this.mob.getCommandTags().contains("V7M0") || this.mob.getCommandTags().contains("V7M8")
+					|| this.mob.getCommandTags().contains("V7M32") || this.mob.getCommandTags().contains("V7M56"))
+				&& this.mob.getTarget() instanceof PlayerEntity runner
+				&& this.mob.squaredDistanceTo(runner) > 400.0D) {
+			Path live = this.mob.getNavigation().getCurrentPath();
+			boolean owner = isPhase3ADirectPlayerBearingAllowed();
+			var prefix = new StringBuilder();
+			Vec3d actor = this.mob.getPos();
+			Vec3d target = runner.getPos();
+			Vec3d bearing = target.subtract(actor).multiply(1, 0, 1).normalize();
+			int chosen = -1;
+			double chosenRange = 0, lateral = 0, previousProjection = -2;
+			boolean monotonic = true;
+			if (owner && live != null && this.mob.getMoveControl() instanceof CrossedGroundMoveControl ground) {
+				int start = live.getCurrentNodeIndex();
+				for (int i = start; i < Math.min(live.getLength(), start + 24); i++) {
+					BlockPos cell = live.getNode(i).getBlockPos();
+					Vec3d pos = Vec3d.ofBottomCenter(cell);
+					Vec3d d = pos.subtract(actor);
+					double range = Math.hypot(d.x, d.z);
+					if (range > 20.0 || Math.abs(d.y) > .14) { break; }
+					double projection = d.dotProduct(bearing);
+					double cross = Math.abs(d.x * bearing.z - d.z * bearing.x);
+					monotonic &= projection >= previousProjection - .1;
+					previousProjection = projection;
+					lateral = Math.max(lateral, cross);
+					prefix.append(i).append(':').append(cell.getX()).append(',').append(cell.getZ()).append(';');
+					if (range >= 10.0 && projection >= 9.0 && monotonic && lateral <= 1.5) {
+						chosen = i; chosenRange = range;
+					}
+				}
+				boolean cert = chosen >= 0 && ground.hasCertifiedLevelGroundCorridorTo(Vec3d.ofBottomCenter(live.getNode(chosen).getBlockPos()));
+				double headingDot = bearing.dotProduct(this.mob.getRotationVec(1.0F).multiply(1, 0, 1).normalize());
+				double velDot = this.mob.getVelocity().dotProduct(bearing);
+				CrossedNomad.LOGGER.info("[RearSegmentAudit] tick={} tags={} actor={} target={} gap={} owner={} ref={} rev={} ownedRev={} index={} len={} node={} range={} lateral={} cert={} headingDot={} velDot={} runnerVel={} grounded={}/{} runnerSprint={} sprint={} lease={} prefix={}",
+						now,this.mob.getCommandTags(),actor,target,actor.distanceTo(target),owner,System.identityHashCode(live),
+						this.mob.getNavigation() instanceof CrossedNavigationRequest r ? r.crossedNomad$getRequestRevision() : -1,
+						this.ownedRequest,start,live.getLength(),chosen,chosenRange,lateral,cert,headingDot,velDot,
+						runner.getVelocity(),this.mob.isOnGround(),runner.isOnGround(),runner.isSprinting(),this.mob.isSprinting(),this.straightSprintUntil,prefix);
+			} else {
+				CrossedNomad.LOGGER.info("[RearSegmentAudit] tick={} tags={} actor={} target={} gap={} owner=false live={} sprint={}",
+						now,this.mob.getCommandTags(),actor,target,actor.distanceTo(target),live != null,this.mob.isSprinting());
+			}
+		}
 		if (this.v3Route != null) {
 			this.straightSprintUntil = Long.MIN_VALUE;
 			this.straightSprintFromOwnedWalk = false;
