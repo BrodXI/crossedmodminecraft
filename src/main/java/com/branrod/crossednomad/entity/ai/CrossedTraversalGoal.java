@@ -1684,6 +1684,28 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Goal-owned sprint kept from a vetoed SPRINT route; the live certificate is rechecked every tick. */
 	private void updateStraightSprint(long now) {
+		// Diagnostic-only: four fixed flat64 identities, bounded sampling and
+		// no changes to navigation, movement, planner or probe admission.
+		if (Boolean.getBoolean("crossed_nomad.w11_perf") && now % 5L == 0L
+				&& (this.mob.getCommandTags().contains("V7M0")
+						|| this.mob.getCommandTags().contains("V7M7")
+						|| this.mob.getCommandTags().contains("V7M31")
+						|| this.mob.getCommandTags().contains("V7M63"))
+				&& this.mob.getTarget() instanceof PlayerEntity p) {
+			Path path = this.mob.getNavigation().getCurrentPath();
+			double range = Math.hypot(p.getX() - this.mob.getX(), p.getZ() - this.mob.getZ());
+			boolean ownedComplete = isPhase3ADirectPlayerBearingAllowed();
+			boolean certified = range <= 20.0D && this.mob.getMoveControl() instanceof CrossedGroundMoveControl ground
+					&& ground.hasCertifiedLevelGroundCorridorTo(p.getPos());
+			CrossedNomad.LOGGER.info("[FlatSprintAudit] tick={} mob={} tags={} actor={} target={} range={} grounded={} playerGround={} playerSprint={} sprint={} straightTicks={} lease={} ownedComplete={} pathEnd={} pathNodes={} pathIndex={} v3={} v3Searches={} cert={} objectiveSpeed={}",
+					now, this.mob.getId(), this.mob.getCommandTags(), this.mob.getPos(), p.getPos(), range,
+					this.mob.isOnGround(), p.isOnGround(), p.isSprinting(), this.mob.isSprinting(),
+					this.straightSprintTicks, this.straightSprintUntil, ownedComplete,
+					path == null || path.getEnd() == null ? null : path.getEnd().getBlockPos(),
+					path == null ? -1 : path.getLength(), path == null ? -1 : path.getCurrentNodeIndex(),
+					this.v3Route != null, this.v3Searches, certified,
+					this.objective == null ? -1.0D : this.objective.speed());
+		}
 		if (this.straightSprintUntil == Long.MIN_VALUE) { return; }
 		if (this.v3Route != null) {
 			this.straightSprintUntil = Long.MIN_VALUE;
