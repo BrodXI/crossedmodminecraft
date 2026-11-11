@@ -2896,6 +2896,63 @@ final class CrossedTerrainPlannerTest {
 				"when construction-only planning has no route, traversal must accept the mixed route's first exact construction task");
 	}
 
+	/**
+	 * Independent route/action ordering control for a future per-search occupancy-cache
+	 * allocation change. Every query sees the current physical test terrain; the
+	 * planner must not reuse a prior plan after the actual cells change.
+	 */
+	@Test
+	void exactConstructionAndBreakingRetainOrderedActionsAcrossFreshChangedTerrain() {
+		BlockPos bridgeSource = pos(0, 1, 0);
+		BlockPos bridgeGoal = pos(4, 1, 0);
+		BlockPos missingSupport = pos(1, 0, 0);
+		GridTerrain bridge = new GridTerrain();
+		bridge.flatArea(0, 4, 0, 0, 1);
+		bridge.gapStand(pos(1, 1, 0));
+		Capabilities allowed = bridgeOnly(1, 8, 512, 16);
+
+		TerrainPlan initialBridge = CrossedTerrainPlanner.findExactMutationPlan(
+				bridge, bridgeSource, bridgeGoal, allowed, Set.of()).orElseThrow();
+		assertEquals(List.of(missingSupport), actionBlocks(initialBridge, ActionType.PLACE_BRIDGE));
+		assertActionSources(initialBridge);
+		assertEquals(initialBridge.actions(), CrossedTerrainPlanner.findExactMutationPlan(
+				bridge, bridgeSource, bridgeGoal, allowed, Set.of()).orElseThrow().actions(),
+				"same actual geometry must produce identical action identity and order");
+		bridge.put(missingSupport, FLOOR);
+		assertTrue(CrossedTerrainPlanner.findExactMutationPlan(
+				bridge, bridgeSource, bridgeGoal, allowed, Set.of()).isEmpty(),
+				"freshly supported complete natural route must retire exact construction");
+		bridge.put(missingSupport, AIR);
+		assertEquals(initialBridge.actions(), CrossedTerrainPlanner.findExactMutationPlan(
+				bridge, bridgeSource, bridgeGoal, allowed, Set.of()).orElseThrow().actions(),
+				"restored physical gap must restore exactly the prior ordered bridge actions");
+
+		BlockPos breachSource = pos(0, 1, 0);
+		BlockPos breachGoal = pos(4, 1, 0);
+		BlockPos sill = pos(2, 1, 0);
+		GridTerrain wall = slitShelterTerrain(WEAK);
+		Capabilities breaking = breachOnly(4, 8, 6000, 24);
+		TerrainPlan initialBreach = CrossedTerrainPlanner.findExactMutationPlan(
+				wall, breachSource, breachGoal, breaking, Set.of()).orElseThrow();
+		assertEquals(List.of(sill), actionBlocks(initialBreach, ActionType.BREAK));
+		assertActionSources(initialBreach);
+		assertEquals(initialBreach.actions(), CrossedTerrainPlanner.findExactMutationPlan(
+				wall, breachSource, breachGoal, breaking, Set.of()).orElseThrow().actions(),
+				"same breach geometry must retain action ordering and exact source/stand cells");
+		wall.put(sill, UNBREAKABLE);
+		assertTrue(CrossedTerrainPlanner.findExactMutationPlan(
+				wall, breachSource, breachGoal, breaking, Set.of()).isEmpty(),
+				"a newly unbreakable solid sill must invalidate the old breach");
+		wall.put(sill, AIR);
+		assertTrue(CrossedTerrainPlanner.findExactMutationPlan(
+				wall, breachSource, breachGoal, breaking, Set.of()).isEmpty(),
+				"a newly open and fully natural aperture must not preserve the old BREAK");
+		wall.put(sill, WEAK);
+		assertEquals(initialBreach.actions(), CrossedTerrainPlanner.findExactMutationPlan(
+				wall, breachSource, breachGoal, breaking, Set.of()).orElseThrow().actions(),
+				"restored solid sill must restore the same ordered exact break route");
+	}
+
 	@Test
 	void incompleteNaturalMoveFallbackDoesNotShortCircuitConstructionPass() {
 		GridTerrain terrain = new GridTerrain();
