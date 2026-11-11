@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ''
+      far_stair_focus:
+        description: 'Run only the distant completed staircase follower test'
+        required: false
+        type: boolean
+        default: false
       staircase_focus:
         description: 'Run only the new staircase physical fixture (not full qualification)'
         required: false
@@ -45,7 +50,10 @@ jobs:
           ./gradlew test --no-daemon --console=plain --stacktrace
       - name: Launch complete Fabric headless GameTests (Java 21)
         run: |
-          if [ "${{ inputs.staircase_focus }}" = true ]; then
+          if [ "${{ inputs.far_stair_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewFarStaircaseReuseGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED far staircase only; not a full suite'
+          elif [ "${{ inputs.staircase_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED staircase only; not a full suite'
           fi
