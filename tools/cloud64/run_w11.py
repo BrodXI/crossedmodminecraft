@@ -352,6 +352,9 @@ def run():
 
 
 if __name__=="__main__":
+    if os.environ.get("GITHUB_REF_NAME") == "cloud/p43-terrace-lower-action-admission-20261110":
+        from run_terrace64_lower_action_diag import main as lower_action_main
+        raise SystemExit(lower_action_main())
     p=argparse.ArgumentParser(); p.add_argument("--verify-only",action="store_true"); p.add_argument("--analyze-only",type=Path,help="Read downloaded cloud artifact directory without launching Minecraft"); a=p.parse_args()
     if a.verify_only:
         _,sites=patches(); print("W11_ASSETS_AND_SITES_OK",json.dumps(sites),cloud.git_sha())
