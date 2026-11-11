@@ -39,6 +39,16 @@ on:
         options:
           - AB
           - BA
+      profile_run_id:
+        description: 'Exact completed W11 pair workflow run for the read-only JFR audit'
+        required: false
+        default: '42930821749'
+        type: string
+      profile_artifact:
+        description: 'Exact paired evidence artifact name for the read-only JFR audit'
+        required: false
+        default: 'crossed-w11-pair-52'
+        type: string
 
 permissions:
   contents: read
@@ -63,8 +73,8 @@ jobs:
           java-version: '21'
       - uses: actions/download-artifact@v4
         with:
-          run-id: 42930821749
-          name: crossed-w11-pair-52
+          run-id: ${{ inputs.profile_run_id }}
+          name: ${{ inputs.profile_artifact }}
           github-token: ${{ github.token }}
           path: profile-input
       - run: |
