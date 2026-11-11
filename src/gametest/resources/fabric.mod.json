@@ -46,6 +46,7 @@
       "com.branrod.crossednomad.gametest.NamedCrewP38VerticalMatrixGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewP39StraightGroundGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewP41StraightSprintGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewP43PlannerEvidenceGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewMixedPostStepOwnedDriftGameTests"
     ]
