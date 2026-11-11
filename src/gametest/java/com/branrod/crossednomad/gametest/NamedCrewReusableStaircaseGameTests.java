@@ -232,6 +232,61 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             }
         });
     }
+    @GameTest(templateName = ARENA, batchId = "p43_reusable_staircase_alternate_source", tickLimit = 180, required = true)
+    public void namedUsesAdjacentOriginalFloorSourceWhenSecondSupportOccupied(TestContext c) {
+        for (int x=1;x<=30;x++) for (int z=2;z<=15;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+        }
+        for (int x=6;x<=30;x++) for(int z=6;z<=14;z++) for(int y=2;y<=8;y++) {
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,13.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,7),player);
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        NamedCrewCrossedEntity blocker=spawn(c,new BlockPos(5,2,9),player);
+        blocker.setAiDisabled(true);emptyMaterial(blocker);blocker.setOnGround(true);
+        UUID[] ids={builder.getUuid(),blocker.getUuid()};
+        BlockPos original=c.getAbsolutePos(new BlockPos(5,2,7));
+        BlockPos alternate=c.getAbsolutePos(new BlockPos(5,2,6));
+        BlockPos directFirst=c.getAbsolutePos(new BlockPos(5,2,8));
+        BlockPos directSecond=c.getAbsolutePos(new BlockPos(5,3,9));
+        net.minecraft.util.math.Box blocked=new net.minecraft.util.math.Box(directSecond);
+        c.assertTrue(blocker.getBoundingBox().intersects(blocked),"real Named blocks direct second support");
+        c.assertTrue(!blocker.getBoundingBox().intersects(new net.minecraft.util.math.Box(directFirst)),"direct first support clear");
+        c.assertTrue(!c.getWorld().getBlockCollisions(builder,builder.getBoundingBox().contract(.015).stretch(0,0,-1)).iterator().hasNext(),"physical adjacent floor approach clear");
+        for(int i=0;i<6;i++){
+            BlockPos support=alternate.add(0,i,i+1);
+            c.assertTrue(c.getWorld().getBlockState(support).isAir()&&!blocker.getBoundingBox().intersects(new net.minecraft.util.math.Box(support)),"shifted stair support clear "+i);
+        }
+        int initialMaterial=builder.getBuildBlocksAvailable();
+        int[] arrivedAt={-1};
+        Vec3d[] previous={builder.getPos()};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            String state=builder.getTraversalGoal().getDebugStateKey();
+            c.assertTrue(builder.isAlive()&&blocker.isAlive()&&builder.getUuid().equals(ids[0])&&blocker.getUuid().equals(ids[1])&&builder.getTarget()==player,"original actor/target identity changed");
+            c.assertTrue(builder.getPos().distanceTo(previous[0])<=1.15D,"nonphysical builder displacement");
+            previous[0]=builder.getPos();
+            c.assertTrue(blocker.getBoundingBox().intersects(blocked),"blocker left direct second support");
+            if(tick%5==0)CrossedNomad.LOGGER.info("P43_STAIR_ALTERNATE tick={} actor={} blocker={} state={}",tick,builder.getPos(),blocker.getPos(),state);
+            if(builder.isOnGround()&&builder.getBlockPos().equals(alternate)&&Math.abs(builder.getY()-alternate.getY())<.05&&arrivedAt[0]<0){
+                arrivedAt[0]=tick;CrossedNomad.LOGGER.info("P43_STAIR_ALTERNATE_ARRIVAL tick={} actor={}",tick,builder.getPos());
+            }
+            if(c.getWorld().getBlockState(original).isOf(Blocks.COBBLESTONE)){
+                if(arrivedAt[0]<0)c.throwGameTestException("solitary pillar consumed original floor before safe alternate approach at tick "+tick+" actor="+builder.getPos()+" "+state);
+                if(builder.isOnGround()&&builder.getBlockPos().equals(original.up())){
+                    c.assertTrue(builder.getBuildBlocksAvailable()==initialMaterial-1,"exact first paid step from alternate source");
+                    c.assertTrue(c.getWorld().getBlockState(alternate).isAir(),"alternate floor source remained unbuilt");
+                    CrossedNomad.LOGGER.info("P43_STAIR_ALTERNATE_PASS tick={} sourceArrival={} actor={}",tick,arrivedAt[0],builder.getPos());
+                    builder.discard();blocker.discard();player.discard();c.complete();
+                }
+            }
+            if(tick>=120)c.throwGameTestException("no safe original-floor alternate staircase step: "+state);
+        });
+    }
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){
