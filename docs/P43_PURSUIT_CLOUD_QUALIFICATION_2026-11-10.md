@@ -345,3 +345,70 @@ near10/upper 0. The subsequent 240-second world-save shutdown timed out.
 This is a failed end-to-end run, not a performance qualification or evidence
 of a clean server lifecycle. Keep native scratch isolated; do not promote
 merely because allocations fell about 26%.
+
+### Measured progress, strict hold on production promotion
+
+The combined overhead source is 664/664 JUnit and 498/498 required GameTests
+(`41c3c70`, same `src` as `590a154`). The harness-only follow-ups retain these
+exact sources. Flat64 now dumps a nonempty measured JFR from the game JVM before
+the atomic close acknowledgement (`ede549e`). A complete physical receipt is
+retained separately from clean shutdown. The strict new flat endpoint pair
+[42930355792](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930355792)
+and [42930380772](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930380772)
+both completed cleanly. Allocation 4.951 -> 5.091 MB/tick, mean/P95 MSPT
+39.65/92.95 -> 35.66/80.65, mean heap 500.52 -> 554.56 MB, near10
+54.52 -> 55.63%, all 64 caught the player. The target stack's sampled allocation
+fell 32.95%, but total allocation rose and the earlier adverse run remains;
+do not integrate the endpoint optimization on this mixed result.
+
+The exact measured-window native JFR audit
+[42930680904](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930680904)
+confirms lower native-probe allocations but not a causal CPU win: server
+execution samples 2073 -> 2617, probe samples 1195 -> 1340, and aggregate
+compilation event duration 14.25 -> 22.92 seconds. These are confounded by
+different runtime compilation and background workloads. A new same-host
+sequential A/B workflow (`b63601e`, 11/11 synthetic contracts) locks identical
+fixture/build inputs, uses independent fresh worlds, checks raw hashes and
+requires both clean shutdowns. Its first exact control/candidate pair is
+[42930821749](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930821749),
+control `b63601e`, candidate `26a4943` (isolated native scratch). No result or
+repeatability claim is made while that run is unfinished.
+
+The front-wall detour discriminator `02ae987` preserves complete natural
+routes and prefers a certified physical upper approach only over a witnessed
+lower incomplete side detour. Its independent W11
+[42930271197](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930271197)
+still has zero upper/near10. Combined with the qualified overhead retention
+source, `25aa4f4` produced the first recorded real upper-platform W11 pursuit:
+143/30720 near10 and 294 grounded upper samples, ALL belonging to original
+slot39. The actor climbed seven physical steps at x17 and reached the real
+deck at measured tick 186; the first near10 was tick 337. The other 63 did not
+reach the deck. The raw 507 closed frames were retained and independently
+recomputed, but [42930354868](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930354868)
+timed out during shutdown and was later cancelled. Empty exit JFR, no qualified
+performance or release claim. The stricter test-only baseline
+[42930539684](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930539684)
+is RED solely for the first-front-placement discriminator (496/497); the
+baseline first builds 13 blocks beyond the front at tick 72. Candidate full
+gate and pre-close W11 requalification remain outstanding at this checkpoint.
+
+The exact combined front-wall diagnostic
+[42930714220](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930714220)
+had 1570 certificate/veto events and 39 reservations/starts, but only one
+exact completion and zero upper/near10. Earliest observed failed pillar
+completion at actor330 tick375 leaves its action block AIR. Investigate exact
+precommit executor occupancy/lease/invalidation rather than removing a safety
+check. A single pillar is not a reusable group route. Existing PLACE_STEP
+supports a six-material lateral stair and ordinary final top-out in the W11
+geometry; a bounded certificate, physical builder/follower test and unchanged
+crowd qualification are required before considering promotion.
+
+The W11 shutdown audit at `a6f96d2`
+[42930283344](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42930283344)
+retained complete measured files but stalled at Saving worlds. The diagnostic
+could not identify a uniquely marked JVM by process group/command line.
+Harness commit `988a5b5` instead records the actual measured game's PID before
+close and checks Linux executable, runtime directory and process start time
+before attaching after timeout. This is diagnostic-only; no change to the
+fixture, physics, caps, timeout, or strict shutdown verdict. The updated
+11/11 synthetic contracts passed; cloud lifecycle verification is outstanding.
