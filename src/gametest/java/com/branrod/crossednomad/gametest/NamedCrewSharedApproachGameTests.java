@@ -88,6 +88,15 @@ public final class NamedCrewSharedApproachGameTests implements FabricGameTest {
             boolean active=lease.contains("other:") && !lease.contains("other:COMPLETED")
                     && builderLease.contains("self:") && !builderLease.contains("self:COMPLETED")
                     && CrossedTerrainCoordinator.shouldYieldToSharedRoute(follower,player.getBlockPos(),player.getUuid());
+            if(activation[0]<0 && tick%10==0) {
+                Path observed=CrossedNaturalPathProbe.findFreshPathTo(follower,player,1);
+                StringBuilder nodes=new StringBuilder();
+                if(observed!=null) for(int i=0;i<observed.getLength();i++) nodes.append(observed.getNode(i).getBlockPos().toShortString()).append(';');
+                CrossedNomad.LOGGER.info("P43_APPROACH_PRE tick={} active={} lease={} builderLease={} builder={} follower={} onGround={} player={} path={} complete={} safe={} nodes={}",
+                        tick,active,lease,builderLease,builder.getPos(),follower.getPos(),follower.isOnGround(),player.getPos(),
+                        observed==null?null:observed.getEnd(),observed!=null&&observed.reachesTarget(),
+                        observed!=null&&CrossedNavigationHelper.isEntireTerrainSafePath(follower,observed,follower.getMaximumPlannedDrop()),nodes);
+            }
             if(activation[0]<0 && active) {
                 Path path=CrossedNaturalPathProbe.findFreshPathTo(follower,player,1);
                 if(path!=null && !path.reachesTarget() && path.getEnd()!=null
