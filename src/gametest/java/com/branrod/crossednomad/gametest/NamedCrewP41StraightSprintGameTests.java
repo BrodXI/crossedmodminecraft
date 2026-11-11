@@ -3,7 +3,7 @@ package com.branrod.crossednomad.gametest;
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
-import com.branrod.crossednomad.entity.ai.CrossedNaturalPathProbe;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.registry.ModEntities;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
