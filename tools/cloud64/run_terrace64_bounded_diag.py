@@ -132,19 +132,22 @@ def trace_goal(s):
                 this.mob.getWorld().getTime(),this.mob.getId(),this.mob.getCommandTags(),this.mob.getPos(),
                 this.objective.position(),this.adoptedPartialEnd,this.exhaustedPartialEnds);
         this.adoptedPartialEnd = null;""")
-    # Geometry-only trace at the reproduced post-window stall. One extra pair of
-    # vanilla probes targets the fixture's real bottom/top stair stands at t859;
+    # Geometry-only trace at the reproduced post-window stall. Three extra
+    # vanilla probes target real lower-floor and stair stands after the 480-frame
     # CrossedNaturalPathProbe restores the live navigator and neither result is
     # installed. No synthetic waypoint, Goal decision, or executor is changed.
     s=once(s,"boolean sharedRouteConflict = usefulPartial\n\t\t\t\t\t\t\t&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(\n\t\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token());",
         """boolean sharedRouteConflict = usefulPartial
                             && CrossedTerrainCoordinator.shouldYieldToSharedRoute(
                                     this.mob, next.position(), next.token());
-                    if (this.mob.getCommandTags().contains("V7M0") && terraceGeometryTick(now))
-                        terraceGeometrySnapshot(world, fresh, next, now, sharedRouteConflict);""")
-    geometry='''    private static boolean terraceGeometryTick(long tick) {
-        return tick == 859L || tick == 862L || tick == 866L;
-    }
+                    if (this.mob.getCommandTags().contains("V7M0") && !this.terraceGeometryCaptured
+                            && next.target() != null
+                            && !next.target().getCommandTags().contains("crossed_w11_perf_active")
+                            && next.position().getX() >= 66 && next.position().getX() <= 68) {
+                        this.terraceGeometryCaptured = true;
+                        terraceGeometrySnapshot(world, fresh, next, now, sharedRouteConflict);
+                    }""")
+    geometry='''    private boolean terraceGeometryCaptured;
 
     private String terraceGeometryPath(ServerWorld world, Path path) {
         if (path == null) return "null";
@@ -213,11 +216,12 @@ def trace_goal(s):
 
     private void terraceGeometrySnapshot(ServerWorld world, Path fresh, TraversalObjective next,
             long now, boolean sharedConflict) {
-        CrossedNomad.LOGGER.info("[TerraceGeom] tick={} pos={} size={}x{} target={} shared={} fresh={} nodes={}",
+        CrossedNomad.LOGGER.info("[TerraceGeom] tick={} pos={} size={}x{} target={} targetPos={} shared={} fresh={} nodes={}",
                 now, this.mob.getPos(), this.mob.getWidth(), this.mob.getHeight(),
-                next == null ? null : next.position(), sharedConflict, groundPursuitPathReceipt(fresh),
+                next == null ? null : next.position(), next == null || next.target() == null ? null : next.target().getPos(),
+                sharedConflict, groundPursuitPathReceipt(fresh),
                 terraceGeometryPath(world, fresh));
-        if (now == 859L) {
+        if (next != null && next.target() != null) {
             // These are actual constructed stair stands from the locked fixture:
             // lower floor beyond the wall (55,77,0), stair bottom (54,78,0),
             // and upper stair landing (43,83,0).
@@ -245,7 +249,7 @@ def trace_goal(s):
 def patches():
     paths,sites=bounded.patches()
     paths[w11.GOAL]=trace_goal(paths[w11.GOAL])
-    return paths,{**sites,"diagnostic":"all64 front-wall decision trace plus V7M0 exact local VoxelShape/body collision, entity occupancy, support samples and read-only vanilla probes to real lower landing, stair bottom and upper stair stands at ticks859/862/866; original 480-tick window unchanged; read-only post-window tail to world tick870",
+    return paths,{**sites,"diagnostic":"all64 front-wall decision trace plus V7M0 exact local VoxelShape/body collision, entity occupancy, support samples and read-only vanilla probes to real lower landing, stair bottom and upper stair stands when post-window player target reaches x66..68; original 480-tick window unchanged; read-only post-window tail to world tick870",
                   "exact_production_base":BASE}
 
 
