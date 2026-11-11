@@ -5438,6 +5438,7 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		NamedCrewCrossedEntity[] blockers = new NamedCrewCrossedEntity[3];
 		Vec3d[] starts = new Vec3d[3];
 		boolean[] cleared = new boolean[3];
+		long[] crowdTraceStarted = {-1L};
 		context.runAtEveryTick(() -> {
 			if (base[0] == null && traversal.getDebugSummary().startsWith("terrain PILLAR_UP/CENTERING")) {
 				Object action = getTraversalObject(traversal, "pendingAction");
@@ -5450,6 +5451,7 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 					throw new AssertionError(ex);
 				}
 				budget[0] = builder.getBuildBlocksAvailable();
+				crowdTraceStarted[0] = context.getTick();
 				BlockPos local = BlockPos.ofFloored(context.getRelative(Vec3d.ofBottomCenter(base[0])));
 				for (int i = 0; i < blockers.length; i++) {
 					NamedCrewCrossedEntity blocker = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, local);
@@ -5465,6 +5467,9 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 				}
 			}
 			if (base[0] != null) {
+				if (context.getTick() - crowdTraceStarted[0] <= 90L) {
+					traceFocusedPillarCrowd(context, builder, blockers, base[0], crowdTraceStarted[0]);
+				}
 				boolean occupied = false;
 				for (int i = 0; i < blockers.length; i++) {
 					var blocker = blockers[i];
@@ -5499,6 +5504,60 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 						+ base[0] + " " + java.util.Arrays.toString(cleared) + " " + traversal.getDebugSummary());
 			}
 		});
+	}
+
+	private static void traceFocusedPillarCrowd(TestContext context, NamedCrewCrossedEntity builder,
+			NamedCrewCrossedEntity[] blockers, BlockPos base, long start) {
+		var goal = builder.getTraversalGoal();
+		var construction = getTraversalObject(goal, "construction");
+		Object executor;
+		try {
+			var field = construction.getClass().getDeclaredField("executor");
+			field.setAccessible(true);
+			executor = field.get(construction);
+		} catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
+		StringBuilder state = new StringBuilder();
+		for (String name : List.of("pillarPhase", "claimedActionIndex", "initializedActionIndex",
+				"dynamicObstacleWaitExpiresAt", "pillarCrowdRetentionUntil", "lastInvalidation", "lastInvalidationAt")) {
+			try {
+				var field = executor.getClass().getDeclaredField(name);
+				field.setAccessible(true);
+				state.append(name).append('=').append(field.get(executor)).append(' ');
+			} catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
+		}
+		var world = context.getWorld();
+		var cells = new java.util.ArrayList<String>();
+		for (var direction : net.minecraft.util.math.Direction.Type.HORIZONTAL) {
+			BlockPos cell = base.offset(direction);
+			BlockPos floor = cell.down();
+			cells.add(direction + ":" + world.getBlockState(floor) + "/full="
+					+ world.getBlockState(floor).isFullCube(world, floor)
+					+ "/feet=" + world.getBlockState(cell) + "/head=" + world.getBlockState(cell.up()));
+		}
+		System.out.println("[FocusedPillarCrowd] tick=" + context.getTick() + " dt=" + (context.getTick() - start)
+				+ " builder=" + builder.getId() + " pos=" + builder.getPos()
+				+ " ground=" + builder.isOnGround() + " base=" + base
+				+ " baseState=" + world.getBlockState(base) + " support=" + world.getBlockState(base.down())
+				+ " exits=" + cells + " executor=" + state + " goal=" + goal.getDebugSummary());
+		for (int i = 0; i < blockers.length; i++) {
+			var b = blockers[i];
+			var g = b.getTraversalGoal();
+			var path = b.getNavigation().getCurrentPath();
+			var indexed = com.branrod.crossednomad.util.CrossedTerrainCoordinator.findPillarClearance(b);
+			System.out.println("[FocusedPillarCrowd] tick=" + context.getTick() + " blocker=" + i + "/" + b.getId()
+					+ " pos=" + b.getPos() + " vel=" + b.getVelocity() + " box=" + b.getBoundingBox()
+					+ " ground=" + b.isOnGround() + " sameTarget=" + (b.getTarget() == builder.getTarget())
+					+ " baseOverlap=" + b.getBoundingBox().intersects(new Box(base).contract(0.001D))
+					+ " indexed=" + indexed + " stored=" + getTraversalObject(g, "pillarClearance")
+					+ " dest=" + getTraversalObject(g, "pillarClearanceDestination")
+					+ " until=" + getTraversalObject(g, "pillarClearanceUntil")
+					+ " path=" + (path == null ? "null" : path.isFinished() + "/" + path.reachesTarget())
+					+ " ownedPath=" + (getTraversalObject(g, "ownedPath") == path && path != null)
+					+ " taskApproach=" + getTraversalObject(g, "ownedTaskApproach")
+					+ " ranged=" + getTraversalObject(g, "ownedRangedReposition")
+					+ " v3=" + (getTraversalObject(g, "v3Route") != null)
+					+ " action=" + getTraversalObject(g, "pendingAction") + " goal=" + g.getDebugSummary());
+		}
 	}
 
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "named_pillar_moving_canopy_target",
