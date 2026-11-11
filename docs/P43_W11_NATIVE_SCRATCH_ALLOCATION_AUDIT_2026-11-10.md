@@ -73,3 +73,28 @@ Cloud JFR audit [42935525348](https://github.com/BrodXI/crossedmodminecraft/acti
 * Server execution samples 3732 -> 3382; native-probe 2669 -> 2417; parkour 123 -> 127. These are wall-window sample counts, not proof of a parkour CPU gain. JVM/machine load fractions 0.9322/0.9725 -> 0.9362/0.9741.
 
 AB establishes targeted reduction and favorable whole-server metrics in one qualified pair, not repeatability or promotion. Reverse-order BA [42935565406](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935565406) uses the exact same SHAs and identical harness. Recommendation remains pending the repeat.
+
+## Independent latest combined-source allocation regression
+
+The prime requested read-only comparison of exact stair-only [42935419446](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935419446) (`443a5cff024471bcf06344f691cee8acd0ae522f`, artifact 13818232524) and combined sprint+stair [42935438620](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935438620) (`3ed2357574d656725928fe41dd475673fa7d40c3`, artifact 13817819681). Both qualified with identical strict fixture; separate runs, not a same-host pair. The only production source difference is `CrossedTraversalGoal.updateStraightSprint` and its lease bookkeeping. There is no native scratch patch or parkour allocation candidate in either arm.
+
+| Metric | Stair-only | Combined |
+|---|---:|---:|
+| Exact measured ticks | 259..738 | 306..785 |
+| Window duration (s) | 33.183 | 42.161 |
+| TPS | 14.465149 | 11.384971 |
+| Mean MSPT | 66.693910 | 84.725606 |
+| P95 MSPT | 158.012424 | 194.146409 |
+| Actual server allocated bytes/tick | 11,464,868.5 | 35,598,364.767 |
+| Planner calls / admitted | 1736 / 1255 | 1933 / 1311 |
+| Probe calls / units | 11,788 / 7751 | 12,118 / 7949 |
+| Near10 / supported-upper pairs | 114 / 226 | 0 / 0 |
+
+Cloud read-only JFR audits [42936079874](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936079874) and [42936266105](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936266105) succeeded against exact SHA256 recordings `60492eacd3b71cdb1cd91541a6f594e52fdd3c0bd75fa3e7074f98b0097d2821` and `fb86c34b1845538c3abdfea7f04866ed912493ad43a8b91baa1cd26a9e2f6931`.
+
+* Server weighted allocation 5,712,080,264 -> 17,293,714,368 B; native fresh probe 4,219,151,632 -> 15,485,987,216 B. Native probe explains 11.267 GB of the 11.582 GB increase (97.3%). Other-goal rises by only 124 MB; terrain planner falls by 17 MB.
+* Candidate native `PathContext.getNodeType` materializes 8,828,202,216 B of weighted `CallbackInfoReturnable` across the four measured 120-tick phases (1.912/2.430/2.542/1.945 GB). Stair has no sampled callback at that allocation site, only 523,712 B in phase zero at `LandPathNodeMaker.getCommonNodeType`. Native capturing lambda also rises from about 0.524 MB to 1.609 GB. Native probe counts/units increase only 2.8%/2.6%.
+* Actual compiled stack frame types show stair `PathContext.getNodeType` JIT compiled with the Fabric handler inlined; combined `PathContext` inlined into its caller with the Fabric handler separately JIT compiled. This is the same materialization pattern previously observed in native scratch, now with unchanged native path source. It establishes the recurring mechanism, not a causal compiler decision tied to sprint source.
+* Inclusive stack attribution to `updateStraightSprint`, `hasCertifiedLevelGroundCorridorTo`, `isPhase3ASafeFastGround` or `isPhase3ADirectPlayerBearingAllowed` yields weighted allocation 2,618,536 -> 0 B sampled and CPU samples 0 -> 2. The new sprint checks are not the dominant allocation mechanism in these recordings. Zero samples is not proof of zero allocations. Separate run/host conditions and compiler state preclude claiming sprint itself forced the compilation boundary.
+
+Do not bypass the live Fabric provider hooks or promote the combined source based on these observations. A matched/reversed current-source comparison would be needed to establish causal repeatability; physical pursuit is independently unresolved. No production change was made for this audit.
