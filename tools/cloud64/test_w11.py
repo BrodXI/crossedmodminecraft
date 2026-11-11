@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 import run_w11 as w11
@@ -70,6 +71,25 @@ class W11ContractTests(unittest.TestCase):
         self.assertIn('recordings.size() != 1 || Files.exists(measuredProfile)',staged)
         self.assertEqual(source[:source.index('public static void dump()')],
                          staged[:staged.index('public static void dump()')])
+
+    def test_shutdown_diagnostic_targets_only_unique_marked_game_jvm(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            for pid, marker in ((10,w11.SERVER_MARKER),(11,w11.SERVER_MARKER),(12,b"gradle")):
+                entry=root/str(pid); entry.mkdir()
+                (entry/"cmdline").write_bytes(b"java\0"+marker+b"\0")
+            groups={10:1,11:2,12:1}
+            self.assertEqual(w11.server_jvm_pid(1,root,groups.__getitem__),10)
+            groups[11]=1
+            with self.assertRaisesRegex(RuntimeError,"Expected one marked"):
+                w11.server_jvm_pid(1,root,groups.__getitem__)
+
+    def test_shutdown_diagnostic_failure_is_retained(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            with patch.object(w11,"server_jvm_pid",side_effect=RuntimeError("ambiguous JVM")):
+                w11.capture_shutdown_threads(type("Process",(),{"pid":1})(),root)
+            self.assertIn("ambiguous JVM",(root/"shutdown-thread-dump.txt").read_text(encoding="utf8"))
 
     def test_exact_assets_and_all_goal_sites(self):
         _, sites=w11.patches()

@@ -33,6 +33,7 @@ MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
 RECORDING = "CrossedW11"
+SERVER_MARKER = b"-Dcrossed_nomad.w11_perf=true"
 
 
 def check(value, why):
@@ -71,6 +72,37 @@ def stage_telemetry(source):
             recordings.get(0).dump(measuredProfile);
             if (Files.size(measuredProfile) == 0) throw new IOException("Empty W11 measurement recording");
             Path pending = Path.of("w11-closed.ack.tmp");''')
+
+
+def server_jvm_pid(group, proc_root=Path("/proc"), getpgid=None):
+    """Identify only the marked game JVM in this run's private process group."""
+    if getpgid is None:
+        getpgid = os.getpgid
+    matches = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdecimal(): continue
+        pid = int(entry.name)
+        try:
+            if getpgid(pid) == group and SERVER_MARKER in (entry/"cmdline").read_bytes().split(b"\0"):
+                matches.append(pid)
+        except OSError:
+            continue
+    check(len(matches) == 1, "Expected one marked server JVM in private process group")
+    return matches[0]
+
+
+def capture_shutdown_threads(proc, evidence):
+    """Best-effort post-measurement diagnostics; never convert a failed stop to success."""
+    path = evidence / "shutdown-thread-dump.txt"
+    try:
+        pid = server_jvm_pid(proc.pid)
+        result = subprocess.run(["jcmd", str(pid), "Thread.print", "-l"],
+                                capture_output=True, text=True, timeout=20)
+        path.write_text(f"server_pid={pid} exit={result.returncode}\n" +
+                        result.stdout + result.stderr, encoding="utf8")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        path.write_text(f"Shutdown diagnostic unavailable: {type(exc).__name__}: {exc}\n",
+                        encoding="utf8")
 
 
 def stop_server(proc):
@@ -245,7 +277,11 @@ def run():
             metrics["source_lock"]=receipt
             metrics["shutdown_qualified"]=False
             (EVIDENCE/"w11-measured-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
-            stop_server(proc)
+            try:
+                stop_server(proc)
+            except subprocess.TimeoutExpired:
+                capture_shutdown_threads(proc, EVIDENCE)
+                raise
             metrics["shutdown_qualified"]=True
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
             print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
