@@ -18,6 +18,7 @@ import java.util.Set;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
@@ -1014,6 +1015,7 @@ final class CrossedTerrainPlanner {
 		Capabilities stair = new Capabilities(false, true, false, false, BreakTier.NONE, false,
 				caps.maxPlacements(), 0, caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
 				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		Boolean reusableCrowdDemand = null;
 		for (Direction face : HORIZONTAL_DIRECTIONS) {
 			if (requiredFace != null && face != requiredFace
 					|| (long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
@@ -1032,6 +1034,23 @@ final class CrossedTerrainPlanner {
 						|| sideProgress <= 0 && (!(terrain instanceof WorldTerrainView worldView)
 								|| !terrain.cell(start.down()).loaded()
 								|| !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE))) { continue; }
+				if (sideProgress < steps) {
+					// A two-cell lateral overrun costs extra material and travel compared
+					// with the ordinary first pillar. Admit it for genuinely shared
+					// pursuit, not an isolated actor's original claimed pillar.
+					// Once a real cobblestone stair is already underneath us, finish
+					// its safe certificate even if crewmates have since moved away.
+					boolean onBuiltStair = terrain instanceof WorldTerrainView worldView
+							&& terrain.cell(start.down()).loaded()
+							&& worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
+					if (!onBuiltStair) {
+						if (reusableCrowdDemand == null) {
+							reusableCrowdDemand = terrain instanceof WorldTerrainView worldView
+									&& hasNearbyNamedCoPursuer(worldView);
+						}
+						if (!reusableCrowdDemand) { continue; }
+					}
+				}
 				Node top = Node.start(start, heuristic(start, objective));
 				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
 				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
@@ -1096,6 +1115,20 @@ final class CrossedTerrainPlanner {
 			}
 		}
 		return Optional.empty();
+	}
+
+	private static boolean hasNearbyNamedCoPursuer(WorldTerrainView terrain) {
+		if (!(terrain.mob instanceof NamedCrewCrossedEntity)
+				|| terrain.targetSnapshot == null
+				|| !(terrain.world instanceof ServerWorld world)) {
+			return false;
+		}
+		// No cached decision: exact live same-target participants are checked
+		// only for the narrow optional overrun, once per admitted search.
+		return !world.getEntitiesByClass(NamedCrewCrossedEntity.class,
+				terrain.mob.getBoundingBox().expand(8.0D, 8.0D, 8.0D),
+				other -> other != terrain.mob && other.isAlive()
+						&& other.getTarget() == terrain.targetSnapshot).isEmpty();
 	}
 	private static boolean solidWallCell(Cell cell) {
 		return cell.loaded() && cell.solid() && !cell.hazardous() && !cell.openable();
