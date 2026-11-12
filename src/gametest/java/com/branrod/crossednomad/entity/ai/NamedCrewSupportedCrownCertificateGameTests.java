@@ -270,6 +270,65 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         c.complete();
     }
 
+    /**
+     * W11 planner RED: a solid obstruction above the first pillar must not
+     * force placing through that solid block when one real, grounded,
+     * loaded adjacent source has a complete independently certified climb.
+     * Geometry and live entities are genuine Minecraft world state.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_blocked_shaft_adjacent_certificate",
+            tickLimit = 40, required = true)
+    public void exhaustedObstructedShaftCertifiesSafeAdjacentPhysicalSource(TestContext c) {
+        setupTerrace(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player);
+        BlockPos original = c.getAbsolutePos(new BlockPos(5, 2, 10));
+        BlockPos obstruction = c.getAbsolutePos(new BlockPos(5, 7, 10));
+        c.assertTrue(CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+                        actor, player.getBlockPos(), Set.of(), 0.0D).isPresent(),
+                "control: a real unobstructed shaft must have a full physical crown certificate");
+        c.setBlockState(new BlockPos(5, 7, 10), Blocks.BEDROCK);
+        var nearby = CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+                actor, player.getBlockPos(), Set.of(), 0.0D);
+        c.assertTrue(nearby.isPresent(),
+                "W11_BLOCKED_PILLAR_RED: a solid original head obstruction must allow a separately certified adjacent source");
+        if (nearby.isPresent()) {
+            var plan = nearby.get();
+            c.assertTrue(original.equals(plan.start()) && plan.actions().size() >= 2,
+                    "alternate construction must begin at the real original actor and include a physical approach");
+            var approach = plan.actions().get(0);
+            BlockPos source = approach.standPos();
+            c.assertTrue(approach.type() == CrossedTerrainPlanner.ActionType.MOVE
+                            && approach.sourcePos().equals(original)
+                            && source.getY() == original.getY()
+                            && Math.abs(source.getX() - original.getX())
+                                + Math.abs(source.getZ() - original.getZ()) == 1,
+                    "rerouting must require a real one-block grounded MOVE, never a teleport");
+            var paid = plan.actions().stream().filter(CrossedTerrainPlanner.TerrainAction::modifiesWorld)
+                    .findFirst();
+            c.assertTrue(paid.isPresent()
+                            && paid.get().type() == CrossedTerrainPlanner.ActionType.PILLAR_UP
+                            && paid.get().sourcePos().equals(source)
+                            && plan.placements() > 0 && plan.breaks() == 0,
+                    "new source must have its own real paid pillar and no break through the obstruction");
+            c.assertTrue(c.getWorld().getBlockState(obstruction).isOf(Blocks.BEDROCK),
+                    "planner must not modify or reinterpret the original solid head obstruction");
+            c.assertTrue(actor.getBlockPos().equals(original),
+                    "certification cannot move the live actor without physical traversal");
+        }
+
+        // With both real neighboring grounded sources blocked as well, the
+        // planner must fail closed rather than fabricate support or collision.
+        c.setBlockState(new BlockPos(5, 2, 9), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(5, 2, 11), Blocks.BEDROCK);
+        c.assertTrue(CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+                        actor, player.getBlockPos(), Set.of(), 0.0D).isEmpty(),
+                "no full safe neighboring certificate means no move or construction permission");
+        c.complete();
+    }
+
     private static NamedCrewCrossedEntity spawnReadOnlyActor(TestContext c, PlayerEntity player) {
         NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(5, 2, 10));
         actor.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5D, 2.0D, 10.5D)), -90.0F, 0.0F);
