@@ -1344,7 +1344,67 @@ final class CrossedTerrainPlanner {
 		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
 		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
 		Set<TerrainActionKey> blocked = forbidden == null ? Set.of() : Set.copyOf(forbidden);
-		return findFrontWallTopOut(terrain, start, objective, null, caps, blocked, work, false);
+		Optional<TerrainPlan> direct = findFrontWallTopOut(
+				terrain, start, objective, null, caps, blocked, work, false);
+		if (direct.isPresent() || !work.hasRemaining() || mob.hasPassengers()) {
+			return direct;
+		}
+
+		// A blocked upper headroom cell or transient body can make the direct
+		// pillar impossible. Do not ignore that collision or place through it.
+		// Instead, spend the SAME admitted planner work on at most one adjacent
+		// grounded source with a real swept-body approach and an independent
+		// full-wall / paid-pillar / supported-crown certificate.
+		BlockPos alternative = null;
+		for (Direction side : HORIZONTAL_DIRECTIONS) {
+			if (!work.tryConsume()) { return Optional.empty(); }
+			BlockPos source = start.offset(side);
+			if (!terrain.isDiscreteStandValid(source) || terrain.occupied(source)
+					|| terrain.blockOccupied(source)
+					|| !terrain.landTransitionClear(start, source, Set.of(), Set.of(), Set.of())
+					|| isForbiddenAction(blocked, ActionType.MOVE, source, start, source)
+					|| !canApproachAdjacentStairSource(mob, source)) {
+				continue;
+			}
+			boolean besideTargetWall = false;
+			for (Direction face : HORIZONTAL_DIRECTIONS) {
+				if ((long) face.getOffsetX() * ((long) objective.getX() - source.getX())
+						+ (long) face.getOffsetZ() * ((long) objective.getZ() - source.getZ()) <= 0) {
+					continue;
+				}
+				BlockPos wall = source.offset(face);
+				if (solidWallCell(terrain.cell(wall))
+						&& solidWallCell(terrain.cell(wall.up()))) {
+					besideTargetWall = true;
+					break;
+				}
+			}
+			if (besideTargetWall) {
+				alternative = source;
+				break;
+			}
+		}
+		if (alternative == null || !work.hasRemaining()) { return Optional.empty(); }
+		Optional<TerrainPlan> certified = findFrontWallTopOut(
+				terrain, alternative, objective, null, caps, blocked, work, false);
+		if (certified.isEmpty()) { return Optional.empty(); }
+		TerrainPlan stair = certified.get();
+		if (!stair.start().equals(alternative)
+				|| stair.actions().isEmpty()
+				|| stair.actions().size() + 1 > caps.maxActions()
+				|| stair.placements() <= 0
+				|| stair.actions().get(0).type() != ActionType.PILLAR_UP
+				|| !stair.actions().get(0).sourcePos().equals(alternative)) {
+			return Optional.empty();
+		}
+		List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
+		actions.add(new TerrainAction(ActionType.MOVE,
+				alternative, start, alternative, BreakTier.NONE));
+		actions.addAll(stair.actions());
+		return Optional.of(new TerrainPlan(
+				start, objective, stair.endpoint(), List.copyOf(actions),
+				stair.cost() + WALK_COST, work.totalUsed(),
+				stair.placements(), stair.breaks(), stair.reachesGoal()));
 	}
 
 	/** One upstream floor cell only, when another real body obstructs the
