@@ -74,8 +74,22 @@ def stage_fixture(source):
     fixture = once(fixture, "closed=wait_closed(HERE.parent)",
                    "closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
     # The driver dumps the recording after all final witnesses, before shutdown.
-    return once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
+    fixture = once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
                 '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
+
+    # Diagnostic only: retain exact 64 actor positions, UUIDs, geometry, world,
+    # movement and 4/32 caps. The extra log IO invalidates speed comparisons.
+    # Reuse the Goal's existing opt-in path/probe/nav-owner telemetry.
+    return once(fixture, '        mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")',
+        '''        for traced_slot in (30, 31, 34, 35, 39):
+            selected = f"@e[tag=V7M{traced_slot},limit=1]"
+            trace = cmd(r,f"tag {selected} add crossed_nomad.ground_pursuit_debug")
+            if "Added tag" not in trace:
+                raise AssertionError(f"W11 failed to tag real Named slot {traced_slot}: {trace}")
+            print("W11_PATH_TRACE_SLOT", traced_slot,
+                  w7_long_uuid(r,traced_slot), flush=True)
+        mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")''')
+
 
 
 def stage_telemetry(source):
