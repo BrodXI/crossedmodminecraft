@@ -52,6 +52,7 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         // AI-disabled; all identity and collision checks remain live.
         NamedCrewCrossedEntity builder = spawn(c, new BlockPos(7, 2, 3), player);
         NamedCrewCrossedEntity first = spawn(c, new BlockPos(5, 2, 2), player);
+        first.addCommandTag("crossed_nomad.ground_pursuit_debug");
         NamedCrewCrossedEntity second = spawn(c, new BlockPos(4, 2, 3), player);
         var crew = List.of(builder, first, second);
         var ids = crew.stream().map(NamedCrewCrossedEntity::getUuid).toList();
@@ -115,9 +116,23 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         + " builder=" + builder.getPos() + " follower=" + first.getPos()
                         + " followerDebug=" + first.getTraversalGoal().getDebugStateKey()
                         + " second=" + second.getPos()
-                        + " firstMaterial=" + first.getBuildBlocksAvailable());
+                        + " firstMaterial=" + first.getBuildBlocksAvailable()
+                        + " lowerCobble=" + lowerCobble(c));
             }
         });
+    }
+
+    private static String lowerCobble(TestContext c) {
+        var supports = new java.util.ArrayList<BlockPos>();
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+            for (int y = 2; y <= 9; y++) {
+                BlockPos p = new BlockPos(x, y, z);
+                if (c.getWorld().getBlockState(c.getAbsolutePos(p)).isOf(Blocks.COBBLESTONE)) {
+                    supports.add(p);
+                }
+            }
+        }
+        return supports.toString();
     }
 
     private static NamedCrewCrossedEntity spawn(TestContext c, BlockPos pos, PlayerEntity player) {
