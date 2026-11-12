@@ -347,6 +347,62 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         });
     }
 
+    /** Original Water64 bank is seven-block deep water, then consecutive
+     * x47/x48/x49 shallow ramp cells, then dry x50. Here those exact relative
+     * cells are translated to x20/x21/x22→23 at y3/4/5→6. The original actor
+     * physically swims and the original live dry Survival target moves. */
+    @GameTest(templateName = ARENA, batchId = "p43_water_bank_lift_landing", tickLimit = 200, required = true)
+    public void originalWater64RampCrossingLandsOnRealDryBankWithoutClimbingForever(TestContext c) {
+        pool(c);
+        for (int z = 3; z <= 9; z++) {
+            c.setBlockState(new BlockPos(20, 2, z), Blocks.STONE);
+            for (int y = 2; y <= 3; y++) c.setBlockState(new BlockPos(21, y, z), Blocks.STONE);
+            for (int y = 2; y <= 4; y++) c.setBlockState(new BlockPos(22, y, z), Blocks.STONE);
+        }
+        PlayerEntity runner = runner(c, new Vec3d(27.5D, 6.0D, 6.5D));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(18.5D, 5.25D, 6.5D));
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()};
+        int[] t = {0};
+        boolean[] sawWet = {false}, sawDryShoreExit = {false}, landed = {false};
+        c.runAtEveryTick(() -> {
+            try {
+                int tick = ++t[0];
+                Vec3d r = c.getRelative(runner.getPos());
+                runner.move(MovementType.SELF, new Vec3d(r.x < 28.5D ? 0.025D : 0.0D, 0.0D, 0.0D));
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive(),
+                        "water64 ramp actor must keep the original moving Survival target");
+                Vec3d pos = c.getRelative(named.getPos());
+                sawWet[0] |= named.isTouchingWater();
+                sawDryShoreExit[0] |= named.getTraversalGoal().isWaterExitActive() && pos.x > 22.8D;
+                if (tick % 10 == 0 || sawDryShoreExit[0] && pos.y > 6.32D) {
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "P43_WATER_RAMP_BANK tick={} actor={} wet={} ground={} exit={} terrain={}",
+                            tick, pos, named.isTouchingWater(), named.isOnGround(),
+                            named.getTraversalGoal().isWaterExitActive(), named.getTraversalGoal().getTerrainDebugSummary());
+                }
+                if (named.getTraversalGoal().isWaterExitActive() && pos.x >= 23.0D) {
+                    c.assertTrue(pos.y <= 6.32D,
+                            "FIRST WRONG: CROSS_AFTER_ASCENT keeps lifting a dry actor above real y6 bank: "
+                                    + pos + " " + named.getTraversalGoal().getTerrainDebugSummary());
+                }
+                landed[0] |= pos.x >= 23.0D && pos.y >= 5.98D && pos.y <= 6.1D
+                        && named.isOnGround() && !named.isTouchingWater();
+                if (landed[0] && sawDryShoreExit[0]) {
+                    c.assertTrue(sawWet[0], "real actor must swim before dry-bank landing");
+                    named.discard(); runner.discard(); c.complete();
+                } else if (tick == 170) {
+                    c.throwGameTestException("Original shallow water exit did not physically settle on dry bank: "
+                            + "actor=" + pos + " wet=" + sawWet[0] + " dryExit=" + sawDryShoreExit[0]
+                            + " last=" + named.getTraversalGoal().getTerrainDebugSummary());
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
     @GameTest(templateName = ARENA, batchId = "named_water_obstacle_detour", tickLimit = 320, required = true)
     public void namedSwimsAroundSubmergedWallToMovingSurvivalRunner(TestContext c) {
         pool(c);
