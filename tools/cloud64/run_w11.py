@@ -74,6 +74,14 @@ def stage_fixture(source):
     fixture = once(fixture, "closed=wait_closed(HERE.parent)",
                    "closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
     # The driver dumps the recording after all final witnesses, before shutdown.
+    fixture = once(fixture, '        mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")',
+        '''        for traced_slot in (30, 31, 34, 35, 39):
+            selected = f"@e[tag=V7M{traced_slot},limit=1]"
+            trace = cmd(r, f"tag {selected} add crossed_nomad.ground_pursuit_debug")
+            if "Added tag" not in trace:
+                raise AssertionError(f"W11 failed to tag original slot {traced_slot}: {trace}")
+            print("W11_LOWER_RING_TRACE_SLOT", traced_slot, flush=True)
+        mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")''')
     return once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
                 '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
 
@@ -194,6 +202,93 @@ def patches():
     goal, nq = re.subn(probe, lambda m: "W11PerfTelemetry.probe(this.mob, " + m[1] + ", " + m[0] + ")", goal)
     check(np == len(re.findall(r"tryAcquirePlannerSlot\(world\b", goal)) and np >= 6 and
           nq == len(re.findall(r"acquireProbe\(world\b", goal)) and nq >= 2, "Unobserved Goal acquisition site")
+    # Diagnostic only: dump the actual first-veto/first-accepted decision when
+    # selected original actors reach the physically supported lower cliff ring.
+    # This changes only the ephemeral cloud server source, not shipped gameplay.
+    front_wall = '''\t\tif (!face) { return null; }
+\t\treturn admitFrontWallCertification(world, next, detourEnd, now, null, null).plan();'''
+    front_wall_trace = '''
+\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t"[GroundPursuitDebug] event=FRONT_WALL_GATE tick={} mob={} actor={} detourEnd={} target={} rise={} face={} plannerEligible={}",
+\t\t\t\tnow, this.mob.getId(), this.mob.getBlockPos(), detourEnd,
+\t\t\t\tnext.position(), rise, face, now >= this.nextTerrainPlanAt);
+\t\t}
+'''
+    goal = once(goal, front_wall, front_wall_trace + front_wall)
+    decision_anchor = '''\t\t\t\t\tboolean sharedRouteConflict = usefulPartial
+\t\t\t\t\t\t\t&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+\t\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token(),
+\t\t\t\t\t\t\t\t\tremainingNaturalRouteCells(fresh));'''
+    decision_trace = '''
+\t\t\t\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\t\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t\t\t\t"[GroundPursuitDebug] event=LOWER_RING_DECISION tick={} mob={} actor={} player={} live={} fresh={} usefulPartial={} exhausted={} conflict={} pending={} climb={} elevatedWatch={} exhaustedWatchUnchecked={} lease={}",
+\t\t\t\t\t\t\tnow, this.mob.getId(), this.mob.getBlockPos(), next.position(),
+\t\t\t\t\t\t\tgroundPursuitPathReceipt(live), groundPursuitPathReceipt(fresh),
+\t\t\t\t\t\t\tusefulPartial, exhaustedFrontier, sharedRouteConflict,
+\t\t\t\t\t\t\tthis.pendingAction != null, this.movementKit.isActive(),
+\t\t\t\t\t\t\tthis.elevatedPartialStallWatch.isTracking(),
+\t\t\t\t\t\t\tfalse /* no read-only tracking accessor in this source */,
+\t\t\t\t\t\t\tCrossedTerrainCoordinator.getSharedRouteDebugSummary(
+\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token()));
+\t\t\t\t\t}
+'''
+    goal = once(goal, decision_anchor, decision_anchor + decision_trace)
+    # Additional isolated evidence for the exhausted lower-frontier path.
+    gate = '''\t\t\t\t\tif (frontWallPlan == null && !liveComplete
+\t\t\t\t\t\t\t&& (!usefulPartial || exhaustedFrontier)
+\t\t\t\t\t\t\t&& this.lastProbe == TraversalEscalation.Probe.FAILED
+\t\t\t\t\t\t\t&& fresh != null && (fresh.reachesTarget() || exhaustedFrontier)) {
+\t\t\t\t\t\tfrontWallPlan = certifyExhaustedFrontWallTopOut(world, next, now);
+\t\t\t\t\t}'''
+    gate_trace = '''
+\t\t\t\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\t\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t\t\t\t"[GroundPursuitDebug] event=EXHAUSTED_GATE tick={} mob={} actor={} player={} useful={} exhausted={} probe={} escalation={} fresh={} nextPlanAt={}",
+\t\t\t\t\t\t\tnow, this.mob.getId(), this.mob.getBlockPos(), next.position(),
+\t\t\t\t\t\t\tusefulPartial, exhaustedFrontier, this.lastProbe, this.escalation.isConfirmed(),
+\t\t\t\t\t\t\tgroundPursuitPathReceipt(fresh), this.nextTerrainPlanAt);
+\t\t\t\t\t}
+'''
+    gate_out = '''
+\t\t\t\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\t\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t\t\t\t"[GroundPursuitDebug] event=EXHAUSTED_GATE_RESULT tick={} mob={} attempted={} plan={} mutation={}",
+\t\t\t\t\t\t\tnow, this.mob.getId(), attemptedExhaustedTopOut,
+\t\t\t\t\t\t\tfrontWallPlan != null, firstMutation(frontWallPlan));
+\t\t\t\t\t}
+'''
+    replacement = gate_trace + '''\t\t\t\t\tboolean attemptedExhaustedTopOut = false;
+''' + gate.replace(
+        'frontWallPlan = certifyExhaustedFrontWallTopOut(world, next, now);',
+        'attemptedExhaustedTopOut = true;\n\t\t\t\t\t\tfrontWallPlan = certifyExhaustedFrontWallTopOut(world, next, now);'
+    ) + gate_out
+    goal = once(goal, gate, replacement)
+    proof = '''\t\tif (!adjacentSolidFace) { return null; }
+\t\t// Reuse the existing FRONT_WALL admission site, not an extra planner
+\t\t// callsite. Its shared hard cap, scheduler and telemetry remain exact.
+\t\treturn admitFrontWallCertification(world, next, null, now, null, null, true).plan();'''
+    proof_diagnostic = '''
+\t\tif (this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG)) {
+\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t"[GroundPursuitDebug] event=EXHAUSTED_CERT_FACE tick={} mob={} actor={} target={} rise={} material={} face={} nextPlanAt={}",
+\t\t\t\tnow, this.mob.getId(), start, next.position(), rise,
+\t\t\t\tthis.mob.getBuildBlocksAvailable(), adjacentSolidFace, this.nextTerrainPlanAt);
+\t\t}
+\t\tif (!adjacentSolidFace) { return null; }
+\t\t// Reuse the existing FRONT_WALL admission site, not an extra planner
+\t\t// callsite. Its shared hard cap, scheduler and telemetry remain exact.
+\t\tFrontWallCertification certificate = admitFrontWallCertification(world, next, null, now, null, null, true);
+\t\tif (this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG)) {
+\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t"[GroundPursuitDebug] event=EXHAUSTED_CERT_RESULT tick={} mob={} admitted={} plan={} first={} actions={}",
+\t\t\t\tnow, this.mob.getId(), certificate.admitted(), certificate.plan() != null,
+\t\t\t\tfirstMutation(certificate.plan()),
+\t\t\t\tcertificate.plan() == null ? 0 : certificate.plan().actions().size());
+\t\t}
+\t\treturn certificate.plan();'''
+    goal = once(goal, proof, proof_diagnostic)
     fair = FAIR.read_text(encoding="utf8")
     # firstDeniedTick is already final and marks actual ticket creation in a5.
     check("this.firstDeniedTick = lastRequestTick;" in fair, "Unexpected scheduler age semantics")
