@@ -4,7 +4,7 @@ import java.util.UUID;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
-/** Evidence only: a repeatedly exhausted lower frontier, not mutation authority. */
+/** Evidence only: a repeatedly exhausted unreachable frontier, not mutation authority. */
 final class CrossedExhaustedFrontierWatch {
 	private static final long MIN_SPAN = 80L;
 	private static final long MAX_GAP = 120L;
@@ -23,6 +23,7 @@ final class CrossedExhaustedFrontierWatch {
 	private long lastPhysicalTick = Long.MIN_VALUE;
 	private boolean continuousPhysicalEvidence;
 	private boolean requiresContinuousPhysicalEvidence;
+	private boolean sameLevelFrontier;
 	private int observations;
 	private boolean exhausted, newlyExhausted;
 
@@ -34,8 +35,11 @@ final class CrossedExhaustedFrontierWatch {
 	/**
 	 * Only the Goal's already world-certified, non-reaching suffix may use
 	 * this entry point. A long route is not failure evidence on its own:
-	 * the original near-end, elevation, repeat and stagnation gates apply,
+	 * the original near-end, repeat and stagnation gates apply,
 	 * and long observations additionally require uninterrupted physical ticks.
+	 * A short same-level suffix can also exhaust, but only after continuous
+	 * physical evidence: vanilla otherwise repeatedly labels an unreachable
+	 * two-node terminal as usable when a moving player is beyond the same wall.
 	 */
 	boolean observeCertifiedSuffix(UUID id, Vec3d actor, Vec3d player, BlockPos end,
 			int remaining, int maxY, long now) {
@@ -46,17 +50,25 @@ final class CrossedExhaustedFrontierWatch {
 			int remaining, int maxY, long now, boolean certifiedSuffix) {
 		newlyExhausted = false;
 		boolean longSuffix = remaining > 4;
+		boolean lowerFrontier = player != null && actor != null
+				&& player.y - actor.y >= 4 && player.y - maxY >= 3;
+		boolean sameLevel = certifiedSuffix && !longSuffix && actor != null
+				&& player != null && end != null
+				&& Math.abs(player.y - actor.y) <= 0.75D
+				&& Math.abs(actor.y - end.getY()) <= 0.75D
+				&& Math.abs(actor.y - maxY) <= 0.75D;
 		if (id == null || actor == null || player == null || end == null
-				|| player.y - actor.y < 4 || player.y - maxY < 3
+					|| (!lowerFrontier && !sameLevel)
 				|| maxY - actor.y >= 1.6 || remaining < 1 || longSuffix && !certifiedSuffix
 				|| horizontal(actor, player) <= 64
 				|| actor.squaredDistanceTo(Vec3d.ofBottomCenter(end)) > NEAR_END_SQUARED) {
 			clear();
 			return false;
 		}
-		if (!id.equals(target) || terminal == null || end.getSquaredDistance(terminal) > 2
+		if (!id.equals(target) || terminal == null || sameLevel != sameLevelFrontier
+					|| end.getSquaredDistance(terminal) > 2
 				|| now < last || now - first > MAX_WINDOW
-				|| (longSuffix || requiresContinuousPhysicalEvidence)
+					|| (longSuffix || sameLevel || requiresContinuousPhysicalEvidence)
 						&& (!continuousPhysicalEvidence || lastPhysicalTick < now - 1)
 				|| now - last > (continuousPhysicalEvidence && lastPhysicalTick >= now - 1
 						? MAX_OBSERVED_GAP : MAX_GAP) || anchor == null
@@ -74,11 +86,12 @@ final class CrossedExhaustedFrontierWatch {
 			exhausted = false;
 			lastPhysicalTick = now;
 			continuousPhysicalEvidence = true;
-			requiresContinuousPhysicalEvidence = longSuffix;
+			requiresContinuousPhysicalEvidence = longSuffix || sameLevel;
+			sameLevelFrontier = sameLevel;
 			lastPhysicalPlayer = player;
 			return false;
 		}
-		requiresContinuousPhysicalEvidence |= longSuffix;
+		requiresContinuousPhysicalEvidence |= longSuffix || sameLevel;
 		if (now > last) observations++;
 		last = now;
 		lastPlayer = player;
@@ -92,7 +105,8 @@ final class CrossedExhaustedFrontierWatch {
 	 * cannot manufacture continuity across a sparse observation gap. */
 	void observePhysicalTick(UUID id, Vec3d actor, Vec3d player, boolean grounded, long now) {
 		if (target == null) return;
-		if (!id.equals(target) || player.y - anchor.y < 4
+		if (!id.equals(target) || (sameLevelFrontier
+					? Math.abs(player.y-anchor.y) > 0.75D : player.y-anchor.y < 4)
 				|| lastPhysicalPlayer != null && (Math.abs(player.y-lastPhysicalPlayer.y) > 2.5
 					|| horizontal(player,lastPhysicalPlayer) > 49)
 				|| ((grounded || requiresContinuousPhysicalEvidence) && (actor.y >= anchor.y + 0.9
@@ -125,7 +139,9 @@ final class CrossedExhaustedFrontierWatch {
 						&& (!continuousPhysicalEvidence || lastPhysicalTick < now - 1)
 				|| now-last > (continuousPhysicalEvidence && lastPhysicalTick >= now-1
 						? MAX_OBSERVED_GAP : MAX_GAP)
-				|| player.y-anchor.y < 4 || Math.abs(player.y-lastPlayer.y) > 2.5
+					|| (sameLevelFrontier
+						? Math.abs(player.y-anchor.y) > 0.75D : player.y-anchor.y < 4)
+					|| Math.abs(player.y-lastPlayer.y) > 2.5
 				|| horizontal(player,lastPlayer) > Math.pow(2+(now-last)*0.8,2)
 				|| (grounded && (actor.y >= anchor.y+0.9
 					|| actor.squaredDistanceTo(anchor) > FRONTIER_DISPLACEMENT_SQUARED
@@ -140,7 +156,7 @@ final class CrossedExhaustedFrontierWatch {
 		target = null; terminal = null; anchor = null; lastPlayer = null;
 		first = last = 0; observations = 0; exhausted = newlyExhausted = false;
 		lastPhysicalTick = Long.MIN_VALUE; continuousPhysicalEvidence = false; lastPhysicalPlayer = null;
-		requiresContinuousPhysicalEvidence = false;
+		requiresContinuousPhysicalEvidence = false; sameLevelFrontier = false;
 	}
 
 	private static double horizontal(Vec3d a, Vec3d b) {

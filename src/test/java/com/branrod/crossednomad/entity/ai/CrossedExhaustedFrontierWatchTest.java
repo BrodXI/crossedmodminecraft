@@ -106,4 +106,47 @@ final class CrossedExhaustedFrontierWatchTest {
 			assertFalse(watch.observeCertifiedSuffix(PLAYER,ACTOR,player,END,20,80,tick));
 		}
 	}
+	@Test void terraceM0RepeatedSameLevelTerminalNeedsRealPhysicalStagnation() {
+		var watch = new CrossedExhaustedFrontierWatch();
+		var sparse = new CrossedExhaustedFrontierWatch();
+		long[] ticks = {560, 590, 620, 650};
+		Vec3d[] actors = {
+			new Vec3d(31.9305,77,-16.5862),
+			new Vec3d(33.0920,77,-16.5281),
+			new Vec3d(33.3183,77,-16.1994),
+			new Vec3d(33.1053,77,-16.6065)
+		};
+		Vec3d[] players = {
+			new Vec3d(105,77,0),new Vec3d(113,77,0),
+			new Vec3d(122,77,0),new Vec3d(119,77,0)
+		};
+		for (int i=0; i<ticks.length; i++) {
+			if (i>0) {
+				for(long t=ticks[i-1]+1; t<=ticks[i]; t++) {
+					double f=(double)(t-ticks[i-1])/(ticks[i]-ticks[i-1]);
+					watch.observePhysicalTick(PLAYER,actors[i-1].lerp(actors[i],f),
+							players[i-1].lerp(players[i],f),true,t);
+				}
+			}
+			assertEquals(i==3,watch.observeCertifiedSuffix(
+					PLAYER,actors[i],players[i],END,2,77,ticks[i]),
+					"real repeated same-level original M0 terminal must eventually stop masking failure");
+			assertFalse(sparse.observeCertifiedSuffix(PLAYER,actors[i],players[i],END,2,77,ticks[i]),
+					"missing continuous physical ticks cannot certify stale terminal");
+		}
+		assertTrue(watch.consumeNewExhaustion());
+	}
+	@Test void sameLevelProductiveAndRisingPathsCannotExhaust() {
+		var watch = new CrossedExhaustedFrontierWatch();
+		for (long t=0; t<=120; t++) {
+			var actor = new Vec3d(33.1+t*.08,77,-16.6);
+			var end = new BlockPos(34+(int)(t*.08),77,-16);
+			watch.observePhysicalTick(PLAYER,actor,new Vec3d(120,77,0),true,t);
+			if (t%30==0) assertFalse(watch.observeCertifiedSuffix(
+					PLAYER,actor,new Vec3d(120,77,0),end,2,77,t));
+		}
+		assertFalse(watch.observeCertifiedSuffix(PLAYER,ACTOR,
+				new Vec3d(120,77,0),END,2,79,150),
+				"an actual rising suffix must retain natural navigation priority");
+	}
 }
