@@ -2331,16 +2331,10 @@ public final class CrossedTraversalGoal extends Goal {
 				break;
 			}
 		}
-		if (!adjacentSolidFace || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) {
-			return null;
-		}
-		var failed = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
-		failed.addAll(this.breach.failedActions(now));
-		failed.addAll(this.opening.failedActions(now));
-		// Normal planner site, work limit, material, live-world collision and
-		// construction route ownership remain authoritative.
-		return CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
-				this.mob, next.position(), failed, next.arrivalDistanceSquared()).orElse(null);
+		if (!adjacentSolidFace) { return null; }
+		// Reuse the existing FRONT_WALL admission site, not an extra planner
+		// callsite. Its shared hard cap, scheduler and telemetry remain exact.
+		return admitFrontWallCertification(world, next, null, now, null, null, true).plan();
 	}
 
 	private record FrontWallCertification(boolean admitted, TerrainPlan plan) {}
@@ -2349,6 +2343,12 @@ public final class CrossedTraversalGoal extends Goal {
 	 * FRONT_WALL admission site, telemetry and failure keys. */
 	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
 			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide) {
+		return admitFrontWallCertification(world, next, detourEnd, now, requiredFace, requiredSide, false);
+	}
+
+	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide,
+			boolean exhaustedUnsafeNaturalRoute) {
 		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return new FrontWallCertification(false, null); }
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2356,8 +2356,12 @@ public final class CrossedTraversalGoal extends Goal {
 		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", true, false, false, failures,
 				next.arrivalDistanceSquared(), committedPillarBaseY(world));
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
-		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
-				next.arrivalDistanceSquared(), requiredFace, requiredSide).orElse(null);
+		TerrainPlan plan = exhaustedUnsafeNaturalRoute
+				? CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+						this.mob, next.position(), failures, next.arrivalDistanceSquared()).orElse(null)
+				: CrossedTerrainPlanner.certifyFrontWallTopOut(
+						this.mob, next.position(), detourEnd, failures,
+						next.arrivalDistanceSquared(), requiredFace, requiredSide).orElse(null);
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return new FrontWallCertification(true, plan);
