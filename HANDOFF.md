@@ -1,5 +1,11 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-11-12 - RECOVERED OVERSHOOT RED AND NEW 64-NAMED W11 NEGATIVE
+
+Canonical GitHub qualification evidence in `docs/P43_W11_REUSABLE_OVERSHOOT_QUALIFICATION_2026-11-11.md`. Previously pending exact run `42963981828` on `b21d0b5` failed its strict six-south-step autonomous GameTest: a real fifth-landing live certificate proposed a northward continuation, and the original actor eventually caught the moving Survival player after five southern supports by a different paid return. Do not force an unnecessary sixth southward support.
+
+Latest experimental `fb6a992db3f90e2643a8a3b39cbdc6e51cc559cb`: complete `522/522` required Minecraft GameTests [43253567333](https://github.com/BrodXI/crossedmodminecraft/actions/runs/43253567333), Java/JUnit [43253217081](https://github.com/BrodXI/crossedmodminecraft/actions/runs/43253217081) PASS. But exact unchanged 64-Named W11 [43256335523](https://github.com/BrodXI/crossedmodminecraft/actions/runs/43256335523) is still **130/30,720 near10 (0.423%)**, 241 upper-ground actor-ticks and `pursuit_success_claim=false`; 9.341 TPS, mean/P95/P99 103.509/250.692/363.971 ms, mean allocation 33.436 MB/tick, GC 122/1911ms. No matched performance claim. Additional test-only W11 tracing [43256372908](https://github.com/BrodXI/crossedmodminecraft/actions/runs/43256372908) likewise failed crowd chase. **Release blocked. No JAR installed or server changed.** Preserve previous flat/water gains, find first physical crowd route/admission failure, prove RED->GREEN, then full source-matched qualification.
+
 ## 2026-11-10 ~23:50 EST - SUPPORTED CROWN RED→GREEN; 518/518 FULL; 64 CROWD STILL BLOCKED
 
 **New isolated source, not installed:** branch `cloud/p43-crown-cert-retry-20261110`,
