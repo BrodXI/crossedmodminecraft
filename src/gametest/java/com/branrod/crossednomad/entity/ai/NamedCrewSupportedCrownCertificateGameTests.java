@@ -167,6 +167,73 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         c.complete();
     }
 
+    /** The autonomous W11 runner can entice vanilla to abandon a short, safe
+     * lower wall approach for a much longer partial along the outer wall end.
+     * Keep the original real actor moving toward the wall before considering
+     * that incomplete detour. No path or motion is injected into the mob. */
+    @GameTest(templateName = ARENA, batchId = "p43_w11_live_lip_partial_retention", tickLimit = 180, required = true)
+    public void movingUpperSurvivalRunnerCannotPullOriginalNamedOffSafeWallApproach(TestContext c) {
+        for (int x = 1; x <= 65; x++) for (int z = 1; z <= 40; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+        }
+        for (int x = 18; x <= 65; x++) for (int z = 5; z <= 35; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
+
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(30.5D, 9.0D, 20.5D)), 0.0F, 0.0F);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawnLiveActor(c, player, new BlockPos(8, 2, 20));
+        actor.refreshPositionAndAngles(c.getAbsolute(new Vec3d(8.2D, 2.0D, 19.9D)), -90.0F, 0.0F);
+        UUID original = actor.getUuid();
+        Vec3d[] previous = {actor.getPos()};
+        boolean[] lipSeen = {false};
+        int wallX = c.getAbsolutePos(new BlockPos(18, 2, 20)).getX();
+        int lowerY = c.getAbsolutePos(new BlockPos(8, 2, 20)).getY();
+        int lowSide = c.getAbsolutePos(new BlockPos(18, 2, 5)).getZ();
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            player.move(MovementType.SELF, new Vec3d(0.28D, -0.08D, 0.0D));
+            c.assertTrue(actor.isAlive() && actor.getUuid().equals(original) && actor.getTarget() == player,
+                    "original Named pursuit identity must remain live");
+            c.assertTrue(actor.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "the original actor must move physically without displacement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(actor,
+                    actor.getBoundingBox().contract(0.015D)).iterator().hasNext(),
+                    "the original actor cannot tunnel through the real wall");
+            previous[0] = actor.getPos();
+            var path = actor.getNavigation().getCurrentPath();
+            BlockPos end = path == null || path.getEnd() == null ? null : path.getEnd().getBlockPos();
+            if (end != null && !path.reachesTarget() && end.getY() == lowerY
+                    && end.getX() == wallX - 1 && Math.abs(end.getZ() - player.getBlockPos().getZ()) <= 2) {
+                lipSeen[0] = true;
+            }
+            if (lipSeen[0] && actor.getX() < wallX - 2.0D && end != null && !path.reachesTarget()
+                    && end.getY() == lowerY && end.getZ() <= lowSide + 1) {
+                c.throwGameTestException("W11 original safe lip path was prematurely replaced by lower border detour"
+                        + " tick=" + tick + " actor=" + actor.getPos() + " end=" + end
+                        + " player=" + player.getPos());
+            }
+            if (tick % 10 == 0) {
+                CrossedNomad.LOGGER.info("P43_W11_LIP_TRACE tick={} actor={} player={} pathEnd={} lipSeen={}",
+                        tick, actor.getPos(), player.getPos(), end, lipSeen[0]);
+            }
+            if (lipSeen[0] && actor.getX() >= wallX - 1.95D) {
+                c.assertTrue(player.getX() - c.getAbsolute(new Vec3d(30.5D, 9.0D, 20.5D)).x >= 4.0D,
+                        "upper Survival runner must have actually traveled beyond the earlier target");
+                CrossedNomad.LOGGER.info("P43_W11_LIP_PASS tick={} actor={} player={}",
+                        tick, actor.getPos(), player.getPos());
+                actor.discard();
+                player.discard();
+                c.complete();
+            } else if (tick >= 125) {
+                c.throwGameTestException("original autonomous Named never retained a physical wall approach: "
+                        + actor.getPos() + " lip=" + lipSeen[0] + " path=" + end);
+            }
+        });
+    }
+
     private static NamedCrewCrossedEntity spawnLiveActor(TestContext c, PlayerEntity player, BlockPos p) {
         NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, p);
         GameTestEntityAccess.restoreDefaultGoals(actor);
