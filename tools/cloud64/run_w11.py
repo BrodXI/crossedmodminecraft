@@ -30,6 +30,7 @@ LOCKS = {
 AI = ROOT / "src/main/java/com/branrod/crossednomad/entity/ai"
 GOAL = AI / "CrossedTraversalGoal.java"
 FAIR = AI / "CrossedFairPlannerBudget.java"
+PLANNER = AI / "CrossedTerrainPlanner.java"
 MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
@@ -73,6 +74,15 @@ def stage_fixture(source):
     fixture = once(source, "import json\n", "import json\nimport os\n")
     fixture = once(fixture, "closed=wait_closed(HERE.parent)",
                    "closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    # Only opt-in original Named identities; preserve original 480x64 fixture.
+    fixture = once(fixture, '        mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")',
+        '''        for slot in (18, 22, 23, 30, 31, 38, 39):
+            chosen = f"@e[tag=V7M{slot},limit=1]"
+            reply = cmd(r, f"tag {chosen} add crossed_nomad.ground_pursuit_debug")
+            if "Added tag" not in reply:
+                raise AssertionError(f"W11 original Named tag failed for {slot}: {reply}")
+            print("W11_CROWD_TRACE_SLOT", slot, flush=True)
+        mark=cmd(r,"tag V7P0 add crossed_w11_perf_active")''')
     # The driver dumps the recording after all final witnesses, before shutdown.
     return once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
                 '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
@@ -194,6 +204,58 @@ def patches():
     goal, nq = re.subn(probe, lambda m: "W11PerfTelemetry.probe(this.mob, " + m[1] + ", " + m[0] + ")", goal)
     check(np == len(re.findall(r"tryAcquirePlannerSlot\(world\b", goal)) and np >= 6 and
           nq == len(re.findall(r"acquireProbe\(world\b", goal)) and nq >= 2, "Unobserved Goal acquisition site")
+    # Test-only source staging for selected original Named. No gameplay logic,
+    # admission count, or measured fixture geometry is modified.
+    planner = PLANNER.read_text(encoding="utf8")
+    direct = '''\t\tif (direct.isPresent() || !work.hasRemaining() || mob.hasPassengers()) {
+\t\t\treturn direct;
+\t\t}'''
+    direct_trace = '''
+\t\tif (mob.getCommandTags().contains("crossed_nomad.ground_pursuit_debug")) {
+\t\t\tCrossedNomad.LOGGER.info("[W11CrowdTrace] stage=EXHAUSTED_DIRECT mob={} at={} obj={} hasPlan={} workRemaining={} passengers={}",
+\t\t\t\tmob.getId(), start, objective, direct.isPresent(), work.remaining(), mob.hasPassengers());
+\t\t}
+'''
+    planner = once(planner, direct, direct_trace + direct)
+
+    chosen = '''\t\tif (alternative == null || !work.hasRemaining()) { return Optional.empty(); }'''
+    chosen_trace = '''
+\t\tif (mob.getCommandTags().contains("crossed_nomad.ground_pursuit_debug")) {
+\t\t\tCrossedNomad.LOGGER.info("[W11CrowdTrace] stage=ALTERNATE_CHOSEN mob={} at={} source={} workRemaining={}",
+\t\t\t\tmob.getId(), start, alternative, work.remaining());
+\t\t}
+'''
+    planner = once(planner, chosen, chosen_trace + chosen)
+
+    certified = '''\t\tif (certified.isEmpty()) { return Optional.empty(); }'''
+    cert_trace = '''
+\t\tif (mob.getCommandTags().contains("crossed_nomad.ground_pursuit_debug")) {
+\t\t\tCrossedNomad.LOGGER.info("[W11CrowdTrace] stage=ALTERNATE_CERTIFICATE mob={} at={} source={} hasPlan={} workRemaining={}",
+\t\t\t\tmob.getId(), start, alternative, certified.isPresent(), work.remaining());
+\t\t}
+'''
+    planner = once(planner, certified, cert_trace + certified)
+
+    pillar = '''\t\tfor (int step = 0; step < rise; step++) {
+\t\t\tif (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
+\t\t\t\t\tobjective, start, pillar, forbidden, generated)) { return Optional.empty(); }
+\t\t\ttop = queue.poll();'''
+    pillar_trace = '''\t\tfor (int step = 0; step < rise; step++) {
+\t\t\tif (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
+\t\t\t\t\tobjective, start, pillar, forbidden, generated)) {
+\t\t\t\tif (terrain instanceof WorldTerrainView view
+\t\t\t\t\t\t&& view.mob.getCommandTags().contains("crossed_nomad.ground_pursuit_debug")) {
+\t\t\t\t\tBlockPos p = top.feet();
+\t\t\t\t\tCrossedNomad.LOGGER.info("[W11CrowdTrace] stage=PILLAR_REFUSED mob={} start={} obj={} step={} p={} stand={} head={} pOccupied={} standOccupied={} workRemaining={}",
+\t\t\t\t\t\tview.mob.getId(), start, objective, step, p, terrain.cell(p),
+\t\t\t\t\t\tterrain.cell(p.up()), terrain.cell(p.up(2)),
+\t\t\t\t\t\tterrain.blockOccupied(p), terrain.occupied(p.up()), work.remaining());
+\t\t\t\t}
+\t\t\t\treturn Optional.empty();
+\t\t\t}
+\t\t\ttop = queue.poll();'''
+    planner = once(planner, pillar, pillar_trace)
+
     fair = FAIR.read_text(encoding="utf8")
     # firstDeniedTick is already final and marks actual ticket creation in a5.
     check("this.firstDeniedTick = lastRequestTick;" in fair, "Unexpected scheduler age semantics")
@@ -204,7 +266,7 @@ def patches():
     mixins["mixins"].append("W11PerfTickMixin")
     gradle = (ROOT / "build.gradle").read_text(encoding="utf8")
     gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name='+RECORDING+',filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
-    paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
+    paths = {GOAL: goal, FAIR: fair, PLANNER: planner, MIXINS: json.dumps(mixins, indent=2) + "\n",
              ROOT / "build.gradle": gradle,
              AI / "W11PerfTelemetry.java": stage_telemetry((ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8")),
              ROOT / "src/main/java/com/branrod/crossednomad/mixin/W11PerfTickMixin.java": (ASSETS / "W11PerfTickMixin.java").read_text(encoding="utf8")}
