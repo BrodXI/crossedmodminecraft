@@ -1169,7 +1169,7 @@ final class CrossedTerrainPlanner {
 
 	private static Optional<TerrainPlan> findFrontWallTopOut(
 			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps,
-			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
+			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork, boolean requireCrossedDetour) {
 		long dx = (long) objective.getX() - start.getX();
 		long dz = (long) objective.getZ() - start.getZ();
 		int targetRise = objective.getY() - start.getY();
@@ -1236,7 +1236,7 @@ final class CrossedTerrainPlanner {
 			BlockPos cursor = top.feet();
 			if (route.isEmpty()) { continue; }
 			Direction first = route.get(0);
-			if (!crossesFrontWallPlane(start, detourEnd, first)) { continue; }
+			if (requireCrossedDetour && !crossesFrontWallPlane(start, detourEnd, first)) { continue; }
 			BlockPos face = start.offset(first);
 			boolean fullFace = true;
 			for (int y = 0; y < rise; y++) {
@@ -1311,7 +1311,40 @@ final class CrossedTerrainPlanner {
 		staircase = findAdjacentFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
 		if (staircase.isPresent()) { return staircase; }
 		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
-				blocked, work);
+				blocked, work, true);
+	}
+
+	/**
+	 * Physically certified wall-climb alternative for an already exhausted
+	 * unsafe natural route. The caller must have independently witnessed
+	 * repeated fresh FAILED probes and acquired the normal FRONT_WALL slot.
+	 * Unlike the partial-route shortcut there is no detour plane to cross;
+	 * this proof requires the same complete solid face, paid pillar transitions,
+	 * supported upper route and live occupancy/collision checks as ordinary
+	 * front-wall top-out. It never grants movement itself.
+	 */
+	static Optional<TerrainPlan> certifyExhaustedFrontWallTopOut(
+			Crossed mob, BlockPos objective, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
+		if (mob == null || objective == null || !mob.isOnGround() || mob.isInFluid()
+				|| mob.hasVehicle() || mob.getWorld().isClient()
+				|| !mob.canPillarToReach() || !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(mob.getWorld())) {
+			return Optional.empty();
+		}
+		BlockPos start = mob.getBlockPos();
+		int rise = objective.getY() - start.getY();
+		if (rise < 2 || rise > PressureSettings.getTerrainVerticalPlanRange()
+				|| rise > mob.getBuildBlocksAvailable()) { return Optional.empty(); }
+		int materials = Math.min(mob.getBuildBlocksAvailable(), PressureSettings.getTerrainMaxActionsPerPlan());
+		Capabilities caps = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+				materials, 0, mob.getMaximumPlannedDrop(), PressureSettings.getTerrainHorizontalPlanRadius(),
+				PressureSettings.getTerrainVerticalPlanRange(), PressureSettings.getTerrainMaxExpandedNodes(),
+				PressureSettings.getTerrainMaxActionsPerPlan(), Math.max(1.0D, goalRangeSquared), 1);
+		WorldTerrainView terrain = new WorldTerrainView(mob, caps);
+		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
+		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
+		Set<TerrainActionKey> blocked = forbidden == null ? Set.of() : Set.copyOf(forbidden);
+		return findFrontWallTopOut(terrain, start, objective, null, caps, blocked, work, false);
 	}
 
 	/** One upstream floor cell only, when another real body obstructs the

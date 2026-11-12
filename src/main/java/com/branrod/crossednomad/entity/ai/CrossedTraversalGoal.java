@@ -1326,7 +1326,19 @@ public final class CrossedTraversalGoal extends Goal {
 					return;
 				}
 					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
-				if (this.pendingAction == null) { planTerrain(world, now, frontWallPlan); }
+				if (this.pendingAction == null) {
+					// An actual fresh probe can reach the elevated player by name while
+					// failing our live-world body/path safety certificate. After independent
+					// failed probes and escalation, let the bounded planner prove a
+					// physically supported adjacent-wall top-out, without inventing a
+					// lower detour crossing or relaxing the usual wall-plane witness.
+					if (frontWallPlan == null && !liveComplete && !usefulPartial
+							&& this.lastProbe == TraversalEscalation.Probe.FAILED
+							&& fresh != null && fresh.reachesTarget()) {
+						frontWallPlan = certifyExhaustedFrontWallTopOut(world, next, now);
+					}
+					planTerrain(world, now, frontWallPlan);
+				}
 			if (this.pendingAction != null) {
 				approachOrExecute(world, now);
 				return;
@@ -2284,6 +2296,51 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (!face) { return null; }
 		return admitFrontWallCertification(world, next, detourEnd, now, null, null).plan();
+	}
+
+	/**
+	 * Only after independently confirmed, repeated FAILED natural probes may an
+	 * elevated target be reached via a fresh, physically certified wall ascent.
+	 * The lower-route crossing shortcut is inapplicable to a spent singleton
+	 * directly beside a real wall; every block and upper walk still need proof.
+	 */
+	private TerrainPlan certifyExhaustedFrontWallTopOut(ServerWorld world, TraversalObjective next, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !this.mob.canPillarToReach() || now < this.nextTerrainPlanAt) {
+			return null;
+		}
+		BlockPos start = this.mob.getBlockPos();
+		int rise = next.position().getY() - start.getY();
+		if (rise < 2 || rise > PressureSettings.getTerrainVerticalPlanRange()
+				|| rise > this.mob.getBuildBlocksAvailable()) { return null; }
+		boolean adjacentSolidFace = false;
+		for (Direction direction : Direction.Type.HORIZONTAL) {
+			BlockPos wall = start.offset(direction);
+			if (wall.getSquaredDistance(next.position()) >= start.getSquaredDistance(next.position())
+					|| !world.isChunkLoaded(new ChunkPos(wall).toLong())) { continue; }
+			if (world.getBlockState(wall).isSolidBlock(world, wall)
+					&& world.getBlockState(wall.up()).isSolidBlock(world, wall.up())) {
+				adjacentSolidFace = true;
+				break;
+			}
+		}
+		if (!adjacentSolidFace || !tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) {
+			return null;
+		}
+		var failed = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
+		failed.addAll(this.breach.failedActions(now));
+		failed.addAll(this.opening.failedActions(now));
+		// Normal planner site, work limit, material, live-world collision and
+		// construction route ownership remain authoritative.
+		return CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+				this.mob, next.position(), failed, next.arrivalDistanceSquared()).orElse(null);
 	}
 
 	private record FrontWallCertification(boolean admitted, TerrainPlan plan) {}
