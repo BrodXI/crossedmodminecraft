@@ -599,6 +599,20 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// Source-locked read-only tracing of the two original water64 actors
+		// stranded at the x49 shallow bank. No movement or planner decisions change.
+		if ((this.mob.getCommandTags().contains("V7M42") || this.mob.getCommandTags().contains("V7M51"))
+				&& this.mob.getX() >= 43.0D && this.mob.getX() <= 53.0D
+				&& this.mob.getWorld().getTime() % 5L == 0L) {
+			CrossedNomad.LOGGER.info("P43_WATER_BANK_STATE tick={} slot={} actor={} target={} wet={} ground={} atSource={} task={} nextPlan={} nextProbe={} witness={} path={} debug={}",
+					this.mob.getWorld().getTime(),
+					this.mob.getCommandTags().contains("V7M42") ? 42 : 51,
+					this.mob.getPos(), this.mob.getTarget() == null ? null : this.mob.getTarget().getPos(),
+					this.mob.isTouchingWater(), this.mob.isOnGround(), this.waterExit.isAtWaterSource(),
+					this.waterExit.debug(), this.nextTerrainPlanAt, this.nextProbeAt,
+					this.swimExitWitness, groundPursuitPathReceipt(this.mob.getNavigation().getCurrentPath()),
+					getDebugStateKey());
+		}
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
@@ -2069,6 +2083,13 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean tryStartImmediateWaterExit(ServerWorld world, long now) {
+		if ((this.mob.getCommandTags().contains("V7M42") || this.mob.getCommandTags().contains("V7M51"))
+				&& this.mob.getX() >= 43.0D && this.mob.getX() <= 53.0D) {
+			CrossedNomad.LOGGER.info("P43_WATER_BANK_EXIT_CALL tick={} actor={} target={} atSource={} nextPlan={} pending={} task={}",
+					now, this.mob.getPos(), this.objective == null ? null : this.objective.position(),
+					this.waterExit.isAtWaterSource(), this.nextTerrainPlanAt, this.pendingAction,
+					this.waterExit.debug());
+		}
 		if (this.objective != null && this.objective.target() instanceof PlayerEntity player
 				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 				&& CrossedSwimPursuit.isWaterTarget(this.mob, player)) {
@@ -2105,6 +2126,11 @@ public final class CrossedTraversalGoal extends Goal {
 				this.objective.arrivalDistanceSquared(),
 				1).orElse(null);
 		TerrainPlan route = waterExitPrefix(planned);
+		if ((this.mob.getCommandTags().contains("V7M42") || this.mob.getCommandTags().contains("V7M51"))
+				&& this.mob.getX() >= 43.0D && this.mob.getX() <= 53.0D) {
+			CrossedNomad.LOGGER.info("P43_WATER_BANK_EXIT_PLAN tick={} actor={} planned={} route={} canConstruct={} canBreak={} canOpen={}",
+					now, this.mob.getPos(), planned, route, canConstruct, canBreak, canOpen);
+		}
 		p43GameTestResult(world, "WATER_EXIT", p43WaterSnapshot,
 				planned, route != null,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - p43WaterStarted : 0L);
