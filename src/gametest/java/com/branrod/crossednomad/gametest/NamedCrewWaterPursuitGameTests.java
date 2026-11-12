@@ -511,6 +511,15 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                             "preserve actual Named identity and same live Survival target, slot=" + i);
                     c.assertEquals(actor.getBuildBlocksAvailable(), budgets[i],
                             "natural water escape must spend no materials, slot=" + i);
+                    if (actor.getTraversalGoal().isConstructionActive()
+                            || actor.getTraversalGoal().isBreachActive()) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "NAMED_DRY_BANK_UNEXPECTED_TERRAIN_ACTION slot={} tick={} pos={} uuid={} wet={} exit={} bankRunner={} path={} goal={}",
+                                i, now, n, actor.getUuid(), actor.isTouchingWater(),
+                                actor.getTraversalGoal().isWaterExitActive(),
+                                c.getRelative(runner.getPos()), actor.getNavigation().getCurrentPath(),
+                                actor.getTraversalGoal().getDebugStateKey());
+                    }
                     c.assertTrue(!actor.getTraversalGoal().isConstructionActive()
                                     && !actor.getTraversalGoal().isBreachActive(),
                             "unchanged terrain permissions and natural travel, slot=" + i);
