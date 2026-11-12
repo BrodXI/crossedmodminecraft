@@ -304,6 +304,24 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                             mob.getTerrainDebugSummary());
                 }
             }
+            if (tick == 20) {
+                // W11 original baseline: both actors still own a safe,
+                // unfinished eight-node lip approach, but have already
+                // issued SEVEN fresh A* probes in twenty ticks. With a
+                // 10-tick scheduled cadence, same-player block drift must
+                // not silently restart a sound lower walk every 3-4 ticks.
+                for (int slot : new int[]{31, 39}) {
+                    NamedCrewCrossedEntity mob = crew[slot];
+                    var path = mob.getNavigation().getCurrentPath();
+                    c.assertTrue(lipSeen[slot] && path != null && !path.isFinished()
+                                    && !path.reachesTarget() && mob.getX() < wallX - 2.0D,
+                            "physical moving-target partial must still be live at tick 20, slot=" + slot);
+                    c.assertTrue(mob.getTraversalGoal().getFreshProbeCount() <= 4L,
+                            "FIRST WRONG: same-player drift evicted an incomplete safe wall approach before"
+                                    + " its 10-tick probe cadence; slot=" + slot + " probes="
+                                    + mob.getTraversalGoal().getFreshProbeCount());
+                }
+            }
             if (tick >= 85) {
                 int lips = 0, advanced = 0;
                 for (int slot : tracedSlots) {
