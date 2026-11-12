@@ -496,26 +496,25 @@ public final class CrossedTerrainCoordinator {
 			return false;
 		}
 		BlockPos action = route.actionBlock();
-		BlockPos previous = remainingNaturalPath.get(0);
-		if (previous == null) { return true; }
+		BlockPos first = remainingNaturalPath.get(0);
+		if (first == null) { return true; }
 		for (BlockPos node : remainingNaturalPath) {
 			if (node == null) { return true; }
 			int dx = Math.abs(node.getX() - action.getX());
 			int dz = Math.abs(node.getZ() - action.getZ());
 			int dy = Math.abs(node.getY() - action.getY());
-			// A follower actually proceeding toward a remote planned construction
-			// frontier along its axial one-block approach remains serialized.
+			// Only serialize a same-axis approach that advances toward the
+			// frontier. A safe detour heading away down the flank stays valid.
 			if (dy <= 2 && dx <= 1 && dz >= 3 && dz <= 7
-					&& Math.abs(previous.getZ() - action.getZ()) >= dz
-					&& Math.abs(previous.getX() - action.getX()) <= 1) {
+					&& Math.abs(first.getX() - action.getX()) <= 1
+					&& Math.abs(first.getZ() - action.getZ()) > dz) {
 				return true;
 			}
 			if (dy <= 2 && dz <= 1 && dx >= 3 && dx <= 7
-					&& Math.abs(previous.getX() - action.getX()) >= dx
-					&& Math.abs(previous.getZ() - action.getZ()) <= 1) {
+					&& Math.abs(first.getZ() - action.getZ()) <= 1
+					&& Math.abs(first.getX() - action.getX()) > dx) {
 				return true;
 			}
-			previous = node;
 		}
 		return false;
 	}
