@@ -329,6 +329,69 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         c.complete();
     }
 
+    /**
+     * W11 RED: the first grounded neighbor can have a complete solid-wall
+     * approach but an obstructed headroom cell higher in its pillar. Another
+     * genuinely reachable neighboring source must still be considered within
+     * the same bounded admission. Never place through either BEDROCK shaft.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_multi_source_certification",
+            tickLimit = 40, required = true)
+    public void exhaustedWallTriesNextIndependentlySafeSourceAfterFirstHighShaftFails(TestContext c) {
+        setupTerrace(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5D, 9.0D, 10.5D)), 0.0F, 0.0F);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawnReadOnlyActor(c, player);
+        BlockPos origin = c.getAbsolutePos(new BlockPos(5, 2, 10));
+        BlockPos north = c.getAbsolutePos(new BlockPos(5, 2, 9));
+        BlockPos south = c.getAbsolutePos(new BlockPos(5, 2, 11));
+        BlockPos blockedOrigin = c.getAbsolutePos(new BlockPos(5, 7, 10));
+        BlockPos blockedNorth = c.getAbsolutePos(new BlockPos(5, 7, 9));
+        BlockPos blockedSouth = c.getAbsolutePos(new BlockPos(5, 7, 11));
+
+        // Real stone ceiling obstructions, not false occupancy overrides.
+        c.setBlockState(new BlockPos(5, 7, 10), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(5, 7, 9), Blocks.BEDROCK);
+        c.assertTrue(c.getWorld().getBlockState(north).isAir()
+                        && c.getWorld().getBlockState(south).isAir(),
+                "both source approaches must remain genuinely walkable");
+        var attempt = CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+                actor, player.getBlockPos(), Set.of(), 0.0D);
+        c.assertTrue(attempt.isPresent(),
+                "W11_MULTI_SOURCE_RED: do not stop at first walkable candidate with blocked upper pillar");
+        if (attempt.isPresent()) {
+            var plan = attempt.get();
+            c.assertTrue(plan.start().equals(origin) && plan.actions().size() > 2
+                            && plan.placements() > 0 && plan.breaks() == 0,
+                    "alternate must be a complete paid, non-destructive route from the original actor");
+            var approach = plan.actions().get(0);
+            c.assertTrue(approach.type() == CrossedTerrainPlanner.ActionType.MOVE
+                            && approach.sourcePos().equals(origin) && approach.standPos().equals(south),
+                    "must physically approach the SOUTH source after the NORTH pillar proves obstructed");
+            var pillar = plan.actions().stream()
+                    .filter(CrossedTerrainPlanner.TerrainAction::modifiesWorld).findFirst();
+            c.assertTrue(pillar.isPresent()
+                            && pillar.get().type() == CrossedTerrainPlanner.ActionType.PILLAR_UP
+                            && pillar.get().sourcePos().equals(south),
+                    "only a separately certified SOUTH pillar may be constructed");
+            c.assertTrue(actor.getBlockPos().equals(origin)
+                            && c.getWorld().getBlockState(blockedOrigin).isOf(Blocks.BEDROCK)
+                            && c.getWorld().getBlockState(blockedNorth).isOf(Blocks.BEDROCK),
+                    "certification cannot move actor or damage either blocked shaft");
+        }
+
+        // When the last nearby grounded shaft is blocked as well, the planner
+        // must fail closed, not fabricate a path or modify solid material.
+        c.setBlockState(new BlockPos(5, 7, 11), Blocks.BEDROCK);
+        c.assertTrue(CrossedTerrainPlanner.certifyExhaustedFrontWallTopOut(
+                        actor, player.getBlockPos(), Set.of(), 0.0D).isEmpty(),
+                "all obstructed high shafts must deny physical ascent");
+        c.assertTrue(c.getWorld().getBlockState(blockedSouth).isOf(Blocks.BEDROCK),
+                "fail closed without changing the last blocked shaft");
+        c.complete();
+    }
+
     private static NamedCrewCrossedEntity spawnReadOnlyActor(TestContext c, PlayerEntity player) {
         NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(5, 2, 10));
         actor.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5D, 2.0D, 10.5D)), -90.0F, 0.0F);
