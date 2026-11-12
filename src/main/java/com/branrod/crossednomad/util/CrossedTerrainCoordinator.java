@@ -370,18 +370,66 @@ public final class CrossedTerrainCoordinator {
 
 
 	/**
-	 * Safe physical vanilla partials may avoid another builder's live work zone.
-	 * The initial RED candidate deliberately retains the overly broad old rule.
+	 * A fresh, already certified vanilla partial may run beside a builder.
+	 * Reserve the actual live work cells and committed supports; the broad route
+	 * lease still gates failed probes and all terrain-changing attempts.
 	 */
 	public static synchronized boolean shouldYieldToSharedRoute(
 			Crossed mob, BlockPos objective, UUID objectiveToken, Path safePartial) {
-		return shouldYieldToSharedRoute(mob, objective, objectiveToken);
+		if (safePartial == null || safePartial.getLength() == 0 || safePartial.isFinished()) {
+			return shouldYieldToSharedRoute(mob, objective, objectiveToken);
+		}
+		if (mob == null || objective == null
+				|| !(mob.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+		cleanup(world);
+		ServerState serverState = SERVER_STATES.get(world.getServer());
+		DimensionState state = serverState == null
+				? null : serverState.findDimension(world.getRegistryKey());
+		return state != null && shouldYieldToSharedRoute(
+				state, mob.getUuid(), mob.getBlockPos(), objective, objectiveToken, safePartial);
 	}
 
+	/** Package-visible decision core, using a real vanilla Path's remaining nodes. */
 	static boolean shouldYieldToSharedRoute(
 			DimensionState state, UUID owner, BlockPos actorPos, BlockPos objective,
 			UUID objectiveToken, Path safePartial) {
-		return shouldYieldToSharedRoute(state, owner, actorPos, objective, objectiveToken);
+		Objects.requireNonNull(state, "state");
+		Objects.requireNonNull(owner, "owner");
+		Objects.requireNonNull(actorPos, "actorPos");
+		Objects.requireNonNull(objective, "objective");
+		if (safePartial == null || safePartial.getLength() == 0 || safePartial.isFinished()) {
+			return shouldYieldToSharedRoute(state, owner, actorPos, objective, objectiveToken);
+		}
+		for (RouteLease route : state.routesNearAny(
+				owner, actorPos, objective, MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (!route.owner().equals(owner)
+					&& routesShareObjective(route, objective, objectiveToken)
+					&& safePartialEntersLiveRoute(safePartial, route)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Compare the full remaining vanilla path with exact reserved cells, without
+	 * allocating BlockPos objects or expanding a corridor into a new collection.
+	 * Two blocks of clearance around active work prevent crowd-body pinning.
+	 */
+	private static boolean safePartialEntersLiveRoute(Path path, RouteLease route) {
+		for (int i = Math.max(0, path.getCurrentNodeIndex()); i < path.getLength(); i++) {
+			var node = path.getNode(i);
+			for (BlockPos work : route.corridorCells()) {
+				if (Math.abs(node.x - work.getX()) <= 2
+						&& Math.abs(node.y - work.getY()) <= 2
+						&& Math.abs(node.z - work.getZ()) <= 2) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	/** Bounded server-side route state for diagnostics and regression failures. */

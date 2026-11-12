@@ -1151,7 +1151,7 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 					boolean sharedRouteConflict = usefulPartial
 							&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-									this.mob, next.position(), next.token());
+									this.mob, next.position(), next.token(), fresh);
 					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
 				if (continuationPartial) {
