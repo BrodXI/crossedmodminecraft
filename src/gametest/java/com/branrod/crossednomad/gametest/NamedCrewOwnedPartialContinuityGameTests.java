@@ -577,6 +577,105 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
         });
     }
 
+    /**
+     * Original terrace64 M0 first wrong decision, reduced to a physically
+     * grounded, non-reaching two-node vanilla rank. The real Survival runner
+     * moves every tick on supported stone while the original Named remains
+     * stationary, exactly as it was around M0 x33,y77,z-16. The Goal's live
+     * certified-suffix decision is exercised without synthetic time advances
+     * or fake permission/planner admissions. The complete-route veto stays on.
+     */
+    @GameTest(templateName = ARENA, batchId = "p43_terrace_m0_same_level_terminal_red",
+            tickLimit = 165, required = true)
+    public void originalTerraceSameLevelTerminalMustBecomeFailedProbeEvidence(TestContext c) {
+        for (int x=1; x<=30; x++) {
+            for (int z=2; z<=13; z++) {
+                c.setBlockState(new BlockPos(x,0,z), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x,1,z), Blocks.STONE);
+            }
+        }
+        for (int x=15; x<=21; x++) {
+            for (int z=2; z<=13; z++) {
+                for (int y=2; y<=8; y++) c.setBlockState(new BlockPos(x,y,z),Blocks.STONE);
+            }
+        }
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5,2,7.5)),0,0);
+        player.setOnGround(true); // Initial spawn registration only.
+        player.setInvulnerable(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
+                new BlockPos(11,2,7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.refreshPositionAndAngles(c.getAbsolute(new Vec3d(11.5,2,7.5)),0,0);
+        named.setOnGround(true); // Initial spawn registration only.
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        for (var configured : GameTestEntityAccess.configuredGoals(named)) {
+            GameTestEntityAccess.removeGoal(named, configured);
+        }
+        TraversalObjective objective = new TraversalObjective(TraversalObjective.Kind.PURSUIT,
+                player.getUuid(),c.getWorld().getRegistryKey(),player.getBlockPos(),player,
+                1.0D,1.0D,true);
+        setGoalField(goal,"objective",objective);
+        final Vec3d actorStart=named.getPos();
+        final Vec3d[] previousPlayer={player.getPos()};
+        final double[] playerTravel={0};
+        final long[] first={-1};
+        final int[] observed={0};
+        c.runAtEveryTick(() -> {
+            long tick=c.getTick();
+            if (tick<5 || tick>105) return;
+            player.move(MovementType.SELF,new Vec3d(0,-.08,tick<55 ? .065 : -.065));
+            playerTravel[0]+=player.getPos().distanceTo(previousPlayer[0]);
+            previousPlayer[0]=player.getPos();
+            c.assertTrue(named.isAlive() && named.isOnGround() && player.isOnGround()
+                            && named.getTarget()==player,
+                    "INVALID_TERRACE_M0: same original Named and physically grounded moving Survival target");
+            long now=c.getWorld().getTime();
+            invokeGoal(goal,"observeProgress",new Class<?>[]{long.class,Path.class},now,null);
+            if (tick==5 || tick==35 || tick==65 || tick==95) {
+                List<PathNode> nodes=new ArrayList<>();
+                addCandidateNode(c,nodes,11,2,7);
+                addCandidateNode(c,nodes,12,2,7);
+                Path sameLevelRank=new Path(nodes,player.getBlockPos(),false);
+                c.assertTrue((boolean) invokeGoal(goal,"isSafe",
+                                new Class<?>[]{Path.class},sameLevelRank),
+                        "INVALID_TERRACE_M0: original two-node rank must be fully world-certified");
+                int maxY=(int) invokeGoal(goal,"highestRemainingPathNodeY",
+                        new Class<?>[]{Path.class},sameLevelRank);
+                c.assertTrue(maxY==c.getAbsolutePos(new BlockPos(11,2,7)).getY(),
+                        "INVALID_TERRACE_M0: suffix must be same-level, no hidden upward node");
+                boolean exhausted=(boolean) invokeGoal(goal,"observeExhaustedFrontier",
+                        new Class<?>[]{Path.class,TraversalObjective.class,boolean.class,boolean.class,long.class},
+                        sameLevelRank,objective,false,false,now);
+                observed[0]++;
+                if (first[0]<0) first[0]=now;
+                c.assertTrue(exhausted==(tick==95),
+                        "TERRACE_M0_RED: repeated certified same-level rank stays erroneously USABLE at tick="
+                                +tick+" exhausted="+exhausted);
+            }
+            if (tick==100) {
+                c.assertTrue(observed[0]==4 && now-first[0]>=80 && playerTravel[0]>=5
+                                && named.getPos().distanceTo(actorStart)<.25,
+                        "INVALID_TERRACE_M0: real moving-player and actor-stagnation witness absent");
+                List<PathNode> nodes=new ArrayList<>();
+                addCandidateNode(c,nodes,11,2,7);
+                addCandidateNode(c,nodes,12,2,7);
+                Path complete=new Path(nodes,player.getBlockPos(),true);
+                c.assertTrue(!(boolean)invokeGoal(goal,"observeExhaustedFrontier",
+                                new Class<?>[]{Path.class,TraversalObjective.class,boolean.class,boolean.class,long.class},
+                                complete,objective,true,false,now),
+                        "complete vanilla route must win on independent world safety");
+                c.assertTrue(goal.getBreachStarts()==0,
+                        "evidence-only watch must not initiate any rock breach");
+                named.discard(); player.discard(); c.complete();
+            }
+        });
+    }
+
     private static Path longLowerCandidate(TestContext c, PlayerEntity player,
             boolean near, boolean complete, boolean rising) {
         List<PathNode> nodes = new ArrayList<>();
