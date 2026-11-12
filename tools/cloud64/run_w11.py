@@ -208,6 +208,24 @@ def patches():
     goal, nq = re.subn(probe, lambda m: "W11PerfTelemetry.probe(this.mob, " + m[1] + ", " + m[0] + ")", goal)
     check(np == len(re.findall(r"tryAcquirePlannerSlot\(world\b", goal)) and np >= 6 and
           nq == len(re.findall(r"acquireProbe\(world\b", goal)) and nq >= 2, "Unobserved Goal acquisition site")
+    # Source-lock diagnostic: log the actual post-probe decision and route lease.
+    # This is staged only in the ephemeral cloud server, never shipped in the mod.
+    route_decision_anchor = '''\t\t\t\t\tboolean sharedRouteConflict = usefulPartial
+\t\t\t\t\t\t\t&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+\t\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token());'''
+    route_decision_trace = '''
+\t\t\t\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\t\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t\t\t\t"[GroundPursuitDebug] event=ROUTE_DECISION tick={} mob={} actor={} grounded={} usefulPartial={} exhaustedFrontier={} sharedRouteConflict={} pending={} claim={} live={} fresh={}",
+\t\t\t\t\t\t\tnow, this.mob.getId(), this.mob.getPos(), this.mob.isOnGround(),
+\t\t\t\t\t\t\tusefulPartial, exhaustedFrontier, sharedRouteConflict,
+\t\t\t\t\t\t\tthis.pendingAction != null,
+\t\t\t\t\t\t\tCrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()),
+\t\t\t\t\t\t\tgroundPursuitPathReceipt(this.mob.getNavigation().getCurrentPath()),
+\t\t\t\t\t\t\tgroundPursuitPathReceipt(fresh));
+\t\t\t\t\t}
+'''
+    goal = once(goal, route_decision_anchor, route_decision_anchor + route_decision_trace)
     fair = FAIR.read_text(encoding="utf8")
     # firstDeniedTick is already final and marks actual ticket creation in a5.
     check("this.firstDeniedTick = lastRequestTick;" in fair, "Unexpected scheduler age semantics")
