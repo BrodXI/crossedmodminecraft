@@ -194,6 +194,39 @@ def patches():
     goal, nq = re.subn(probe, lambda m: "W11PerfTelemetry.probe(this.mob, " + m[1] + ", " + m[0] + ")", goal)
     check(np == len(re.findall(r"tryAcquirePlannerSlot\(world\b", goal)) and np >= 6 and
           nq == len(re.findall(r"acquireProbe\(world\b", goal)) and nq >= 2, "Unobserved Goal acquisition site")
+    # Diagnostic only: dump the actual first-veto/first-accepted decision when
+    # selected original actors reach the physically supported lower cliff ring.
+    # This changes only the ephemeral cloud server source, not shipped gameplay.
+    front_wall = '''\t\tif (!face) { return null; }
+\t\treturn admitFrontWallCertification(world, next, detourEnd, now, null, null).plan();'''
+    front_wall_trace = '''
+\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t"[GroundPursuitDebug] event=FRONT_WALL_GATE tick={} mob={} actor={} detourEnd={} target={} rise={} face={} plannerEligible={}",
+\t\t\t\tnow, this.mob.getId(), this.mob.getBlockPos(), detourEnd,
+\t\t\t\tnext.position(), rise, face, now >= this.nextTerrainPlanAt);
+\t\t}
+'''
+    goal = once(goal, front_wall, front_wall_trace + front_wall)
+    decision_anchor = '''\t\t\t\t\tboolean sharedRouteConflict = usefulPartial
+\t\t\t\t\t\t\t&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+\t\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token(),
+\t\t\t\t\t\t\t\t\tremainingNaturalRouteCells(fresh));'''
+    decision_trace = '''
+\t\t\t\t\tif (groundPursuitDebugEnabled(next)) {
+\t\t\t\t\t\tCrossedNomad.LOGGER.info(
+\t\t\t\t\t\t\t"[GroundPursuitDebug] event=LOWER_RING_DECISION tick={} mob={} actor={} player={} live={} fresh={} usefulPartial={} exhausted={} conflict={} pending={} climb={} elevatedWatch={} exhaustedWatch={} lease={}",
+\t\t\t\t\t\t\tnow, this.mob.getId(), this.mob.getBlockPos(), next.position(),
+\t\t\t\t\t\t\tgroundPursuitPathReceipt(live), groundPursuitPathReceipt(fresh),
+\t\t\t\t\t\t\tusefulPartial, exhaustedFrontier, sharedRouteConflict,
+\t\t\t\t\t\t\tthis.pendingAction != null, this.movementKit.isActive(),
+\t\t\t\t\t\t\tthis.elevatedPartialStallWatch.isTracking(),
+\t\t\t\t\t\t\tthis.exhaustedFrontierWatch.isTracking(),
+\t\t\t\t\t\t\tCrossedTerrainCoordinator.getSharedRouteDebugSummary(
+\t\t\t\t\t\t\t\tthis.mob, next.position(), next.token()));
+\t\t\t\t\t}
+'''
+    goal = once(goal, decision_anchor, decision_anchor + decision_trace)
     fair = FAIR.read_text(encoding="utf8")
     # firstDeniedTick is already final and marks actual ticket creation in a5.
     check("this.firstDeniedTick = lastRequestTick;" in fair, "Unexpected scheduler age semantics")
