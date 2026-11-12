@@ -112,7 +112,10 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 c.throwGameTestException("W11_LOWER_RING_RED: no supported upper recovery; seenRing="
                         + lowerRingSeen[0] + " upper=" + java.util.Arrays.toString(upper)
                         + " supports=" + supportCount[0] + " runnerTravel=" + runnerTravel[0]
-                        + " builder=" + builder.getPos() + " follower=" + first.getPos());
+                        + " builder=" + builder.getPos() + " follower=" + first.getPos()
+                        + " followerDebug=" + first.getTraversalGoal().getDebugStateKey()
+                        + " second=" + second.getPos()
+                        + " firstMaterial=" + first.getBuildBlocksAvailable());
             }
         });
     }
