@@ -860,6 +860,16 @@ final class CrossedTerrainCoordinatorIndexTest {
 				List.of(new BlockPos(17, 77, -9), new BlockPos(17, 77, -2))),
 				"path entering builder footprint must yield");
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target,
+				List.of(new BlockPos(17, 77, -9), new BlockPos(17, 77, -7),
+						new BlockPos(17, 77, -5))),
+				"active builder approach lane remains protected even before the first mutation");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target,
+				List.of(new BlockPos(17, 77, -9), new BlockPos(19, 77, -11),
+						new BlockPos(22, 77, -13))),
+				"moving away on a side route is independent of the reserved approach lane");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, side.get(0), new BlockPos(55, 84, 0), target, List.of()),
 				"empty route evidence fails closed");
 		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
