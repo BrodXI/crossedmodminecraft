@@ -380,12 +380,12 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                     com.branrod.crossednomad.CrossedNomad.LOGGER.info(
                             "P43_WATER_RAMP_BANK tick={} actor={} wet={} ground={} exit={} terrain={}",
                             tick, pos, named.isTouchingWater(), named.isOnGround(),
-                            named.getTraversalGoal().isWaterExitActive(), named.getTraversalGoal().getTerrainDebugSummary());
+                            named.getTraversalGoal().isWaterExitActive(), named.getTraversalGoal().getDebugSummary());
                 }
                 if (named.getTraversalGoal().isWaterExitActive() && pos.x >= 23.0D) {
                     c.assertTrue(pos.y <= 6.32D,
                             "FIRST WRONG: CROSS_AFTER_ASCENT keeps lifting a dry actor above real y6 bank: "
-                                    + pos + " " + named.getTraversalGoal().getTerrainDebugSummary());
+                                    + pos + " " + named.getTraversalGoal().getDebugSummary());
                 }
                 landed[0] |= pos.x >= 23.0D && pos.y >= 5.98D && pos.y <= 6.1D
                         && named.isOnGround() && !named.isTouchingWater();
@@ -395,7 +395,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 } else if (tick == 170) {
                     c.throwGameTestException("Original shallow water exit did not physically settle on dry bank: "
                             + "actor=" + pos + " wet=" + sawWet[0] + " dryExit=" + sawDryShoreExit[0]
-                            + " last=" + named.getTraversalGoal().getTerrainDebugSummary());
+                            + " last=" + named.getTraversalGoal().getDebugSummary());
                 }
             } catch (RuntimeException | Error failure) {
                 named.discard(); runner.discard(); throw failure;
