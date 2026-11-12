@@ -238,14 +238,14 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
      * routing regression, not a 480-tick performance qualification. */
     @GameTest(templateName = ARENA, batchId = "p43_w11_original_crowd_lip_route", tickLimit = 145, required = true)
     public void liveOriginalCrowdKeepsRealWallLipApproachBeforeOuterFloorDetour(TestContext c) {
-        for (int x = -4; x <= 80; x++) for (int z = 15; z <= 65; z++) {
+        for (int x = -4; x <= 80; x++) for (int z = -5; z <= 45; z++) {
             c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
             c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
         }
-        for (int x = 18; x <= 80; x++) for (int z = 25; z <= 55; z++)
+        for (int x = 18; x <= 80; x++) for (int z = 5; z <= 35; z++)
             for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
-        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(30.5D, 9.0D, 40.5D)), 0.0F, 0.0F);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(30.5D, 9.0D, 20.5D)), 0.0F, 0.0F);
         player.setInvulnerable(true);
         player.setOnGround(true);
         NamedCrewCrossedEntity[] crew = new NamedCrewCrossedEntity[64];
@@ -259,7 +259,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         int[] spawnSlots = {22, 23, 29, 30, 31, 34, 35, 38, 39, 40, 46, 47};
         for (int slot : spawnSlots) {
             double x = 0.5D + (slot % 8) * 1.1D;
-            double z = 35.5D + (slot / 8) * 1.1D;
+            double z = 15.5D + (slot / 8) * 1.1D;
             NamedCrewCrossedEntity mob = spawnLiveActor(c, player,
                     new BlockPos((int) Math.floor(x), 2, (int) Math.floor(z)));
             mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(x, 2.0D, z)), -90.0F, 0.0F);
@@ -267,10 +267,10 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
             originals[slot] = mob.getUuid();
             previous[slot] = mob.getPos();
         }
-        int wallX = c.getAbsolutePos(new BlockPos(18, 2, 40)).getX();
-        int floorY = c.getAbsolutePos(new BlockPos(8, 2, 40)).getY();
-        int wallEdgeZ = c.getAbsolutePos(new BlockPos(18, 2, 25)).getZ();
-        int targetZ = c.getAbsolutePos(new BlockPos(30, 9, 40)).getZ();
+        int wallX = c.getAbsolutePos(new BlockPos(18, 2, 20)).getX();
+        int floorY = c.getAbsolutePos(new BlockPos(8, 2, 20)).getY();
+        int wallEdgeZ = c.getAbsolutePos(new BlockPos(18, 2, 5)).getZ();
+        int targetZ = c.getAbsolutePos(new BlockPos(30, 9, 20)).getZ();
         c.runAtEveryTick(() -> {
             int tick = (int) c.getTick();
             player.move(MovementType.SELF, new Vec3d(0.28D, -0.08D, 0.0D));
@@ -308,7 +308,7 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
                 int lips = 0, advanced = 0;
                 for (int slot : tracedSlots) {
                     if (lipSeen[slot]) lips++;
-                    if (crew[slot].getX() >= c.getAbsolute(new Vec3d(10.0D, 2.0D, 40.0D)).x) advanced++;
+                    if (crew[slot].getX() >= c.getAbsolute(new Vec3d(10.0D, 2.0D, 20.0D)).x) advanced++;
                 }
                 c.assertTrue(lips >= 3 && advanced >= 3,
                         "original crowd must obtain safe lower wall routes and make real progress: lips="
