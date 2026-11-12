@@ -1355,7 +1355,11 @@ final class CrossedTerrainPlanner {
 		// Instead, spend the SAME admitted planner work on at most one adjacent
 		// grounded source with a real swept-body approach and an independent
 		// full-wall / paid-pillar / supported-crown certificate.
-		BlockPos alternative = null;
+		// Four adjacent directions are a strict constant upper bound, and every
+		// full certificate consumes the SAME already-admitted work budget.
+		// A ground-level valid source is not enough: its entire pillar and
+		// supported upper route must pass before we choose it. If the first
+		// shaft has obstructed future headroom, continue to the next source.
 		for (Direction side : HORIZONTAL_DIRECTIONS) {
 			if (!work.tryConsume()) { return Optional.empty(); }
 			BlockPos source = start.offset(side);
@@ -1379,32 +1383,29 @@ final class CrossedTerrainPlanner {
 					break;
 				}
 			}
-			if (besideTargetWall) {
-				alternative = source;
-				break;
+			if (!besideTargetWall || !work.hasRemaining()) { continue; }
+			Optional<TerrainPlan> certified = findFrontWallTopOut(
+					terrain, source, objective, null, caps, blocked, work, false);
+			if (certified.isEmpty()) { continue; }
+			TerrainPlan stair = certified.get();
+			if (!stair.start().equals(source)
+					|| stair.actions().isEmpty()
+					|| stair.actions().size() + 1 > caps.maxActions()
+					|| stair.placements() <= 0
+					|| stair.actions().get(0).type() != ActionType.PILLAR_UP
+					|| !stair.actions().get(0).sourcePos().equals(source)) {
+				continue;
 			}
+			List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
+			actions.add(new TerrainAction(ActionType.MOVE,
+					source, start, source, BreakTier.NONE));
+			actions.addAll(stair.actions());
+			return Optional.of(new TerrainPlan(
+					start, objective, stair.endpoint(), List.copyOf(actions),
+					stair.cost() + WALK_COST, work.totalUsed(),
+					stair.placements(), stair.breaks(), stair.reachesGoal()));
 		}
-		if (alternative == null || !work.hasRemaining()) { return Optional.empty(); }
-		Optional<TerrainPlan> certified = findFrontWallTopOut(
-				terrain, alternative, objective, null, caps, blocked, work, false);
-		if (certified.isEmpty()) { return Optional.empty(); }
-		TerrainPlan stair = certified.get();
-		if (!stair.start().equals(alternative)
-				|| stair.actions().isEmpty()
-				|| stair.actions().size() + 1 > caps.maxActions()
-				|| stair.placements() <= 0
-				|| stair.actions().get(0).type() != ActionType.PILLAR_UP
-				|| !stair.actions().get(0).sourcePos().equals(alternative)) {
-			return Optional.empty();
-		}
-		List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
-		actions.add(new TerrainAction(ActionType.MOVE,
-				alternative, start, alternative, BreakTier.NONE));
-		actions.addAll(stair.actions());
-		return Optional.of(new TerrainPlan(
-				start, objective, stair.endpoint(), List.copyOf(actions),
-				stair.cost() + WALK_COST, work.totalUsed(),
-				stair.placements(), stair.breaks(), stair.reachesGoal()));
+		return Optional.empty();
 	}
 
 	/** One upstream floor cell only, when another real body obstructs the
