@@ -555,16 +555,41 @@ final class CrossedTerrainActionExecutor {
 					waterExitVerticalVelocity(steeringPhase, velocity.y),
 					correctionZ);
 		} else if (steeringPhase == WaterExitSteeringPhase.CROSS_AFTER_ASCENT) {
-			Vec3d velocity = this.mob.getVelocity();
-			// Once a swimmer rises above a full-block bank, vanilla water buoyancy
-			// disappears before its body has crossed the ledge. Hold a small bounded
-			// upward component for this single horizontal segment so gravity cannot pull
-			// it back into the pool at the block boundary.
-			this.mob.setVelocity(
-					velocity.x,
-					waterExitVerticalVelocity(steeringPhase, velocity.y),
-					velocity.z);
+			// Buoyancy disappears before the swimmer has crossed a full-block bank.
+			// Hold the small lift ONLY until the live actor has substantial real
+			// collision support under its feet on the destination bank. Continuing
+			// to force +0.025 Y after that point makes the actor rise indefinitely,
+			// keeping it outside the dry-shore arrival-height contract.
+			if (!dryShore || !hasLiveDryShoreSupportUnderBody(destination, destinationY)) {
+				Vec3d velocity = this.mob.getVelocity();
+				this.mob.setVelocity(
+						velocity.x,
+						waterExitVerticalVelocity(steeringPhase, velocity.y),
+						velocity.z);
+			}
 		}
+	}
+
+	/** The still-valid dry bank must physically support part of the ACTUAL body.
+	 * A center crossing the cell boundary alone is insufficient for wide mobs,
+	 * corner contacts or partial-height support. No stand or route is synthesized. */
+	private boolean hasLiveDryShoreSupportUnderBody(BlockPos destination, double standY) {
+		if (!isLiveStandStaticallySafe(destination) || this.mob.getY() < standY - 0.05D) {
+			return false;
+		}
+		World world = this.mob.getWorld();
+		BlockPos floor = destination.down();
+		Box actor = this.mob.getBoundingBox();
+		double requiredOverlap = Math.max(0.08D, Math.min(0.14D, this.mob.getWidth() * 0.20D));
+		for (Box local : world.getBlockState(floor).getCollisionShape(world, floor).getBoundingBoxes()) {
+			Box support = local.offset(floor);
+			if (Math.abs(support.maxY - standY) <= 0.05D
+					&& Math.min(actor.maxX, support.maxX) - Math.max(actor.minX, support.minX) >= requiredOverlap
+					&& Math.min(actor.maxZ, support.maxZ) - Math.max(actor.minZ, support.minZ) >= requiredOverlap) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** One-tick movement grant, not a route or a new movement owner. */
