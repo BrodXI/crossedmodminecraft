@@ -599,6 +599,14 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// Diagnostic-only: observe the original tagged terrace actor without
+		// altering its target, navigation, collision, movement or fixture.
+		if (this.mob.getCommandTags().contains("V7M0") && this.mob.getWorld().getTime() % 20L == 0L) {
+			CrossedNomad.LOGGER.info("P43_TERRACE_M0_STATE tick={} at={} path={} nextPlan={} nextProbe={} state={}",
+					this.mob.getWorld().getTime(), this.mob.getPos(),
+					groundPursuitPathReceipt(this.mob.getNavigation().getCurrentPath()),
+					this.nextTerrainPlanAt, this.nextProbeAt, getDebugStateKey());
+		}
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
@@ -2474,6 +2482,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void planTerrain(ServerWorld world, long now, TerrainPlan frontWallPlan) {
+		boolean terraceM0 = this.mob.getCommandTags().contains("V7M0");
 		boolean constructionAllowed = allowsConstruction(this.objective)
 				|| allowsRecentSearchConstruction(this.objective, this.mob.getArchetype(),
 						this.mob.getLastKnownTargetPos(),
@@ -2490,9 +2499,18 @@ public final class CrossedTraversalGoal extends Goal {
 		this.worldModificationRestricted = !modificationAllowed;
 		if (now < this.nextTerrainPlanAt || !modificationAllowed || !PressureSettings.isTerrainTraversalEnabled()
 				|| !constructionAllowed && !allowsBreaching(this.objective)) {
+			if (terraceM0) {
+				CrossedNomad.LOGGER.info("P43_TERRACE_M0_TERRAIN_GATE tick={} next={} mod={} enabled={} construct={} breach={} at={} target={}",
+						now, this.nextTerrainPlanAt, modificationAllowed, PressureSettings.isTerrainTraversalEnabled(),
+						constructionAllowed, allowsBreaching(this.objective), this.mob.getBlockPos(), this.objective.position());
+			}
 			return;
 		}
-		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
+		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) {
+			if (terraceM0) CrossedNomad.LOGGER.info("P43_TERRACE_M0_SLOT_DENIED tick={} at={} target={}",
+					now, this.mob.getBlockPos(), this.objective.position());
+			return;
+		}
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2521,6 +2539,10 @@ public final class CrossedTraversalGoal extends Goal {
 			plan = null;
 		}
 		TerrainAction action = firstMutation(plan);
+		if (terraceM0) {
+			CrossedNomad.LOGGER.info("P43_TERRACE_M0_SEARCH tick={} at={} target={} plan={} first={} failures={} pillarBase={}",
+					now, this.mob.getBlockPos(), this.objective.position(), plan, action, failures.size(), committedPillarBaseY);
+		}
 		p43GameTestResult(world, "TERRAIN_EXACT", p43TerrainSnapshot,
 				plan, action != null, p43TerrainElapsed);
 		if (shouldRetryWithBreaking(plan, risesPastObjective(action))
