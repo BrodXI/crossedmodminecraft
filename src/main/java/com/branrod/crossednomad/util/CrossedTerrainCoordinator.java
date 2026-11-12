@@ -348,6 +348,15 @@ public final class CrossedTerrainCoordinator {
 			Crossed mob,
 			BlockPos objective,
 			UUID objectiveToken) {
+		return shouldYieldToSharedRoute(mob, objective, objectiveToken, null);
+	}
+
+	/** A certified natural partial may bypass a remote construction lease. */
+	public static synchronized boolean shouldYieldToSharedRoute(
+			Crossed mob,
+			BlockPos objective,
+			UUID objectiveToken,
+			List<BlockPos> remainingNaturalPath) {
 		if (mob == null
 				|| objective == null
 				|| !(mob.getWorld() instanceof ServerWorld world)) {
@@ -364,7 +373,8 @@ public final class CrossedTerrainCoordinator {
 				mob.getUuid(),
 				mob.getBlockPos(),
 				objective,
-				objectiveToken);
+				objectiveToken,
+				remainingNaturalPath);
 	}
 
 	/** Bounded server-side route state for diagnostics and regression failures. */
@@ -419,27 +429,57 @@ public final class CrossedTerrainCoordinator {
 			BlockPos actorPos,
 			BlockPos objective,
 			UUID objectiveToken) {
+		return shouldYieldToSharedRoute(
+				dimensionState, owner, actorPos, objective, objectiveToken, null);
+	}
+
+	static boolean shouldYieldToSharedRoute(
+			DimensionState dimensionState,
+			UUID owner,
+			BlockPos actorPos,
+			BlockPos objective,
+			UUID objectiveToken,
+			List<BlockPos> remainingNaturalPath) {
 		Objects.requireNonNull(dimensionState, "dimensionState");
 		Objects.requireNonNull(owner, "owner");
 		Objects.requireNonNull(actorPos, "actorPos");
 		Objects.requireNonNull(objective, "objective");
 
+		// Missing path evidence retains the conservative original ownership check.
+		if (remainingNaturalPath != null && remainingNaturalPath.isEmpty()) {
+			return true;
+		}
 		for (RouteLease route : dimensionState.routesNearAny(
-				owner,
-				actorPos,
-				objective,
-				MAX_ROUTE_CORRIDOR_RADIUS)) {
-			if (!route.owner().equals(owner)
-					&& routesShareObjective(route, objective, objectiveToken)
-					&& routesShareCorridor(
-							route,
-							actorPos,
-							actorPos,
-							route.corridorRadius())) {
+				owner, actorPos, objective, MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(owner)
+					|| !routesShareObjective(route, objective, objectiveToken)) {
+				continue;
+			}
+			if (remainingNaturalPath == null
+					? routesShareCorridor(route, actorPos, actorPos, route.corridorRadius())
+					: remainingPathSharesRouteCorridor(route, remainingNaturalPath)) {
 				return true;
 			}
 		}
+		return false;
+	}
 
+	private static boolean remainingPathSharesRouteCorridor(
+			RouteLease route,
+			List<BlockPos> remainingNaturalPath) {
+		// Check actual path nodes against the protected construction footprint.
+		// Broad coordination radii protect builders claiming terrain, not
+		// independently certified natural walking around the other side.
+		for (BlockPos node : remainingNaturalPath) {
+			if (node == null) { return true; }
+			for (BlockPos reserved : route.corridorCells()) {
+				if (Math.abs(node.getX() - reserved.getX()) <= 1
+						&& Math.abs(node.getY() - reserved.getY()) <= 2
+						&& Math.abs(node.getZ() - reserved.getZ()) <= 1) {
+					return true;
+				}
+			}
+		}
 		return false;
 	}
 

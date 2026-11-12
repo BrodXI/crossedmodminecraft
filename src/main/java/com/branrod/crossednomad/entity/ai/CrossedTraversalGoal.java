@@ -1151,7 +1151,8 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 					boolean sharedRouteConflict = usefulPartial
 							&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-									this.mob, next.position(), next.token());
+									this.mob, next.position(), next.token(),
+									remainingNaturalRouteCells(fresh));
 					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
 				if (continuationPartial) {
@@ -6960,6 +6961,19 @@ public final class CrossedTraversalGoal extends Goal {
 			boolean arrivalCandidateProbe,
 			boolean liveComplete) {
 		return sourceProbeReserved || structureSearch && !arrivalCandidateProbe && !liveComplete ? 2 : 1;
+	}
+
+	/** Remaining real vanilla nodes for the already certified fresh partial. */
+	private static List<BlockPos> remainingNaturalRouteCells(Path path) {
+		if (path == null || path.isFinished() || path.getEnd() == null) {
+			return List.of();
+		}
+		List<BlockPos> cells = new java.util.ArrayList<>(
+				Math.max(0, path.getLength() - path.getCurrentNodeIndex()));
+		for (int i = path.getCurrentNodeIndex(); i < path.getLength(); i++) {
+			cells.add(path.getNode(i).getBlockPos().toImmutable());
+		}
+		return cells;
 	}
 
 	static boolean sharedRoutePreemptsUsefulPartial(

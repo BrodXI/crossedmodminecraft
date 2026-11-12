@@ -837,6 +837,37 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
+	void activeStairLeaseDoesNotBlockCertifiedIndependentSideRoute() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID builder = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos action = new BlockPos(17, 77, -1);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, builder, new BlockPos(55, 84, 0),
+				target, action, action.up(), "PILLAR_UP", 16.0D,
+				100L, state.nextRouteSequence()));
+		List<BlockPos> side = List.of(
+				new BlockPos(17, 77, -9), new BlockPos(17, 77, -10),
+				new BlockPos(20, 77, -13), new BlockPos(33, 77, -16));
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target));
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target, side),
+				"safe detour does not enter the active stair corridor");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target,
+				List.of(new BlockPos(17, 77, -9), new BlockPos(17, 77, -2))),
+				"path entering builder footprint must yield");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target, List.of()),
+				"empty route evidence fails closed");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, builder, action, new BlockPos(55, 84, 0), target, List.of(action)),
+				"an owner cannot conflict with its own lease");
+	}
+
+	@Test
 	void cooperativeBreakHelperReceivesARefreshableIndependentLease() {
 		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
 		UUID original = UUID.randomUUID();
