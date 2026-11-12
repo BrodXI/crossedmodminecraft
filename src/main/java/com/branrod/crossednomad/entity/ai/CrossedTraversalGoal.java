@@ -1327,14 +1327,17 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
 				if (this.pendingAction == null) {
-					// An actual fresh probe can reach the elevated player by name while
-					// failing our live-world body/path safety certificate. After independent
-					// failed probes and escalation, let the bounded planner prove a
-					// physically supported adjacent-wall top-out, without inventing a
-					// lower detour crossing or relaxing the usual wall-plane witness.
-					if (frontWallPlan == null && !liveComplete && !usefulPartial
+					// Two independent FAILED natural probes are necessary. A
+					// reachable-but-unsafe upper route needs a new physical certificate;
+					// a spent lower partial may also be a genuine dead end even when
+					// vanilla never marked it as reaching the distant player. Preserve
+					// useful natural partials until the separate exhaustion witness fires.
+					// Both cases still need a complete loaded-wall / paid-climb /
+					// supported-upper-route certificate and the original planner slot.
+					if (frontWallPlan == null && !liveComplete
+							&& (!usefulPartial || exhaustedFrontier)
 							&& this.lastProbe == TraversalEscalation.Probe.FAILED
-							&& fresh != null && fresh.reachesTarget()) {
+							&& fresh != null && (fresh.reachesTarget() || exhaustedFrontier)) {
 						frontWallPlan = certifyExhaustedFrontWallTopOut(world, next, now);
 					}
 					planTerrain(world, now, frontWallPlan);
