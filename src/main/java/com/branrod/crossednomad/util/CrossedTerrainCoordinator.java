@@ -19,6 +19,7 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
@@ -365,6 +366,22 @@ public final class CrossedTerrainCoordinator {
 				mob.getBlockPos(),
 				objective,
 				objectiveToken);
+	}
+
+
+	/**
+	 * Safe physical vanilla partials may avoid another builder's live work zone.
+	 * The initial RED candidate deliberately retains the overly broad old rule.
+	 */
+	public static synchronized boolean shouldYieldToSharedRoute(
+			Crossed mob, BlockPos objective, UUID objectiveToken, Path safePartial) {
+		return shouldYieldToSharedRoute(mob, objective, objectiveToken);
+	}
+
+	static boolean shouldYieldToSharedRoute(
+			DimensionState state, UUID owner, BlockPos actorPos, BlockPos objective,
+			UUID objectiveToken, Path safePartial) {
+		return shouldYieldToSharedRoute(state, owner, actorPos, objective, objectiveToken);
 	}
 
 	/** Bounded server-side route state for diagnostics and regression failures. */

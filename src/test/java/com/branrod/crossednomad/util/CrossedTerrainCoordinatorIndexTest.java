@@ -14,6 +14,8 @@ import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.Test;
 
+import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.PathNode;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
@@ -193,6 +195,70 @@ final class CrossedTerrainCoordinatorIndexTest {
 
 		state.removeClaim(owner);
 		assertTrue(state.routeGeneration() > afterAdd);
+	}
+
+
+	@Test
+	void physicalVanillaFlankMustNotYieldToDistantPillarForSameMovingPlayer() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID builder = UUID.randomUUID();
+		UUID flanker = UUID.randomUUID();
+		UUID movingPlayer = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		BlockPos action = new BlockPos(17, 77, -1);
+		BlockPos target = new BlockPos(55, 84, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, builder, target, movingPlayer,
+				action, action.up(), "PILLAR_UP", 16.0D,
+				100L, state.nextRouteSequence()));
+
+		BlockPos actor = new BlockPos(17, 77, -9);
+		List<PathNode> flankNodes = new java.util.ArrayList<>();
+		for (int z = -9; z >= -16; z--) {
+			flankNodes.add(new PathNode(17, 77, z));
+		}
+		for (int x = 18; x <= 33; x++) {
+			flankNodes.add(new PathNode(x, 77, -16));
+		}
+		Path realShapedSafePartial = new Path(flankNodes, target, false);
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, flanker, actor, target, movingPlayer),
+				"old broad lease claims flank even though its route stays physically separated");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, flanker, actor, target, movingPlayer, realShapedSafePartial),
+				"disjoint safe vanilla path must continue while the separate builder owns the pillar");
+	}
+
+	@Test
+	void physicalVanillaPartialEnteringPillarStillYieldsAndBroadFailureClaimRemains() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID builder = UUID.randomUUID();
+		UUID follower = UUID.randomUUID();
+		UUID targetToken = UUID.randomUUID();
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		BlockPos action = new BlockPos(17, 77, -1);
+		BlockPos target = new BlockPos(55, 84, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, builder, target, targetToken,
+				action, action.up(), "PILLAR_UP", 16.0D,
+				100L, state.nextRouteSequence()));
+		BlockPos actor = new BlockPos(17, 77, -9);
+		List<PathNode> approach = new java.util.ArrayList<>();
+		for (int z = -9; z <= -1; z++) {
+			approach.add(new PathNode(17, 77, z));
+		}
+		Path intoBuilder = new Path(approach, target, false);
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, actor, target, targetToken, intoBuilder),
+				"a physical approach into the active work site must yield");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, actor, target, targetToken),
+				"failed vanilla probes still prevent unauthorized overlapping modifications");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, builder, action, target, targetToken, intoBuilder),
+				"the route owner must not yield to its own claim");
 	}
 
 	@Test
