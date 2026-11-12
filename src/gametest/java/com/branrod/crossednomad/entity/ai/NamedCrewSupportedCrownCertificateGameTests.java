@@ -234,6 +234,112 @@ public final class NamedCrewSupportedCrownCertificateGameTests implements Fabric
         });
     }
 
+    /** The exact W11 8x8 original-crowd spawn arrangement. This is a short
+     * routing regression, not a 480-tick performance qualification. */
+    @GameTest(templateName = ARENA, batchId = "p43_w11_original_crowd_lip_route", tickLimit = 145, required = true)
+    public void liveOriginalCrowdKeepsRealWallLipApproachBeforeOuterFloorDetour(TestContext c) {
+        for (int x = -4; x <= 80; x++) for (int z = -5; z <= 45; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+        }
+        for (int x = 18; x <= 80; x++) for (int z = 5; z <= 35; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(30.5D, 9.0D, 20.5D)), 0.0F, 0.0F);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity[] crew = new NamedCrewCrossedEntity[64];
+        UUID[] originals = new UUID[64];
+        Vec3d[] previous = new Vec3d[64];
+        boolean[] lipSeen = new boolean[64];
+        int[] tracedSlots = {30, 31, 34, 35, 39};
+        // A small live subset of the original W11 cohort retains the actual
+        // spawn cells and actor physics without locking all 64 behind one
+        // dense GameTest starting gate before any vanilla path can exist.
+        int[] spawnSlots = {22, 23, 29, 30, 31, 34, 35, 38, 39, 40, 46, 47};
+        for (int slot : spawnSlots) {
+            double x = 0.5D + (slot % 8) * 1.1D;
+            double z = 15.5D + (slot / 8) * 1.1D;
+            NamedCrewCrossedEntity mob = spawnLiveActor(c, player,
+                    new BlockPos((int) Math.floor(x), 2, (int) Math.floor(z)));
+            mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(x, 2.0D, z)), -90.0F, 0.0F);
+            crew[slot] = mob;
+            originals[slot] = mob.getUuid();
+            previous[slot] = mob.getPos();
+        }
+        int wallX = c.getAbsolutePos(new BlockPos(18, 2, 20)).getX();
+        int floorY = c.getAbsolutePos(new BlockPos(8, 2, 20)).getY();
+        int wallEdgeZ = c.getAbsolutePos(new BlockPos(18, 2, 5)).getZ();
+        int targetZ = c.getAbsolutePos(new BlockPos(30, 9, 20)).getZ();
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            player.move(MovementType.SELF, new Vec3d(0.28D, -0.08D, 0.0D));
+            for (int slot : tracedSlots) {
+                NamedCrewCrossedEntity mob = crew[slot];
+                c.assertTrue(mob.isAlive() && originals[slot].equals(mob.getUuid())
+                                && mob.getTarget() == player, "original W11 actor/target changed: " + slot);
+                c.assertTrue(mob.getPos().distanceTo(previous[slot]) <= 1.15D,
+                        "original W11 actor jumped unrealistically: " + slot);
+                c.assertTrue(!c.getWorld().getBlockCollisions(mob,
+                                mob.getBoundingBox().contract(0.015D)).iterator().hasNext(),
+                        "original W11 actor intersects terrain: " + slot);
+                previous[slot] = mob.getPos();
+                var path = mob.getNavigation().getCurrentPath();
+                BlockPos end = path != null && path.getEnd() != null ? path.getEnd().getBlockPos() : null;
+                if (end != null && !path.reachesTarget() && end.getY() == floorY
+                        && end.getX() == wallX - 1 && Math.abs(end.getZ() - targetZ) <= 2) {
+                    lipSeen[slot] = true;
+                }
+                if (lipSeen[slot] && mob.getX() < wallX - 2.0D
+                        && end != null && !path.reachesTarget() && end.getY() == floorY
+                        && end.getZ() <= wallEdgeZ - 1) {
+                    c.throwGameTestException("W11 first wrong: original " + slot
+                            + " abandoned unfinished safe wall-lip route for lower outer-border partial"
+                            + " tick=" + tick + " actor=" + mob.getPos() + " end=" + end
+                            + " player=" + player.getPos());
+                }
+                if (tick % 10 == 0) {
+                    CrossedNomad.LOGGER.info("P43_W11_CROWD_LIP_TRACE tick={} slot={} actor={} end={} lip={} aiDisabled={} terrain={}",
+                            tick, slot, mob.getPos(), end, lipSeen[slot], mob.isAiDisabled(),
+                            mob.getTerrainDebugSummary());
+                }
+            }
+            if (tick == 20) {
+                // W11 original baseline: both actors still own a safe,
+                // unfinished eight-node lip approach, but have already
+                // issued SEVEN fresh A* probes in twenty ticks. With a
+                // 10-tick scheduled cadence, same-player block drift must
+                // not silently restart a sound lower walk every 3-4 ticks.
+                for (int slot : new int[]{31, 39}) {
+                    NamedCrewCrossedEntity mob = crew[slot];
+                    var path = mob.getNavigation().getCurrentPath();
+                    c.assertTrue(lipSeen[slot] && path != null && !path.isFinished()
+                                    && !path.reachesTarget() && mob.getX() < wallX - 2.0D,
+                            "physical moving-target partial must still be live at tick 20, slot=" + slot);
+                    c.assertTrue(mob.getTraversalGoal().getFreshProbeCount() <= 4L,
+                            "FIRST WRONG: same-player drift evicted an incomplete safe wall approach before"
+                                    + " its 10-tick probe cadence; slot=" + slot + " probes="
+                                    + mob.getTraversalGoal().getFreshProbeCount());
+                }
+            }
+            if (tick >= 85) {
+                int lips = 0, advanced = 0;
+                for (int slot : tracedSlots) {
+                    if (lipSeen[slot]) lips++;
+                    if (crew[slot].getX() >= c.getAbsolute(new Vec3d(10.0D, 2.0D, 20.0D)).x) advanced++;
+                }
+                c.assertTrue(lips >= 3 && advanced >= 3,
+                        "original crowd must obtain safe lower wall routes and make real progress: lips="
+                                + lips + " advanced=" + advanced);
+                CrossedNomad.LOGGER.info("P43_W11_CROWD_LIP_PASS tick={} lips={} progressed={} target={}",
+                        tick, lips, advanced, player.getPos());
+                for (var mob : crew) if (mob != null) mob.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
     private static NamedCrewCrossedEntity spawnLiveActor(TestContext c, PlayerEntity player, BlockPos p) {
         NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, p);
         GameTestEntityAccess.restoreDefaultGoals(actor);

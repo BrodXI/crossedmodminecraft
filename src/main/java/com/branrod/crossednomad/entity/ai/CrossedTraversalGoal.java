@@ -752,6 +752,13 @@ public final class CrossedTraversalGoal extends Goal {
 					// endpoint as COMPLETE for the player's new position.
 					boolean holdForwardPursuit = (changed || targetDrift)
 							&& !retainGroundPursuit && canHoldForwardPursuitWalk(next, now);
+						// A moving upper player changes block coordinates every few ticks.
+						// Keeping a physically safe OWNED lower partial to the wall lip
+						// until the existing ten-tick vanilla probe preserves its actual
+						// progress. The new target still gets a fresh complete-path probe
+						// at the original deadline; it cannot inherit a COMPLETE claim.
+						boolean retainLowerPartialPursuit = (changed || targetDrift)
+								&& canRetainOwnedLowerPartialForMovingPlayer(next, now);
 					boolean retainCompletedStep = (changed || targetDrift)
 							&& canContinueCompletedStepWalk(next, now);
 						// A real same-player diagonal move changes the generic objective
@@ -763,6 +770,7 @@ public final class CrossedTraversalGoal extends Goal {
 								&& canRetainPostStepSpur(next, now);
 					boolean invalidated = (changed || targetDrift || rejoinDrift)
 									&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
+										&& !retainLowerPartialPursuit
 									&& !retainPostStepSpur
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
 						if (invalidated) {
@@ -6973,6 +6981,46 @@ public final class CrossedTraversalGoal extends Goal {
 						this.mob.getBlockPos(), live.getEnd().getBlockPos(),
 						this.objective.position(), next.position(), now, this.nextProbeAt,
 						live.getLength() - live.getCurrentNodeIndex());
+	}
+
+	/** Preserve only a safe, unfinished, Goal-owned vanilla lower approach
+	 * across a physically small movement of the SAME elevated Survival target.
+	 * This never certifies an old partial as a complete route to the new player,
+	 * skips no scheduled fresh probes and expires on obstruction, new identity,
+	 * dimension/permission change, exact work, stall or loss of path ownership. */
+	private boolean canRetainOwnedLowerPartialForMovingPlayer(TraversalObjective next, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| this.objective == null || this.objective.kind() != next.kind()
+				|| this.objective.target() != player
+				|| !java.util.Objects.equals(this.objective.token(), next.token())
+				|| !this.objective.dimension().equals(next.dimension())
+				|| !java.util.Objects.equals(this.objective.advisoryActionPos(), next.advisoryActionPos())
+				|| this.objective.destructiveEntryAllowed() != next.destructiveEntryAllowed()
+				|| Double.compare(this.objective.speed(), next.speed()) != 0
+				|| next.position().getSquaredDistance(this.objective.position()) > 4.0D
+				|| next.position().getY() - this.mob.getBlockPos().getY() < 4
+				|| this.pendingAction != null || this.parkourReplay.isActive()
+				|| this.parkourRoute.isActive() || this.movementKit.isActive()
+				|| this.v3Route != null || this.terminalEdgeHoldStand != null
+				|| this.postStepSpurStand != null || this.followingConstructionContinuation
+				|| this.pursuitRecoveryPending || this.arrived
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.ownedPath == null || this.ownedTaskApproach || this.ownedRangedReposition
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != this.ownedRequest
+				|| this.freshProbeCount == 0L || now < this.lastFreshProbeAt
+				|| now - this.lastFreshProbeAt > 40L) {
+			return false;
+		}
+		Path live = this.mob.getNavigation().getCurrentPath();
+		return live == this.ownedPath && !live.isFinished() && !live.reachesTarget()
+				&& live.getEnd() != null
+				&& next.position().getY() - live.getEnd().getBlockPos().getY() >= 3
+				&& isSafe(live);
 	}
 
 	private boolean acquireProbe(ServerWorld world, long now, int cost, boolean invalidated) {
