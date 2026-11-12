@@ -122,6 +122,73 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "w11_obstructed_pillar_safe_reposition",
+            tickLimit = 760, required = true)
+    public void namedFindsRealSafeAdjacentTopOutWhenOriginalPillarColumnIsBlocked(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 11; y++) {
+                c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+            }
+        }
+        for (int x = 8; x <= 30; x++) for (int z = 4; z <= 10; z++) {
+            for (int y = 2; y <= 8; y++) {
+                c.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
+            }
+        }
+        // A genuine solid obstruction occupies the future upper headroom
+        // of the straight pillar. It must stay solid throughout pursuit.
+        BlockPos obstruction = new BlockPos(7, 7, 6);
+        c.setBlockState(obstruction, Blocks.BEDROCK);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(16.5, 9, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity mob = spawn(c, new BlockPos(7, 2, 6), player);
+        UUID identity = mob.getUuid();
+        Vec3d[] previous = {mob.getPos()};
+        Vec3d[] priorPlayer = {player.getPos()};
+        double[] playerTravel = {0.0D};
+        int initialMaterial = mob.getBuildBlocksAvailable();
+        int plateauY = c.getAbsolutePos(new BlockPos(8, 9, 7)).getY();
+        int plateauX = c.getAbsolutePos(new BlockPos(8, 9, 7)).getX();
+        int minZ = c.getAbsolutePos(new BlockPos(8, 9, 4)).getZ();
+        int maxZ = c.getAbsolutePos(new BlockPos(8, 9, 10)).getZ();
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            player.move(MovementType.SELF, new Vec3d(tick % 100 < 50 ? 0.060 : -0.060, -0.08, 0.0));
+            playerTravel[0] += player.getPos().distanceTo(priorPlayer[0]);
+            priorPlayer[0] = player.getPos();
+            c.assertTrue(player.isAlive() && player.isOnGround(), "Survival player must stay on upper deck");
+            c.assertTrue(mob.isAlive() && mob.getUuid().equals(identity) && mob.getTarget() == player,
+                    "original Named identity and live target must persist");
+            c.assertTrue(mob.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "no teleport or nonphysical displacement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(
+                    mob, mob.getBoundingBox().contract(0.015D)).iterator().hasNext(),
+                    "no body collision with unbreakable obstructed shaft");
+            c.assertTrue(c.getWorld().getBlockState(c.getAbsolutePos(obstruction)).isOf(Blocks.BEDROCK),
+                    "blocked column must remain solid and unmodified");
+            previous[0] = mob.getPos();
+            if (mob.isOnGround() && mob.getBlockPos().getY() >= plateauY
+                    && mob.getBlockPos().getX() >= plateauX
+                    && mob.getBlockPos().getZ() >= minZ && mob.getBlockPos().getZ() <= maxZ
+                    && mob.distanceTo(player) < 10.0F) {
+                c.assertTrue(mob.getBuildBlocksAvailable() < initialMaterial,
+                        "upper arrival requires paid construction");
+                c.assertTrue(playerTravel[0] > 3.0D, "player must move under real collision");
+                c.assertTrue(!lowerCobble(c).equals("[]"), "new support must exist");
+                mob.discard(); player.discard(); c.complete();
+            }
+            if (tick >= 720) {
+                c.throwGameTestException("W11_OBSTRUCTED_COLUMN_RED: no certified safe alternate source: "
+                        + mob.getPos() + " state=" + mob.getTraversalGoal().getDebugStateKey()
+                        + " material=" + mob.getBuildBlocksAvailable()
+                        + " support=" + lowerCobble(c) + " playerTravel=" + playerTravel[0]);
+            }
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
