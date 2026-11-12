@@ -305,6 +305,37 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void w11OriginalLowerWallApproachOutranksLongSideDetourWithNoElevation() {
+		// Actual selected-path W11 tick 335: the old x17 wall-lip path had
+		// seven remaining nodes; the new 24-node detour ended at z=-16.
+		// Its endpoint was only ~0.12 blocks closer to the moving upper player.
+		assertTrue(CrossedTraversalGoal.dominatedLowerPartial(
+				new BlockPos(10, 77, -2), new BlockPos(36, 84, 0),
+				new BlockPos(17, 77, 0), 7, 77,
+				new BlockPos(26, 77, -16), 24, 77),
+				"the original safe short partial toward the wall lip must keep its navigation request");
+	}
+
+	@Test
+	void actualAscendingOrFasterFreshRouteRemainsPreferredOverOldLipPartial() {
+		BlockPos actor = new BlockPos(10, 77, -2);
+		BlockPos player = new BlockPos(36, 84, 0);
+		BlockPos oldEnd = new BlockPos(17, 77, 0);
+		assertFalse(CrossedTraversalGoal.dominatedLowerPartial(actor, player,
+				oldEnd, 7, 77, new BlockPos(28, 80, 0), 14, 80),
+				"a new path gaining real height is not a dominated floor detour");
+		assertFalse(CrossedTraversalGoal.dominatedLowerPartial(actor, player,
+				oldEnd, 7, 77, new BlockPos(32, 77, 0), 5, 77),
+				"a genuinely shorter new lower partial must be eligible");
+		assertFalse(CrossedTraversalGoal.dominatedLowerPartial(actor, actor,
+				oldEnd, 7, 77, new BlockPos(26, 77, -16), 24, 77),
+				"same-height pursuit must retain normal detour choices");
+		assertFalse(CrossedTraversalGoal.dominatedLowerPartial(actor, player,
+				oldEnd, 0, 77, new BlockPos(26, 77, -16), 24, 77),
+				"a finished or empty old path cannot block a live new route");
+	}
+
+	@Test
 	void completedAscendingStepRemainsAUsefulShortCommitmentBelowMovingCanopyPlayer() {
 		BlockPos builtStand = new BlockPos(-301, 66, -300);
 		BlockPos actor = new BlockPos(-300, 65, -299);

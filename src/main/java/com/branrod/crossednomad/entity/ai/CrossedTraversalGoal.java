@@ -1284,6 +1284,21 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 						}
 					if (usefulPartial && !exhaustedFrontier) {
+							// An incomplete floor detour is not an improvement merely because
+							// its far endpoint is a fraction closer to an elevated runner.
+							// Preserve an independently safe, still-owned short wall approach
+							// until it reaches its lip; a complete, ascending, invalidated or
+							// genuinely faster replacement keeps ordinary vanilla precedence.
+							if (retainPursuitFailureEvidence && live == this.ownedPath && live != null
+									&& !live.isFinished() && !live.reachesTarget()
+									&& !this.ownedTaskApproach && !this.ownedRangedReposition
+									&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+									&& request.crossedNomad$getRequestRevision() == this.ownedRequest
+									&& isSafe(live) && dominatedLowerPartial(
+											this.mob.getBlockPos(), next.position(), live, fresh)) {
+								resetEscalationEvidence();
+								return;
+							}
 					long requestBefore = groundPursuitDebugRequestRevision();
 					Path pathBefore = this.mob.getNavigation().getCurrentPath();
 					if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
@@ -4006,6 +4021,34 @@ public final class CrossedTraversalGoal extends Goal {
 
 	static boolean partialHasDisplacedEndpoint(BlockPos current, BlockPos terminal) {
 		return current != null && terminal != null && !terminal.equals(current);
+	}
+
+	/** Compare only two already-safe, incomplete, lower-only vanilla paths.
+	 * The scores are lower bounds on physical travel in path nodes plus straight
+	 * remaining distance. A substantial extra walk for negligible new proximity
+	 * must not evict the shorter wall approach. No path is certified here. */
+	static boolean dominatedLowerPartial(BlockPos actor, BlockPos target,
+			BlockPos oldEnd, int oldRemainingNodes, int oldHighestY,
+			BlockPos newEnd, int newRemainingNodes, int newHighestY) {
+		if (actor == null || target == null || oldEnd == null || newEnd == null
+				|| oldRemainingNodes <= 0 || newRemainingNodes <= 0
+				|| target.getY() - actor.getY() < 4
+				|| target.getY() - oldHighestY < 3 || target.getY() - newHighestY < 3
+				|| newHighestY > oldHighestY) {
+			return false;
+		}
+		double oldBound = oldRemainingNodes + Math.sqrt(oldEnd.getSquaredDistance(target));
+		double newBound = newRemainingNodes + Math.sqrt(newEnd.getSquaredDistance(target));
+		return oldBound + 2.0D < newBound;
+	}
+
+	private static boolean dominatedLowerPartial(BlockPos actor, BlockPos target, Path oldPath, Path newPath) {
+		return oldPath != null && newPath != null && oldPath.getEnd() != null && newPath.getEnd() != null
+				&& dominatedLowerPartial(actor, target,
+						oldPath.getEnd().getBlockPos(), oldPath.getLength() - oldPath.getCurrentNodeIndex(),
+						highestRemainingPathNodeY(oldPath),
+						newPath.getEnd().getBlockPos(), newPath.getLength() - newPath.getCurrentNodeIndex(),
+						highestRemainingPathNodeY(newPath));
 	}
 
 	/** Records the adopted partial's endpoint once a fresh probe fails after reaching it. */
