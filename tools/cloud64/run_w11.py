@@ -215,13 +215,13 @@ def patches():
     decision_trace = '''
 \t\t\t\t\tif (groundPursuitDebugEnabled(next)) {
 \t\t\t\t\t\tCrossedNomad.LOGGER.info(
-\t\t\t\t\t\t\t"[GroundPursuitDebug] event=LOWER_RING_DECISION tick={} mob={} actor={} player={} live={} fresh={} usefulPartial={} exhausted={} conflict={} pending={} climb={} elevatedWatch={} exhaustedWatch={} lease={}",
+\t\t\t\t\t\t\t"[GroundPursuitDebug] event=LOWER_RING_DECISION tick={} mob={} actor={} player={} live={} fresh={} usefulPartial={} exhausted={} conflict={} pending={} climb={} elevatedWatch={} exhaustedWatchUnchecked={} lease={}",
 \t\t\t\t\t\t\tnow, this.mob.getId(), this.mob.getBlockPos(), next.position(),
 \t\t\t\t\t\t\tgroundPursuitPathReceipt(live), groundPursuitPathReceipt(fresh),
 \t\t\t\t\t\t\tusefulPartial, exhaustedFrontier, sharedRouteConflict,
 \t\t\t\t\t\t\tthis.pendingAction != null, this.movementKit.isActive(),
 \t\t\t\t\t\t\tthis.elevatedPartialStallWatch.isTracking(),
-\t\t\t\t\t\t\tthis.exhaustedFrontierWatch.isTracking(),
+\t\t\t\t\t\t\tfalse /* no read-only tracking accessor in this source */,
 \t\t\t\t\t\t\tCrossedTerrainCoordinator.getSharedRouteDebugSummary(
 \t\t\t\t\t\t\t\tthis.mob, next.position(), next.token()));
 \t\t\t\t\t}
