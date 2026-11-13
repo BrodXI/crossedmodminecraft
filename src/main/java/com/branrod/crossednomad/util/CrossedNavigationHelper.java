@@ -358,6 +358,19 @@ public final class CrossedNavigationHelper {
 		return path != null && isTerrainSafePath(mob, path, maximumSafeDrop, path.getLength());
 	}
 
+	/** Certify vanilla's target-reaching route for a Named player pursuit even
+	 * if a BLOCKED node label is stale. Every such edge still needs live,
+	 * body-wide collision clearance and grounded support. */
+	public static boolean isEntireTerrainSafeNamedPursuitPath(MobEntity mob, Path path, int maximumSafeDrop) {
+		return path != null && path.reachesTarget()
+				&& isTerrainSafePath(mob, path, maximumSafeDrop, path.getLength(), true);
+	}
+
+	public static boolean isImmediateTerrainSafeNamedPursuitPath(MobEntity mob, Path path, int maximumSafeDrop) {
+		return path != null && path.reachesTarget()
+				&& isTerrainSafePath(mob, path, maximumSafeDrop, DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES, true);
+	}
+
 	/** Rechecks the physically immediate path cells even while the wider window is cached. */
 	public static boolean isImmediateTerrainSafePath(MobEntity mob, Path path, int maximumSafeDrop) {
 		return isTerrainSafePath(mob, path, maximumSafeDrop, DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES);
@@ -368,6 +381,11 @@ public final class CrossedNavigationHelper {
 			Path path,
 			int maximumSafeDrop,
 			int lookaheadNodes) {
+		return isTerrainSafePath(mob, path, maximumSafeDrop, lookaheadNodes, false);
+	}
+
+	private static boolean isTerrainSafePath(MobEntity mob, Path path,
+			int maximumSafeDrop, int lookaheadNodes, boolean verifyBlocked) {
 		if (mob == null || path == null || path.getLength() <= 0) {
 			return false;
 		}
@@ -399,11 +417,18 @@ public final class CrossedNavigationHelper {
 			if (powderSnowNode && !escapingPowderSnow) {
 				return false;
 			}
-			double nodeStandY = getSafePathNodeStandY(mob, node, escapingPowderSnow);
+			double nodeStandY = getSafePathNodeStandY(mob, node, escapingPowderSnow, verifyBlocked);
 			if (nodePos == null
 					|| !isSafeHorizontalNodeTransition(previousNodePos, nodePos)
 					|| !Double.isFinite(nodeStandY)
 					|| !isSafeVerticalTransition(previousStandY, nodeStandY, maximumSafeDrop)) {
+				return false;
+			}
+			// Vanilla can include BLOCKED-typed waypoints on real dry treads.
+			// A full collision sweep rules out walls and diagonal corner cuts.
+			if (verifyBlocked && (node.type == PathNodeType.BLOCKED
+					|| index > 0 && path.getNode(index - 1).type == PathNodeType.BLOCKED)
+					&& !isPhysicallyClearDryEdge(mob, previousNodePos, previousStandY, nodePos, nodeStandY)) {
 				return false;
 			}
 			previousNodePos = nodePos;
@@ -442,7 +467,8 @@ public final class CrossedNavigationHelper {
 		return Math.min(pathLength, safeFirst + IMMEDIATE_PATH_SAFETY_LOOKAHEAD_NODES);
 	}
 
-	private static double getSafePathNodeStandY(MobEntity mob, PathNode node, boolean allowPowderSnow) {
+	private static double getSafePathNodeStandY(
+			MobEntity mob, PathNode node, boolean allowPowderSnow, boolean verifyBlocked) {
 		if (node == null) {
 			return Double.NaN;
 		}
@@ -452,12 +478,15 @@ public final class CrossedNavigationHelper {
 		// handoff aligned with vanilla navigation and lets archetypes/configuration
 		// deliberately forbid a node type without the melee goal repeatedly restarting
 		// that same path.
-		if (node.type != null && mob.getPathfindingPenalty(node.type) < 0.0F) {
-			return Double.NaN;
-		}
-
 		World world = mob.getWorld();
 		BlockPos pos = node.getBlockPos();
+		boolean liveDryBlocked = verifyBlocked && !allowPowderSnow
+				&& node.type == PathNodeType.BLOCKED
+				&& isValidGroundPos(world, pos, mob.getWidth());
+		if (node.type != null && mob.getPathfindingPenalty(node.type) < 0.0F
+				&& !liveDryBlocked) {
+			return Double.NaN;
+		}
 		if (isValidGroundPos(world, pos, mob.getWidth(), allowPowderSnow)) {
 			return CrossedTerrainGeometry.findStandY(world, pos, mob.getWidth());
 		}
@@ -476,6 +505,24 @@ public final class CrossedNavigationHelper {
 		}
 
 		return Double.NaN;
+	}
+
+	private static boolean isPhysicallyClearDryEdge(
+			MobEntity mob, BlockPos from, double fromY, BlockPos to, double toY) {
+		if (from == null || to == null || !Double.isFinite(fromY) || !Double.isFinite(toY)
+				|| !isValidGroundPos(mob.getWorld(), from, mob.getWidth())
+				|| !isValidGroundPos(mob.getWorld(), to, mob.getWidth())
+				|| !isSafeHorizontalNodeTransition(from, to)) {
+			return false;
+		}
+		double half = Math.max(0.1D, mob.getWidth() * 0.5D - BODY_APPROACH_EPSILON);
+		double height = Math.max(1.0D, mob.getHeight() - 2.0D * BODY_APPROACH_EPSILON);
+		double y = Math.max(fromY, toY) + BODY_APPROACH_EPSILON;
+		double x = from.getX() + 0.5D, z = from.getZ() + 0.5D;
+		Box body = new Box(x - half, y, z - half, x + half, y + height, z + half);
+		return !mob.getWorld().getBlockCollisions(mob, body.stretch(
+				to.getX() - from.getX(), 0.0D, to.getZ() - from.getZ()))
+				.iterator().hasNext();
 	}
 
 	static boolean isSwimmableNodeType(PathNodeType type) {
