@@ -3,6 +3,10 @@ package com.branrod.crossednomad.gametest;
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.registry.ModEntities;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.PathNode;
+import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.MovementType;
@@ -120,6 +124,55 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         + " lowerCobble=" + lowerCobble(c).substring(0, Math.min(180, lowerCobble(c).length())));
             }
         });
+    }
+
+
+    /**
+     * A stale BLOCKED node is not itself a wall, but the entire downhill
+     * diagonal must remain physically clear. The two endpoint stands are
+     * dry and individually valid; the lower orthogonal corners cannot
+     * disappear merely because a high horizontal sweep missed them.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_blocked_descending_diagonal_body",
+            tickLimit = 80, required = true)
+    public void blockedDescendingDiagonalCannotCertifySolidLowerCorners(TestContext c) {
+        for (int x = 2; x <= 7; x++) for (int z = 2; z <= 7; z++) {
+            for (int y = 2; y <= 7; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        BlockPos from = new BlockPos(3, 4, 3);
+        BlockPos to = new BlockPos(4, 3, 4);
+        c.setBlockState(from.down(), Blocks.STONE);
+        c.setBlockState(to.down(), Blocks.STONE);
+        NamedCrewCrossedEntity actor = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, from);
+        actor.refreshPositionAndAngles(c.getAbsolute(
+                new Vec3d(from.getX() + 0.5, from.getY(), from.getZ() + 0.5)), 0, 0);
+        BlockPos absoluteFrom = c.getAbsolutePos(from);
+        BlockPos absoluteTo = c.getAbsolutePos(to);
+        PathNode start = new PathNode(absoluteFrom.getX(), absoluteFrom.getY(), absoluteFrom.getZ());
+        PathNode end = new PathNode(absoluteTo.getX(), absoluteTo.getY(), absoluteTo.getZ());
+        start.type = PathNodeType.BLOCKED;
+        end.type = PathNodeType.BLOCKED;
+        Path path = new Path(List.of(start, end), absoluteTo, true);
+
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteFrom, actor.getWidth()),
+                "source must be a real dry supported stand");
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteTo, actor.getWidth()),
+                "destination must be a real dry supported stand");
+        c.assertTrue(CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(actor, path, 3),
+                "the empty dry diagonal baseline must be traversable");
+
+        c.setBlockState(new BlockPos(from.getX(), to.getY(), to.getZ()), Blocks.STONE);
+        c.setBlockState(new BlockPos(to.getX(), to.getY(), from.getZ()), Blocks.STONE);
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteFrom, actor.getWidth()),
+                "source stays clear after corner obstruction");
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteTo, actor.getWidth()),
+                "destination stays clear after corner obstruction");
+        c.assertTrue(!c.getWorld().getBlockCollisions(actor, actor.getBoundingBox().contract(0.01))
+                        .iterator().hasNext(), "real actor body must remain collision-free at source");
+        c.assertTrue(!CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(actor, path, 3),
+                "solid lower diagonal corners must never receive a complete BLOCKED route certificate");
+        actor.discard();
+        c.complete();
     }
 
     private static String lowerCobble(TestContext c) {
