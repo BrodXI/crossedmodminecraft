@@ -1143,12 +1143,13 @@ public final class CrossedTraversalGoal extends Goal {
 							this.mob, fresh, this.mob.getMaximumPlannedDrop());
 					boolean endpointUsable = CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(
 							this.mob, fresh, next.target());
+					Path diagnosedPath = fresh;
 					CrossedNomad.LOGGER.info(
 							"[GroundPursuitDebug] event=REACH_REJECTED tick={} mob={} immediateSafe={} entireSafe={} endpointUsable={} nodes={}",
 							now, this.mob.getId(), immediateSafe, entireSafe, endpointUsable,
-							java.util.stream.IntStream.range(0, fresh.getLength())
-									.mapToObj(i -> fresh.getNode(i).getBlockPos().toShortString()
-											+ ":" + fresh.getNode(i).type).toList());
+							java.util.stream.IntStream.range(0, diagnosedPath.getLength())
+									.mapToObj(i -> diagnosedPath.getNode(i).getBlockPos().toShortString()
+											+ ":" + diagnosedPath.getNode(i).type).toList());
 				}
 
 					boolean continuationPartial = usefulPartial && !complete
