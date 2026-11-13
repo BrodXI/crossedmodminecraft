@@ -1317,6 +1317,15 @@ public final class CrossedTraversalGoal extends Goal {
 						if (this.pendingAction == null
 								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
 					}
+			if (this.lastProbe == TraversalEscalation.Probe.FAILED && groundPursuitDebugEnabled(next)) {
+				CrossedNomad.LOGGER.info(
+						"[W11CrowdTrace] event=FAILED_DECISION tick={} id={} actor={} grounded={} yield={} route={} confirmed={} retryAt={} failures={} blocks={} canPillar={} pending={}",
+						now, this.mob.getId(), this.mob.getPos(), this.mob.isOnGround(),
+						CrossedTerrainCoordinator.shouldYieldToSharedRoute(this.mob, next.position(), next.token()),
+						CrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()),
+						this.escalation.isConfirmed(), this.nextTerrainPlanAt, this.failedTerrainPlanAttempts,
+						this.mob.getBuildBlocksAvailable(), this.mob.canPillarToReach(), this.pendingAction);
+			}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
@@ -2489,11 +2498,24 @@ public final class CrossedTraversalGoal extends Goal {
 					now + Math.max(1, PressureSettings.getTerrainReplanCooldownTicks()));
 		}
 		this.worldModificationRestricted = !modificationAllowed;
+		if (groundPursuitDebugEnabled(this.objective)) {
+			CrossedNomad.LOGGER.info(
+					"[W11CrowdTrace] event=PLAN_GATE tick={} id={} actor={} cooldown={} allowed={} traversal={} construct={} breach={} grounded={} material={}",
+					now, this.mob.getId(), this.mob.getPos(), now < this.nextTerrainPlanAt,
+					modificationAllowed, PressureSettings.isTerrainTraversalEnabled(),
+					constructionAllowed, allowsBreaching(this.objective), this.mob.isOnGround(),
+					this.mob.getBuildBlocksAvailable());
+		}
 		if (now < this.nextTerrainPlanAt || !modificationAllowed || !PressureSettings.isTerrainTraversalEnabled()
 				|| !constructionAllowed && !allowsBreaching(this.objective)) {
 			return;
 		}
-		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
+		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) {
+			if (groundPursuitDebugEnabled(this.objective)) {
+				CrossedNomad.LOGGER.info("[W11CrowdTrace] event=PLANNER_DENIED tick={} id={}", now, this.mob.getId());
+			}
+			return;
+		}
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2545,6 +2567,12 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		// Never skip an earlier door or give a route containing a future BREAK to an executor.
+		if (groundPursuitDebugEnabled(this.objective)) {
+			CrossedNomad.LOGGER.info(
+					"[W11CrowdTrace] event=PLAN_RESULT tick={} id={} plan={} action={} failureCount={} nextPlanAt={}",
+					now, this.mob.getId(), plan == null ? "null" : "verified", action,
+					this.failedTerrainPlanAttempts, this.nextTerrainPlanAt);
+		}
 		if (action == null) {
 			recordTerrainPlanFailure(now);
 			return;
@@ -6999,7 +7027,14 @@ public final class CrossedTraversalGoal extends Goal {
 		return pursuit != null
 				&& pursuit.kind() == TraversalObjective.Kind.PURSUIT
 				&& pursuit.target() != null
-				&& this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG);
+				&& (this.mob.getCommandTags().contains(GROUND_PURSUIT_DEBUG_TAG)
+					|| Boolean.getBoolean("crossed_nomad.w11_perf")
+						&& (this.mob.getCommandTags().contains("V7M0")
+							|| this.mob.getCommandTags().contains("V7M5")
+							|| this.mob.getCommandTags().contains("V7M13")
+							|| this.mob.getCommandTags().contains("V7M31")
+							|| this.mob.getCommandTags().contains("V7M47")
+							|| this.mob.getCommandTags().contains("V7M63")));
 	}
 
 	private long groundPursuitDebugRequestRevision() {
