@@ -3857,8 +3857,17 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		private boolean isSafe(Path path) {
-		if (path == null || !CrossedNavigationHelper.isImmediateTerrainSafePath(
-				this.mob, path, this.mob.getMaximumPlannedDrop())) {
+		boolean namedPursuit = path != null && path.reachesTarget()
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player);
+		boolean immediate = namedPursuit
+				? CrossedNavigationHelper.isImmediateTerrainSafeNamedPursuitPath(
+						this.mob, path, this.mob.getMaximumPlannedDrop())
+				: CrossedNavigationHelper.isImmediateTerrainSafePath(
+						this.mob, path, this.mob.getMaximumPlannedDrop());
+		if (path == null || !immediate) {
 			if (path == this.certifiedSafePath) { clearPathSafetyCertification(); }
 			return false;
 		}
@@ -3871,8 +3880,11 @@ public final class CrossedTraversalGoal extends Goal {
 			return true;
 		}
 		this.fullSafetyScanCount++;
-		boolean safe = CrossedNavigationHelper.isEntireTerrainSafePath(
-				this.mob, path, this.mob.getMaximumPlannedDrop());
+		boolean safe = namedPursuit
+				? CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(
+						this.mob, path, this.mob.getMaximumPlannedDrop())
+				: CrossedNavigationHelper.isEntireTerrainSafePath(
+						this.mob, path, this.mob.getMaximumPlannedDrop());
 		if (safe) {
 			this.certifiedSafePath = path;
 			this.certifiedSafeObjective = this.objective;
