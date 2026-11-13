@@ -154,18 +154,18 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         end.type = PathNodeType.BLOCKED;
         Path path = new Path(List.of(start, end), absoluteTo, true);
 
-        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteFrom, actor.getWidth()),
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteFrom),
                 "source must be a real dry supported stand");
-        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteTo, actor.getWidth()),
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteTo),
                 "destination must be a real dry supported stand");
         c.assertTrue(CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(actor, path, 3),
                 "the empty dry diagonal baseline must be traversable");
 
         c.setBlockState(new BlockPos(from.getX(), to.getY(), to.getZ()), Blocks.STONE);
         c.setBlockState(new BlockPos(to.getX(), to.getY(), from.getZ()), Blocks.STONE);
-        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteFrom, actor.getWidth()),
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteFrom),
                 "source stays clear after corner obstruction");
-        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteTo, actor.getWidth()),
+        c.assertTrue(CrossedNavigationHelper.isValidGroundPos(c.getWorld(), absoluteTo),
                 "destination stays clear after corner obstruction");
         c.assertTrue(!c.getWorld().getBlockCollisions(actor, actor.getBoundingBox().contract(0.01))
                         .iterator().hasNext(), "real actor body must remain collision-free at source");
