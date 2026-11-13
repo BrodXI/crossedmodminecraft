@@ -845,7 +845,7 @@ final class CrossedTerrainCoordinatorIndexTest {
 		BlockPos objective = new BlockPos(55, 84, 0);
 		BlockPos support = new BlockPos(17, 77, -6);
 		BlockPos adjacent = support.add(4, 0, 0);
-		BlockPos remote = new BlockPos(33, 77, -15);
+		BlockPos remote = support.add(16, 0, 0);
 		// The old active corridor radius may be retained in a completed lease;
 		// one real committed support cannot own an unrelated wall 18 blocks away.
 		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
@@ -856,6 +856,12 @@ final class CrossedTerrainCoordinatorIndexTest {
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, adjacent, objective, target),
 				"the paid support footprint still protects nearby followers");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, support.add(6, 0, 0), objective, target),
+				"the last cell within a completed route's six-block footprint stays protected");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, support.add(7, 0, 0), objective, target),
+				"a cell beyond the completed six-block footprint may plan independently");
 		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, remote, objective, target),
 				"a finished isolated support must not starve a separate cliff flank");
@@ -879,7 +885,7 @@ final class CrossedTerrainCoordinatorIndexTest {
 				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
 		BlockPos objective = new BlockPos(55, 84, 0);
 		BlockPos support = new BlockPos(17, 77, -6);
-		BlockPos remote = new BlockPos(33, 77, -15);
+		BlockPos remote = support.add(16, 0, 0);
 		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
 				World.OVERWORLD, group, owner, objective, target, support, support.up(),
 				"PILLAR_UP", 22.0D, 100L, state.nextRouteSequence()));
