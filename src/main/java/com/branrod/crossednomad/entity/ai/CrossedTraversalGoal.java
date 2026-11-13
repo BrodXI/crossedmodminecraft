@@ -1133,6 +1133,24 @@ public final class CrossedTraversalGoal extends Goal {
 					this.frontWallWitnessEnd = null;
 				}
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
+				// Opt-in physical RED diagnostic: distinguish an unsafe vanilla path from
+				// one that reaches its search target but cannot reach the player in melee.
+				if (groundPursuitDebugEnabled(next) && fresh != null
+						&& fresh.reachesTarget() && !complete && next.target() != null) {
+					boolean immediateSafe = CrossedNavigationHelper.isImmediateTerrainSafePath(
+							this.mob, fresh, this.mob.getMaximumPlannedDrop());
+					boolean entireSafe = immediateSafe && CrossedNavigationHelper.isEntireTerrainSafePath(
+							this.mob, fresh, this.mob.getMaximumPlannedDrop());
+					boolean endpointUsable = CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(
+							this.mob, fresh, next.target());
+					CrossedNomad.LOGGER.info(
+							"[GroundPursuitDebug] event=REACH_REJECTED tick={} mob={} immediateSafe={} entireSafe={} endpointUsable={} nodes={}",
+							now, this.mob.getId(), immediateSafe, entireSafe, endpointUsable,
+							java.util.stream.IntStream.range(0, fresh.getLength())
+									.mapToObj(i -> fresh.getNode(i).getBlockPos().toShortString()
+											+ ":" + fresh.getNode(i).type).toList());
+				}
+
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
 						// A verified post-construction continuation is actual progress

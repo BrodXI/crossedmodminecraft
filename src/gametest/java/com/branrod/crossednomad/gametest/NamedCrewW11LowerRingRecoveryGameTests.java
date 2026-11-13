@@ -117,7 +117,7 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         + " followerDebug=" + first.getTraversalGoal().getDebugStateKey()
                         + " second=" + second.getPos()
                         + " firstMaterial=" + first.getBuildBlocksAvailable()
-                        + " lowerCobble=" + lowerCobble(c));
+                        + " lowerCobble=" + lowerCobble(c).substring(0, Math.min(180, lowerCobble(c).length())));
             }
         });
     }
