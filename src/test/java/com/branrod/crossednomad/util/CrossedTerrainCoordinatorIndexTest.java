@@ -837,6 +837,62 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
+	void completedSingleSupportDoesNotStarveRemoteIndependentBuilderForSameMovingPlayer() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos objective = new BlockPos(55, 84, 0);
+		BlockPos support = new BlockPos(17, 77, -6);
+		BlockPos adjacent = support.add(4, 0, 0);
+		BlockPos remote = new BlockPos(33, 77, -15);
+		// The old active corridor radius may be retained in a completed lease;
+		// one real committed support cannot own an unrelated wall 18 blocks away.
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, objective, target, support, support.up(),
+				"COMPLETED", 22.0D, List.of(support), List.of(support),
+				100L, state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target),
+				"the paid support footprint still protects nearby followers");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, remote, objective, target),
+				"a finished isolated support must not starve a separate cliff flank");
+		assertFalse(CrossedTerrainCoordinator.acquireRouteLease(
+				state, World.OVERWORLD, group, follower, adjacent, adjacent.up(),
+				objective, target, "PILLAR_UP", 22.0D, 36.0D, false, 20L),
+				"nearby new modification must still respect the existing paid footprint");
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(
+				state, World.OVERWORLD, group, follower, remote, remote.up(),
+				objective, target, "PILLAR_UP", 22.0D, 36.0D, false, 20L),
+				"remote independent construction should be admitted after its own fresh failed probe");
+		assertEquals(support, state.route(owner).actionBlock());
+		assertEquals(remote, state.route(follower).actionBlock());
+	}
+
+	@Test
+	void activeBuilderCorridorStillProtectsRemoteApproachFromParallelModification() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos objective = new BlockPos(55, 84, 0);
+		BlockPos support = new BlockPos(17, 77, -6);
+		BlockPos remote = new BlockPos(33, 77, -15);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, objective, target, support, support.up(),
+				"PILLAR_UP", 22.0D, 100L, state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, remote, objective, target),
+				"unfinished construction still needs its full approach corridor");
+		assertFalse(CrossedTerrainCoordinator.acquireRouteLease(
+				state, World.OVERWORLD, group, follower, remote, remote.up(),
+				objective, target, "PILLAR_UP", 22.0D, 36.0D, false, 20L));
+	}
+
+	@Test
 	void activeStairLeaseDoesNotBlockCertifiedIndependentSideRoute() {
 		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
 		UUID builder = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
