@@ -1133,28 +1133,6 @@ public final class CrossedTraversalGoal extends Goal {
 					this.frontWallWitnessEnd = null;
 				}
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
-				// Opt-in physical RED diagnostic: distinguish an unsafe vanilla path from
-				// one that reaches its search target but cannot reach the player in melee.
-				if (groundPursuitDebugEnabled(next) && fresh != null
-						&& fresh.reachesTarget() && !complete && next.target() != null) {
-					boolean immediateSafe = CrossedNavigationHelper.isImmediateTerrainSafePath(
-							this.mob, fresh, this.mob.getMaximumPlannedDrop());
-					boolean entireSafe = immediateSafe && CrossedNavigationHelper.isEntireTerrainSafePath(
-							this.mob, fresh, this.mob.getMaximumPlannedDrop());
-					boolean endpointUsable = CrossedNavigationHelper.isTraversalEndpointUsableAfterSafetyCheck(
-							this.mob, fresh, next.target());
-					Path diagnosedPath = fresh;
-					CrossedNomad.LOGGER.info(
-							"[GroundPursuitDebug] event=REACH_REJECTED tick={} mob={} immediateSafe={} entireSafe={} endpointUsable={} nodes={}",
-							now, this.mob.getId(), immediateSafe, entireSafe, endpointUsable,
-							java.util.stream.IntStream.range(0, diagnosedPath.getLength())
-									.mapToObj(i -> diagnosedPath.getNode(i).getBlockPos().toShortString()
-											+ ":" + diagnosedPath.getNode(i).type
-											+ ":pen=" + this.mob.getPathfindingPenalty(diagnosedPath.getNode(i).type)
-											+ ":stand=" + CrossedNavigationHelper.isValidGroundPos(
-													this.mob.getWorld(), diagnosedPath.getNode(i).getBlockPos())).toList());
-				}
-
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
 						// A verified post-construction continuation is actual progress
@@ -1339,16 +1317,6 @@ public final class CrossedTraversalGoal extends Goal {
 						if (this.pendingAction == null
 								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
 					}
-			if (this.lastProbe == TraversalEscalation.Probe.FAILED && groundPursuitDebugEnabled(next)) {
-				CrossedNomad.LOGGER.info(
-						"[GroundPursuitDebug] event=FAILED_DECISION tick={} mob={} routeYield={} sharedRoute={} confirmed={} retryAt={} failures={} materials={} canPillar={} worldAllowed={}",
-						now, this.mob.getId(),
-						CrossedTerrainCoordinator.shouldYieldToSharedRoute(this.mob, next.position(), next.token()),
-						CrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()),
-						this.escalation.isConfirmed(), this.nextTerrainPlanAt, this.failedTerrainPlanAttempts,
-						this.mob.getBuildBlocksAvailable(), this.mob.canPillarToReach(),
-						CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world));
-			}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
