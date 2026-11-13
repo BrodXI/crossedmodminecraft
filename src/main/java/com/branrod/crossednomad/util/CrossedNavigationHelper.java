@@ -515,6 +515,18 @@ public final class CrossedNavigationHelper {
 				|| !isSafeHorizontalNodeTransition(from, to)) {
 			return false;
 		}
+		// A high horizontal sweep can pass over the lower orthogonal corners of a
+		// descending diagonal, then incorrectly certify a body that must enter
+		// those corners as gravity lowers it. A stale BLOCKED label is forgiven
+		// only when both lower corner columns are genuinely dry and clear.
+		if (fromY > toY + BODY_APPROACH_EPSILON
+				&& from.getX() != to.getX() && from.getZ() != to.getZ()
+				&& (!isClearDescendingDiagonalCorner(mob.getWorld(),
+						new BlockPos(from.getX(), to.getY(), to.getZ()), fromY, mob.getHeight())
+						|| !isClearDescendingDiagonalCorner(mob.getWorld(),
+								new BlockPos(to.getX(), to.getY(), from.getZ()), fromY, mob.getHeight()))) {
+			return false;
+		}
 		double half = Math.max(0.1D, mob.getWidth() * 0.5D - BODY_APPROACH_EPSILON);
 		double height = Math.max(1.0D, mob.getHeight() - 2.0D * BODY_APPROACH_EPSILON);
 		double y = Math.max(fromY, toY) + BODY_APPROACH_EPSILON;
@@ -523,6 +535,31 @@ public final class CrossedNavigationHelper {
 		return !mob.getWorld().getBlockCollisions(mob, body.stretch(
 				to.getX() - from.getX(), 0.0D, to.getZ() - from.getZ()))
 				.iterator().hasNext();
+	}
+
+	/**
+	 * Requires the real lower diagonal shoulder to be clear through the
+	 * descending body's height, not just at the higher sweep altitude.
+	 * Checking only off-axis cells avoids mistaking the source support floor
+	 * for an obstruction during an otherwise valid downward step.
+	 */
+	private static boolean isClearDescendingDiagonalCorner(World world, BlockPos corner,
+			double higherStandY, double bodyHeight) {
+		if (!isLoadedStandColumn(world, corner)) {
+			return false;
+		}
+		int upperExclusive = Math.min(world.getTopY(),
+				(int) Math.ceil(higherStandY + bodyHeight - BODY_APPROACH_EPSILON));
+		for (int y = corner.getY(); y < upperExclusive; y++) {
+			BlockPos pos = new BlockPos(corner.getX(), y, corner.getZ());
+			BlockState state = world.getBlockState(pos);
+			if (!state.getCollisionShape(world, pos).isEmpty()
+					|| !state.getFluidState().isEmpty()
+					|| CrossedTerrainGeometry.isHazardous(state)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	static boolean isSwimmableNodeType(PathNodeType type) {
