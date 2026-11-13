@@ -1054,7 +1054,10 @@ public final class CrossedTerrainCoordinator {
 				exactCooperativeRoutes);
 		BlockPos first = corridorCells.get(0);
 		BlockPos last = corridorCells.get(corridorCells.size() - 1);
-		double completedRadius = corridorRadius(mob);
+		// A finished route owns only its actually modified cells and their immediate
+		// shared construction area. Its former wide builder approach is now free
+		// for independent fresh-probed routes to the same moving player.
+		double completedRadius = MIN_ROUTE_CORRIDOR_RADIUS;
 
 		// Routes can have been acquired while their objectives were still apart.
 		// Resolve any conflict that converged during execution before publishing the
@@ -1518,12 +1521,24 @@ public final class CrossedTerrainCoordinator {
 		return claim.objective().getSquaredDistance(objective) <= SHARED_OBJECTIVE_RADIUS_SQUARED;
 	}
 
+	/**
+	 * An active builder needs a wide protected approach corridor; after its
+	 * physical mutation completes, only the committed footprint needs a short
+	 * cooperative handoff. A new actor's wide candidate radius cannot expand
+	 * the completed lease back across an unrelated cliff flank.
+	 */
+	private static double conflictCorridorRadius(RouteLease route, double candidateRadius) {
+		return route.actionType().equals(COMPLETED_ACTION)
+				? MIN_ROUTE_CORRIDOR_RADIUS
+				: Math.max(route.corridorRadius(), candidateRadius);
+	}
+
 	static boolean routesShareCorridor(
 			RouteLease route,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			double candidateRadius) {
-		double symmetricRadius = Math.max(route.corridorRadius(), candidateRadius);
+		double symmetricRadius = conflictCorridorRadius(route, candidateRadius);
 		double radiusSquared = symmetricRadius * symmetricRadius;
 		for (BlockPos routeCell : route.corridorCells()) {
 			if (routeCell.getSquaredDistance(actionBlock) <= radiusSquared
@@ -1538,7 +1553,7 @@ public final class CrossedTerrainCoordinator {
 			RouteLease route,
 			Collection<BlockPos> candidateCells,
 			double candidateRadius) {
-		double symmetricRadius = Math.max(route.corridorRadius(), candidateRadius);
+		double symmetricRadius = conflictCorridorRadius(route, candidateRadius);
 		double radiusSquared = symmetricRadius * symmetricRadius;
 		for (BlockPos routeCell : route.corridorCells()) {
 			for (BlockPos candidateCell : candidateCells) {
