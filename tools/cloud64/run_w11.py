@@ -73,6 +73,18 @@ def stage_fixture(source):
     fixture = once(source, "import json\n", "import json\nimport os\n")
     fixture = once(fixture, "closed=wait_closed(HERE.parent)",
                    "closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    # Diagnostic-only staged fixture: preserve all 64 original UUIDs and all
+    # terrain/player motion, but enable already-existing per-actor log receipts.
+    # Never use this instrumented run as an immutable paired performance arm.
+    fixture = once(fixture,
+        '        measure(r,"cliffclear_fixed_sixty_four_named_ONE_player_pursuit",[0,1,8,15,16,17,24,31,32,40,48,56],11.0)',
+        '''        print("W11_DIAGNOSTIC_TAG_ONLY: not a paired/fixture-identical performance sample", flush=True)
+        for original_slot in (0, 1, 8, 15, 16, 31):
+            for debug_tag in ("crossed_nomad.terrain_debug", "crossed_nomad.ground_pursuit_debug"):
+                response = cmd(r, f"tag @e[tag=V7M{original_slot},limit=1] add {debug_tag}")
+                if "Added tag" not in response:
+                    raise RuntimeError(f"Failed to instrument original Named slot {original_slot}: {response}")
+        measure(r,"cliffclear_fixed_sixty_four_named_ONE_player_pursuit",[0,1,8,15,16,17,24,31,32,40,48,56],11.0)''')
     # The driver dumps the recording after all final witnesses, before shutdown.
     return once(fixture, '        try:cmd(r,"stop")\n        except Exception as e:print("SERVER_STOP_WARNING",repr(e),flush=True)',
                 '        print("W11_DRIVER_OWNS_SHUTDOWN",flush=True)')
