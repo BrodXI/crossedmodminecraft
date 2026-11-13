@@ -3081,7 +3081,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean canRetainDistantVerifiedPillar(TraversalObjective next) {
 		TraversalObjective planned = this.pendingConstructionObjective;
 		if (planned == null || this.pendingAction == null
-				|| !distantPillarDestinationCompatible(planned.position(), next.position(), this.pendingAction)
+				|| !(distantPillarDestinationCompatible(planned.position(), next.position(), this.pendingAction)
+					|| this.objective != null && sameRetainedPillarObjective(this.objective, next)
+							&& continuouslyRelevantDistantPillarDestination(planned.position(),
+									this.objective.position(), next.position(), this.pendingAction))
 				|| !this.plannedRouteReserved
 				|| !(this.mob.getWorld() instanceof ServerWorld world)
 				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
@@ -3100,6 +3103,29 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	static boolean distantPillarDestinationCompatible(BlockPos planned, BlockPos current, TerrainAction action) {
+		return planned != null && current != null
+				&& horizontalDistanceSquared(planned, current) <= RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+				&& distantPillarSameElevatedSector(planned, current, action);
+	}
+
+	/**
+	 * A running player may move many blocks while an original builder travels
+	 * to one already reserved pillar source. Preserve only that single exact
+	 * step if every observed refresh is physically local, the target stays
+	 * elevated in the same approach sector, and existing live claims, TTL,
+	 * terrain snapshots and source/placement safety still validate separately.
+	 * An abrupt teleport, reversal or drop invalidates the commitment.
+	 */
+	static boolean continuouslyRelevantDistantPillarDestination(
+			BlockPos planned, BlockPos previous, BlockPos current, TerrainAction action) {
+		return previous != null && current != null
+				&& previous.getSquaredDistance(current) <= 2.0D
+				&& distantPillarSameElevatedSector(planned, previous, action)
+				&& distantPillarSameElevatedSector(planned, current, action);
+	}
+
+	private static boolean distantPillarSameElevatedSector(
+			BlockPos planned, BlockPos current, TerrainAction action) {
 		if (planned == null || current == null || action == null
 				|| action.type() != ActionType.PILLAR_UP
 				|| action.sourcePos() == null || action.standPos() == null || action.blockPos() == null
@@ -3107,11 +3133,11 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !action.blockPos().equals(action.sourcePos())
 				|| planned.getY() < action.standPos().getY() + 2
 				|| current.getY() < action.standPos().getY() + 2
-				|| Math.abs(current.getY() - planned.getY()) > 2
-				|| horizontalDistanceSquared(planned, current) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED) {
+				|| Math.abs(current.getY() - planned.getY()) > 2) {
 			return false;
 		}
-		// Do not keep a distant ascent after a reversal across its source.
+		// Stay on the original side of the real source; a player looping
+		// behind the builder never licenses a stale uphill mutation.
 		long px = (long) planned.getX() - action.sourcePos().getX();
 		long pz = (long) planned.getZ() - action.sourcePos().getZ();
 		long cx = (long) current.getX() - action.sourcePos().getX();
