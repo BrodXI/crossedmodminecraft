@@ -1149,7 +1149,10 @@ public final class CrossedTraversalGoal extends Goal {
 							now, this.mob.getId(), immediateSafe, entireSafe, endpointUsable,
 							java.util.stream.IntStream.range(0, diagnosedPath.getLength())
 									.mapToObj(i -> diagnosedPath.getNode(i).getBlockPos().toShortString()
-											+ ":" + diagnosedPath.getNode(i).type).toList());
+											+ ":" + diagnosedPath.getNode(i).type
+											+ ":pen=" + this.mob.getPathfindingPenalty(diagnosedPath.getNode(i).type)
+											+ ":stand=" + CrossedNavigationHelper.isValidGroundPos(
+													this.mob.getWorld(), diagnosedPath.getNode(i).getBlockPos())).toList());
 				}
 
 					boolean continuationPartial = usefulPartial && !complete
@@ -1336,6 +1339,16 @@ public final class CrossedTraversalGoal extends Goal {
 						if (this.pendingAction == null
 								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
 					}
+			if (this.lastProbe == TraversalEscalation.Probe.FAILED && groundPursuitDebugEnabled(next)) {
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=FAILED_DECISION tick={} mob={} routeYield={} sharedRoute={} confirmed={} retryAt={} failures={} materials={} canPillar={} worldAllowed={}",
+						now, this.mob.getId(),
+						CrossedTerrainCoordinator.shouldYieldToSharedRoute(this.mob, next.position(), next.token()),
+						CrossedTerrainCoordinator.getSharedRouteDebugSummary(this.mob, next.position(), next.token()),
+						this.escalation.isConfirmed(), this.nextTerrainPlanAt, this.failedTerrainPlanAttempts,
+						this.mob.getBuildBlocksAvailable(), this.mob.canPillarToReach(),
+						CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world));
+			}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
