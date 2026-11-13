@@ -606,6 +606,37 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void continuouslyMovingPlateauRunnerMayRetainOneExactPillarButNotTeleportOrReverse() {
+		BlockPos source = new BlockPos(17, 77, 0);
+		BlockPos planned = new BlockPos(30, 84, 0);
+		BlockPos previous = new BlockPos(60, 84, 0);
+		BlockPos current = previous.east();
+		TerrainAction pillar = action(ActionType.PILLAR_UP, source, source, source.up());
+
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, current, pillar),
+				"the original four-block snapshot limit must remain strict for abrupt relocations");
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantDistantPillarDestination(
+				planned, previous, current, pillar),
+				"a one-block refresh along the original elevated approach may finish one paid step");
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantDistantPillarDestination(
+				planned, previous, previous.east().south(), pillar),
+				"bounded diagonal physical movement is not a teleport");
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantDistantPillarDestination(
+				planned, previous, previous.east(3), pillar),
+				"an abrupt three-block displacement retires the original fixed action");
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantDistantPillarDestination(
+				planned, source.west().up(7), source.west(2).up(7), pillar),
+				"a pursuit reversal behind the source invalidates stale construction");
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantDistantPillarDestination(
+				planned, previous, current.down(5), pillar),
+				"a runner descending from the elevated plateau invalidates the climb");
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantDistantPillarDestination(
+				planned, previous, current,
+					action(ActionType.PLACE_STEP, source, source, source.up())),
+				"never grant this exception to unrelated construction actions");
+	}
+
+	@Test
 	void movingCanopyRunnerDoesNotCancelRelevantExactLateralStep() {
 		// Captured from the 2026-11-07 dark forest: PLACE_STEP reached WINDUP 3/4
 		// at tick 231, then a two-cell runner shift canceled its exact claim.
