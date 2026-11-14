@@ -91,6 +91,21 @@ public final class CrossedTerrainCoordinator {
 		return null;
 	}
 
+	/** The same indexed, exact claim sequence used by a genuine blocked pillar. */
+	public static synchronized PillarClearance liveExactPillarClaim(Crossed owner, BlockPos base) {
+		if (owner == null || base == null || !(owner.getWorld() instanceof ServerWorld world)
+				|| owner.getTarget() == null || !owner.isValidLiveTarget(owner.getTarget())) { return null; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		TerrainClaim claim = state == null ? null : state.claim(owner.getUuid());
+		if (claim == null || !claim.actionBlock().equals(base) || !"PILLAR_UP".equals(claim.actionType())
+				|| claim.expiresAt() <= world.getTime() || !claim.standCell().equals(base.up())
+				|| !owner.getTarget().getUuid().equals(claim.objectiveToken())
+				|| !isReservationCellValid(world, base) || !isReservationCellValid(world, base.up())
+				|| !owner.getTraversalGoal().ownsLivePillarClearance(base, claim.objectiveToken())) { return null; }
+		return new PillarClearance(owner.getUuid(), base, claim.sequence());
+	}
+
 	public static synchronized boolean isLivePillarClearance(Crossed follower, PillarClearance clearance) {
 		if (clearance == null || !(follower.getWorld() instanceof ServerWorld world)) { return false; }
 		ServerState server = SERVER_STATES.get(world.getServer());

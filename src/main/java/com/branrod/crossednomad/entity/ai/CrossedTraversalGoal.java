@@ -707,7 +707,8 @@ public final class CrossedTraversalGoal extends Goal {
 					// lower partial can replace the command.
 					if (tickDistantBuiltStepCenter(next, now)) { return; }
 					if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
-							&& tickPillarClearance(clearanceWorld, next, now)) { return; }
+							&& (tickPhysicalPillarVacancy(clearanceWorld, next, now)
+								|| tickPillarClearance(clearanceWorld, next, now))) { return; }
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
 					if (this.postStepSpurLandedObjective != null
 							&& !sameRetainedPillarObjective(this.postStepSpurLandedObjective, next)) {
@@ -3454,6 +3455,49 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.mob.isValidLiveTarget(this.mob.getTarget());
 	}
 
+	/** Only idle original Named may join a real same-player physical vacancy plan. */
+	boolean eligibleForPhysicalPillarVacancy() {
+		Path path = this.mob.getNavigation().getCurrentPath();
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.pendingAction == null && !this.construction.isActive()
+				&& !this.breach.isActive() && !this.opening.isActive()
+				&& !this.waterExit.isActive() && this.v3Route == null
+				&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+				&& !this.ownedTaskApproach && !this.ownedRangedReposition
+				&& (path == null || path.isFinished() || (this.ownedPath != null
+						&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+						&& request.crossedNomad$getRequestRevision() == this.ownedRequest
+						&& !path.reachesTarget()));
+	}
+
+	/** Geometry-only certificate for planning a still-occupied endpoint in a chain. */
+	boolean isBlockSafePillarVacancyStep(ServerWorld world, BlockPos destination, BlockPos base) {
+		return certifyPillarClearance(world, destination, base, false);
+	}
+
+	/** Only this Goal commands real bodies, after the outer vacancy is actually free. */
+	private boolean tickPhysicalPillarVacancy(ServerWorld world, TraversalObjective next, long now) {
+		CrossedPillarVacancyChain.Instruction order = CrossedPillarVacancyChain.instruction(this.mob, now);
+		if (order == null) { return false; }
+		if (next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
+				|| !eligibleForPhysicalPillarVacancy()) {
+			CrossedPillarVacancyChain.invalidate(this.mob);
+			return false;
+		}
+		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true)) {
+			// The previous actor has not yet physically vacated, or the terrain
+			// changed: never force a move through a body. Revisit next tick.
+			return true;
+		}
+		stopOwnedPath();
+		this.objective = next;
+		Vec3d end = order.moving() ? Vec3d.ofBottomCenter(order.destination()) : this.mob.getPos();
+		this.mob.getMoveControl().moveTo(end.x, end.y, end.z, order.moving() ? 0.8D : 0.0D);
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
 	private void clearPillarClearance() {
 		this.pillarClearance = null;
 		this.pillarClearanceDestination = null;
@@ -3481,7 +3525,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.pillarClearance == null) { return false; }
 			this.pillarClearanceUntil = now + 45L;
 		}
-		if (now >= this.pillarClearanceUntil) { return false; }
+		if (now >= this.pillarClearanceUntil) { clearPillarClearance(); return false; }
 		BlockPos base = this.pillarClearance.base();
 		if (this.pillarClearanceDestination == null
 				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
@@ -3514,6 +3558,11 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {
+		return certifyPillarClearance(world, destination, base, true);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities) {
 		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
@@ -3541,8 +3590,11 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 			}
 		}
-		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
-				&& world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end));
+		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) { return false; }
+		if (!checkEntities) { return true; }
+		return world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end))
+				&& world.getOtherEntities(this.mob, swept,
+						entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept)).isEmpty();
 	}
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
