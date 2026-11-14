@@ -72,6 +72,21 @@ final class CrossedPillarTraffic {
         int searches;
     }
 
+    /** Diagnostic-only witness collected from the exact bounded search work already performed. */
+    private static final class SearchTrace {
+        private static final int MAX_EVENTS = 48;
+        final List<String> events = new ArrayList<>();
+        int omittedEvents;
+        void add(String event) {
+            if (this.events.size() < MAX_EVENTS) { this.events.add(event); }
+            else { this.omittedEvents++; }
+        }
+        String summary() {
+            return String.join(";", this.events)
+                    + (this.omittedEvents == 0 ? "" : ";omittedEvents=" + this.omittedEvents);
+        }
+    }
+
     private CrossedPillarTraffic() {}
 
     /** Called exclusively from a real CENTERING placement-occupancy veto. */
@@ -79,6 +94,8 @@ final class CrossedPillarTraffic {
         if (!(builder.getWorld() instanceof ServerWorld world) || builder.getTarget() == null
                 || !builder.isValidLiveTarget(builder.getTarget())) { return; }
         State state = SERVERS.computeIfAbsent(world.getServer(), ignored -> new State());
+        boolean traceEnabled = builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace");
+        SearchTrace trace = traceEnabled ? new SearchTrace() : null;
         cleanup(world, state, now);
         Lease active = state.ownerLeases.get(builder.getUuid());
         if (active != null && !valid(world, active, now)) {
@@ -135,8 +152,18 @@ final class CrossedPillarTraffic {
         for (Entity at : atBase) {
             if (lease.chains.size() >= MAX_ROOT_BODIES || usedActors.size() >= MAX_TOTAL_ACTORS
                     || searchVisits >= MAX_SEARCH_NODES) { break; }
-            if (!(at instanceof Crossed root) || !eligible(root, target)
-                    || usedActors.contains(root.getUuid())) { continue; }
+            if (!(at instanceof Crossed root)) {
+                if (trace != null) { trace.add("root-not-crossed:id=" + at.getId()); }
+                continue;
+            }
+            if (!eligible(root, target)) {
+                if (trace != null) { trace.add("root-ineligible:" + actorWitness(root)); }
+                continue;
+            }
+            if (usedActors.contains(root.getUuid())) {
+                if (trace != null) { trace.add("root-already-used:" + root.getUuid()); }
+                continue;
+            }
             ArrayList<Step> moves = new ArrayList<>();
             // Earlier batches are excluded by `used` itself. Do not count
             // those holders against this NEW chain's four-actor depth.
@@ -144,7 +171,7 @@ final class CrossedPillarTraffic {
             int[] budget = {MAX_SEARCH_NODES - searchVisits};
             int remainingActors = MAX_TOTAL_ACTORS - usedActors.size();
             if (seekVacancy(world, root, base, target, usedActors, occupiedStaging,
-                    seen, moves, budget, remainingActors)
+                    seen, moves, budget, remainingActors, trace)
                     && !moves.isEmpty() && withinTotalActorLimit(usedActors.size(), moves.size())) {
                 Chain chain = new Chain(moves);
                 lease.chains.add(chain);
@@ -157,25 +184,22 @@ final class CrossedPillarTraffic {
             }
             searchVisits += MAX_SEARCH_NODES - searchVisits - budget[0];
         }
-        if (builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+        if (traceEnabled) {
             CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={}",
                     now, builder.getUuid(), base, atBase.size(), lease.chains.size(), usedActors.size(), searchVisits);
             if (lease.chains.isEmpty()) {
-                // Passive, existing real body positions only. Never run an
-                // uncharged physics probe for trace output or assert a false
-                // clearance solely from an entity's block-coordinate Y.
+                // This reports only observations and decisions from the bounded
+                // search above. It must never perform a second collision probe.
                 StringBuilder witness = new StringBuilder();
                 int reported = 0;
                 for (Entity other : atBase) {
                     if (reported++ >= 5) { break; }
-                    witness.append("[").append(other.getId())
-                            .append(":foot=").append(other.getY())
-                            .append(":bodyMin=").append(other.getBoundingBox().minY)
-                            .append(":bodyMax=").append(other.getBoundingBox().maxY)
-                            .append(":at=").append(other.getBlockPos()).append("]");
+                    witness.append("[").append(other instanceof Crossed crossed
+                            ? actorWitness(crossed) : "id=" + other.getId() + ":pos=" + other.getPos())
+                            .append("]");
                 }
-                CrossedNomad.LOGGER.info("[P43MultiRootNoExit] tick={} claimBase={} witness={}",
-                        now, base, witness);
+                CrossedNomad.LOGGER.info("[P43MultiRootNoExit] tick={} owner={} claimBase={} witness={} search={}",
+                        now, builder.getUuid(), base, witness, trace.summary());
             }
         }
         if (!lease.chains.isEmpty()) { state.ownerLeases.put(lease.owner, lease); }
@@ -221,13 +245,46 @@ final class CrossedPillarTraffic {
 
     private static boolean seekVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
             Set<UUID> used, Set<BlockPos> reserved, Set<UUID> seen,
-            List<Step> reversed, int[] budget, int remainingActors) {
-        if (budget[0]-- <= 0 || seen.size() >= Math.min(MAX_CHAIN_ACTORS, remainingActors)
-                || !eligible(actor, target) || used.contains(actor.getUuid())
-                || !seen.add(actor.getUuid())
-                || !validClaimBlockingFootHeight(base.getY(), actor.getBlockPos().getY())
-                || reversed.size() >= MAX_CHAIN_ACTORS) { return false; }
+            List<Step> reversed, int[] budget, int remainingActors, SearchTrace trace) {
+        if (budget[0]-- <= 0) {
+            if (trace != null) { trace.add("search-budget-exhausted:" + actorWitness(actor)); }
+            return false;
+        }
+        if (seen.size() >= Math.min(MAX_CHAIN_ACTORS, remainingActors)) {
+            if (trace != null) {
+                trace.add("chain-depth-limit:seen=" + seen.size() + ":remaining=" + remainingActors
+                        + ":" + actorWitness(actor));
+            }
+            return false;
+        }
+        if (!eligible(actor, target)) {
+            if (trace != null) { trace.add("actor-ineligible:" + actorWitness(actor)); }
+            return false;
+        }
+        if (used.contains(actor.getUuid())) {
+            if (trace != null) { trace.add("actor-already-assigned:" + actor.getUuid()); }
+            return false;
+        }
+        if (!seen.add(actor.getUuid())) {
+            if (trace != null) { trace.add("actor-cycle:" + actor.getUuid()); }
+            return false;
+        }
+        if (!validClaimBlockingFootHeight(base.getY(), actor.getBlockPos().getY())) {
+            if (trace != null) {
+                trace.add("invalid-foot-height:baseY=" + base.getY() + ":" + actorWitness(actor));
+            }
+            return false;
+        }
+        if (reversed.size() >= MAX_CHAIN_ACTORS) {
+            if (trace != null) {
+                trace.add("chain-actor-limit:steps=" + reversed.size() + ":" + actorWitness(actor));
+            }
+            return false;
+        }
         BlockPos source = actor.getBlockPos();
+        if (trace != null) {
+            trace.add("enter:" + actorWitness(actor) + ":depth=" + seen.size() + ":budget=" + budget[0]);
+        }
         int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
         for (int outward = 1; outward >= 0; outward--) {
             for (int i = 0; i < CARDINAL.length; i++) {
@@ -236,32 +293,67 @@ final class CrossedPillarTraffic {
                         + Math.abs(source.getZ() - base.getZ());
                 int nextRadius = Math.abs(next.getX() - base.getX())
                         + Math.abs(next.getZ() - base.getZ());
-                if (!boundedCardinal(base, source, next) || next.equals(base) || reserved.contains(next)
-                        || (outward == 1 && nextRadius <= currentRadius)
+                if (!boundedCardinal(base, source, next)) {
+                    if (trace != null) {
+                        trace.add("radius-or-foot-reject:" + source + "->" + next
+                                + ":r=" + currentRadius + "/" + nextRadius);
+                    }
+                    continue;
+                }
+                if (next.equals(base) || reserved.contains(next)) {
+                    if (trace != null) { trace.add("reserved-cell:" + source + "->" + next); }
+                    continue;
+                }
+                if ((outward == 1 && nextRadius <= currentRadius)
                         || (outward == 0 && nextRadius > currentRadius)) { continue; }
                 if (!CrossedTraversalGoal.reservePhysicalPillarProbe(actor, world)) {
                     // Budget exhaustion is UNKNOWN, not permission to move
                     // or to run an uncharged collision/world scan.
+                    if (trace != null) { trace.add("physical-probe-budget-denied:" + source + "->" + next); }
                     budget[0] = 0;
                     return false;
                 }
-                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, source, next, base)) { continue; }
+                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, source, next, base)) {
+                    if (trace != null) {
+                        trace.add("terrain-certificate-rejected:" + source + "->" + next
+                                + ":pos=" + actor.getPos());
+                    }
+                    continue;
+                }
                 Vec3d endCenter = axisAlignedTarget(actor.getPos(), source, next);
                 Box end = actor.getBoundingBox().offset(endCenter.x - actor.getX(),
                         endCenter.y - actor.getY(), endCenter.z - actor.getZ());
                 if (!clearsClaimBox(end, base)) {
                     // A cardinal move that still occupies the claim is not a vacancy stage.
+                    if (trace != null) {
+                        trace.add("endpoint-still-overlaps-claim:" + source + "->" + next + ":end=" + end);
+                    }
                     continue;
                 }
                 List<Entity> blockers = world.getOtherEntities(actor, end,
                         other -> other.isAlive() && other.getBoundingBox().intersects(end));
                 if (blockers.isEmpty()) {
-                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, source, next, base)) { continue; }
+                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, source, next, base)) {
+                        if (trace != null) { trace.add("swept-physical-certificate-rejected:" + source + "->" + next); }
+                        continue;
+                    }
+                    if (trace != null) { trace.add("free-endpoint:" + source + "->" + next); }
                     reversed.add(new Step(actor.getUuid(), source, next));
                     return true;
                 }
-                if (blockers.isEmpty() || blockers.size() > 2
-                        || seen.size() + blockers.size() > Math.min(MAX_CHAIN_ACTORS, remainingActors)) { continue; }
+                if (trace != null) {
+                    trace.add("occupied-endpoint:" + source + "->" + next + ":blockers="
+                            + blockers.stream().limit(3)
+                                    .map(entity -> entity.getId() + "@" + entity.getBlockPos()).toList());
+                }
+                if (blockers.size() > 2
+                        || seen.size() + blockers.size() > Math.min(MAX_CHAIN_ACTORS, remainingActors)) {
+                    if (trace != null) {
+                        trace.add("blocker-fanout-limit:" + blockers.size() + ":seen=" + seen.size()
+                                + ":remaining=" + remainingActors);
+                    }
+                    continue;
+                }
                 // A destination cell can itself contain two overlapping real
                 // followers. Drain BOTH toward distinct free stands before
                 // ever asking the inner actor to take that occupied endpoint.
@@ -269,30 +361,55 @@ final class CrossedPillarTraffic {
                 Set<UUID> beforeSeen = new HashSet<>(seen);
                 boolean allCleared = true;
                 for (Entity obstruction : blockers) {
-                    if (!(obstruction instanceof Crossed other) || seen.contains(other.getUuid())
-                            || used.contains(other.getUuid()) || !eligible(other, target)) {
+                    if (!(obstruction instanceof Crossed other)) {
+                        if (trace != null) { trace.add("non-crossed-blocker:id=" + obstruction.getId()); }
+                        allCleared = false;
+                        break;
+                    }
+                    if (seen.contains(other.getUuid()) || used.contains(other.getUuid())) {
+                        if (trace != null) { trace.add("repeated-or-assigned-blocker:" + actorWitness(other)); }
+                        allCleared = false;
+                        break;
+                    }
+                    if (!eligible(other, target)) {
+                        if (trace != null) { trace.add("blocker-ineligible:" + actorWitness(other)); }
                         allCleared = false;
                         break;
                     }
                     Set<BlockPos> forbidden = new HashSet<>(reserved);
                     for (Step staged : reversed) { forbidden.add(staged.destination()); }
                     if (!seekVacancy(world, other, base, target, used, forbidden,
-                            seen, reversed, budget, remainingActors)) {
+                            seen, reversed, budget, remainingActors, trace)) {
+                        if (trace != null) { trace.add("nested-vacancy-failed:" + actorWitness(other)); }
                         allCleared = false;
                         break;
                     }
                 }
                 if (allCleared && reversed.size() < MAX_CHAIN_ACTORS) {
+                    if (trace != null) { trace.add("chain-step:" + source + "->" + next); }
                     reversed.add(new Step(actor.getUuid(), source, next));
                     return true;
                 }
+                if (trace != null) { trace.add("branch-rollback:" + source + "->" + next); }
                 while (reversed.size() > before) { reversed.remove(reversed.size() - 1); }
                 seen.clear();
                 seen.addAll(beforeSeen);
             }
         }
+        if (trace != null) { trace.add("no-safe-cardinal-exit:" + actorWitness(actor)); }
         seen.remove(actor.getUuid());
         return false;
+    }
+
+    private static String actorWitness(Crossed mob) {
+        var path = mob.getNavigation().getCurrentPath();
+        String pathState = path == null ? "null"
+                : "finished=" + path.isFinished() + ",reachesTarget=" + path.reachesTarget();
+        String goalState = mob.getTraversalGoal().getDebugStateKey();
+        if (goalState.length() > 220) { goalState = goalState.substring(0, 220); }
+        return "id=" + mob.getId() + ":uuid=" + mob.getUuid() + ":pos=" + mob.getPos()
+                + ":block=" + mob.getBlockPos() + ":ground=" + mob.isOnGround()
+                + ":path=" + pathState + ":goal=" + goalState;
     }
 
     private static boolean eligible(Crossed mob, UUID target) {
