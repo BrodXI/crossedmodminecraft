@@ -127,6 +127,100 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
     }
 
 
+
+    /**
+     * Original-AI crowded wall: no scripted climb, AI disabling, collision
+     * override, motion injection, fake player, or artificial success marker.
+     * Multiple Named must physically clear each other's actual pillar bases,
+     * place real support and reach a moving Survival runner on a seven-high
+     * solid plateau while retaining every actor identity.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_crowded_source_paid_ascent",
+            tickLimit = 825, required = true)
+    public void namedCrowdMaintainsSafePhysicalAscentWithMovingPlayer(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 10; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 8; x <= 30; x++) for (int z = 4; z <= 10; z++) {
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
+        }
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(16.5, 9, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+
+        java.util.ArrayList<NamedCrewCrossedEntity> actors = new java.util.ArrayList<>();
+        for (int z = 2; z <= 12; z++) actors.add(spawn(c, new BlockPos(7, 2, z), player));
+        for (int z = 3; z <= 11; z++) actors.add(spawn(c, new BlockPos(6, 2, z), player));
+        List<NamedCrewCrossedEntity> crew = List.copyOf(actors);
+        var ids = crew.stream().map(NamedCrewCrossedEntity::getUuid).toList();
+        Vec3d[] previous = crew.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
+        int[] upper = new int[crew.size()];
+        java.util.Arrays.fill(upper, -1);
+        int[] paidSupports = {0};
+        double[] runnerTravel = {0};
+        Vec3d[] lastRunner = {player.getPos()};
+        int upperY = c.getAbsolutePos(new BlockPos(8, 9, 4)).getY();
+        int leftX = c.getAbsolutePos(new BlockPos(8, 9, 4)).getX();
+        int minZ = c.getAbsolutePos(new BlockPos(8, 9, 4)).getZ();
+        int maxZ = c.getAbsolutePos(new BlockPos(8, 9, 10)).getZ();
+
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            player.move(MovementType.SELF, new Vec3d(tick % 220 < 110 ? 0.065 : -0.065, -0.08, 0));
+            runnerTravel[0] += player.getPos().distanceTo(lastRunner[0]);
+            lastRunner[0] = player.getPos();
+            c.assertTrue(player.isAlive() && player.isOnGround(),
+                    "the moving Survival runner must remain physically supported");
+
+            int upperCount = 0;
+            for (int i = 0; i < crew.size(); i++) {
+                NamedCrewCrossedEntity mob = crew.get(i);
+                c.assertTrue(mob.isAlive() && mob.getUuid().equals(ids.get(i))
+                                && mob.getTarget() == player,
+                        "original crowded Named identity or live target lost: " + i);
+                c.assertTrue(mob.getPos().distanceTo(previous[i]) <= 1.15D,
+                        "nonphysical crowded Named displacement: tick=" + tick + " actor=" + i);
+                c.assertTrue(!c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015D))
+                                .iterator().hasNext(),
+                        "crowded Named must not intersect solid geometry: " + i);
+                previous[i] = mob.getPos();
+                if (upper[i] < 0 && mob.isOnGround() && mob.getBlockPos().getY() >= upperY
+                        && mob.getBlockPos().getX() >= leftX
+                        && mob.getBlockPos().getZ() >= minZ && mob.getBlockPos().getZ() <= maxZ) {
+                    upper[i] = tick;
+                }
+                if (upper[i] >= 0) upperCount++;
+            }
+            int placed = 0;
+            for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+                for (int y = 2; y <= 9; y++) {
+                    if (c.getWorld().getBlockState(c.getAbsolutePos(new BlockPos(x, y, z)))
+                            .isOf(Blocks.COBBLESTONE)) placed++;
+                }
+            }
+            paidSupports[0] = Math.max(paidSupports[0], placed);
+            if (upperCount >= 5) {
+                c.assertTrue(paidSupports[0] >= 5,
+                        "five original Named ascents must be supported by real paid construction");
+                c.assertTrue(runnerTravel[0] > 15.0D,
+                        "the elevated Survival target must have moved while the mob crowd pursued");
+                crew.forEach(NamedCrewCrossedEntity::discard);
+                player.discard();
+                c.complete();
+            }
+            if (tick >= 780) {
+                c.throwGameTestException("W11_CROWD_SOURCE_RED: only " + upperCount + "/" + crew.size()
+                        + " original Named reached the seven-high deck; upperTicks="
+                        + java.util.Arrays.toString(upper) + " realSupports=" + paidSupports[0]
+                        + " runnerTravel=" + runnerTravel[0]
+                        + " firstDebug=" + crew.get(0).getTraversalGoal().getDebugStateKey());
+            }
+        });
+    }
+
+
     /**
      * A stale BLOCKED node is not itself a wall, but the entire downhill
      * diagonal must remain physically clear. The two endpoint stands are
