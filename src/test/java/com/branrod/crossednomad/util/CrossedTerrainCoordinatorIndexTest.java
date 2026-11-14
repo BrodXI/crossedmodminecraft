@@ -16,6 +16,7 @@ import org.junit.jupiter.api.Test;
 
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
@@ -35,6 +36,46 @@ final class CrossedTerrainCoordinatorIndexTest {
 			assertFalse(CrossedTerrainCoordinator.isRouteModification(action), action);
 		}
 		assertFalse(CrossedTerrainCoordinator.isRouteModification(null));
+	}
+
+	@Test
+	void preclaimPillarClearanceOnlyProtectsRealSamePlayerOverlappedBase() {
+		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		BlockPos base = new BlockPos(17, 77, -2);
+		CrossedTerrainCoordinator.GroupIdentity group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		CrossedTerrainCoordinator.RouteLease reserved = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, new BlockPos(70, 84, 0), target,
+				base, base.up(), "PILLAR_UP", 6.0D, 100L, 19L);
+		Box realBlockerBody = new Box(17.35, 77.0, -2.3, 17.95, 78.95, -1.7);
+		assertTrue(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				reserved, follower, target, realBlockerBody, 50L),
+				"a live exact owner reservation should clear its real blocked source before executor claim");
+		assertFalse(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				reserved, owner, target, realBlockerBody, 50L),
+				"builder must never try to evict itself");
+		assertFalse(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				reserved, follower, UUID.randomUUID(), realBlockerBody, 50L),
+				"unrelated players may not inherit another person's construction corridor");
+		assertFalse(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				reserved, follower, target, new Box(30, 77, 30, 30.6, 78.95, 30.6), 50L),
+				"remote followers must never be moved by a distant pillar lease");
+		assertFalse(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				reserved, follower, target, realBlockerBody, 100L),
+				"expired lease must never move any follower");
+
+		CrossedTerrainCoordinator.RouteLease completed = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, new BlockPos(70, 84, 0), target,
+				base, base.up(), "COMPLETED", 6.0D, 100L, 20L);
+		assertFalse(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				completed, follower, target, realBlockerBody, 50L),
+				"completed construction must not continue displacing the crowd");
+		CrossedTerrainCoordinator.RouteLease wrongStand = new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, new BlockPos(70, 84, 0), target,
+				base, base.north(), "PILLAR_UP", 6.0D, 100L, 21L);
+		assertFalse(CrossedTerrainCoordinator.isPlannedPillarClearanceLease(
+				wrongStand, follower, target, realBlockerBody, 50L),
+				"nonvertical or unrelated planned action cells cannot grant pillar clearance");
 	}
 
 	@Test
