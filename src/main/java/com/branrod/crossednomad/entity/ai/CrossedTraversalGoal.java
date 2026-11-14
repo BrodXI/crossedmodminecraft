@@ -280,7 +280,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private int openingStarts;
 	private TerrainAction pendingAction;
 	private CrossedTerrainCoordinator.PillarClearance pillarClearance;
-	private BlockPos pillarClearanceDestination;
+	private Vec3d pillarClearanceDestination;
 	private long pillarClearanceUntil;
 	private TraversalObjective pendingConstructionObjective;
 	private TraversalObjective pendingBreachObjective;
@@ -3486,54 +3486,87 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.pillarClearanceDestination == null
 				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
 			this.pillarClearanceDestination = null;
-			// Spread equally blocked followers across the four cardinal exits.
+			// A block-center exit can overshoot a narrow, actually free pocket and
+			// collide with a neighboring original Named. First certify the shortest
+			// real body exit past the claimed block face, at the actor's current Z/X.
 			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
 			double bestDistance = Double.POSITIVE_INFINITY;
+			Box body = this.mob.getBoundingBox();
 			for (int i = 0; i < directions.length; i++) {
-				BlockPos candidate = base.offset(directions[(i + offset) % directions.length]);
-				double distance = this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(candidate));
-				if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
+				Direction direction = directions[(i + offset) % directions.length];
+				Vec3d candidate = minimumPillarClearanceDestination(body, base, direction);
+				double distance = this.mob.getPos().squaredDistanceTo(candidate);
+				if (distance > 0.0001D && distance < bestDistance
+						&& distance <= 2.25D && certifyPillarClearance(world, candidate, base)) {
 					this.pillarClearanceDestination = candidate;
 					bestDistance = distance;
+				}
+			}
+			// Retain the original block-center escape when a full-cell path is
+			// clear but a shorter offset from the current pose was not certified.
+			if (this.pillarClearanceDestination == null) {
+				for (int i = 0; i < directions.length; i++) {
+					Vec3d candidate = Vec3d.ofBottomCenter(base.offset(directions[(i + offset) % directions.length]));
+					double distance = this.mob.getPos().squaredDistanceTo(candidate);
+					if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
+						this.pillarClearanceDestination = candidate;
+						bestDistance = distance;
+					}
 				}
 			}
 		}
 		if (this.pillarClearanceDestination == null) { return false; }
 		stopOwnedPath();
 		this.objective = next;
-		Vec3d center = Vec3d.ofBottomCenter(this.pillarClearanceDestination);
+		Vec3d center = this.pillarClearanceDestination;
 		double dx = center.x - this.mob.getX(), dz = center.z - this.mob.getZ();
-		// Hold only this specific cleared actor until the lease ends or the bounded
-		// window expires; an unrelated pursuit never inherits the old destination.
+		// Only the affected actor's own MoveControl moves; never move an owner,
+		// teleport a bystander, or bypass real entity collision and gravity.
 		this.mob.getMoveControl().moveTo(center.x, center.y, center.z,
 				dx * dx + dz * dz < 0.0025D
-						&& !this.mob.getBoundingBox().intersects(new Box(base).expand(0.10D)) ? 0.0D : 0.8D);
+						&& !this.mob.getBoundingBox().intersects(new Box(base).expand(0.02D)) ? 0.0D : 0.8D);
 		this.nextProbeAt = 0L;
 		return true;
 	}
 
-	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {
-		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+	/** A minimal outward *waypoint*, never movement or permission to place. */
+	static Vec3d minimumPillarClearanceDestination(Box body, BlockPos base, Direction direction) {
+		double halfWidth = (body.maxX - body.minX) * 0.5D;
+		double halfDepth = (body.maxZ - body.minZ) * 0.5D;
+		double x = (body.minX + body.maxX) * 0.5D;
+		double z = (body.minZ + body.maxZ) * 0.5D;
+		// Keep a real gap beyond the entire entity AABB and the placement cell.
+		return switch (direction) {
+			case EAST -> new Vec3d(base.getX() + 1.0D + halfWidth + 0.04D, body.minY, z);
+			case WEST -> new Vec3d(base.getX() - halfWidth - 0.04D, body.minY, z);
+			case SOUTH -> new Vec3d(x, body.minY, base.getZ() + 1.0D + halfDepth + 0.04D);
+			case NORTH -> new Vec3d(x, body.minY, base.getZ() - halfDepth - 0.04D);
+			default -> throw new IllegalArgumentException("Pillar clearance requires a horizontal direction");
+		};
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, Vec3d destination, BlockPos base) {
+		if (Math.abs(destination.y - base.getY()) > 0.05D
+				|| Math.abs(this.mob.getY() - destination.y) > 0.05D) {
 			return false;
 		}
-		Vec3d center = Vec3d.ofBottomCenter(destination);
 		Box body = this.mob.getBoundingBox().contract(0.001D);
-		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
-				center.z - this.mob.getZ());
+		Box end = body.offset(destination.x - this.mob.getX(), destination.y - this.mob.getY(),
+				destination.z - this.mob.getZ());
 		if (end.intersects(new Box(base).expand(0.02D))) { return false; }
 		Box swept = body.union(end);
-		// Conservative full-footprint support and empty swept body, including
-		// the starting footprint. No diagonal void shortcuts or unloaded reads.
+		// Validate the *entire* real AABB envelope for stable ground, loaded
+		// chunks, hazards, fluids, and vanilla block collision, not only the tip.
 		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
 			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
-				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
+				BlockPos floor = new BlockPos(x, base.getY() - 1, z);
 				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
 						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) { return false; }
 				BlockState support = world.getBlockState(floor);
 				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
 						|| !support.getFluidState().isEmpty()) { return false; }
-				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
+				for (int y = base.getY(); y <= MathHelper.floor(swept.maxY); y++) {
 					BlockPos cell = new BlockPos(x, y, z);
 					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) { return false; }
 					BlockState state = world.getBlockState(cell);
@@ -3544,6 +3577,7 @@ public final class CrossedTraversalGoal extends Goal {
 		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
 				&& world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end));
 	}
+
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
 	/**

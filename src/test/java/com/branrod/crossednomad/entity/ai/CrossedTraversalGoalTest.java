@@ -22,6 +22,29 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void pillarBystanderCanChooseFractionalPhysicalExitWithoutOvershootingNeighbor() {
+		BlockPos base = new BlockPos(0, 5, 0);
+		Box bystander = new Box(0.85D, 5.0D, 0.2D, 1.45D, 6.8D, 0.8D);
+		Vec3d outward = CrossedTraversalGoal.minimumPillarClearanceDestination(
+				bystander, base, net.minecraft.util.math.Direction.EAST);
+		assertEquals(1.34D, outward.x, 1.0E-9D);
+		assertEquals(0.5D, outward.z, 1.0E-9D);
+		assertTrue(outward.x - 1.15D < 1.5D - 1.15D,
+				"shortest genuine body clearance should not require the neighboring block center");
+		Box endpoint = bystander.offset(outward.x - 1.15D, 0.0D, outward.z - 0.5D);
+		assertFalse(endpoint.intersects(new Box(base).expand(0.02D)),
+				"the actual full entity body must be outside the expanded pillar placement cell");
+		for (net.minecraft.util.math.Direction side : new net.minecraft.util.math.Direction[] {
+				net.minecraft.util.math.Direction.NORTH, net.minecraft.util.math.Direction.EAST,
+				net.minecraft.util.math.Direction.SOUTH, net.minecraft.util.math.Direction.WEST }) {
+			Vec3d p = CrossedTraversalGoal.minimumPillarClearanceDestination(
+					new Box(0.2D, 5.0D, 0.2D, 0.8D, 6.8D, 0.8D), base, side);
+			Box finalBody = new Box(p.x - 0.3D, 5.0D, p.z - 0.3D, p.x + 0.3D, 6.8D, p.z + 0.3D);
+			assertFalse(finalBody.intersects(new Box(base).expand(0.02D)),
+					"cardinal waypoint must separate the full body from the claimed cube");
+		}
+	}
+	@Test
 	void farWorldCoordinateClippingDoesNotInventFlushRunUpObstacle() {
 		double t = 0.79D;
 		double ulp = Math.ulp(14_368_953.5D);
