@@ -62,7 +62,11 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	/** A specific live pillar lease, never a corridor-wide instruction to move. */
-	public record PillarClearance(UUID owner, BlockPos base, long sequence) {}
+	public record PillarClearance(UUID owner, BlockPos base, long sequence, boolean plannedRoute) {
+		public PillarClearance(UUID owner, BlockPos base, long sequence) {
+			this(owner, base, sequence, false);
+		}
+	}
 
 	public static synchronized PillarClearance findPillarClearance(Crossed follower) {
 		if (!(follower.getWorld() instanceof ServerWorld world) || follower.getTarget() == null) {
@@ -88,14 +92,58 @@ public final class CrossedTerrainCoordinator {
 				}
 			}
 		}
+		// A planned PILLAR_UP owns a live action corridor before the builder has
+		// finished approaching its source and acquired an exact action claim.
+		// Clear a real body overlapping that base early rather than waiting for
+		// the builder to collide with it. Only this verified same-player pending
+		// mutation qualifies; completed leases and stale owners cannot move crew.
+		for (RouteLease route : state.routesNearAny(
+				follower.getUuid(), follower.getBlockPos(), follower.getBlockPos(), 2)) {
+			if (!isPlannedPillarClearanceLease(route, follower.getUuid(),
+						follower.getTarget().getUuid(), body, world.getTime())
+					|| !isReservationCellValid(world, route.actionBlock())
+					|| !isReservationCellValid(world, route.standCell())) {
+				continue;
+			}
+			if (world.getEntity(route.owner()) instanceof Crossed owner
+					&& owner.isAlive() && owner.getTarget() == follower.getTarget()
+					&& owner.getTraversalGoal().ownsReservedPillarClearance(
+							route.actionBlock(), route.objectiveToken())) {
+				return new PillarClearance(route.owner(), route.actionBlock(), route.sequence(), true);
+			}
+		}
 		return null;
+	}
+
+	static boolean isPlannedPillarClearanceLease(RouteLease route, UUID follower, UUID target,
+			Box body, long now) {
+		return route != null && follower != null && target != null && body != null
+				&& !route.owner().equals(follower) && route.expiresAt() > now
+				&& "PILLAR_UP".equals(route.actionType())
+				&& target.equals(route.objectiveToken())
+				&& route.standCell().equals(route.actionBlock().up())
+				&& body.intersects(new Box(route.actionBlock()));
 	}
 
 	public static synchronized boolean isLivePillarClearance(Crossed follower, PillarClearance clearance) {
 		if (clearance == null || !(follower.getWorld() instanceof ServerWorld world)) { return false; }
 		ServerState server = SERVER_STATES.get(world.getServer());
 		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
-		TerrainClaim claim = state == null ? null : state.claim(clearance.owner());
+		if (state == null || follower.getTarget() == null) { return false; }
+		if (clearance.plannedRoute()) {
+			RouteLease route = state.route(clearance.owner());
+			return route != null && route.sequence() == clearance.sequence()
+					&& route.actionBlock().equals(clearance.base())
+					&& isPlannedPillarClearanceLease(route, follower.getUuid(),
+							follower.getTarget().getUuid(), follower.getBoundingBox(), world.getTime())
+					&& isReservationCellValid(world, route.actionBlock())
+					&& isReservationCellValid(world, route.standCell())
+					&& world.getEntity(route.owner()) instanceof Crossed owner
+					&& owner.isAlive() && owner.getTarget() == follower.getTarget()
+					&& owner.getTraversalGoal().ownsReservedPillarClearance(
+							route.actionBlock(), route.objectiveToken());
+		}
+		TerrainClaim claim = state.claim(clearance.owner());
 		return claim != null && claim.sequence() == clearance.sequence()
 				&& claim.actionBlock().equals(clearance.base()) && livePillarClearance(follower, world, claim);
 	}
