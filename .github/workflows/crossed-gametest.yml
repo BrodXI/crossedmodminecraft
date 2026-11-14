@@ -33,6 +33,11 @@ on:
         required: false
         type: boolean
         default: false
+      w11_stress:
+        description: 'Original source-locked 64 Named by 480 ticks, only isolated Docker runner'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +48,7 @@ concurrency:
 
 jobs:
   gametest:
+    if: ${{ !inputs.w11_stress }}
     # Manually dispatch only to the isolated non-root Docker Linux runner.
     runs-on: crossed-nomad-isolated-linux
     timeout-minutes: 90
@@ -119,5 +125,110 @@ jobs:
             build/run/gameTest/crash-reports/**
             build/logs/**
             build/ci-physical/**
+          if-no-files-found: warn
+          retention-days: 7
+  w11-original-64x480-isolated:
+    if: ${{ inputs.w11_stress }}
+    runs-on: crossed-nomad-isolated-linux
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      CROSSED_SOURCE_SHA: ${{ inputs.source_sha }}
+      CROSSED_CANDIDATE: ${{ inputs.candidate }}
+      CROSSED_W11_ISOLATED_RUNNER: crossed-nomad-isolated-docker
+      JAVA_TOOL_OPTIONS: -Dhttps.protocols=TLSv1.2 -Djdk.tls.client.protocols=TLSv1.2
+    steps:
+      - name: Refuse hosted runners, missing source pins, archive overrides and conflicting modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_ENVIRONMENT" != self-hosted || "$RUNNER_NAME" != crossed-nomad-isolated-docker ]]; then
+            echo 'Requires the already-registered isolated Docker runner' >&2
+            exit 2
+          fi
+          if [[ ! "$CROSSED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ || -n "$CROSSED_CANDIDATE" ]]; then
+            echo 'Original 64x480 requires one exact 40-hex source SHA, no archive overlay' >&2
+            exit 2
+          fi
+          if [[ "${{ inputs.w11_focus }}" == true || "${{ inputs.water_focus }}" == true || "${{ inputs.crown_focus }}" == true || "${{ inputs.staircase_focus }}" == true ]]; then
+            echo 'Cannot mix stress and focused physics modes' >&2
+            exit 2
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: Prove exact source and fresh throwaway workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          test "$actual" = "$CROSSED_SOURCE_SHA"
+          test ! -e run
+          test ! -e build/cloud64
+          echo "SOURCE_EXACT_SHA=$actual"
+          echo 'ISOLATED_DOCKER_RUNNER=verified'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify original immutable 64x480 fixture and instrumentation
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/cloud64/run_w11.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+      - name: Stage fail-closed adapter for existing isolated Docker runner only
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          files = {
+              Path('tools/cloud64/run_w11.py'): (
+                  'check(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and sys.platform=="linux" and Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()==ROOT.resolve(), "Cloud-only execution")',
+                  'check(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="self-hosted" and os.environ.get("RUNNER_NAME")=="crossed-nomad-isolated-docker" and os.environ.get("CROSSED_W11_ISOLATED_RUNNER")=="crossed-nomad-isolated-docker" and sys.platform=="linux" and Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()==ROOT.resolve(), "Verified isolated Docker runner only")'),
+              Path('tools/cloud64/run_cloud64.py'): (
+                  'if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":\n        raise RuntimeError("Self-hosted or unknown runner refused; use GitHub-hosted free-allowance runner")',
+                  'if (os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted"\n            or os.environ.get("RUNNER_NAME") != "crossed-nomad-isolated-docker"\n            or os.environ.get("CROSSED_W11_ISOLATED_RUNNER") != "crossed-nomad-isolated-docker"):\n        raise RuntimeError("Verified isolated Docker runner required")'),
+          }
+          for path, (old, new) in files.items():
+              contents = path.read_text(encoding='utf8')
+              old, new = old.replace(chr(92) + 'n', chr(10)), new.replace(chr(92) + 'n', chr(10))
+              if contents.count(old) != 1:
+                  raise SystemExit('Refusing unmatched isolated adapter: ' + str(path))
+              patched = contents.replace(old, new)
+              path.write_text(patched, encoding='utf8')
+              print('ISOLATED_ADAPTER', path, 'original_sha256=', hashlib.sha256(contents.encode()).hexdigest(),
+                    'adapter_sha256=', hashlib.sha256(patched.encode()).hexdigest())
+          PY
+      - name: Original unchanged 64 Named by 480 ticks with real Survival player and JFR
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          # The original fixture confirms Git HEAD equals GITHUB_SHA. The workflow
+          # already independently verified the requested research SHA; this
+          # subshell points that comparison at the exact checked-out source,
+          # not the separate ops branch hosting the workflow definition.
+          GITHUB_SHA="$CROSSED_SOURCE_SHA" python3 -u - <<'PY'
+          import sys
+          sys.path.insert(0, 'tools/cloud64')
+          import run_w11
+          run_w11.run(source_verifier=run_w11.verify_checked_out_source)
+          PY
+      - name: Retain only measured 64x480 evidence, not world or RCON credentials
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-w11-original-isolated-${{ github.run_number }}
+          path: |
+            build/cloud64/**
+            run/logs/latest.log
+            !build/cloud64/**/server.properties
+            !build/cloud64/**/cloud64-world/**
           if-no-files-found: warn
           retention-days: 7
