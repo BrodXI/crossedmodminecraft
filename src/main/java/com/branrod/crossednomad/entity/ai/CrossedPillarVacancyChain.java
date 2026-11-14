@@ -251,7 +251,20 @@ final class CrossedPillarVacancyChain {
         cleanup(state, world, now);
         Plan plan = state.byActor.get(actor.getUuid());
         if (plan == null) { return null; }
-        if (!valid(world, plan, now) || !eligible(actor, plan.target)) {
+        boolean planValid = valid(world, plan, now);
+        boolean actorEligible = eligible(actor, plan.target);
+        boolean trace = actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace");
+        if (!planValid || !actorEligible) {
+            if (trace) {
+                var path = actor.getNavigation().getCurrentPath();
+                String pathState = path == null ? "none" : "finished=" + path.isFinished()
+                        + ",reaches=" + path.reachesTarget() + ",node="
+                        + path.getCurrentNodeIndex() + "/" + path.getLength();
+                CrossedNomad.LOGGER.info(
+                        "[P43VacancyInvalid] tick={} owner={} actor={} base={} stage={}/{} valid={} eligible={} path={} state={}",
+                        now, plan.owner, actor.getUuid(), plan.base, plan.stage, plan.steps.size(),
+                        planValid, actorEligible, pathState, actor.getTraversalGoal().getDebugStateKey());
+            }
             remove(state, plan);
             return null;
         }
@@ -269,11 +282,24 @@ final class CrossedPillarVacancyChain {
             if (hasPhysicallyVacatedStep(actor.getBoundingBox(), actor.getPos(),
                     actor.isOnGround(), step.source(), step.destination(), plan.base)) {
                 plan.stage++;
-                if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
-                    CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
-                            now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), step.destination());
+                if (trace) {
+                    CrossedNomad.LOGGER.info(
+                            "[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} source={} destination={} base={} pos={} body={} grounded={} destinationDistanceSquared={}",
+                            now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), step.source(),
+                            step.destination(), plan.base, actor.getPos(), actor.getBoundingBox(), actor.isOnGround(),
+                            actor.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(step.destination())));
                 }
                 return new Instruction(plan.base, step.destination(), false);
+            }
+            if (trace && now % 10L == 0L) {
+                Box body = actor.getBoundingBox();
+                CrossedNomad.LOGGER.info(
+                        "[P43VacancyWait] tick={} owner={} actor={} stage={}/{} source={} destination={} base={} pos={} body={} grounded={} sourceOverlap={} baseOverlap={} destinationDistanceSquared={}",
+                        now, plan.owner, actor.getUuid(), plan.stage + 1, plan.steps.size(), step.source(),
+                        step.destination(), plan.base, actor.getPos(), body, actor.isOnGround(),
+                        body.intersects(new Box(step.source())),
+                        body.intersects(new Box(plan.base).expand(0.02D)),
+                        actor.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(step.destination())));
             }
             return new Instruction(plan.base, step.destination(), true);
         }

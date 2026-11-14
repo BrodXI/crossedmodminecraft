@@ -3506,6 +3506,27 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true, true)) {
+			if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace") && now % 10L == 0L) {
+				Vec3d center = Vec3d.ofBottomCenter(order.destination());
+				Box body = this.mob.getBoundingBox().contract(0.001D);
+				Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
+						center.z - this.mob.getZ());
+				Box swept = body.union(end);
+				boolean baseOverlap = end.intersects(new Box(order.base()).expand(0.02D));
+				boolean blockCollision = world.getBlockCollisions(this.mob, swept).iterator().hasNext();
+				boolean entityClear = world.doesNotIntersectEntities(this.mob,
+						net.minecraft.util.shape.VoxelShapes.cuboid(end));
+				BlockPos floor = order.destination().down();
+				boolean floorLoaded = world.isChunkLoaded(new ChunkPos(floor).toLong());
+				BlockState support = floorLoaded ? world.getBlockState(floor) : Blocks.AIR.getDefaultState();
+				boolean supportValid = floorLoaded && support.isFullCube(world, floor)
+						&& !CrossedTerrainGeometry.isHazardous(support) && support.getFluidState().isEmpty();
+				CrossedNomad.LOGGER.info(
+						"[P43VacancyMoveDenied] tick={} actor={} base={} destination={} pos={} body={} end={} grounded={} baseOverlap={} blockCollision={} entityClear={} floor={} floorLoaded={} supportValid={} state={}",
+						now, this.mob.getUuid(), order.base(), order.destination(), this.mob.getPos(), body, end,
+						this.mob.isOnGround(), baseOverlap, blockCollision, entityClear, floor, floorLoaded,
+						supportValid, getDebugStateKey());
+			}
 			// The previous actor has not yet physically vacated, or the terrain
 			// changed. Stop any older command rather than continue into that body.
 			stopOwnedPath();
