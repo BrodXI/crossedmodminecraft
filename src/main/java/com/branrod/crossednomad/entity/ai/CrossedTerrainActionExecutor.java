@@ -1893,6 +1893,10 @@ final class CrossedTerrainActionExecutor {
 								CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty()) {
 					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
 						beginPillarAbort(now);
+						// A real obstruction can first occur AFTER the builder commits
+						// its jump. Use that first physical veto to coordinate the
+						// actual bystanders before original 45-tick deadline expires.
+						CrossedPillarTraffic.blocked(this.mob, base, now);
 					} else {
 						yieldPlanForContention(now);
 					}
@@ -1909,6 +1913,7 @@ final class CrossedTerrainActionExecutor {
 							&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(world, base, placement, this.mob)
 							&& pillarPlacementOccupied(base)) {
 						beginPillarAbort(now);
+						CrossedPillarTraffic.blocked(this.mob, base, now);
 						return;
 					}
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
@@ -1939,6 +1944,10 @@ final class CrossedTerrainActionExecutor {
 			case ABORT_LANDING -> {
 				// No new jump or placement: gravity returns the actor to its original
 				// support. The usual claim, geometry and expected-state checks stay live.
+				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+						&& pillarPlacementOccupied(base)) {
+					CrossedPillarTraffic.blocked(this.mob, base, now);
+				}
 				steerToPillarCenter(base);
 				if (!this.mob.isOnGround()) { return; }
 				if (now > this.pillarObstructionDeadline || this.objective == null

@@ -138,7 +138,9 @@ final class CrossedPillarTraffic {
             if (!(at instanceof Crossed root) || !eligible(root, target)
                     || usedActors.contains(root.getUuid())) { continue; }
             ArrayList<Step> moves = new ArrayList<>();
-            HashSet<UUID> seen = new HashSet<>(usedActors);
+            // Earlier batches are excluded by `used` itself. Do not count
+            // those holders against this NEW chain's four-actor depth.
+            HashSet<UUID> seen = new HashSet<>();
             int[] budget = {MAX_SEARCH_NODES - searchVisits};
             if (seekVacancy(world, root, base, target, usedActors, occupiedStaging,
                     seen, moves, budget) && !moves.isEmpty()) {
@@ -186,8 +188,14 @@ final class CrossedPillarTraffic {
                         + Math.abs(next.getZ() - base.getZ());
                 if (!boundedCardinal(base, source, next) || next.equals(base) || reserved.contains(next)
                         || (outward == 1 && nextRadius <= currentRadius)
-                        || (outward == 0 && nextRadius > currentRadius)
-                        || !actor.getTraversalGoal().terrainSafeClaimVacancy(world, next, base)) { continue; }
+                        || (outward == 0 && nextRadius > currentRadius)) { continue; }
+                if (!CrossedTraversalGoal.reservePhysicalPillarProbe(actor, world)) {
+                    // Budget exhaustion is UNKNOWN, not permission to move
+                    // or to run an uncharged collision/world scan.
+                    budget[0] = 0;
+                    return false;
+                }
+                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, next, base)) { continue; }
                 Vec3d endCenter = Vec3d.ofBottomCenter(next);
                 Box end = actor.getBoundingBox().offset(endCenter.x - actor.getX(),
                         endCenter.y - actor.getY(), endCenter.z - actor.getZ());
@@ -198,15 +206,35 @@ final class CrossedPillarTraffic {
                     reversed.add(new Step(actor.getUuid(), source, next));
                     return true;
                 }
-                if (blockers.size() != 1 || reversed.size() + seen.size() >= MAX_CHAIN_ACTORS) { continue; }
-                Entity obstruction = blockers.get(0);
-                if (obstruction instanceof Crossed other && !seen.contains(other.getUuid())
-                        && !used.contains(other.getUuid()) && eligible(other, target)
-                        && seekVacancy(world, other, base, target, used, reserved,
-                                seen, reversed, budget)) {
+                if (blockers.isEmpty() || blockers.size() > 2
+                        || seen.size() + blockers.size() > MAX_CHAIN_ACTORS) { continue; }
+                // A destination cell can itself contain two overlapping real
+                // followers. Drain BOTH toward distinct free stands before
+                // ever asking the inner actor to take that occupied endpoint.
+                int before = reversed.size();
+                Set<UUID> beforeSeen = new HashSet<>(seen);
+                boolean allCleared = true;
+                for (Entity obstruction : blockers) {
+                    if (!(obstruction instanceof Crossed other) || seen.contains(other.getUuid())
+                            || used.contains(other.getUuid()) || !eligible(other, target)) {
+                        allCleared = false;
+                        break;
+                    }
+                    Set<BlockPos> forbidden = new HashSet<>(reserved);
+                    for (Step staged : reversed) { forbidden.add(staged.destination()); }
+                    if (!seekVacancy(world, other, base, target, used, forbidden,
+                            seen, reversed, budget)) {
+                        allCleared = false;
+                        break;
+                    }
+                }
+                if (allCleared && reversed.size() < MAX_CHAIN_ACTORS) {
                     reversed.add(new Step(actor.getUuid(), source, next));
                     return true;
                 }
+                while (reversed.size() > before) { reversed.remove(reversed.size() - 1); }
+                seen.clear();
+                seen.addAll(beforeSeen);
             }
         }
         seen.remove(actor.getUuid());
@@ -272,7 +300,14 @@ final class CrossedPillarTraffic {
         Chain chain = assignment.chain();
         Step step = chain.ordered.get(assignment.stage());
         if (assignment.stage() < chain.stage) {
-            return new Order(lease.base, step.source(), step.destination(), false); // Hold newly vacated staging space.
+            // A completed stage is a live physical position, not a completed
+            // checklist. Collision pressure can push that same real body BACK
+            // into its source or the claimed placement block. Reissue only
+            // a separately certified cardinal MOVE toward its old vacancy.
+            Vec3d center = Vec3d.ofBottomCenter(step.destination());
+            boolean stillVacant = actor.getPos().squaredDistanceTo(center) <= 0.16D
+                    && !actor.getBoundingBox().intersects(new Box(step.source()));
+            return new Order(lease.base, step.source(), step.destination(), !stillVacant);
         }
         if (assignment.stage() > chain.stage) {
             return new Order(lease.base, step.source(), actor.getBlockPos(), false); // Hold until real predecessor has moved.

@@ -1084,7 +1084,9 @@ public final class CrossedTraversalGoal extends Goal {
 						this.pendingAction != null, this.escalation.isConfirmed(),
 						next.kind() == TraversalObjective.Kind.PURSUIT
 								&& next.target() instanceof PlayerEntity player
-								&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player));
+								&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+                && this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+                && this.v3Route == null && !this.parkourRoute.isActive());
 				V3Selection v3Selection = terrainDue ? V3Selection.SKIPPED
 						: tryStartV3Route(world, next,
 								recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
@@ -3536,9 +3538,14 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		stopOwnedPath();
 		this.objective = next;
-		if (order.move() && (this.mob.getPos().squaredDistanceTo(
-				Vec3d.ofBottomCenter(order.source())) > 1.44D
-				|| !physicallySafeClaimVacancy(world, order.destination(), order.base()))) {
+		if (order.move() && this.mob.getPos().squaredDistanceTo(
+				Vec3d.ofBottomCenter(order.source())) > 1.44D) {
+			// The source has materially drifted, so this exact bounded chain
+			// is stale. Release it and let the owner select a NEW verified plan.
+			CrossedPillarTraffic.abandon(this.mob);
+			return false;
+		}
+		if (order.move() && !physicallySafeClaimVacancy(world, order.destination(), order.base())) {
 			// Another body still occupies the proposed vacancy, so HOLD rather
 			// than cause a collision or continue the previous navigation command.
 			this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
@@ -7088,6 +7095,19 @@ public final class CrossedTraversalGoal extends Goal {
 						this.mob.getBlockPos(), live.getEnd().getBlockPos(),
 						this.objective.position(), next.position(), now, this.nextProbeAt,
 						live.getLength() - live.getCurrentNodeIndex());
+	}
+
+	/** Charge every additional physical traffic geometry probe against the
+	 * existing 32-unit *server-wide* vanilla/terrain probe pool. The negative
+	 * actor key avoids appropriating the normal actor's FIFO probe ticket.
+	 * This never increases capacity or makes an UNKNOWN query into FAILED. */
+	static boolean reservePhysicalPillarProbe(Crossed actor, ServerWorld world) {
+		if (actor == null || world == null) { return false; }
+		long shared = world.getServer().getOverworld().getTime();
+		int trafficId = actor.getId() | Integer.MIN_VALUE;
+		return PROBE_BUDGETS.computeIfAbsent(world.getServer(),
+				ignored -> new TraversalProbeBudget(MAX_PROBES_PER_SERVER_TICK))
+				.acquire(trafficId, shared, 1, true, shared + 1L);
 	}
 
 	private boolean acquireProbe(ServerWorld world, long now, int cost, boolean invalidated) {
