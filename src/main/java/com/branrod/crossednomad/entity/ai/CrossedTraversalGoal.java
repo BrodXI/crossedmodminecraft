@@ -3477,7 +3477,8 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.pendingAction == null && !this.construction.isActive()
 				&& !this.breach.isActive() && !this.opening.isActive()
 				&& !this.waterExit.isActive() && this.v3Route == null
-				&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+				&& !this.parkourRoute.isActive() && !this.parkourReplay.isActive()
+				&& !this.movementKit.isActive()
 				&& !this.ownedTaskApproach && !this.ownedRangedReposition
 				&& (path == null || path.isFinished() || (this.ownedPath != null
 						&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
@@ -3531,7 +3532,8 @@ public final class CrossedTraversalGoal extends Goal {
 				|| next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
 				|| next.target() == null || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
 				|| this.pendingAction != null || this.waterExit.isActive() || this.v3Route != null
-				|| this.parkourReplay.isActive() || this.movementKit.isActive()
+				|| this.parkourRoute.isActive() || this.parkourReplay.isActive()
+				|| this.movementKit.isActive()
 				|| this.ownedTaskApproach || this.ownedRangedReposition
 				|| (live != null && !live.isFinished() && (this.ownedPath == null
 					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
