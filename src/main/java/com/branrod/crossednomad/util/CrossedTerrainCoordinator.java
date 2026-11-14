@@ -474,8 +474,10 @@ public final class CrossedTerrainCoordinator {
 			// construction traffic monopoly. This opt-out requires the caller's
 			// separately certified, non-empty safe natural route; null or empty
 			// evidence and every LIVE modification lease retain strict exclusion.
+			TerrainClaim ownerClaim = dimensionState.claim(route.owner());
 			if (route.actionType().equals(COMPLETED_ACTION)
-					&& remainingNaturalPath != null && !remainingNaturalPath.isEmpty()) {
+					&& remainingNaturalPath != null && !remainingNaturalPath.isEmpty()
+					&& (ownerClaim == null || !isRouteModification(ownerClaim.actionType()))) {
 				continue;
 			}
 			if (remainingNaturalPath == null

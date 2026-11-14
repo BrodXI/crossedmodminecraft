@@ -863,6 +863,14 @@ final class CrossedTerrainCoordinatorIndexTest {
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, adjacent, objective, target, List.of()),
 				"empty evidence never bypasses a completed construction footprint");
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, support, support.up(), objective, target,
+				"PILLAR_UP", group, owner, 120L, state.nextClaimSequence()));
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target,
+				List.of(support.add(-1, 0, 0), support)),
+				"a LIVE exact mutation claim must still protect its cells even during completed-route handoff");
+		state.removeClaim(owner);
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, support.add(6, 0, 0), objective, target),
 				"the last cell within a completed route's six-block footprint stays protected");
