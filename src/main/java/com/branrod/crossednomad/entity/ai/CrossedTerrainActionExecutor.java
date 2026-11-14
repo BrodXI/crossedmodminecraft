@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -1746,6 +1747,14 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		BlockState existing = world.getBlockState(base);
+		if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug") && now % 8L == 0L) {
+			CrossedNomad.LOGGER.info(
+					"[W11PillarPhase] tick={} mob={} uuid={} phase={} centeredSq={} occupied={} grounded={} pos={} base={} expires={} obstructionDeadline={} claimed={} decision={}",
+					now, this.mob.getId(), this.mob.getUuid(), this.pillarPhase,
+					squaredHorizontalDistanceToCenter(base), pillarPlacementOccupied(base),
+					this.mob.isOnGround(), this.mob.getPos(), base, this.actionExpiresAt,
+					this.pillarObstructionDeadline, this.claimedActionIndex == this.actionIndex, this.lastDecision);
+		}
 
 		if (isStableSupport(existing, base)) {
 			if (!isAtStand(stand) && waitForDynamicObstacle(stand, now)) {
@@ -2837,6 +2846,14 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private void invalidatePlan(ActionInvalidation invalidation, long now) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[W11ExecutorInvalidation] tick={} mob={} invalidation={} phase={} decision={} pos={} action={}",
+					now, this.mob.getId(), invalidation, this.pillarPhase, this.lastDecision,
+					this.mob.getPos(), this.plan == null || this.actionIndex < 0
+							|| this.actionIndex >= this.plan.actions().size()
+							? "none" : this.plan.actions().get(this.actionIndex));
+		}
 		this.lastInvalidation = invalidation;
 		this.lastInvalidationAt = now;
 		if (!invalidation.learnsAction()) {
@@ -2850,6 +2867,13 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private void yieldPlanForContention(long now) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
+			CrossedNomad.LOGGER.info(
+					"[W11ExecutorYield] tick={} mob={} phase={} decision={} pos={} action={}",
+					now, this.mob.getId(), this.pillarPhase, this.lastDecision, this.mob.getPos(),
+					this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()
+							? "none" : this.plan.actions().get(this.actionIndex));
+		}
 		long jitter = Math.floorMod(this.mob.getId(), 7);
 		this.nextPlanAt = Math.max(
 				this.nextPlanAt,
