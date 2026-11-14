@@ -157,14 +157,24 @@ final class CrossedElevatedPartialStallWatchTest {
 	}
 
 	@Test
-	void elevatedPathFrontierAndFreshAscentAreNotStalledJustBecauseTerminalIsLow() {
+	void unreachedHighNodeCannotSuppressActualGroundedPlateauForever() {
 		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
 		Vec3d low = new Vec3d(2.5D, 65.0D, 2.5D);
-		for (int tick = 0; tick <= 200; tick += 10) {
+		for (int tick = 0; tick < 80; tick += 10) {
 			assertFalse(watch.rejectLowerPartial(PLAYER, low, PLAYER_ON_CROWN,
-					PARTIAL_BELOW_CROWN, 6, 70, tick),
-					"a certified path with an intermediate climb must remain usable");
+					PARTIAL_BELOW_CROWN, 6, 68, tick),
+					"a terrain-safe but not reached high node keeps the original 80-tick grace");
 		}
+		assertTrue(watch.rejectLowerPartial(PLAYER, low, PLAYER_ON_CROWN,
+				PARTIAL_BELOW_CROWN, 6, 68, 80L),
+				"an unreached high node cannot be counted as real progress after 80 ticks");
+		assertTrue(watch.consumeNewStall(),
+				"the first new failed probe resets older construction escalation");
+		assertFalse(watch.rejectLowerPartial(PLAYER, low.add(0.0D, 1.0D, 0.0D),
+				PLAYER_ON_CROWN, PARTIAL_BELOW_CROWN, 6, 68, 90L),
+				"one real grounded-block gain clears the prior future-node plateau");
+		assertFalse(watch.suppressesHorizontalProgress(PLAYER, low.add(0.0D, 1.0D, 0.0D),
+				PLAYER_ON_CROWN, true, 90L));
 	}
 
 	@Test
