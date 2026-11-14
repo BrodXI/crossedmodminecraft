@@ -170,6 +170,16 @@ final class CrossedPillarTraffic {
                 && Math.abs(to.getX() - base.getX()) + Math.abs(to.getZ() - base.getZ()) <= 4;
     }
 
+    /** Preserve the actor's real lateral offset: a cardinal escape must not
+     * steer diagonally TOWARD another still-overlapping real body just to
+     * center an arbitrary block. The actual move remains real MoveControl. */
+    static Vec3d axisAlignedTarget(Vec3d position, BlockPos source, BlockPos destination) {
+        if (source.getX() != destination.getX()) {
+            return new Vec3d(destination.getX() + 0.5D, position.y, position.z);
+        }
+        return new Vec3d(position.x, position.y, destination.getZ() + 0.5D);
+    }
+
     private static boolean seekVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
             Set<UUID> used, Set<BlockPos> reserved, Set<UUID> seen,
             List<Step> reversed, int[] budget) {
@@ -196,13 +206,13 @@ final class CrossedPillarTraffic {
                     return false;
                 }
                 if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, next, base)) { continue; }
-                Vec3d endCenter = Vec3d.ofBottomCenter(next);
+                Vec3d endCenter = axisAlignedTarget(actor.getPos(), source, next);
                 Box end = actor.getBoundingBox().offset(endCenter.x - actor.getX(),
                         endCenter.y - actor.getY(), endCenter.z - actor.getZ());
                 List<Entity> blockers = world.getOtherEntities(actor, end,
                         other -> other.isAlive() && other.getBoundingBox().intersects(end));
                 if (blockers.isEmpty()) {
-                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, next, base)) { continue; }
+                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, source, next, base)) { continue; }
                     reversed.add(new Step(actor.getUuid(), source, next));
                     return true;
                 }
@@ -300,20 +310,20 @@ final class CrossedPillarTraffic {
         Chain chain = assignment.chain();
         Step step = chain.ordered.get(assignment.stage());
         if (assignment.stage() < chain.stage) {
-            // A completed stage is a live physical position, not a completed
-            // checklist. Collision pressure can push that same real body BACK
-            // into its source or the claimed placement block. Reissue only
-            // a separately certified cardinal MOVE toward its old vacancy.
-            Vec3d center = Vec3d.ofBottomCenter(step.destination());
-            boolean stillVacant = actor.getPos().squaredDistanceTo(center) <= 0.16D
-                    && !actor.getBoundingBox().intersects(new Box(step.source()));
-            return new Order(lease.base, step.source(), step.destination(), !stillVacant);
+            // A finished mover may be shoved farther OUT by actual vanilla
+            // collision. That is still a real vacancy, not a reason to drag it
+            // back toward its source or abort every other actor's lease.
+            // Re-arm only when its actual body reoccupies the old source/base.
+            boolean sourceStillClear = !actor.getBoundingBox().intersects(new Box(step.source()))
+                    && !actor.getBoundingBox().intersects(new Box(lease.base));
+            return sourceStillClear
+                    ? new Order(lease.base, step.source(), actor.getBlockPos(), false)
+                    : new Order(lease.base, step.source(), step.destination(), true);
         }
         if (assignment.stage() > chain.stage) {
             return new Order(lease.base, step.source(), actor.getBlockPos(), false); // Hold until real predecessor has moved.
         }
-        Vec3d center = Vec3d.ofBottomCenter(step.destination());
-        if (actor.getPos().squaredDistanceTo(center) <= 0.09D
+        if (actor.getBlockPos().equals(step.destination())
                 && !actor.getBoundingBox().intersects(new Box(step.source()))) {
             chain.stage++;
             if (actor.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))

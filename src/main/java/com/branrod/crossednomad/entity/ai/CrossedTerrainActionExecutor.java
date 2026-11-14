@@ -1945,6 +1945,10 @@ final class CrossedTerrainActionExecutor {
 				// No new jump or placement: gravity returns the actor to its original
 				// support. The usual claim, geometry and expected-state checks stay live.
 				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+						&& this.pillarObstructionDeadline > 0L
+						&& now <= this.pillarObstructionDeadline
+						&& this.objective != null && this.objective.target() == this.mob.getTarget()
+						&& this.mob.isValidLiveTarget(this.mob.getTarget())
 						&& pillarPlacementOccupied(base)) {
 					CrossedPillarTraffic.blocked(this.mob, base, now);
 				}

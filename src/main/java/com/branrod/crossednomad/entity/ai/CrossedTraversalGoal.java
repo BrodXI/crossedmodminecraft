@@ -3495,13 +3495,16 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/** Exact endpoint plus full physical swept-body certificate at MOVE time. */
-	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos destination, BlockPos base) {
-		if (!certifyPillarClearance(world, destination, base)) { return false; }
-		Vec3d center = Vec3d.ofBottomCenter(destination);
+	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
+		if (!certifyPillarClearance(world, destination, base, false)) { return false; }
+		Vec3d center = CrossedPillarTraffic.axisAlignedTarget(this.mob.getPos(), source, destination);
 		Box from = this.mob.getBoundingBox().contract(0.001D);
 		Box to = from.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
 		Box swept = from.union(to);
+		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()
+				|| !world.doesNotIntersectEntities(this.mob,
+						net.minecraft.util.shape.VoxelShapes.cuboid(to))) { return false; }
 		for (net.minecraft.entity.Entity other : world.getOtherEntities(this.mob, swept,
 				entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
 			if (!separatingAlreadyOverlappingBody(from, to, other.getBoundingBox())) {
@@ -3545,13 +3548,14 @@ public final class CrossedTraversalGoal extends Goal {
 			CrossedPillarTraffic.abandon(this.mob);
 			return false;
 		}
-		if (order.move() && !physicallySafeClaimVacancy(world, order.destination(), order.base())) {
+		if (order.move() && !physicallySafeClaimVacancy(world, order.source(), order.destination(), order.base())) {
 			// Another body still occupies the proposed vacancy, so HOLD rather
 			// than cause a collision or continue the previous navigation command.
 			this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
 			return true;
 		}
-		Vec3d center = order.move() ? Vec3d.ofBottomCenter(order.destination()) : this.mob.getPos();
+		Vec3d center = order.move() ? CrossedPillarTraffic.axisAlignedTarget(
+				this.mob.getPos(), order.source(), order.destination()) : this.mob.getPos();
 		this.mob.getMoveControl().moveTo(center.x, center.y, center.z, order.move() ? 0.8D : 0.0D);
 		this.nextProbeAt = 0L;
 		return true;

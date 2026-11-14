@@ -1,12 +1,25 @@
 package com.branrod.crossednomad.entity.ai;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarTrafficTest {
+    @Test
+    void axisAlignedMovePreservesPerpendicularPhysicalSeparation() {
+        Vec3d from = new Vec3d(10.18D, 5.0D, 20.81D);
+        BlockPos base = new BlockPos(10, 5, 20);
+        Vec3d west = CrossedPillarTraffic.axisAlignedTarget(from, base, base.west());
+        assertEquals(9.5D, west.x);
+        assertEquals(from.z, west.z, "west MOVE must not steer back into a north/south neighbor");
+        Vec3d south = CrossedPillarTraffic.axisAlignedTarget(from, base, base.south());
+        assertEquals(from.x, south.x, "south MOVE must not recenter toward an east/west neighbor");
+        assertEquals(21.5D, south.z);
+    }
     @Test
     void supportedVacancyTopologyCannotSkipCellsOrInventAerialMovement() {
         BlockPos base = new BlockPos(-17_345_678, -58, 11_234_567);
