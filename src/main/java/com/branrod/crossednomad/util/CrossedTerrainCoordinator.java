@@ -470,6 +470,14 @@ public final class CrossedTerrainCoordinator {
 					|| !routesShareObjective(route, objective, objectiveToken)) {
 				continue;
 			}
+			// A completed paid support is traversable terrain, not an ongoing
+			// construction traffic monopoly. This opt-out requires the caller's
+			// separately certified, non-empty safe natural route; null or empty
+			// evidence and every LIVE modification lease retain strict exclusion.
+			if (route.actionType().equals(COMPLETED_ACTION)
+					&& remainingNaturalPath != null && !remainingNaturalPath.isEmpty()) {
+				continue;
+			}
 			if (remainingNaturalPath == null
 					? routesShareCorridor(route, actorPos, actorPos, route.corridorRadius())
 					: remainingPathSharesRouteCorridor(route, remainingNaturalPath)

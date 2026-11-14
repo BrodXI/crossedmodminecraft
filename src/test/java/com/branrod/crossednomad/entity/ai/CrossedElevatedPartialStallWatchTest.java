@@ -157,14 +157,23 @@ final class CrossedElevatedPartialStallWatchTest {
 	}
 
 	@Test
-	void elevatedPathFrontierAndFreshAscentAreNotStalledJustBecauseTerminalIsLow() {
+	void unreachedFutureHighNodeCannotHideEightyTicksOfGroundedHeightStagnation() {
 		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
 		Vec3d low = new Vec3d(2.5D, 65.0D, 2.5D);
-		for (int tick = 0; tick <= 200; tick += 10) {
+		for (int tick = 0; tick < 80; tick += 10) {
 			assertFalse(watch.rejectLowerPartial(PLAYER, low, PLAYER_ON_CROWN,
-					PARTIAL_BELOW_CROWN, 6, 70, tick),
-					"a certified path with an intermediate climb must remain usable");
+					PARTIAL_BELOW_CROWN, 6, 68, tick),
+					"a fresh safe rising suffix still receives the original full grace window");
 		}
+		assertTrue(watch.rejectLowerPartial(PLAYER, low, PLAYER_ON_CROWN,
+				PARTIAL_BELOW_CROWN, 6, 68, 80L),
+				"an UNREACHED high node must not mask a sustained real Y plateau");
+		assertTrue(watch.consumeNewStall(), "new veto still resets old mutation escalation");
+		// Actual grounded ascent, unlike a future path node, retires stale evidence.
+		assertFalse(watch.rejectLowerPartial(PLAYER, low.add(0, 1, 0), PLAYER_ON_CROWN,
+				PARTIAL_BELOW_CROWN, 6, 68, 90L));
+		assertFalse(watch.suppressesHorizontalProgress(
+				PLAYER, low.add(0, 1, 0), PLAYER_ON_CROWN, true, 90L));
 	}
 
 	@Test

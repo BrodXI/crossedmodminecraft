@@ -855,7 +855,14 @@ final class CrossedTerrainCoordinatorIndexTest {
 
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, adjacent, objective, target),
-				"the paid support footprint still protects nearby followers");
+				"the paid support footprint still protects nearby followers without a certified route");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target,
+				List.of(support.add(-2, 0, 0), support.add(-1, 0, 0), support)),
+				"an independently certified natural path may reuse real completed supports");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target, List.of()),
+				"empty evidence never bypasses a completed construction footprint");
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, support.add(6, 0, 0), objective, target),
 				"the last cell within a completed route's six-block footprint stays protected");

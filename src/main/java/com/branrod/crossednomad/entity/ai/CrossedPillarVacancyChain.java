@@ -146,7 +146,10 @@ final class CrossedPillarVacancyChain {
                     center.z - actor.getZ());
             List<Entity> atEnd = world.getOtherEntities(actor, end,
                     entity -> entity.isAlive() && entity.getBoundingBox().intersects(end));
-            if (atEnd.isEmpty()) {
+            if (atEnd.isEmpty()
+                    && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
+                // Two branches can see the same empty cell before either moves.
+                // One actual vacant staging space can be reserved only once.
                 reverse.add(new Step(actor.getUuid(), source, destination));
                 return true;
             }

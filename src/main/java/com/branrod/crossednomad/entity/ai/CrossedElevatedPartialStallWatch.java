@@ -25,7 +25,6 @@ final class CrossedElevatedPartialStallWatch {
 	private static final double MAX_HORIZONTAL_DISTANCE_SQUARED = 8.0D * 8.0D;
 	private static final double MAX_TARGET_STEP_SQUARED = 7.0D * 7.0D;
 	private static final double MAX_TARGET_STEP_Y = 2.5D;
-	private static final double PATH_RISE_LOOKAHEAD = 1.6D;
 	private static final double GENUINE_ASCENT = 0.9D;
 	private static final int RECENT_TERMINAL_SLOTS = 16;
 	private static final int MIN_REPEATED_TERMINALS = 2;
@@ -50,7 +49,10 @@ final class CrossedElevatedPartialStallWatch {
 				|| player.y - actor.y < MIN_TARGET_ABOVE
 				|| player.y - partialTerminal.getY() < MIN_TERMINAL_BELOW_TARGET
 				|| player.y - maximumPathNodeY < MIN_TERMINAL_BELOW_TARGET
-				|| maximumPathNodeY - actor.y >= PATH_RISE_LOOKAHEAD
+				// A high node many waypoints ahead is a *hypothetical* route, not
+				// observed ascent. Keep the 80-tick, 4-fresh-probe, repeated
+				// terminal and live-player safeguards; only actual actor Y gain
+				// (below) resets the plateau. No terrain action is authorized here.
 				|| remainingPathNodes > MAX_NEAR_PARTIAL_NODES || remainingPathNodes <= 0
 				|| horizontalSeparationSquared(actor, player) > MAX_HORIZONTAL_DISTANCE_SQUARED) {
 			clear();
