@@ -170,9 +170,16 @@ final class CrossedPillarTraffic {
             HashSet<UUID> seen = new HashSet<>();
             int[] budget = {MAX_SEARCH_NODES - searchVisits};
             int remainingActors = MAX_TOTAL_ACTORS - usedActors.size();
-            if (seekVacancy(world, root, base, target, usedActors, occupiedStaging,
-                    seen, moves, budget, remainingActors, trace)
-                    && !moves.isEmpty() && withinTotalActorLimit(usedActors.size(), moves.size())) {
+            boolean foundVacancy = seekVacancy(world, root, base, target, usedActors, occupiedStaging,
+                    seen, moves, budget, remainingActors, trace);
+            boolean acceptedChain = foundVacancy && !moves.isEmpty()
+                    && withinTotalActorLimit(usedActors.size(), moves.size());
+            if (trace != null) {
+                trace.add("root-result:actor=" + root.getUuid() + ":found=" + foundVacancy
+                        + ":steps=" + moves.size() + ":accepted=" + acceptedChain
+                        + ":budgetRemaining=" + budget[0]);
+            }
+            if (acceptedChain) {
                 Chain chain = new Chain(moves);
                 lease.chains.add(chain);
                 for (int i = 0; i < chain.ordered.size(); i++) {
@@ -185,8 +192,9 @@ final class CrossedPillarTraffic {
             searchVisits += MAX_SEARCH_NODES - searchVisits - budget[0];
         }
         if (traceEnabled) {
-            CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={}",
-                    now, builder.getUuid(), base, atBase.size(), lease.chains.size(), usedActors.size(), searchVisits);
+            CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={} trace={}",
+                    now, builder.getUuid(), base, atBase.size(), lease.chains.size(), usedActors.size(),
+                    searchVisits, trace.summary());
             if (lease.chains.isEmpty()) {
                 // This reports only observations and decisions from the bounded
                 // search above. It must never perform a second collision probe.
