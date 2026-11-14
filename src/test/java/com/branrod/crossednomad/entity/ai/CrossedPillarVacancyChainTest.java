@@ -1,5 +1,6 @@
-package com.branrod.crossednomad.entity.ai;
+﻿package com.branrod.crossednomad.entity.ai;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -9,6 +10,20 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarVacancyChainTest {
+    @Test
+    void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
+        long obstructionStartedAt = 1_004L;
+        long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;
+        long replacementLeaseExpiresAt = firstLeaseExpiresAt + CrossedPillarVacancyChain.LEASE_TICKS;
+        long obstructionDeadline = obstructionStartedAt
+                + CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS;
+
+        assertEquals(42L, CrossedPillarVacancyChain.LEASE_TICKS);
+        assertEquals(90L, CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS);
+        assertTrue(obstructionDeadline >= replacementLeaseExpiresAt + 6L,
+                "one expired 42-tick vacancy plan must not leave only three ticks for its replacement");
+    }
+
     @Test
     void partialRealSidestepMayFreeSourceWithoutReachingArbitraryCenter() {
         BlockPos source = new BlockPos(0, 65, 0), target = source.east();

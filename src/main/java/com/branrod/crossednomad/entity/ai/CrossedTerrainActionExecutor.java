@@ -1969,7 +1969,7 @@ final class CrossedTerrainActionExecutor {
 
 	private void beginPillarObstruction(long now) {
 		if (this.pillarObstructionDeadline == 0L) {
-			this.pillarObstructionDeadline = now + ACTION_CLAIM_WAIT_TICKS;
+			this.pillarObstructionDeadline = now + CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS;
 			this.actionExpiresAt = Math.max(this.actionExpiresAt, this.pillarObstructionDeadline);
 			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 		}
