@@ -3480,10 +3480,10 @@ public final class CrossedTraversalGoal extends Goal {
 				&& !this.parkourRoute.isActive() && !this.parkourReplay.isActive()
 				&& !this.movementKit.isActive()
 				&& !this.ownedTaskApproach && !this.ownedRangedReposition
-				&& (path == null || path.isFinished() || (this.ownedPath != null
-						&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
-						&& request.crossedNomad$getRequestRevision() == this.ownedRequest
-						&& !path.reachesTarget()));
+				// A certified, even partial, owned natural path is real forward
+				// progress; never hijack it to manufacture a vacancy. The actual
+				// blocked-pillar traces show idle pathDone=true bystanders.
+				&& (path == null || path.isFinished());
 	}
 
 	/** Geometry-only certificate for planning a still-occupied endpoint in a chain. */
