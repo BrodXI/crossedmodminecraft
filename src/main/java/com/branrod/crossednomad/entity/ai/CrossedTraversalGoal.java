@@ -1156,6 +1156,15 @@ public final class CrossedTraversalGoal extends Goal {
                         && fresh != null && fresh.getEnd() != null && !fresh.reachesTarget()
                         && isSafe(fresh) && highestRemainingPathNodeY(fresh) < next.position().getY()
                         && !isConstructionContinuation(fresh, this.constructionContinuationStand)
+                        // Existing paid stair recovery has precedence over a
+                        // fresh alternative; do not invalidate its real source.
+                        && !liveFrontWallStair(next, now)
+                        // A builder already owning this approach must keep its
+                        // guaranteed 4/32 planner share. The later terrain
+                        // arbitration would yield anyway, so skip this costly
+                        // alternate certification before taking an admission.
+                        && !CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                                this.mob, next.position(), next.token())
                         && hasNearbyNamedPursuitCrowd(world, next)) {
                     frontWallPlan = certifyFailedProbeFrontWallCrown(world, next, now);
                     if (frontWallPlan != null) {
