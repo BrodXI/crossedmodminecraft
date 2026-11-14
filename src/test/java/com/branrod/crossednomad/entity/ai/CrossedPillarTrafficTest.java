@@ -41,6 +41,28 @@ final class CrossedPillarTrafficTest {
     }
 
     @Test
+    void stageCannotFinishWhileRealLowerTorsoStillOccupiesUpperClaim() {
+        BlockPos claim = new BlockPos(0, 64, 0);
+        BlockPos source = new BlockPos(1, 63, 1);
+        // Feet have already crossed into destination (0,63,1), leaving the
+        // old source cube, but the 1.95-high torso still intersects (0,64,0).
+        Box torsoStillInClaim = new Box(0.2D, 63.0D, 0.72D,
+                0.8D, 64.95D, 1.32D);
+        assertFalse(torsoStillInClaim.intersects(new Box(source)));
+        assertFalse(CrossedPillarTraffic.vacatedSourceAndClaim(torsoStillInClaim, source, claim),
+                "destination cell arrival must not advance a stage while upper claim is body-blocked");
+
+        Box fullyOutside = torsoStillInClaim.offset(0.0D, 0.0D, 0.6D);
+        assertTrue(CrossedPillarTraffic.vacatedSourceAndClaim(fullyOutside, source, claim),
+                "only the actually cleared, supported cardinal endpoint can advance a stage");
+
+        Box stillOccupiesSource = new Box(0.85D, 63.0D, 1.25D,
+                1.45D, 64.95D, 1.85D);
+        assertFalse(CrossedPillarTraffic.vacatedSourceAndClaim(stillOccupiesSource, source, claim),
+                "clearing the claim alone cannot advance a chain before its previous cell is free");
+    }
+
+    @Test
     void completedBatchesCannotOverfillTwelveBodyBound() {
         assertTrue(CrossedPillarTraffic.withinTotalActorLimit(0, 4));
         assertTrue(CrossedPillarTraffic.withinTotalActorLimit(10, 2));

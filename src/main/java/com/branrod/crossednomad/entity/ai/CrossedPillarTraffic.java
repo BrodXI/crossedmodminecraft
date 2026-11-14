@@ -219,6 +219,13 @@ final class CrossedPillarTraffic {
         return !actualEndpoint.intersects(new Box(base).expand(0.02D));
     }
 
+    /** A vacancy stage is physically finished only when the entire live body
+     * clears both its previous source cell and the claimed construction cube.
+     * Reaching a destination BlockPos alone can leave a lower torso inside it. */
+    static boolean vacatedSourceAndClaim(Box body, BlockPos source, BlockPos base) {
+        return !body.intersects(new Box(source)) && clearsClaimBox(body, base);
+    }
+
     private static boolean seekVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
             Set<UUID> used, Set<BlockPos> reserved, Set<UUID> seen,
             List<Step> reversed, int[] budget, int remainingActors) {
@@ -358,8 +365,8 @@ final class CrossedPillarTraffic {
             // collision. That is still a real vacancy, not a reason to drag it
             // back toward its source or abort every other actor's lease.
             // Re-arm only when its actual body reoccupies the old source/base.
-            boolean sourceStillClear = !actor.getBoundingBox().intersects(new Box(step.source()))
-                    && !actor.getBoundingBox().intersects(new Box(lease.base));
+            boolean sourceStillClear = vacatedSourceAndClaim(
+                    actor.getBoundingBox(), step.source(), lease.base);
             return sourceStillClear
                     ? new Order(lease.base, step.source(), actor.getBlockPos(), false)
                     : new Order(lease.base, step.source(), step.destination(), true);
@@ -368,7 +375,7 @@ final class CrossedPillarTraffic {
             return new Order(lease.base, step.source(), actor.getBlockPos(), false); // Hold until real predecessor has moved.
         }
         if (actor.getBlockPos().equals(step.destination())
-                && !actor.getBoundingBox().intersects(new Box(step.source()))) {
+                && vacatedSourceAndClaim(actor.getBoundingBox(), step.source(), lease.base)) {
             chain.stage++;
             if (actor.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))
                 CrossedNomad.LOGGER.info("[P43MultiRootMove] tick={} owner={} actor={} stage={}/{} source={} target={}",
