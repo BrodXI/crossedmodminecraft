@@ -3435,7 +3435,15 @@ public final class CrossedTraversalGoal extends Goal {
 		if (!CrossedTerrainCoordinator.isLivePillarClearance(this.mob, this.pillarClearance)) {
 			clearPillarClearance();
 			this.pillarClearance = CrossedTerrainCoordinator.findPillarClearance(this.mob);
-			if (this.pillarClearance == null) { return false; }
+			if (this.pillarClearance == null) {
+				if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")
+						&& now % 16L == 0L) {
+					CrossedNomad.LOGGER.info(
+							"[W11Clearance] tick={} mob={} state=no-live-pillar-claim pos={} target={}",
+							now, this.mob.getId(), this.mob.getPos(), next.position());
+				}
+				return false;
+			}
 			this.pillarClearanceUntil = now + 45L;
 		}
 		if (now >= this.pillarClearanceUntil) { return false; }
@@ -3455,6 +3463,14 @@ public final class CrossedTraversalGoal extends Goal {
 					bestDistance = distance;
 				}
 			}
+		}
+		if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")
+				&& now % 8L == 0L) {
+			CrossedNomad.LOGGER.info(
+					"[W11Clearance] tick={} mob={} state={} base={} destination={} pos={} expires={}",
+					now, this.mob.getId(),
+					this.pillarClearanceDestination == null ? "blocked-all-exits" : "steer",
+					base, this.pillarClearanceDestination, this.mob.getPos(), this.pillarClearanceUntil);
 		}
 		if (this.pillarClearanceDestination == null) { return false; }
 		stopOwnedPath();
