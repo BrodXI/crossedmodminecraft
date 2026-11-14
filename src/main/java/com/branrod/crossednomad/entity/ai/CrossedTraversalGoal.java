@@ -3462,6 +3462,24 @@ public final class CrossedTraversalGoal extends Goal {
 	/** Only this Goal commands the follower's own grounded MoveControl. */
 	private boolean tickPillarClearance(ServerWorld world, TraversalObjective next, long now) {
 		Path live = this.mob.getNavigation().getCurrentPath();
+		// Opt-in real-crowd observation. Never alters movement or plan selection.
+		if (this.mob.getCommandTags().contains("crossed_nomad.p43_blocker_trace") && now % 10L == 0L) {
+			CrossedTerrainCoordinator.PillarClearance trace = CrossedTerrainCoordinator.findPillarClearance(this.mob);
+			if (trace != null) {
+				boolean pathGate = live != null && !live.isFinished() && (this.ownedPath == null
+						|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+						|| request.crossedNomad$getRequestRevision() != this.ownedRequest
+						|| live.reachesTarget());
+				CrossedNomad.LOGGER.info("[P43ClearanceGate] tick={} actor={} leaseOwner={} base={} pending={} grounded={} pathGate={} pathDone={} reaches={} ownedPath={} ownedTaskApproach={} ownedRanged={} v3={} parked={} movement={} water={} currentClearance={}",
+						now, this.mob.getUuid(), trace.owner(), trace.base(),
+						this.pendingAction != null, this.mob.isOnGround(), pathGate,
+						live == null || live.isFinished(), live != null && live.reachesTarget(),
+						this.ownedPath != null, this.ownedTaskApproach,
+						this.ownedRangedReposition, this.v3Route != null,
+						this.parkourReplay.isActive(), this.movementKit.isActive(),
+						this.waterExit.isActive(), this.pillarClearanceDestination);
+			}
+		}
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
 				|| next.target() == null || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
@@ -3499,7 +3517,13 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 			}
 		}
-		if (this.pillarClearanceDestination == null) { return false; }
+		if (this.pillarClearanceDestination == null) {
+			if (this.mob.getCommandTags().contains("crossed_nomad.p43_blocker_trace") && now % 10L == 0L) {
+				CrossedNomad.LOGGER.info("[P43ClearanceNoExit] tick={} actor={} base={} x={} z={}",
+						now, this.mob.getUuid(), base, this.mob.getX(), this.mob.getZ());
+			}
+			return false;
+		}
 		stopOwnedPath();
 		this.objective = next;
 		Vec3d center = Vec3d.ofBottomCenter(this.pillarClearanceDestination);
