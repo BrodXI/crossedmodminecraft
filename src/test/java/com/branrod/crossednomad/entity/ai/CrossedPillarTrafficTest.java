@@ -21,6 +21,17 @@ final class CrossedPillarTrafficTest {
         assertEquals(21.5D, south.z);
     }
     @Test
+    void completedBatchesCannotOverfillTwelveBodyBound() {
+        assertTrue(CrossedPillarTraffic.withinTotalActorLimit(0, 4));
+        assertTrue(CrossedPillarTraffic.withinTotalActorLimit(10, 2));
+        assertTrue(CrossedPillarTraffic.withinTotalActorLimit(11, 1));
+        assertFalse(CrossedPillarTraffic.withinTotalActorLimit(11, 2));
+        assertFalse(CrossedPillarTraffic.withinTotalActorLimit(10, 3));
+        assertFalse(CrossedPillarTraffic.withinTotalActorLimit(12, 1));
+        assertFalse(CrossedPillarTraffic.withinTotalActorLimit(0, 0));
+    }
+
+    @Test
     void supportedVacancyTopologyCannotSkipCellsOrInventAerialMovement() {
         BlockPos base = new BlockPos(-17_345_678, -58, 11_234_567);
         assertTrue(CrossedPillarTraffic.boundedCardinal(base, base, base.west()));

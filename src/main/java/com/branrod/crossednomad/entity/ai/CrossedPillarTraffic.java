@@ -142,8 +142,10 @@ final class CrossedPillarTraffic {
             // those holders against this NEW chain's four-actor depth.
             HashSet<UUID> seen = new HashSet<>();
             int[] budget = {MAX_SEARCH_NODES - searchVisits};
+            int remainingActors = MAX_TOTAL_ACTORS - usedActors.size();
             if (seekVacancy(world, root, base, target, usedActors, occupiedStaging,
-                    seen, moves, budget) && !moves.isEmpty()) {
+                    seen, moves, budget, remainingActors)
+                    && !moves.isEmpty() && withinTotalActorLimit(usedActors.size(), moves.size())) {
                 Chain chain = new Chain(moves);
                 lease.chains.add(chain);
                 for (int i = 0; i < chain.ordered.size(); i++) {
@@ -159,6 +161,12 @@ final class CrossedPillarTraffic {
             CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={}",
                     now, builder.getUuid(), base, atBase.size(), lease.chains.size(), usedActors.size(), searchVisits);
         if (!lease.chains.isEmpty()) { state.ownerLeases.put(lease.owner, lease); }
+    }
+
+    /** Never enroll a 13th distinct body, even across separate claim batches. */
+    static boolean withinTotalActorLimit(int alreadyAssigned, int newActors) {
+        return alreadyAssigned >= 0 && newActors > 0
+                && alreadyAssigned <= MAX_TOTAL_ACTORS - newActors;
     }
 
     /** Pure bounded cardinal topology; does not invent diagonal/vertical hops. */
@@ -182,8 +190,8 @@ final class CrossedPillarTraffic {
 
     private static boolean seekVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
             Set<UUID> used, Set<BlockPos> reserved, Set<UUID> seen,
-            List<Step> reversed, int[] budget) {
-        if (budget[0]-- <= 0 || seen.size() >= MAX_TOTAL_ACTORS
+            List<Step> reversed, int[] budget, int remainingActors) {
+        if (budget[0]-- <= 0 || seen.size() >= Math.min(MAX_CHAIN_ACTORS, remainingActors)
                 || !eligible(actor, target) || used.contains(actor.getUuid())
                 || !seen.add(actor.getUuid()) || actor.getBlockPos().getY() != base.getY()
                 || reversed.size() >= MAX_CHAIN_ACTORS) { return false; }
@@ -217,7 +225,7 @@ final class CrossedPillarTraffic {
                     return true;
                 }
                 if (blockers.isEmpty() || blockers.size() > 2
-                        || seen.size() + blockers.size() > MAX_CHAIN_ACTORS) { continue; }
+                        || seen.size() + blockers.size() > Math.min(MAX_CHAIN_ACTORS, remainingActors)) { continue; }
                 // A destination cell can itself contain two overlapping real
                 // followers. Drain BOTH toward distinct free stands before
                 // ever asking the inner actor to take that occupied endpoint.
@@ -233,7 +241,7 @@ final class CrossedPillarTraffic {
                     Set<BlockPos> forbidden = new HashSet<>(reserved);
                     for (Step staged : reversed) { forbidden.add(staged.destination()); }
                     if (!seekVacancy(world, other, base, target, used, forbidden,
-                            seen, reversed, budget)) {
+                            seen, reversed, budget, remainingActors)) {
                         allCleared = false;
                         break;
                     }
