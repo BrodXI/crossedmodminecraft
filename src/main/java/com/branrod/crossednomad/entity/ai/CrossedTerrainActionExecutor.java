@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -280,19 +281,52 @@ final class CrossedTerrainActionExecutor {
 		this.permit = null;
 	}
 
+	private boolean rejectP43ServiceValidity(long now, TerrainAction action, String reason) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+			CrossedNomad.LOGGER.info(
+					"[P43ExactServiceInvalid] tick={} mob={} uuid={} reason={} mode={} action={} planExpiresAt={} actionExpiresAt={} initializedActionIndex={} claimedActionIndex={} nextClaimRefreshAt={} pillarPhase={} pillarObstructionDeadline={} planObjective={} planToken={} currentObjective={}",
+				now, this.mob.getId(), this.mob.getUuid(), reason, this.mode, action,
+				this.planExpiresAt, this.actionExpiresAt, this.initializedActionIndex, this.claimedActionIndex,
+				this.nextClaimRefreshAt, this.pillarPhase, this.pillarObstructionDeadline,
+				this.planObjectiveSource, this.planObjectiveToken,
+				this.objective == null ? "none" : this.objective.position());
+		}
+		return false;
+	}
+
 	boolean isValid(long now) {
-		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) { return false; }
+		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) {
+			return rejectP43ServiceValidity(now, null, "missing-plan-or-action-index");
+		}
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
-		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
-				&& now <= this.planExpiresAt
-				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
-				&& (this.pillarPhase != PillarPhase.CENTERING
-						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
-				&& isLoaded(action.sourcePos()) && isLoaded(action.standPos())
-				&& isLoaded(action.blockPos())
-				&& (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
-						|| this.claimedActionIndex < 0 || CrossedTerrainCoordinator.ownsClaim(this.mob,
-						action.blockPos(), reservationStand(action), this.planObjectiveSource, this.planObjectiveToken));
+		if (!this.mob.getWorld().getRegistryKey().equals(this.planDimension)) {
+			return rejectP43ServiceValidity(now, action, "dimension-changed");
+		}
+		if (now > this.planExpiresAt) {
+			return rejectP43ServiceValidity(now, action, "plan-expired");
+		}
+		if (this.initializedActionIndex >= 0 && now > this.actionExpiresAt) {
+			return rejectP43ServiceValidity(now, action, "action-expired");
+		}
+		if (this.pillarPhase == PillarPhase.CENTERING
+				&& this.pillarObstructionDeadline != 0L && now > this.pillarObstructionDeadline) {
+			return rejectP43ServiceValidity(now, action, "pillar-obstruction-deadline-expired");
+		}
+		if (!isLoaded(action.sourcePos())) {
+			return rejectP43ServiceValidity(now, action, "source-unloaded-or-out-of-bounds:" + action.sourcePos());
+		}
+		if (!isLoaded(action.standPos())) {
+			return rejectP43ServiceValidity(now, action, "stand-unloaded-or-out-of-bounds:" + action.standPos());
+		}
+		if (!isLoaded(action.blockPos())) {
+			return rejectP43ServiceValidity(now, action, "block-unloaded-or-out-of-bounds:" + action.blockPos());
+		}
+		if (!isBreachSettling() && !isConstructionLanding() && !isOpeningCommittedFall()
+				&& this.claimedActionIndex >= 0 && !CrossedTerrainCoordinator.ownsClaim(this.mob,
+						action.blockPos(), reservationStand(action), this.planObjectiveSource, this.planObjectiveToken)) {
+			return rejectP43ServiceValidity(now, action, "claim-not-owned");
+		}
+		return true;
 	}
 
 	void tick() {
