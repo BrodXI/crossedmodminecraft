@@ -221,6 +221,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
+		private String lastTerrainContextInvalidReason = "none";
+		private String lastConstructionRetentionFailure = "none";
 	private boolean arrived;
 	// A vanilla partial endpoint where the same objective then failed fresh probes. It is
 	// a proven dead end, not progress: re-adopting it from a half-built exterior pillar
@@ -729,9 +731,24 @@ public final class CrossedTraversalGoal extends Goal {
 				// drift when it still moves toward that target; it will replan immediately
 				// after the mutation. Independent fresh FAILED-probe evidence also survives
 				// same-target movement so the 10-tick escalation gate remains reachable.
-				boolean retainConstruction = this.pendingAction != null
-						&& CrossedConstructionService.isConstruction(this.pendingAction.type())
-						&& canRetainLocalConstruction(next);
+					boolean retainConstruction = false;
+					if (this.pendingAction != null
+							&& CrossedConstructionService.isConstruction(this.pendingAction.type())) {
+						retainConstruction = canRetainLocalConstruction(next);
+						if (!retainConstruction) {
+							TraversalObjective planned = this.pendingConstructionObjective;
+							this.lastConstructionRetentionFailure = "planned="
+									+ (planned == null ? "none" : planned.position())
+									+ ",next=" + (next == null ? "none" : next.position())
+									+ ",driftSq=" + (planned == null || next == null ? -1.0D
+											: planned.position().getSquaredDistance(next.position()))
+									+ ",sameTarget=" + (planned != null && next != null
+											&& planned.target() != null && planned.target() == next.target())
+									+ ",action=" + this.pendingAction;
+						} else {
+							this.lastConstructionRetentionFailure = "none";
+						}
+					}
 				boolean retainPursuitFailureEvidence = this.pendingAction == null
 					&& this.objective != null
 					&& this.objective.kind() == TraversalObjective.Kind.PURSUIT
@@ -3196,42 +3213,64 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean terrainContextValid(long now) {
-		if (!PressureSettings.isTerrainTraversalEnabled()) { return false; }
+		this.lastTerrainContextInvalidReason = "none";
+		if (!PressureSettings.isTerrainTraversalEnabled()) {
+			return failTerrainContext("terrain-traversal-disabled");
+		}
 		if (this.breachEnclosure != null && (this.objective == null
 				|| !this.breachEnclosure.remainsRelevant(this.mob, this.objective.position()))) {
-			return false;
+			return failTerrainContext("breach-enclosure-no-longer-relevant");
 		}
 		// Expiry and lease loss are observed even when the shared probe budget returns UNKNOWN.
-		if (service().isActive() && !service().isValid(now)) { return false; }
+		if (service().isActive() && !service().isValid(now)) {
+			return failTerrainContext("active-service-invalid:" + service().debug());
+		}
 		// The existing budget-wait service supplies its own bounded expiry extension.
-		if (!service().isActive() && now > this.taskExpiresAt) { return false; }
+		if (!service().isActive() && now > this.taskExpiresAt) {
+			return failTerrainContext("task-expired:now=" + now + ",expires=" + this.taskExpiresAt);
+		}
 		if (this.construction.isLanding() || this.breach.isSettling() || this.opening.isCommittedFall()) { return true; }
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
 		// (or immediately on source arrival). Active windups still validate every tick.
 		if (!service().isActive() && !atPendingActionSource()
 				&& (now < this.nextProbeAt || now < this.probeDeniedUntil)) {
-			if (!(this.mob.getWorld() instanceof ServerWorld world)) { return false; }
+			if (!(this.mob.getWorld() instanceof ServerWorld world)) {
+				return failTerrainContext("world-not-server-during-approach");
+			}
 			for (BlockPos pos : this.taskTerrain.keySet()) {
-				if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) { return false; }
+				if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) {
+					return failTerrainContext("snapshot-chunk-unloaded:" + pos);
+				}
 			}
 			return true;
 		}
 		for (Map.Entry<BlockPos, BlockState> entry : this.taskTerrain.entrySet()) {
-			if (!(this.mob.getWorld() instanceof ServerWorld world)
-					|| !world.isChunkLoaded(new ChunkPos(entry.getKey()).toLong())
-					|| !this.mob.getWorld().getBlockState(entry.getKey()).equals(entry.getValue())
-						&& (this.pendingAction.type() != ActionType.BREAK
-								|| breachCriticalSnapshotCell(this.pendingAction, entry.getKey()))) {
-				return false;
+			if (!(this.mob.getWorld() instanceof ServerWorld world)) {
+				return failTerrainContext("world-not-server-during-snapshot");
+			}
+			if (!world.isChunkLoaded(new ChunkPos(entry.getKey()).toLong())) {
+				return failTerrainContext("snapshot-chunk-unloaded:" + entry.getKey());
+			}
+			BlockState current = world.getBlockState(entry.getKey());
+			if (!current.equals(entry.getValue())
+					&& (this.pendingAction.type() != ActionType.BREAK
+							|| breachCriticalSnapshotCell(this.pendingAction, entry.getKey()))) {
+				return failTerrainContext("snapshot-state-changed:" + entry.getKey()
+						+ ":expected=" + entry.getValue() + ":actual=" + current);
 			}
 		}
 		if (this.pendingAction.type() == ActionType.BREAK
 				&& (!allowsBreaching(this.objective) || CrossedBlockBreakHelper.getBreakTier(this.mob.getWorld(),
 						this.pendingAction.blockPos(), this.mob.getMaxBreakTier(), this.mob) == BreakTier.NONE)) {
-			return false;
+			return failTerrainContext("break-policy-or-tier-invalid:" + this.pendingAction.blockPos());
 		}
 		return true;
+	}
+
+	private boolean failTerrainContext(String reason) {
+		this.lastTerrainContextInvalidReason = reason;
+		return false;
 	}
 
 	private void approachOrExecute(ServerWorld world, long now) {
@@ -7354,6 +7393,8 @@ public final class CrossedTraversalGoal extends Goal {
 					+ "|escalation=" + this.escalation.isConfirmed()
 					+ "|action=" + actionKey
 					+ "|cancel=" + this.lastTerrainCancellation
+				+ "|terrainContextInvalid=" + this.lastTerrainContextInvalidReason
+				+ "|constructionRetentionFailure=" + this.lastConstructionRetentionFailure
 					+ "|constructionStarts=" + this.constructionStarts
 					+ "|breachStarts=" + this.breachStarts
 					+ "|routeReserved=" + this.plannedRouteReserved
@@ -7364,7 +7405,10 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		public String getDebugSummary() {
 		if (this.waterExit.isActive()) { return this.waterExit.debug(); }
-		if (this.pendingAction != null && service().isActive()) { return service().debug(); }
+		if (this.pendingAction != null && service().isActive()) {
+			return service().debug() + " contextInvalid=" + this.lastTerrainContextInvalidReason
+					+ " retainFail=" + this.lastConstructionRetentionFailure;
+		}
 		return "traversal " + (this.objective == null ? "idle" : this.objective.kind())
 				+ (this.pendingAction == null && this.lastTerrainCancellation != null
 						&& this.mob.getWorld().getTime() - this.lastTerrainCancellationAt <= 120L
@@ -7372,6 +7416,8 @@ public final class CrossedTraversalGoal extends Goal {
 				+ " probe=" + this.lastProbe + " count=" + this.freshProbeCount
 					+ " arrived=" + this.arrived + " escalation=" + this.escalation.isConfirmed()
 				+ " action=" + this.pendingAction + " constructionStarts=" + this.constructionStarts + " breachStarts=" + this.breachStarts
+				+ " contextInvalid=" + this.lastTerrainContextInvalidReason
+				+ " retainFail=" + this.lastConstructionRetentionFailure
 				+ (this.parkourRoute.isActive() ? " parkourRoute=" + this.parkourRoute.remainingHops() : "");
 	}
 
