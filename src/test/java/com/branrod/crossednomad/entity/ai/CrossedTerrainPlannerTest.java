@@ -31,6 +31,36 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 
 final class CrossedTerrainPlannerTest {
+    @Test
+    void failedProbeCrownGeometryFollowsOnlyTheRealElevatedPlayerDirection() {
+        BlockPos actor = new BlockPos(33, 77, -16);
+        BlockPos player = new BlockPos(89, 84, 0);
+        // The physical world/collision checks are intentionally NOT bypassed
+        // by this lower-plane orientation candidate.
+        assertEquals(new BlockPos(33, 84, -15),
+                CrossedTraversalGoal.projectedFrontWallCrown(actor, player, Direction.SOUTH));
+        assertEquals(new BlockPos(34, 84, -16),
+                CrossedTraversalGoal.projectedFrontWallCrown(actor, player, Direction.EAST));
+        assertEquals(new BlockPos(33, 84, -15),
+                CrossedTraversalGoal.projectedFrontWallCrown(actor,
+                        new BlockPos(121, 84, 4), Direction.SOUTH));
+    }
+
+    @Test
+    void failedProbeCrownCannotPointBehindOrBelowThePursuer() {
+        BlockPos actor = new BlockPos(17, 77, 0);
+        assertEquals(null, CrossedTraversalGoal.projectedFrontWallCrown(
+                actor, new BlockPos(12, 84, 0), Direction.EAST));
+        assertEquals(null, CrossedTraversalGoal.projectedFrontWallCrown(
+                actor, new BlockPos(90, 77, 0), Direction.EAST));
+        assertEquals(null, CrossedTraversalGoal.projectedFrontWallCrown(
+                actor, new BlockPos(90, 84, 0), Direction.UP));
+        assertEquals(null, CrossedTraversalGoal.projectedFrontWallCrown(
+                actor, null, Direction.EAST));
+        assertEquals(null, CrossedTraversalGoal.projectedFrontWallCrown(
+                null, new BlockPos(90, 84, 0), Direction.EAST));
+    }
+
 	@Test
 	void physicallyCompleteCrowdedSevenRiseStairMayOverrunThreeSideCellsOnly() {
 		assertEquals(3L, CrossedTerrainPlanner.minimumSharedStairProgress(6));
