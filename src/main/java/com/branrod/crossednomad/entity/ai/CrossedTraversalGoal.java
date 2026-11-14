@@ -3475,14 +3475,23 @@ public final class CrossedTraversalGoal extends Goal {
 			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
 			double bestDistance = Double.POSITIVE_INFINITY;
-			for (int i = 0; i < directions.length; i++) {
-				BlockPos candidate = base.offset(directions[(i + offset) % directions.length]);
-				double distance = this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(candidate));
-				if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
-					this.pillarClearanceDestination = candidate;
-					bestDistance = distance;
-				}
-			}
+			for (int radius = 1; radius <= 2; radius++) {
+                    for (int i = 0; i < directions.length; i++) {
+                        // On a dense two-row crowd every adjacent exit can
+                        // contain another same-target physical body. A second
+                        // cardinal stand may be the nearest genuinely empty
+                        // destination. The swept corridor between the real
+                        // actor and that stand remains dry, fully supported,
+                        // loaded and block-collision-free. Other entities are
+                        // never bypassed: the actual MoveControl obeys them.
+                        BlockPos candidate = base.offset(directions[(i + offset) % directions.length], radius);
+                        double distance = this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(candidate));
+                        if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
+                            this.pillarClearanceDestination = candidate;
+                            bestDistance = distance;
+                        }
+                    }
+                }
 		}
 		if (this.pillarClearanceDestination == null) { return false; }
 		stopOwnedPath();
