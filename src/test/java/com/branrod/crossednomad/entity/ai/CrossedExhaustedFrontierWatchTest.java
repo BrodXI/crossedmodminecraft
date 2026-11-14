@@ -49,10 +49,16 @@ final class CrossedExhaustedFrontierWatchTest {
 			assertEquals(tick >= 80, watch.observeCertifiedSuffix(
 					PLAYER, actor, runner, END, 12, 77, tick),
 					"bounded real crowd movement around one low terminal is not genuine ascent");
+			if (tick == 80) {
+				assertTrue(watch.consumeNewExhaustion(),
+						"the first exact 80-tick veto must require new independent failed probes");
+				assertFalse(watch.consumeNewExhaustion(),
+						"the first one-shot witness cannot be consumed twice");
+			} else if (tick == 90) {
+				assertFalse(watch.consumeNewExhaustion(),
+						"a repeated existing stall cannot authorize another new failure epoch");
+			}
 		}
-		assertTrue(watch.consumeNewExhaustion(),
-				"one newly established exhausted frontier requires independent fresh failed probes");
-		assertFalse(watch.consumeNewExhaustion());
 	}
 	@Test void oscillationOutsideRealTerminalOrWithRealHeightGainNeverGrantsFailure() {
 		var watch = new CrossedExhaustedFrontierWatch();
