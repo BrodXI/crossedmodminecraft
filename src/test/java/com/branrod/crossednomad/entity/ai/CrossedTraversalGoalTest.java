@@ -22,6 +22,25 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void confirmedRealUpperWallFailureCanUseExistingTerrainSlotBeforeOptionalV3() {
+		assertTrue(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, false, false, false, true, true, 7));
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, true, false, false, true, true, 7), "complete vanilla path still wins");
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, false, true, false, true, true, 7), "live complete path still wins");
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, false, false, true, true, true, 7), "useful partial still wins");
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, false, false, false, false, true, 7), "no confirmed failure means no priority");
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, false, false, false, true, false, 7), "UNKNOWN cannot grant mutation priority");
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				false, false, false, false, true, true, 7), "non-Named, wet, or edit-prohibited does not skip V3");
+		assertFalse(CrossedTraversalGoal.protectsDuePhysicalTerrain(
+				true, false, false, false, true, true, 1), "not an elevated barrier");
+	}
+	@Test
 	void farWorldCoordinateClippingDoesNotInventFlushRunUpObstacle() {
 		double t = 0.79D;
 		double ulp = Math.ulp(14_368_953.5D);

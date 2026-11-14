@@ -1075,10 +1075,17 @@ public final class CrossedTraversalGoal extends Goal {
 				// Phase 2: a certified Crossed-owned multimodal route may win over a safe
 				// vanilla detour, or provide a complete alternative to an incomplete one.
 				// Budget exhaustion means UNKNOWN, never evidence for block mutation.
-				V3Selection v3Selection = tryStartV3Route(world, next,
-						// The old complete path has failed to move this actor for 32 ticks.
-						// Let a separately certified alternative compete without its stale ETA.
-						recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
+				// A separately admitted vanilla probe already proved no complete or
+				// useful safe route. If real FAILED escalation is confirmed against an
+				// elevated moving Survival target and exact paid terrain is due, avoid
+				// spending that actor's scarce planner slot on speculative V3 A* first.
+				// This is admission ordering only; no terrain authority is granted.
+				boolean paidTerrainDue = shouldPreferDuePhysicalTerrain(world, next,
+						complete, liveComplete, usefulPartial, now);
+				V3Selection v3Selection = paidTerrainDue ? V3Selection.SKIPPED
+						: tryStartV3Route(world, next,
+							// Let a separately certified alternative compete without stale ETA.
+							recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
 				if (v3Selection == V3Selection.STARTED) { return; }
 				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
 						&& tryStartCompletedStepContinuation(world, next, now)) {
@@ -2511,6 +2518,29 @@ public final class CrossedTraversalGoal extends Goal {
 		this.frontWallStair = new FrontWallStairWitness(this.objective, detour.toImmutable(), face, side,
 				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false,
 				!plan.start().equals(action.sourcePos()));
+	}
+
+	/** Only changes order among the EXISTING four planner admissions. */
+	private boolean shouldPreferDuePhysicalTerrain(ServerWorld world, TraversalObjective next,
+			boolean complete, boolean liveComplete, boolean usefulPartial, long now) {
+		boolean eligible = next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player
+				&& player == this.mob.getTarget() && this.mob.isValidLiveTarget(player)
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& allowsConstruction(next) && PressureSettings.isTerrainTraversalEnabled()
+				&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				&& now >= this.nextTerrainPlanAt;
+		return protectsDuePhysicalTerrain(eligible, complete, liveComplete, usefulPartial,
+				this.escalation.isConfirmed(), this.lastProbe == TraversalEscalation.Probe.FAILED,
+				next.position().getY() - this.mob.getBlockPos().getY());
+	}
+
+	static boolean protectsDuePhysicalTerrain(boolean eligible, boolean complete,
+			boolean liveComplete, boolean usefulPartial, boolean confirmed, boolean failed,
+			int playerHeightAbove) {
+		return eligible && !complete && !liveComplete && !usefulPartial
+				&& confirmed && failed && playerHeightAbove >= 2;
 	}
 
 	private void planTerrain(ServerWorld world, long now) {
