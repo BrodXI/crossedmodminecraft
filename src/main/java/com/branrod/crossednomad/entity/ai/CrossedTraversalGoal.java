@@ -1147,6 +1147,23 @@ public final class CrossedTraversalGoal extends Goal {
 						this.frontWallWitnessEnd = observedLowerEnd;
 					}
 				}
+                // Only an independently confirmed FAILED natural probe can
+                // request the physical local-crown stage. Its projected lower
+                // goal is a direction, never a fabricated vanilla Path.
+                if (frontWallPlan == null && !complete && !liveComplete && !usefulPartial
+                        && !this.arrived && this.pendingAction == null
+                        && this.lastFreshProbeAt == now && this.escalation.isConfirmed()
+                        && fresh != null && fresh.getEnd() != null && !fresh.reachesTarget()
+                        && isSafe(fresh) && highestRemainingPathNodeY(fresh) < next.position().getY()
+                        && !isConstructionContinuation(fresh, this.constructionContinuationStand)
+                        && hasNearbyNamedPursuitCrowd(world, next)) {
+                    frontWallPlan = certifyFailedProbeFrontWallCrown(world, next, now);
+                    if (frontWallPlan != null) {
+                        this.frontWallWitnessStand = null;
+                        this.frontWallWitnessObjective = null;
+                        this.frontWallWitnessEnd = null;
+                    }
+                }
 				if (frontWallPlan == null) {
 						// The ordinary witness names the pre-mutation stand. A paid
 						// step with a real landing can prove the remaining ascent anew.
@@ -2329,21 +2346,75 @@ public final class CrossedTraversalGoal extends Goal {
 		return admitFrontWallCertification(world, next, detourEnd, now, null, null).plan();
 	}
 
+    /** Prospective geometry only. The planner must certify support, full
+     * body clearance, entity occupancy, and every real paid transition. */
+    static BlockPos projectedFrontWallCrown(BlockPos source, BlockPos playerStand, Direction face) {
+        if (source == null || playerStand == null || face == null
+                || !face.getAxis().isHorizontal() || playerStand.getY() <= source.getY()
+                || ((long) playerStand.getX() - source.getX()) * face.getOffsetX()
+                    + ((long) playerStand.getZ() - source.getZ()) * face.getOffsetZ() <= 0L) {
+            return null;
+        }
+        return new BlockPos(source.getX() + face.getOffsetX(),
+                playerStand.getY(), source.getZ() + face.getOffsetZ());
+    }
+
+    /** Follow an actual failed natural probe, not a fake partial route.
+     * The lower projection orients a genuine nearby wall; the certified
+     * endpoint is the currently loaded, supported upper crown. */
+    private TerrainPlan certifyFailedProbeFrontWallCrown(ServerWorld world, TraversalObjective next, long now) {
+        if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+                || next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+                || !(next.target() instanceof PlayerEntity player)
+                || this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+                || !player.getBlockPos().equals(next.position())
+                || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+                || !PressureSettings.isTerrainTraversalEnabled()
+                || !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+                || !this.mob.canPillarToReach() || now < this.nextTerrainPlanAt) {
+            return null;
+        }
+        BlockPos source = this.mob.getBlockPos();
+        int rise = next.position().getY() - source.getY();
+        if (rise < 2 || rise > PressureSettings.getTerrainVerticalPlanRange()
+                || rise > this.mob.getBuildBlocksAvailable()) { return null; }
+        BlockPos orientation = new BlockPos(next.position().getX(), source.getY(), next.position().getZ());
+        for (Direction face : Direction.Type.HORIZONTAL) {
+            BlockPos crown = projectedFrontWallCrown(source, next.position(), face);
+            if (crown == null || !isSafeParkourStand(world, crown)) { continue; }
+            BlockPos wall = source.offset(face);
+            if (!world.isChunkLoaded(new ChunkPos(wall).toLong())
+                    || !world.getBlockState(wall).isSolidBlock(world, wall)
+                    || !world.getBlockState(wall.up()).isSolidBlock(world, wall.up())) { continue; }
+            // Exactly one FRONT_WALL admission even when occupancy rejects it.
+            return admitFrontWallCertification(world, next, orientation, now, null, null, crown).plan();
+        }
+        return null;
+    }
+
 	private record FrontWallCertification(boolean admitted, TerrainPlan plan) {}
 
 	/** Both the original witness and an arrived alternate source use the same
 	 * FRONT_WALL admission site, telemetry and failure keys. */
-	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
-			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide) {
-		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return new FrontWallCertification(false, null); }
+    private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+            BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide) {
+        return admitFrontWallCertification(world, next, detourEnd, now,
+                requiredFace, requiredSide, next.position());
+    }
+
+    private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+            BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide,
+            BlockPos certifiedGoal) {
+        if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return new FrontWallCertification(false, null); }
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
 		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", true, false, false, failures,
 				next.arrivalDistanceSquared(), committedPillarBaseY(world));
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
-		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
-				next.arrivalDistanceSquared(), requiredFace, requiredSide).orElse(null);
+		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, certifiedGoal, detourEnd, failures,
+				certifiedGoal.equals(next.position()) ? next.arrivalDistanceSquared() : 1.0D,
+				requiredFace, requiredSide).orElse(null);
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return new FrontWallCertification(true, plan);
