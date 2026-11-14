@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarTrafficTest {
@@ -20,6 +21,25 @@ final class CrossedPillarTrafficTest {
         assertEquals(from.x, south.x, "south MOVE must not recenter toward an east/west neighbor");
         assertEquals(21.5D, south.z);
     }
+    @Test
+    void inwardCornerMoveMustActuallyVacateClaimNotOnlyItsCenteredPreview() {
+        BlockPos claim = new BlockPos(0, 64, 0);
+        BlockPos source = claim.add(1, -1, 1);
+        BlockPos destination = source.west();
+        Vec3d position = new Vec3d(1.02D, 63.0D, 1.02D);
+        Box body = new Box(position.x - 0.3D, position.y, position.z - 0.3D,
+                position.x + 0.3D, position.y + 1.8D, position.z + 0.3D);
+        Vec3d actualTarget = CrossedPillarTraffic.axisAlignedTarget(position, source, destination);
+        Box actualEndpoint = body.offset(actualTarget.x - position.x,
+                actualTarget.y - position.y, actualTarget.z - position.z);
+        Box centeredPreview = body.offset(0.5D - position.x, 0.0D, 1.5D - position.z);
+        assertTrue(CrossedPillarTraffic.clearsClaimBox(centeredPreview, claim),
+                "the centered preview would incorrectly claim this corner is vacant");
+        assertFalse(CrossedPillarTraffic.clearsClaimBox(actualEndpoint, claim),
+                "the real sideways offset still physically intersects the protected upper cube");
+        assertTrue(CrossedPillarTraffic.boundedCardinal(claim, source, destination));
+    }
+
     @Test
     void completedBatchesCannotOverfillTwelveBodyBound() {
         assertTrue(CrossedPillarTraffic.withinTotalActorLimit(0, 4));

@@ -3490,17 +3490,20 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/** Geometry-only precheck. Never authorizes movement into an occupied cell. */
-	boolean terrainSafeClaimVacancy(ServerWorld world, BlockPos destination, BlockPos base) {
-		return certifyPillarClearance(world, destination, base, false, true);
+	boolean terrainSafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
+		return CrossedPillarTraffic.boundedCardinal(base, source, destination)
+				&& certifyPillarClearance(world, destination, base, false, true, source);
 	}
 
 	/** Exact endpoint plus full physical swept-body certificate at MOVE time. */
 	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
-		if (!certifyPillarClearance(world, destination, base, false, true)) { return false; }
+		if (!CrossedPillarTraffic.boundedCardinal(base, source, destination)
+				|| !certifyPillarClearance(world, destination, base, false, true, source)) { return false; }
 		Vec3d center = CrossedPillarTraffic.axisAlignedTarget(this.mob.getPos(), source, destination);
 		Box from = this.mob.getBoundingBox().contract(0.001D);
 		Box to = from.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
+		if (!CrossedPillarTraffic.clearsClaimBox(to, base)) { return false; }
 		Box swept = from.union(to);
 		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()
 				|| !world.doesNotIntersectEntities(this.mob,
@@ -3631,17 +3634,23 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
 			boolean checkEntities, boolean allowActualLowerBlockingBody) {
+		return certifyPillarClearance(world, destination, base, checkEntities, allowActualLowerBlockingBody, null);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities, boolean allowActualLowerBlockingBody, BlockPos cardinalSource) {
 		if ((allowActualLowerBlockingBody
 				? !CrossedPillarTraffic.validClaimBlockingFootHeight(base.getY(), destination.getY())
 				: destination.getY() != base.getY())
 				|| Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
-		Vec3d center = Vec3d.ofBottomCenter(destination);
+		Vec3d center = cardinalSource == null ? Vec3d.ofBottomCenter(destination)
+				: CrossedPillarTraffic.axisAlignedTarget(this.mob.getPos(), cardinalSource, destination);
 		Box body = this.mob.getBoundingBox().contract(0.001D);
 		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
-		if (end.intersects(new Box(base).expand(0.02D))) { return false; }
+		if (!CrossedPillarTraffic.clearsClaimBox(end, base)) { return false; }
 		Box swept = body.union(end);
 		// Conservative full-footprint support and empty swept body, including
 		// the starting footprint. No diagonal void shortcuts or unloaded reads.

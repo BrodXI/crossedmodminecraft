@@ -214,6 +214,11 @@ final class CrossedPillarTraffic {
         return new Vec3d(position.x, position.y, destination.getZ() + 0.5D);
     }
 
+    /** Certify clearance using the actual endpoint box, never an optimistic center preview. */
+    static boolean clearsClaimBox(Box actualEndpoint, BlockPos base) {
+        return !actualEndpoint.intersects(new Box(base).expand(0.02D));
+    }
+
     private static boolean seekVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
             Set<UUID> used, Set<BlockPos> reserved, Set<UUID> seen,
             List<Step> reversed, int[] budget, int remainingActors) {
@@ -240,10 +245,14 @@ final class CrossedPillarTraffic {
                     budget[0] = 0;
                     return false;
                 }
-                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, next, base)) { continue; }
+                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, source, next, base)) { continue; }
                 Vec3d endCenter = axisAlignedTarget(actor.getPos(), source, next);
                 Box end = actor.getBoundingBox().offset(endCenter.x - actor.getX(),
                         endCenter.y - actor.getY(), endCenter.z - actor.getZ());
+                if (!clearsClaimBox(end, base)) {
+                    // A cardinal move that still occupies the claim is not a vacancy stage.
+                    continue;
+                }
                 List<Entity> blockers = world.getOtherEntities(actor, end,
                         other -> other.isAlive() && other.getBoundingBox().intersects(end));
                 if (blockers.isEmpty()) {
