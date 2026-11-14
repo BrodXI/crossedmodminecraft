@@ -27,6 +27,20 @@ import java.util.UUID;
 public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    /** Reuse existing required original 4-Named claimed-pillar collision test unchanged. */
+    @GameTest(templateName = ARENA, batchId = "w11_real_claimed_pillar_crowd",
+            tickLimit = 300, required = true)
+    public void namedThreeOriginalBystandersVacateClaimedPillarWithoutPhasing(TestContext c) {
+        new CrossedTraversalGameTests().namedSupportedFirstPillarClearsOriginalCrowd(c);
+    }
+
+    /** Reuse the existing real isolated no-exit safety regression unchanged. */
+    @GameTest(templateName = ARENA, batchId = "w11_no_unsafe_clearance",
+            tickLimit = 300, required = true)
+    public void namedCannotInventVacancyWithoutActualSupportOrExit(TestContext c) {
+        new CrossedTraversalGameTests().namedIsolatedPillarCrowdYieldsWithoutUnsupportedClearance(c);
+    }
+
     @GameTest(templateName = ARENA, batchId = "w11_lower_ring_paid_ascent", tickLimit = 730, required = true)
     public void namedRecoverFromSpentLowerRingWithPaidSupportedUpperPursuit(TestContext c) {
         // The test template is large enough for the existing P43 30-block arena.
@@ -154,6 +168,8 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         for (int z = 2; z <= 12; z++) actors.add(spawn(c, new BlockPos(7, 2, z), player));
         for (int z = 3; z <= 11; z++) actors.add(spawn(c, new BlockPos(6, 2, z), player));
         List<NamedCrewCrossedEntity> crew = List.copyOf(actors);
+        // Passive research logging only. Original actor movement and assertions remain unchanged.
+        crew.forEach(mob -> mob.addCommandTag("crossed_nomad.p43_multi_root_trace"));
         var ids = crew.stream().map(NamedCrewCrossedEntity::getUuid).toList();
         Vec3d[] previous = crew.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
         int[] upper = new int[crew.size()];

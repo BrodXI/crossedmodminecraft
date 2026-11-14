@@ -1,0 +1,300 @@
+package com.branrod.crossednomad.entity.ai;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.WeakHashMap;
+
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
+
+import net.minecraft.entity.Entity;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+
+/**
+ * Bounded vacancy coordination for multiple *actual* physical bodies in one
+ * already-owned PILLAR_UP block. Only the individual actor's traversal goal
+ * may issue MOVE, and no support is placed before the executor's unchanged
+ * physical collision/policy/material/claim checks.
+ */
+final class CrossedPillarTraffic {
+    private static final int MAX_ROOT_BODIES = 6;
+    private static final int MAX_CHAIN_ACTORS = 4;
+    private static final int MAX_TOTAL_ACTORS = 12;
+    private static final int MAX_SEARCH_NODES = 28;
+    private static final int MAX_SEARCHES_PER_TICK = 2;
+    private static final long SEARCH_RETRY_TICKS = 12L;
+    private static final long MAX_LEASE_TICKS = 40L;
+    private static final Direction[] CARDINAL = {
+            Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST
+    };
+    private static final Map<MinecraftServer, State> SERVERS = new WeakHashMap<>();
+
+    record Order(BlockPos base, BlockPos source, BlockPos destination, boolean move) {}
+    private record Step(UUID actor, BlockPos source, BlockPos destination) {}
+    private static final class Chain {
+        final List<Step> ordered; // Outermost empty vacancy first, placement-cell occupant last.
+        int stage;
+        Chain(List<Step> steps) { this.ordered = List.copyOf(steps); }
+    }
+    private static final class Lease {
+        final UUID owner;
+        final UUID target;
+        final BlockPos base;
+        final long claimSequence;
+        final long expiresAt;
+        final List<Chain> chains = new ArrayList<>();
+        Lease(UUID owner, UUID target, BlockPos base, long claimSequence, long expiry) {
+            this.owner = owner;
+            this.target = target;
+            this.base = base.toImmutable();
+            this.claimSequence = claimSequence;
+            this.expiresAt = expiry;
+        }
+    }
+    private record Assignment(Lease lease, Chain chain, int stage) {}
+    private static final class State {
+        final Map<UUID, Lease> ownerLeases = new HashMap<>();
+        final Map<UUID, Assignment> actorAssignments = new HashMap<>();
+        final Map<UUID, Long> nextAttempt = new HashMap<>();
+        long currentTick = Long.MIN_VALUE;
+        long cleanupTick = Long.MIN_VALUE;
+        int searches;
+    }
+
+    private CrossedPillarTraffic() {}
+
+    /** Called exclusively from a real CENTERING placement-occupancy veto. */
+    static synchronized void blocked(Crossed builder, BlockPos base, long now) {
+        if (!(builder.getWorld() instanceof ServerWorld world) || builder.getTarget() == null
+                || !builder.isValidLiveTarget(builder.getTarget())) { return; }
+        State state = SERVERS.computeIfAbsent(world.getServer(), ignored -> new State());
+        cleanup(world, state, now);
+        Lease active = state.ownerLeases.get(builder.getUuid());
+        if (active != null && !valid(world, active, now)) {
+            release(state, active);
+            active = null;
+        }
+        if (active != null && active.chains.stream().anyMatch(
+                chain -> chain.stage < chain.ordered.size())) { return; }
+        // All physical movement from the prior batch finished. Keep its
+        // cleared actors stationary and try another batch of *different*
+        // blocking bodies, without renewing the builder's original deadline.
+        if (now < state.nextAttempt.getOrDefault(builder.getUuid(), Long.MIN_VALUE)) { return; }
+        if (state.currentTick != now) { state.currentTick = now; state.searches = 0; }
+        if (state.searches++ >= MAX_SEARCHES_PER_TICK) { return; }
+        state.nextAttempt.put(builder.getUuid(), now + SEARCH_RETRY_TICKS);
+        UUID target = builder.getTarget().getUuid();
+        // Do not impose conflicting movement schedules on distinct builders of
+        // the same target. This does NOT release either real terrain claim.
+        for (Lease plan : state.ownerLeases.values()) {
+            if (plan != active && target.equals(plan.target) && valid(world, plan, now)) { return; }
+        }
+        Box placement = new Box(base);
+        List<Entity> atBase = world.getOtherEntities(builder, placement,
+                other -> other.isAlive() && other.getBoundingBox().intersects(placement));
+        if (atBase.isEmpty()) { return; }
+        CrossedTerrainCoordinator.PillarClearance claim = null;
+        for (Entity at : atBase) {
+            if (!(at instanceof Crossed follower) || !eligible(follower, target)) { continue; }
+            CrossedTerrainCoordinator.PillarClearance found =
+                    CrossedTerrainCoordinator.findPillarClearance(follower);
+            if (found != null && found.owner().equals(builder.getUuid()) && found.base().equals(base)) {
+                claim = found;
+                break;
+            }
+        }
+        if (claim == null) {
+            if (builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))
+                CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} result=no-live-exact-claim",
+                        now, builder.getUuid(), base, atBase.size());
+            return;
+        } // Exact live claim is the sole authority.
+        if (active != null && active.claimSequence != claim.sequence()) { return; }
+        Lease lease = active != null ? active : new Lease(builder.getUuid(), target, base,
+                claim.sequence(), now + MAX_LEASE_TICKS);
+        Set<UUID> usedActors = new HashSet<>();
+        Set<BlockPos> occupiedStaging = new HashSet<>();
+        for (Chain old : lease.chains) {
+            for (Step step : old.ordered) {
+                usedActors.add(step.actor());
+                occupiedStaging.add(step.destination());
+            }
+        }
+        int searchVisits = 0;
+        for (Entity at : atBase) {
+            if (lease.chains.size() >= MAX_ROOT_BODIES || usedActors.size() >= MAX_TOTAL_ACTORS
+                    || searchVisits >= MAX_SEARCH_NODES) { break; }
+            if (!(at instanceof Crossed root) || !eligible(root, target)
+                    || usedActors.contains(root.getUuid())) { continue; }
+            ArrayList<Step> moves = new ArrayList<>();
+            HashSet<UUID> seen = new HashSet<>(usedActors);
+            int[] budget = {MAX_SEARCH_NODES - searchVisits};
+            if (seekVacancy(world, root, base, target, usedActors, occupiedStaging,
+                    seen, moves, budget) && !moves.isEmpty()) {
+                Chain chain = new Chain(moves);
+                lease.chains.add(chain);
+                for (int i = 0; i < chain.ordered.size(); i++) {
+                    Step step = chain.ordered.get(i);
+                    usedActors.add(step.actor());
+                    occupiedStaging.add(step.destination());
+                    state.actorAssignments.put(step.actor(), new Assignment(lease, chain, i));
+                }
+            }
+            searchVisits += MAX_SEARCH_NODES - searchVisits - budget[0];
+        }
+        if (builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))
+            CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={}",
+                    now, builder.getUuid(), base, atBase.size(), lease.chains.size(), usedActors.size(), searchVisits);
+        if (!lease.chains.isEmpty()) { state.ownerLeases.put(lease.owner, lease); }
+    }
+
+    /** Pure bounded cardinal topology; does not invent diagonal/vertical hops. */
+    static boolean boundedCardinal(BlockPos base, BlockPos from, BlockPos to) {
+        if (base == null || from == null || to == null || from.getY() != base.getY()
+                || to.getY() != from.getY()) { return false; }
+        return Math.abs(to.getX() - from.getX()) + Math.abs(to.getZ() - from.getZ()) == 1
+                && Math.abs(from.getX() - base.getX()) + Math.abs(from.getZ() - base.getZ()) <= 4
+                && Math.abs(to.getX() - base.getX()) + Math.abs(to.getZ() - base.getZ()) <= 4;
+    }
+
+    private static boolean seekVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
+            Set<UUID> used, Set<BlockPos> reserved, Set<UUID> seen,
+            List<Step> reversed, int[] budget) {
+        if (budget[0]-- <= 0 || seen.size() >= MAX_TOTAL_ACTORS
+                || !eligible(actor, target) || used.contains(actor.getUuid())
+                || !seen.add(actor.getUuid()) || actor.getBlockPos().getY() != base.getY()
+                || reversed.size() >= MAX_CHAIN_ACTORS) { return false; }
+        BlockPos source = actor.getBlockPos();
+        int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
+        for (int outward = 1; outward >= 0; outward--) {
+            for (int i = 0; i < CARDINAL.length; i++) {
+                BlockPos next = source.offset(CARDINAL[(offset + i) % CARDINAL.length]);
+                int currentRadius = Math.abs(source.getX() - base.getX())
+                        + Math.abs(source.getZ() - base.getZ());
+                int nextRadius = Math.abs(next.getX() - base.getX())
+                        + Math.abs(next.getZ() - base.getZ());
+                if (!boundedCardinal(base, source, next) || next.equals(base) || reserved.contains(next)
+                        || (outward == 1 && nextRadius <= currentRadius)
+                        || (outward == 0 && nextRadius > currentRadius)
+                        || !actor.getTraversalGoal().terrainSafeClaimVacancy(world, next, base)) { continue; }
+                Vec3d endCenter = Vec3d.ofBottomCenter(next);
+                Box end = actor.getBoundingBox().offset(endCenter.x - actor.getX(),
+                        endCenter.y - actor.getY(), endCenter.z - actor.getZ());
+                List<Entity> blockers = world.getOtherEntities(actor, end,
+                        other -> other.isAlive() && other.getBoundingBox().intersects(end));
+                if (blockers.isEmpty()) {
+                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, next, base)) { continue; }
+                    reversed.add(new Step(actor.getUuid(), source, next));
+                    return true;
+                }
+                if (blockers.size() != 1 || reversed.size() + seen.size() >= MAX_CHAIN_ACTORS) { continue; }
+                Entity obstruction = blockers.get(0);
+                if (obstruction instanceof Crossed other && !seen.contains(other.getUuid())
+                        && !used.contains(other.getUuid()) && eligible(other, target)
+                        && seekVacancy(world, other, base, target, used, reserved,
+                                seen, reversed, budget)) {
+                    reversed.add(new Step(actor.getUuid(), source, next));
+                    return true;
+                }
+            }
+        }
+        seen.remove(actor.getUuid());
+        return false;
+    }
+
+    private static boolean eligible(Crossed mob, UUID target) {
+        return mob != null && mob.isAlive() && !mob.isRemoved()
+                && mob.getTarget() != null && target.equals(mob.getTarget().getUuid())
+                && mob.isValidLiveTarget(mob.getTarget())
+                && mob.getTraversalGoal().eligibleForClaimVacancy();
+    }
+
+    private static boolean valid(ServerWorld world, Lease lease, long now) {
+        if (now >= lease.expiresAt || lease.chains.isEmpty()) { return false; }
+        if (!(world.getEntity(lease.owner) instanceof Crossed owner) || owner.getTarget() == null
+                || !owner.isAlive() || !lease.target.equals(owner.getTarget().getUuid())) { return false; }
+        // A follower remains under its exact claimed builder's coordination
+        // even after leaving the placement cube. This prevents reoccupation
+        // before the unchanged executor has physically completed its jump.
+        Chain first = lease.chains.get(0);
+        if (first.ordered.isEmpty() || !(world.getEntity(first.ordered.get(0).actor())
+                instanceof Crossed follower)) { return false; }
+        return CrossedTerrainCoordinator.isLivePillarClearance(follower,
+                new CrossedTerrainCoordinator.PillarClearance(
+                        lease.owner, lease.base, lease.claimSequence));
+    }
+
+    private static void release(State state, Lease lease) {
+        state.ownerLeases.remove(lease.owner, lease);
+        for (Chain chain : lease.chains) {
+            for (Step step : chain.ordered) {
+                Assignment assignment = state.actorAssignments.get(step.actor());
+                if (assignment != null && assignment.lease == lease) {
+                    state.actorAssignments.remove(step.actor());
+                }
+            }
+        }
+    }
+
+    private static void cleanup(ServerWorld world, State state, long now) {
+        if (state.cleanupTick != Long.MIN_VALUE && now >= state.cleanupTick
+                && now - state.cleanupTick < 20L) { return; }
+        state.cleanupTick = now;
+        for (Lease plan : List.copyOf(state.ownerLeases.values())) {
+            if (!valid(world, plan, now)) { release(state, plan); }
+        }
+        state.nextAttempt.entrySet().removeIf(entry -> entry.getValue() + 20L <= now);
+    }
+
+    /** Called in an individual actor's Goal tick, O(1) in idle gameplay. */
+    static synchronized Order instruction(Crossed actor, long now) {
+        if (!(actor.getWorld() instanceof ServerWorld world)) { return null; }
+        State state = SERVERS.get(world.getServer());
+        if (state == null) { return null; }
+        Assignment assignment = state.actorAssignments.get(actor.getUuid());
+        if (assignment == null) { return null; }
+        Lease lease = assignment.lease();
+        if (!valid(world, lease, now) || !eligible(actor, lease.target)) {
+            release(state, lease);
+            return null;
+        }
+        Chain chain = assignment.chain();
+        Step step = chain.ordered.get(assignment.stage());
+        if (assignment.stage() < chain.stage) {
+            return new Order(lease.base, step.source(), step.destination(), false); // Hold newly vacated staging space.
+        }
+        if (assignment.stage() > chain.stage) {
+            return new Order(lease.base, step.source(), actor.getBlockPos(), false); // Hold until real predecessor has moved.
+        }
+        Vec3d center = Vec3d.ofBottomCenter(step.destination());
+        if (actor.getPos().squaredDistanceTo(center) <= 0.09D
+                && !actor.getBoundingBox().intersects(new Box(step.source()))) {
+            chain.stage++;
+            if (actor.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))
+                CrossedNomad.LOGGER.info("[P43MultiRootMove] tick={} owner={} actor={} stage={}/{} source={} target={}",
+                        now, lease.owner, actor.getUuid(), chain.stage, chain.ordered.size(),
+                        step.source(), step.destination());
+            return new Order(lease.base, step.source(), step.destination(), false);
+        }
+        return new Order(lease.base, step.source(), step.destination(), true);
+    }
+
+    static synchronized void abandon(Crossed actor) {
+        if (!(actor.getWorld() instanceof ServerWorld world)) { return; }
+        State state = SERVERS.get(world.getServer());
+        if (state == null) { return; }
+        Assignment assignment = state.actorAssignments.get(actor.getUuid());
+        if (assignment != null) { release(state, assignment.lease()); }
+    }
+}

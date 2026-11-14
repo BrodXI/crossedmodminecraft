@@ -22,6 +22,43 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void confirmedFailedTerrainGetsChanceAtExistingPlannerCapacityBeforeOptionalV3() {
+		assertTrue(CrossedTraversalGoal.prioritizeConfirmedTerrainAdmission(
+				false, false, false, false, false, true, true));
+		assertFalse(CrossedTraversalGoal.prioritizeConfirmedTerrainAdmission(
+				false, false, false, false, false, false, true),
+				"UNKNOWN does not claim terrain priority");
+		assertFalse(CrossedTraversalGoal.prioritizeConfirmedTerrainAdmission(
+				true, false, false, false, false, true, true),
+				"complete native path retains optional fastest route comparison");
+		assertFalse(CrossedTraversalGoal.prioritizeConfirmedTerrainAdmission(
+				false, false, true, false, false, true, true),
+				"a useful safe partial retains normal V3 comparison");
+		assertFalse(CrossedTraversalGoal.prioritizeConfirmedTerrainAdmission(
+				false, false, false, false, false, true, false),
+				"a changed target cannot inherit a confirmed old terrain failure");
+		assertFalse(CrossedTraversalGoal.prioritizeConfirmedTerrainAdmission(
+				false, false, false, false, true, true, true),
+				"an active exact world action is protected");
+	}
+	@Test
+	void actualOccupiedPillarMovesOnlySeparateOldBodiesNotIntroduceNewContacts() {
+		Box source = new Box(0.20, 5.0, 0.20, 0.80, 6.8, 0.80);
+		Box oldNeighbor = new Box(0.55, 5.0, 0.55, 1.15, 6.8, 1.15);
+		assertTrue(CrossedTraversalGoal.separatingAlreadyOverlappingBody(
+				source, source.offset(-1.0, 0.0, -0.10), oldNeighbor));
+		assertFalse(CrossedTraversalGoal.separatingAlreadyOverlappingBody(
+				source, source.offset(1.0, 0.0, 0.0), oldNeighbor),
+				"moving into the old neighbor is not clearance");
+		assertFalse(CrossedTraversalGoal.separatingAlreadyOverlappingBody(
+				source, source.offset(-1.0, 0.0, 0.0),
+				new Box(-0.50, 5, 0.20, -0.05, 6.8, 0.80)),
+				"a new swept contact with an initially separate body must be vetoed");
+		assertFalse(CrossedTraversalGoal.separatingAlreadyOverlappingBody(
+				source, source.offset(0.0, 1.0, 0.0), oldNeighbor),
+				"an unsupported vertical escape cannot become a clearance move");
+	}
+	@Test
 	void farWorldCoordinateClippingDoesNotInventFlushRunUpObstacle() {
 		double t = 0.79D;
 		double ulp = Math.ulp(14_368_953.5D);

@@ -1849,6 +1849,9 @@ final class CrossedTerrainActionExecutor {
 				}
 				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
 					beginPillarObstruction(now);
+					// Only a real, already vetoed, exact PILLAR_UP cell may request
+					// bounded movement of its physical same-target bystanders.
+					CrossedPillarTraffic.blocked(this.mob, base, now);
 					return;
 				}
 				// Takeoff is the atomic commitment boundary for a pillar. Reaching this

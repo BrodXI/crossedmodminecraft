@@ -512,7 +512,7 @@ public final class CrossedTraversalGoal extends Goal {
 	public boolean canStop() {
 		return !this.construction.isCommittedJumping() && !this.construction.isLanding()
 				&& !this.breach.isSettling() && !this.opening.isCommittedFall()
-				&& !this.parkourReplay.isActive() && !this.movementKit.isActive();
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive() && !this.movementKit.isActive();
 	}
 
 	@Override
@@ -707,7 +707,8 @@ public final class CrossedTraversalGoal extends Goal {
 					// lower partial can replace the command.
 					if (tickDistantBuiltStepCenter(next, now)) { return; }
 					if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
-							&& tickPillarClearance(clearanceWorld, next, now)) { return; }
+							&& (tickCoordinatedPillarTraffic(clearanceWorld, next, now)
+								|| tickPillarClearance(clearanceWorld, next, now))) { return; }
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
 					if (this.postStepSpurLandedObjective != null
 							&& !sameRetainedPillarObjective(this.postStepSpurLandedObjective, next)) {
@@ -1075,10 +1076,18 @@ public final class CrossedTraversalGoal extends Goal {
 				// Phase 2: a certified Crossed-owned multimodal route may win over a safe
 				// vanilla detour, or provide a complete alternative to an incomplete one.
 				// Budget exhaustion means UNKNOWN, never evidence for block mutation.
-				V3Selection v3Selection = tryStartV3Route(world, next,
-						// The old complete path has failed to move this actor for 32 ticks.
-						// Let a separately certified alternative compete without its stale ETA.
-						recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
+				// An aged TERRAIN ticket must not be silently consumed by a
+				// speculative V3 search before the independently confirmed
+				// failure can reach its ordinary exact planner admission.
+				boolean terrainDue = prioritizeConfirmedTerrainAdmission(
+						complete, liveComplete, usefulPartial, this.arrived,
+						this.pendingAction != null, this.escalation.isConfirmed(),
+						next.kind() == TraversalObjective.Kind.PURSUIT
+								&& next.target() instanceof PlayerEntity player
+								&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player));
+				V3Selection v3Selection = terrainDue ? V3Selection.SKIPPED
+						: tryStartV3Route(world, next,
+								recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
 				if (v3Selection == V3Selection.STARTED) { return; }
 				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
 						&& tryStartCompletedStepContinuation(world, next, now)) {
@@ -1383,6 +1392,14 @@ public final class CrossedTraversalGoal extends Goal {
 			stopOwnedPath();
 		}
 		}
+
+	/** Only reprioritizes existing four planner slots; never authorizes terrain. */
+	static boolean prioritizeConfirmedTerrainAdmission(boolean complete, boolean liveComplete,
+			boolean usefulPartial, boolean arrived, boolean pendingAction,
+			boolean confirmedFailed, boolean sameValidPlayer) {
+		return !complete && !liveComplete && !usefulPartial && !arrived
+				&& !pendingAction && confirmedFailed && sameValidPlayer;
+	}
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
@@ -3454,6 +3471,85 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.mob.isValidLiveTarget(this.mob.getTarget());
 	}
 
+	/** No committed terrain, water, custom parkour or foreign navigation owners. */
+	boolean eligibleForClaimVacancy() {
+		Path live = this.mob.getNavigation().getCurrentPath();
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.pendingAction == null && !this.construction.isActive()
+				&& !this.breach.isActive() && !this.opening.isActive()
+				&& !this.waterExit.isActive() && this.v3Route == null
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive() && !this.movementKit.isActive()
+				&& !this.ownedTaskApproach && !this.ownedRangedReposition
+				&& (live == null || live.isFinished() || (this.ownedPath != null
+						&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+						&& request.crossedNomad$getRequestRevision() == this.ownedRequest
+						&& !live.reachesTarget()));
+	}
+
+	/** Geometry-only precheck. Never authorizes movement into an occupied cell. */
+	boolean terrainSafeClaimVacancy(ServerWorld world, BlockPos destination, BlockPos base) {
+		return certifyPillarClearance(world, destination, base, false);
+	}
+
+	/** Exact endpoint plus full physical swept-body certificate at MOVE time. */
+	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos destination, BlockPos base) {
+		if (!certifyPillarClearance(world, destination, base)) { return false; }
+		Vec3d center = Vec3d.ofBottomCenter(destination);
+		Box from = this.mob.getBoundingBox().contract(0.001D);
+		Box to = from.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
+				center.z - this.mob.getZ());
+		Box swept = from.union(to);
+		for (net.minecraft.entity.Entity other : world.getOtherEntities(this.mob, swept,
+				entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
+			if (!separatingAlreadyOverlappingBody(from, to, other.getBoundingBox())) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** No collision additions: an existing overlap can only monotonically shrink. */
+	static boolean separatingAlreadyOverlappingBody(Box from, Box to, Box obstacle) {
+		if (from == null || to == null || obstacle == null || !from.intersects(obstacle)
+				|| to.intersects(obstacle)
+				|| Math.abs(from.getCenter().y - to.getCenter().y) > 1.0E-6D) { return false; }
+		double dx = to.getCenter().x - from.getCenter().x;
+		double dz = to.getCenter().z - from.getCenter().z;
+		if (Math.abs(dx) < 1.0E-6D && Math.abs(dz) < 1.0E-6D) { return false; }
+		return (Math.abs(dx) < 1.0E-6D || (dx > 0.0D
+				? from.getCenter().x >= obstacle.getCenter().x
+				: from.getCenter().x <= obstacle.getCenter().x))
+				&& (Math.abs(dz) < 1.0E-6D || (dz > 0.0D
+				? from.getCenter().z >= obstacle.getCenter().z
+				: from.getCenter().z <= obstacle.getCenter().z));
+	}
+
+	/** The coordinator does not MOVE anyone; this owning goal does. */
+	private boolean tickCoordinatedPillarTraffic(ServerWorld world, TraversalObjective next, long now) {
+		CrossedPillarTraffic.Order order = CrossedPillarTraffic.instruction(this.mob, now);
+		if (order == null) { return false; }
+		if (next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
+				|| !eligibleForClaimVacancy()) {
+			CrossedPillarTraffic.abandon(this.mob);
+			return false;
+		}
+		stopOwnedPath();
+		this.objective = next;
+		if (order.move() && (this.mob.getPos().squaredDistanceTo(
+				Vec3d.ofBottomCenter(order.source())) > 1.44D
+				|| !physicallySafeClaimVacancy(world, order.destination(), order.base()))) {
+			// Another body still occupies the proposed vacancy, so HOLD rather
+			// than cause a collision or continue the previous navigation command.
+			this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
+			return true;
+		}
+		Vec3d center = order.move() ? Vec3d.ofBottomCenter(order.destination()) : this.mob.getPos();
+		this.mob.getMoveControl().moveTo(center.x, center.y, center.z, order.move() ? 0.8D : 0.0D);
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
 	private void clearPillarClearance() {
 		this.pillarClearance = null;
 		this.pillarClearanceDestination = null;
@@ -3481,7 +3577,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.pillarClearance == null) { return false; }
 			this.pillarClearanceUntil = now + 45L;
 		}
-		if (now >= this.pillarClearanceUntil) { return false; }
+		if (now >= this.pillarClearanceUntil) { clearPillarClearance(); return false; }
 		BlockPos base = this.pillarClearance.base();
 		if (this.pillarClearanceDestination == null
 				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
@@ -3514,6 +3610,11 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {
+		return certifyPillarClearance(world, destination, base, true);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities) {
 		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
@@ -3542,7 +3643,8 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
-				&& world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end));
+				&& (!checkEntities || world.doesNotIntersectEntities(
+						this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end)));
 	}
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
