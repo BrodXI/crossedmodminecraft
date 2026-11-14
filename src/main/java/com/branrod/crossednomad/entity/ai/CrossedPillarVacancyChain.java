@@ -3,6 +3,7 @@ package com.branrod.crossednomad.entity.ai;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -89,21 +90,32 @@ final class CrossedPillarVacancyChain {
             return;
         }
         State state = STATES.computeIfAbsent(world.getServer(), ignored -> new State());
-        cleanup(state, world, now);
+        // Dimensions share one hardware budget. Use the server's monotonic
+        // overworld tick for our independent search/cleanup limits; the
+        // owner's exact lease still expires against its own world time.
+        long sharedTick = world.getServer().getOverworld().getTime();
+        if (state.tick != Long.MIN_VALUE && sharedTick < state.tick) {
+            state.byOwner.clear();
+            state.byActor.clear();
+            state.nextSearchByOwner.clear();
+            state.tick = Long.MIN_VALUE;
+            state.lastCleanupAt = Long.MIN_VALUE;
+        }
+        cleanup(state, world, sharedTick);
         Plan existing = state.byOwner.get(owner.getUuid());
         if (existing != null) {
             if (valid(world, existing, now)) { return; }
             remove(state, existing);
         }
-        if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
+        if (sharedTick < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
         // Serialize only truly competing body corridors. Same-target crew
         // building on independent distant wall faces should not wait through
         // another pillar's 42-tick lease; disjoint work can progress in
         // parallel without extra global planning/probe admissions.
         if (state.byOwner.size() >= MAX_SIMULTANEOUS_CLAIMS) { return; }
-        if (state.tick != now) { state.tick = now; state.searches = 0; }
+        if (state.tick != sharedTick) { state.tick = sharedTick; state.searches = 0; }
         if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) { return; }
-        state.nextSearchByOwner.put(owner.getUuid(), now + RETRY_TICKS);
+        state.nextSearchByOwner.put(owner.getUuid(), sharedTick + RETRY_TICKS);
 
         // The actual placement cube is the sole root of a chain. There is no
         // broad proximity/yield order; other pursuit actors are never enlisted.
@@ -284,8 +296,14 @@ final class CrossedPillarVacancyChain {
         if (state.lastCleanupAt != Long.MIN_VALUE && now - state.lastCleanupAt < 20L
                 && now >= state.lastCleanupAt) { return; }
         state.lastCleanupAt = now;
-        for (Plan plan : List.copyOf(state.byOwner.values())) {
-            if (!valid(world, plan, now)) { remove(state, plan); }
+        // Avoid allocating a snapshot every 20 ticks under large original
+        // Named crowds. Iterator removal keeps both indexed maps consistent.
+        for (Iterator<Map.Entry<UUID, Plan>> it = state.byOwner.entrySet().iterator(); it.hasNext();) {
+            Plan plan = it.next().getValue();
+            if (!valid(world, plan, now)) {
+                it.remove();
+                for (Step step : plan.steps) { state.byActor.remove(step.actor(), plan); }
+            }
         }
         state.nextSearchByOwner.entrySet().removeIf(e -> e.getValue() + 20L <= now);
     }
@@ -300,7 +318,7 @@ final class CrossedPillarVacancyChain {
         if (!(actor.getWorld() instanceof ServerWorld world)) { return null; }
         State state = STATES.get(world.getServer());
         if (state == null) { return null; }
-        cleanup(state, world, now);
+        cleanup(state, world, world.getServer().getOverworld().getTime());
         Plan plan = state.byActor.get(actor.getUuid());
         if (plan == null) { return null; }
         if (!valid(world, plan, now) || !plan.dimension.equals(world.getRegistryKey())
