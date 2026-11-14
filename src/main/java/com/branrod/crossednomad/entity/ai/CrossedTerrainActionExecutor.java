@@ -1975,11 +1975,23 @@ final class CrossedTerrainActionExecutor {
 		}
 	}
 
+	void refreshPillarObstructionWait(long now, long waitTicks) {
+		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()
+				|| this.plan.actions().get(this.actionIndex).type() != ActionType.PILLAR_UP
+				|| this.pillarObstructionDeadline == 0L) { return; }
+		long refreshedDeadline = now + waitTicks;
+		if (refreshedDeadline > this.pillarObstructionDeadline) {
+			this.pillarObstructionDeadline = refreshedDeadline;
+			this.actionExpiresAt = Math.max(this.actionExpiresAt, refreshedDeadline);
+			this.planExpiresAt = Math.max(this.planExpiresAt, refreshedDeadline);
+		}
+	}
+
 	private void beginPillarAbort(long now) {
 		beginPillarObstruction(now);
 		this.pillarPhase = PillarPhase.ABORT_LANDING;
-		// The clearance deadline never renews. A jump already in progress
-		// may finish its natural fall, but cannot start another retry after it.
+		// A jump already in progress may finish its natural fall. The obstruction
+		// deadline is renewed only by a real vacancy-stage completion.
 		this.actionExpiresAt = Math.max(this.actionExpiresAt, now + PILLAR_LAND_TIMEOUT_TICKS);
 		this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 	}

@@ -24,6 +24,19 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void physicalProgressRenewsVacancyLeaseButNeverPastHardFourStageCap() {
+        long createdAt = 1_000L;
+        long maximumExpiry = createdAt + CrossedPillarVacancyChain.MAX_TOTAL_LEASE_TICKS;
+
+        assertEquals(createdAt + CrossedPillarVacancyChain.LEASE_TICKS,
+                CrossedPillarVacancyChain.nextExpiryAfterProgress(createdAt, maximumExpiry));
+        assertEquals(1_160L,
+                CrossedPillarVacancyChain.nextExpiryAfterProgress(1_076L, maximumExpiry));
+        assertEquals(maximumExpiry,
+                CrossedPillarVacancyChain.nextExpiryAfterProgress(maximumExpiry - 1L, maximumExpiry));
+    }
+
+    @Test
     void partialRealSidestepMayFreeSourceWithoutReachingArbitraryCenter() {
         BlockPos base = new BlockPos(0, 65, 1);
         BlockPos source = new BlockPos(0, 65, 0), target = source.east();

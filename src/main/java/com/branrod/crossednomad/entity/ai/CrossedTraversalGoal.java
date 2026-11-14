@@ -3580,6 +3580,20 @@ public final class CrossedTraversalGoal extends Goal {
 		return true;
 	}
 
+	void refreshPillarObstructionWaitForPhysicalProgress(long now) {
+		if (this.pendingAction != null && this.pendingAction.type() == ActionType.PILLAR_UP
+				&& this.construction.isActiveExactPillar()) {
+			this.construction.refreshPillarObstructionWait(now,
+					CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS);
+		}
+	}
+
+	boolean hasActivePillarObstructionFor(BlockPos base, long now) {
+		return base != null && this.pendingAction != null && this.pendingAction.type() == ActionType.PILLAR_UP
+				&& base.equals(this.pendingAction.blockPos()) && this.construction.isActiveExactPillar()
+				&& this.construction.isValid(now);
+	}
+
 	private void clearPillarClearance() {
 		this.pillarClearance = null;
 		this.pillarClearanceDestination = null;

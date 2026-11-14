@@ -32,12 +32,13 @@ final class CrossedPillarVacancyChain {
     private static final int MAX_SEARCH_VISITS = 28;
     private static final int RETRY_TICKS = 10;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
-    // Four physical body stages can exceed the old 42-tick lease under crowd
-    // contact. Keep the exact claim/owner checks live for one complete bounded
-    // chain; the fixed builder obstruction window adds only a six-tick takeoff
-    // margin after that lease. The unrelated generic 45-tick wait is unchanged.
+    // A stage must make real physical progress before its inactivity lease is
+    // renewed. A hard four-stage cap prevents an indefinitely held claim; the
+    // builder receives a six-tick margin after each no-progress lease. The
+    // unrelated generic 45-tick wait is unchanged.
     static final long LEASE_TICKS = 84L;
     static final long PILLAR_OBSTRUCTION_WAIT_TICKS = LEASE_TICKS + 6L;
+    static final long MAX_TOTAL_LEASE_TICKS = LEASE_TICKS * MAX_STEPS;
     private static final Direction[] CARDINAL = {
             Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST };
     private static final Map<MinecraftServer, State> STATES = new WeakHashMap<>();
@@ -50,16 +51,18 @@ final class CrossedPillarVacancyChain {
         final UUID target;
         final BlockPos base;
         final long claimSequence;
-        final long expiry;
+        long expiry;
+        final long maximumExpiry;
         final List<Step> steps; // Reverse vacancy order: first outermost, last base occupant.
         int stage;
 
-        Plan(UUID owner, UUID target, BlockPos base, long claimSequence, long expiry, List<Step> steps) {
+        Plan(UUID owner, UUID target, BlockPos base, long claimSequence, long now, List<Step> steps) {
             this.owner = owner;
             this.target = target;
             this.base = base.toImmutable();
             this.claimSequence = claimSequence;
-            this.expiry = expiry;
+            this.expiry = now + LEASE_TICKS;
+            this.maximumExpiry = now + MAX_TOTAL_LEASE_TICKS;
             this.steps = List.copyOf(steps);
         }
     }
@@ -119,7 +122,7 @@ final class CrossedPillarVacancyChain {
             // One actor may not be assigned to two concurrent claimed actions.
             if (reverse.stream().anyMatch(step -> state.byActor.containsKey(step.actor()))) { continue; }
             Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
-                    claim.sequence(), now + LEASE_TICKS, reverse);
+                    claim.sequence(), now, reverse);
             state.byOwner.put(plan.owner, plan);
             for (Step step : reverse) { state.byActor.put(step.actor(), plan); }
             if (trace) CrossedNomad.LOGGER.info(
@@ -222,6 +225,7 @@ final class CrossedPillarVacancyChain {
                 || owner.getTarget() == null || !plan.target.equals(owner.getTarget().getUuid())) {
             return false;
         }
+        if (!owner.getTraversalGoal().hasActivePillarObstructionFor(plan.base, now)) { return false; }
         CrossedTerrainCoordinator.PillarClearance actual =
                 CrossedTerrainCoordinator.liveExactPillarClaim(owner, plan.base);
         return actual != null && actual.sequence() == plan.claimSequence;
@@ -282,13 +286,20 @@ final class CrossedPillarVacancyChain {
             if (hasPhysicallyVacatedStep(actor.getBoundingBox(), actor.getPos(),
                     actor.isOnGround(), step.source(), step.destination(), plan.base)) {
                 plan.stage++;
+                plan.expiry = nextExpiryAfterProgress(now, plan.maximumExpiry);
+                Entity ownerEntity = world.getEntity(plan.owner);
+                if (ownerEntity instanceof Crossed owner) {
+                    owner.getTraversalGoal().refreshPillarObstructionWaitForPhysicalProgress(now);
+                }
                 if (trace) {
                     CrossedNomad.LOGGER.info(
-                            "[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} source={} destination={} base={} pos={} body={} grounded={} destinationDistanceSquared={}",
-                            now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), step.source(),
-                            step.destination(), plan.base, actor.getPos(), actor.getBoundingBox(), actor.isOnGround(),
+                            "[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} expiry={} maximumExpiry={} source={} destination={} base={} pos={} body={} grounded={} destinationDistanceSquared={}",
+                            now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), plan.expiry,
+                            plan.maximumExpiry, step.source(), step.destination(), plan.base, actor.getPos(),
+                            actor.getBoundingBox(), actor.isOnGround(),
                             actor.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(step.destination())));
                 }
+                if (plan.stage >= plan.steps.size()) { remove(state, plan); }
                 return new Instruction(plan.base, step.destination(), false);
             }
             if (trace && now % 10L == 0L) {
@@ -324,6 +335,10 @@ final class CrossedPillarVacancyChain {
                 && base != null && onGround && !body.intersects(new Box(source))
                 && !body.intersects(new Box(base).expand(0.02D))
                 && location.squaredDistanceTo(Vec3d.ofBottomCenter(destination)) <= 0.81D;
+    }
+
+    static long nextExpiryAfterProgress(long now, long maximumExpiry) {
+        return Math.min(maximumExpiry, now + LEASE_TICKS);
     }
 
     static synchronized void invalidate(Crossed actor) {
