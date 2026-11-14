@@ -8,6 +8,24 @@ import net.minecraft.util.math.BlockPos;
 
 final class CrossedPillarVacancyChainTest {
     @Test
+    void partialRealSidestepMayFreeSourceWithoutReachingArbitraryCenter() {
+        BlockPos source = new BlockPos(0, 65, 0), target = source.east();
+        Vec3d physicallyClear = new Vec3d(1.35D, 65.0D, 0.53D);
+        Box body = new Box(1.05D, 65.0D, 0.23D, 1.65D, 66.8D, 0.83D);
+        assertTrue(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
+                body, physicallyClear, true, source, target),
+                "real full body entirely outside old cube makes a usable physical vacancy");
+        assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
+                body.offset(-0.12D, 0.0D, 0.0D), physicallyClear.add(-0.12D, 0.0D, 0.0D),
+                true, source, target), "an AABB still touching old source cannot complete a chain stage");
+        assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
+                body, physicallyClear, false, source, target), "airborne is not supported clearance");
+        assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
+                body.offset(3.0D, 0.0D, 0.0D), physicallyClear.add(3.0D, 0.0D, 0.0D),
+                true, source, target), "a distant movement is not this committed one-step vacancy");
+    }
+
+    @Test
     void boundedVacancyEdgesNeverInventUnloadedLongRangeOrVerticalMoves() {
         BlockPos base = new BlockPos(-18_000_000, -58, 17_000_000);
         assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(base, base, base.north()));

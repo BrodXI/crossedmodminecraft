@@ -261,9 +261,8 @@ final class CrossedPillarVacancyChain {
             if (i < plan.stage) {
                 return new Instruction(plan.base, step.destination(), false);
             }
-            Vec3d center = Vec3d.ofBottomCenter(step.destination());
-            if (actor.getPos().squaredDistanceTo(center) <= 0.09D
-                    && !actor.getBoundingBox().intersects(new Box(step.source()))) {
+            if (hasPhysicallyVacatedStep(actor.getBoundingBox(), actor.getPos(),
+                    actor.isOnGround(), step.source(), step.destination())) {
                 plan.stage++;
                 if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
                     CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
@@ -275,6 +274,22 @@ final class CrossedPillarVacancyChain {
         }
         remove(state, plan);
         return null;
+    }
+
+    /**
+     * A vacancy is proven by the original source cube becoming *physically*
+     * entity-free, not by an arbitrarily exact target-center tolerance.
+     * In a crowd vanilla pushes may stop the mover short of the 0.3-block
+     * center threshold, yet leave its entire real body outside the source.
+     * Never allow airborne, faraway, or source-overlapping moves to advance.
+     * The next actor still requires an independent live swept-body and
+     * endpoint-occupancy certificate on the very tick it receives MOVE.
+     */
+    static boolean hasPhysicallyVacatedStep(Box body, Vec3d location, boolean onGround,
+            BlockPos source, BlockPos destination) {
+        return body != null && location != null && source != null && destination != null
+                && onGround && !body.intersects(new Box(source))
+                && location.squaredDistanceTo(Vec3d.ofBottomCenter(destination)) <= 0.81D;
     }
 
     static synchronized void invalidate(Crossed actor) {
