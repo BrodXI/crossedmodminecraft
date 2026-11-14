@@ -1083,9 +1083,20 @@ final class CrossedTerrainPlanner {
 					if (!work.tryConsume() || !addTransition(terrain, queue, labels, top, next, MoveKind.UP,
 							objective, start, stair, forbidden, generated, Integer.MIN_VALUE, i == 0)) { valid = false; break; }
 					top = queue.poll();
-					if (top == null || top.incomingActions().size() != 2
-							|| top.incomingActions().getFirst().type() != ActionType.PLACE_STEP
-							|| top.incomingActions().getLast().type() != ActionType.MOVE) { valid = false; break; }
+					if (top == null) { valid = false; break; }
+                // A previous Named may have already paid for exactly this
+                // dry supported rise. The planner then returns MOVE only,
+                // rather than PLACE_STEP+MOVE. That physical step is reusable,
+                // but only when its *real loaded* support is paid cobblestone.
+                // Ordinary stone, fluid and hypothetical overlays do not
+                // acquire this special proof.
+                boolean realPaidStep = terrain instanceof WorldTerrainView worldView
+                        && terrain.cell(next.down()).loaded()
+                        && worldView.world.getBlockState(next.down()).isOf(Blocks.COBBLESTONE);
+                if (!isCertifiedFrontWallStairStep(top.incomingActions(), realPaidStep)) {
+                    valid = false;
+                    break;
+                }
 				}
 				if (!valid || top == null) { continue; }
 				BlockPos entry = top.feet().offset(face).up();
@@ -1122,7 +1133,18 @@ final class CrossedTerrainPlanner {
 		return Optional.empty();
 	}
 
-	static long minimumSharedStairProgress(int steps) {
+	/** A newly paid rise or a genuine, already paid real cobblestone rise.
+     * Both still go through the ordinary body, headroom and swept movement
+     * checks in addTransition. This NEVER authorizes a mutation by itself. */
+    static boolean isCertifiedFrontWallStairStep(List<TerrainAction> actions, boolean paidRealCobble) {
+        if (actions == null) { return false; }
+        return actions.size() == 2 && actions.getFirst().type() == ActionType.PLACE_STEP
+                && actions.getLast().type() == ActionType.MOVE
+                || paidRealCobble && actions.size() == 1
+                && actions.getFirst().type() == ActionType.MOVE;
+    }
+
+    static long minimumSharedStairProgress(int steps) {
 		// Preserve established two-cell overrun for short ascents. The only
 		// new case is a 4+ support wall staircase with a complete crown proof.
 		return steps >= 4 ? steps - 3L : steps - 2L;
