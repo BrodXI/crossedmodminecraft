@@ -1,0 +1,36 @@
+# W11 real pursuit after b55a4d4: independent acceptance and obstruction audit (2026-11-14)
+
+## Original requested comparison
+The complete source-locked original 64 Named x 480 measured tick artifact from run 43512113429 was inspected independently, not inferred from the green Actions status:
+- Exact source commit b55a4d4e32ca90cebc1ebda24868b669cce84434; original source-tree SHA-256 0d44866c587b59cd7333819517b37d1476a3c5ff365b049993ef042858a84a7c. Original fixture SHA-256 afe2e45676f8e57f1162439219ceb7dd56dcc68d052e99872ec8e82ddf4df5bc.
+- Artifact crossed-64-w11-182, id 14078398818; 64 original actors and 480 measured ticks, denominator 30,720 actor-ticks. All individual 64 actors: near10_ticks=0, near6_ticks=0; upper_ground_pairs=0. No actor reached upper Y84; actual maximum recorded actor Y was 81.2522033402537. Minimum recorded player distance among all actor samples was 22.2915784578755 blocks.
+- Real original Survival runner traveled 132.83623078324405 blocks, was grounded 479/480 measured ticks. Fixture qualified, pursuit_success_claim=false.
+- Quotas held: planner_peak=4, probe_peak=32; 2,735 requests, 1,489 admissions, 1,246 denials, no original actor with zero admissions; max inspected/admitted ticket ages 95/85 ticks.
+- Final shutdown: shutdown-drain.json complete=true; 110 drain ticks; w11-closed.ack exists; process exited normally.
+- b55 measured: TPS 12.8498800582, mean MSPT 75.175606, median MSPT 57.9792425, P95 177.890017, P99 349.386516, mean/peak heap 583010588.4/867172352 B, server-thread mean allocation 16664528.6333 B/tick, JVM CPU 0.91851383357, machine CPU 0.94861679595, GC 53 collections/855 ms.
+- The W11 CSV and telemetry do not include a trustworthy total of committed cobblestone support blocks. Do not invent a 64-run construction count from unsuccessful player interception. Later strict physical 20-Named tests DO count real cobblestone supports.
+
+Original 43349247552 same-host paired run (control 4468e922af0bec14d8fb6ff21124b39f8063ca77 and candidate 76a70c6978e5f2c2bad35b91e12dc2966645b9d2) established that BOTH arms had zero upper, zero near10, zero near6 on 30,720 samples each. Original matched CONTROL metrics: TPS 12.2435982344; mean MSPT 78.855595; P95 197.802824; P99 315.703943; mean/peak heap 590000061.7/990735872 B; server-thread alloc 17196358.98 B/tick; JVM CPU 0.92019438, machine CPU 0.94995228, GC 56 collections/952 ms. The newer b55 sample is NOT a source-locked, same-host paired A/B of that control. Its average TPS/MSPT/heap are descriptively lower cost but P99 is worse and gameplay success remains exactly zero. No performance improvement is established.
+
+## First independently proved physical blocker
+Using the collision-safe staircase research source 811745f4af81d0a6f2acbba4c4ac37ca0f40d190, a narrow diagnostic added exact failure-key logging for tagged original physical Named actors without changing route selection, executor safety, GameTest assertions, or planner quotas:
+- Branch research/p43-w11-executor-reason-20261114, source a79afac466cfcd8ca0e357cc0aab34e1d8888442, Java21 JUnit step passed.
+- Run https://github.com/BrodXI/crossedmodminecraft/actions/runs/43561793188 exercised required original three-Named and twenty-Named tests plus descending BLOCKED collision negative. Original 20 remained RED 3/20 upper and 9 real supports; other two tests passed.
+- At physical tick 907, twice logged: P43ExecutorInvalid reason=obstruction-deadline, active PILLAR_UP, pillarPhase=CENTERING, claimedActionIndex=0, claimOk=true, obstructionDeadline=906, planExpiresAt=1094, actionExpiresAt=934, physicallyOccupied=true. The exact action still had a live claim and unexpired ordinary action/plan deadlines, but a foreign entity still occupied its cobblestone base after the strict bounded crowd clearance period.
+- This proves an actual build-cell occupancy bottleneck. The hard entity occupancy / physics check is correct and must NOT be bypassed. Simply allowing a longer deadline cannot make placement physically valid.
+
+## Narrow claim-only clearance research: rejected
+Existing earlier clearance experiment 4ed308711111dabce1a5e06125bf8b925dd798bf had independently verified same-player live lease and dry supported collision-swept one-step repositioning, but made the strict original 20 crowd worse: 0/20 upper in run 43554587797. It also preemptively moved crew for a *planned* but not yet claimed pillar corridor.
+- From exact prior source 4ed308, research branch research/p43-w11-active-claim-only-clearance-20261114, production commit fab8446423a81b7eb40fea89c2d5019dc347f56a, limits the movement trigger: a mere plannedRoute PillarClearance is ignored; only an active claimed live PILLAR_UP may request moving a blocking follower.
+- Exact focused physical Java21 run https://github.com/BrodXI/crossedmodminecraft/actions/runs/43562307126: JUnit passed, required Minecraft three-Named recovery and descending BLOCKED safety passed; strict original 20-Named only 1/20 upper, nine real supports, moving runner about 50.765 blocks. Required strict crowd fixture FAILED (needs >=5 distinct real grounded upper arrivals by tick780).
+- Although 1/20 is above that old research source's 0/20, it regresses the stronger source 811745f's 3/20 and is not an acceptable release or a causal proof of broader progress.
+- No merge, full GameTests, 64x480 original W11, or matched performance pair were dispatched for this physically RED experiment. No JAR, Prism, local dirty source, world, or live server25565 was touched.
+
+## Needed physical implementation, not yet proven
+Prior work isolated two independent obstacles: (1) repeated lower-only incomplete vanilla paths end near (33,77,-16) when the real moving player is seven blocks above, and (2) some independently claimed real pillars cannot complete because a hard entity still overlaps their placement cell. Both must be solved to get reliable, fast, straight pursuit.
+A robust candidate must ensure real clearance for a specific active claimed builder, possibly by a certified multi-step same-target crew relocation to a genuinely empty loaded, dry, supported stand, never assuming a player, animal or other hostile can clear. No jump, cross-entity path, unsupported floor or shared claim bypass. Re-evaluate true shortest ETA between complete vanilla and physically certified climb routes, preserve all paid step and upper-crown continuation, and avoid repeated fresh lower partial loops. Keep CrossedTraversalGoal sole MOVE owner, actual physical gravity/collision, 4 planner and 32 probe units per tick, exact lease capture/expiry and world-state recertification.
+
+Only when strict original 20 >=5 and three original Named recover with descending BLOCKED negative PASS should full unfiltered GameTests, original source-locked 64x480 and any same-host paired RAM/TPS/MSPT/CPU/GC performance comparison run. No success claim from fixture_qualified alone.
+
+## Release decision
+REJECTED. Last known safe Prism playtest e5cb6b7d92ac0a3997922cae922c93c756d5c5d6 remains unchanged; its already validated 524/524 full GameTests and descending BLOCKED physics negative must carry to future production. Research-only b55, 811, a79 and fab not promoted.
