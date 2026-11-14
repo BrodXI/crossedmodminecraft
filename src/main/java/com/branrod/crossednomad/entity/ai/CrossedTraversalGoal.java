@@ -3476,6 +3476,11 @@ public final class CrossedTraversalGoal extends Goal {
 		return certifyPillarClearance(world, destination, base, false);
 	}
 
+	/** A first vacancy hop must already be safe through the entire real sweep. */
+	boolean isImmediatelyClearPillarVacancyStep(ServerWorld world, BlockPos destination, BlockPos base) {
+		return certifyPillarClearance(world, destination, base, true);
+	}
+
 	/** Only this Goal commands real bodies, after the outer vacancy is actually free. */
 	private boolean tickPhysicalPillarVacancy(ServerWorld world, TraversalObjective next, long now) {
 		CrossedPillarVacancyChain.Instruction order = CrossedPillarVacancyChain.instruction(this.mob, now);

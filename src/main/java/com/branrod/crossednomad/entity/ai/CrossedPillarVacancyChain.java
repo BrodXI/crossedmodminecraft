@@ -90,6 +90,12 @@ final class CrossedPillarVacancyChain {
             remove(state, existing);
         }
         if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
+        // One already verified shared moving target has one real vacancy
+        // operation at a time. Avoid self-defeating simultaneous clearances
+        // on adjacent pillars by unrelated pursuing Named.
+        for (Plan active : state.byOwner.values()) {
+            if (active.target.equals(owner.getTarget().getUuid()) && valid(world, active, now)) { return; }
+        }
         if (state.tick != now) { state.tick = now; state.searches = 0; }
         if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) { return; }
         state.nextSearchByOwner.put(owner.getUuid(), now + RETRY_TICKS);
@@ -146,7 +152,8 @@ final class CrossedPillarVacancyChain {
                     center.z - actor.getZ());
             List<Entity> atEnd = world.getOtherEntities(actor, end,
                     entity -> entity.isAlive() && entity.getBoundingBox().intersects(end));
-            if (atEnd.isEmpty()
+            if (atEnd.isEmpty() && (reverse.size() > 0
+                    || actor.getTraversalGoal().isImmediatelyClearPillarVacancyStep(world, destination, base))
                     && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
                 // Two branches can see the same empty cell before either moves.
                 // One actual vacant staging space can be reserved only once.
