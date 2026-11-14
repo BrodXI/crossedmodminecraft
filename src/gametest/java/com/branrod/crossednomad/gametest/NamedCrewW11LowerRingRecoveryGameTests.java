@@ -215,7 +215,12 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         + " original Named reached the seven-high deck; upperTicks="
                         + java.util.Arrays.toString(upper) + " realSupports=" + paidSupports[0]
                         + " runnerTravel=" + runnerTravel[0]
-                        + " firstDebug=" + crew.get(0).getTraversalGoal().getDebugStateKey());
+                        + " supportsAt=" + lowerCobble(c).substring(0, Math.min(400, lowerCobble(c).length()))
+                        + " sampleActors=" + java.util.stream.IntStream.range(0, crew.size())
+                                .filter(i -> i < 5 || upper[i] >= 0)
+                                .mapToObj(i -> i + ":pos=" + crew.get(i).getPos()
+                                        + ":debug=" + crew.get(i).getTraversalGoal().getDebugStateKey())
+                                .toList());
             }
         });
     }
