@@ -9,17 +9,16 @@ import net.minecraft.util.math.BlockPos;
 
 final class CrossedPillarVacancyChainTest {
     @Test
-    void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
+    void pillarObstructionWaitCoversFullFourStepLeaseAndBuilderTakeoffMargin() {
         long obstructionStartedAt = 1_004L;
-        long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;
-        long replacementLeaseExpiresAt = firstLeaseExpiresAt + CrossedPillarVacancyChain.LEASE_TICKS;
+        long leaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;
         long obstructionDeadline = obstructionStartedAt
                 + CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS;
 
-        assertEquals(42L, CrossedPillarVacancyChain.LEASE_TICKS);
+        assertEquals(84L, CrossedPillarVacancyChain.LEASE_TICKS);
         assertEquals(90L, CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS);
-        assertTrue(obstructionDeadline >= replacementLeaseExpiresAt + 6L,
-                "one expired 42-tick vacancy plan must not leave only three ticks for its replacement");
+        assertTrue(obstructionDeadline >= leaseExpiresAt + 6L,
+                "the builder must retain its fixed exact claim for the full four-step lease plus takeoff margin");
     }
 
     @Test

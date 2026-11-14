@@ -32,12 +32,12 @@ final class CrossedPillarVacancyChain {
     private static final int MAX_SEARCH_VISITS = 28;
     private static final int RETRY_TICKS = 10;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
-    static final long LEASE_TICKS = 42L;
-    // A builder can encounter an already-running same-target clearance lease.
-    // Keep its exact pillar action alive through that lease and one full
-    // replacement lease; the generic 45-tick action wait ended only 3 ticks
-    // after the first 42-tick vacancy lease expired.
-    static final long PILLAR_OBSTRUCTION_WAIT_TICKS = LEASE_TICKS * 2L + 6L;
+    // Four physical body stages can exceed the old 42-tick lease under crowd
+    // contact. Keep the exact claim/owner checks live for one complete bounded
+    // chain; the fixed builder obstruction window adds only a six-tick takeoff
+    // margin after that lease. The unrelated generic 45-tick wait is unchanged.
+    static final long LEASE_TICKS = 84L;
+    static final long PILLAR_OBSTRUCTION_WAIT_TICKS = LEASE_TICKS + 6L;
     private static final Direction[] CARDINAL = {
             Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST };
     private static final Map<MinecraftServer, State> STATES = new WeakHashMap<>();
