@@ -1121,6 +1121,26 @@ public final class CrossedTraversalGoal extends Goal {
 						stopOwnedPath();
 					}
 				}
+				// A crowded builder standing against a verified seven-high wall may
+				// already be at the end of its vanilla lower partial. The old
+				// sideways-detour witness then disappears, even though a fully
+				// certified shareable staircase could reach the same moving player.
+				// Test only after independently confirmed fresh failures; the
+				// global FRONT_WALL planner admission and all real-world placement
+				// checks remain unchanged. No partial/fabricated MOVE is issued.
+				if (frontWallPlan == null && detourEnd == null && !complete && !liveComplete
+						&& !usefulPartial && !this.arrived && this.pendingAction == null
+						&& this.lastFreshProbeAt == now && this.escalation.isConfirmed()
+						&& hasNearbyNamedPursuitCrowd(world, next)) {
+					TerrainPlan crowdedStair = certifyFrontWallPreference(
+							world, next, next.position(), now);
+					if (stairSide(crowdedStair) != null) {
+						frontWallPlan = crowdedStair;
+						this.frontWallWitnessStand = crowdedStair.start();
+						this.frontWallWitnessObjective = next;
+						this.frontWallWitnessEnd = next.position();
+					}
+				}
 				if (frontWallPlan == null) {
 						// The ordinary witness names the pre-mutation stand. A paid
 						// step with a real landing can prove the remaining ascent anew.
@@ -2249,6 +2269,23 @@ public final class CrossedTraversalGoal extends Goal {
 				0,
 				0,
 				end == plan.actions().size() && plan.reachesGoal());
+	}
+
+	private boolean hasNearbyNamedPursuitCrowd(ServerWorld world, TraversalObjective next) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
+			return false;
+		}
+		// One bounded, on-admission query for live, original same-player crew.
+		// A synthetic marker, different target or remote actor never suffices.
+		return !world.getEntitiesByClass(Crossed.class,
+				this.mob.getBoundingBox().expand(8.0D, 2.0D, 8.0D),
+				other -> other != this.mob && other.isAlive() && !other.isRemoved()
+						&& other.getArchetype() == CrossedArchetype.NAMED_CREW
+						&& other.getTarget() == player).isEmpty();
 	}
 
 	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd, long now) {
