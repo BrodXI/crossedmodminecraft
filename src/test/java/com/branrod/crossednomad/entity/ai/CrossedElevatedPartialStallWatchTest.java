@@ -157,14 +157,21 @@ final class CrossedElevatedPartialStallWatchTest {
 	}
 
 	@Test
-	void elevatedPathFrontierAndFreshAscentAreNotStalledJustBecauseTerminalIsLow() {
+	void futureUnreachedHighNodeCannotMaskTrueGroundedPlateauAfterFullGrace() {
 		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
 		Vec3d low = new Vec3d(2.5D, 65.0D, 2.5D);
-		for (int tick = 0; tick <= 200; tick += 10) {
+		for (int tick = 0; tick < 80; tick += 10) {
 			assertFalse(watch.rejectLowerPartial(PLAYER, low, PLAYER_ON_CROWN,
-					PARTIAL_BELOW_CROWN, 6, 70, tick),
-					"a certified path with an intermediate climb must remain usable");
+					PARTIAL_BELOW_CROWN, 6, 68, tick),
+					"a safe future ascent must keep the ordinary full eighty-tick grace");
 		}
+		assertTrue(watch.rejectLowerPartial(PLAYER, low, PLAYER_ON_CROWN,
+				PARTIAL_BELOW_CROWN, 6, 68, 80L),
+				"a future high node cannot impersonate eighty ticks of actual ascent");
+		assertTrue(watch.consumeNewStall(), "the first retirement still resets older mutation evidence");
+		assertFalse(watch.rejectLowerPartial(PLAYER, low.add(0, 1, 0), PLAYER_ON_CROWN,
+				PARTIAL_BELOW_CROWN, 6, 68, 90L),
+				"true physical one-block ascent retires the plateau witness");
 	}
 
 	@Test
