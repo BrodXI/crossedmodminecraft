@@ -31,6 +31,43 @@ final class CrossedExhaustedFrontierWatchTest {
 		escalation.recordFreshProbe(697,TraversalEscalation.Probe.FAILED);
 		assertTrue(escalation.isConfirmed());
 	}
+	@Test void repeatedSameLowerEndAcrossPhysicallyContinuousCrowdOrbitIsExhausted() {
+		var watch = new CrossedExhaustedFrontierWatch();
+		var runner = new Vec3d(82, 84, 0);
+		// Both supported actor positions remain within 2.3 blocks of the
+		// original exact terminal (33,77,-16), but they are 4.6 blocks apart.
+		// Ten real continuous ticks between observations are ample for this
+		// displacement. They must not erase 80 ticks of measured failure to
+		// gain elevation or find a distinct safe route.
+		for (long tick = 0; tick <= 90; tick++) {
+			double oscillation = tick % 20 <= 10
+					? (tick % 20) / 10.0D
+					: (20 - tick % 20) / 10.0D;
+			Vec3d actor = new Vec3d(31.2D + 4.6D * oscillation, 77, -15.5D);
+			watch.observePhysicalTick(PLAYER, actor, runner, true, tick);
+			if (tick % 10 != 0) continue;
+			assertEquals(tick >= 80, watch.observeCertifiedSuffix(
+					PLAYER, actor, runner, END, 12, 77, tick),
+					"bounded real crowd movement around one low terminal is not genuine ascent");
+		}
+		assertTrue(watch.consumeNewExhaustion(),
+				"one newly established exhausted frontier requires independent fresh failed probes");
+		assertFalse(watch.consumeNewExhaustion());
+	}
+	@Test void oscillationOutsideRealTerminalOrWithRealHeightGainNeverGrantsFailure() {
+		var watch = new CrossedExhaustedFrontierWatch();
+		var runner = new Vec3d(82, 84, 0);
+		for (long tick = 0; tick <= 100; tick++) {
+			Vec3d actor = new Vec3d(31.2D + 5.2D * (tick % 20) / 19.0D,
+					tick >= 50 ? 78 : 77, -15.5D);
+			watch.observePhysicalTick(PLAYER, actor, runner, true, tick);
+			if (tick % 10 == 0) {
+				assertFalse(watch.observeCertifiedSuffix(PLAYER, actor, runner,
+						END, 12, 77, tick),
+						"actor leaving exact lower frontier or gaining a full block cannot be stalled");
+			}
+		}
+	}
 	@Test void productiveAndRisingRoutesNeverQualify() {
 		var watch = new CrossedExhaustedFrontierWatch();
 		for(int i=0;i<8;i++) {
