@@ -3401,6 +3401,26 @@ public final class CrossedTraversalGoal extends Goal {
 	public int getBreachStarts() { return this.breachStarts; }
 	public int getActiveBreakWindupTicks() { return this.breach.activeBreakWindupTicks(); }
 	public boolean isConstructionActive() { return this.construction.isActive(); }
+	/**
+	 * A physically present same-player builder can reserve a PILLAR_UP corridor
+	 * before its exact mutation claim starts. Other Named may move away from the
+	 * occupied base, not place blocks through them. The live route index and
+	 * owner action, identity, expiry and world policy are independently checked.
+	 */
+	public boolean ownsReservedPillarClearance(BlockPos base, UUID token) {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.pendingAction != null && this.pendingAction.type() == ActionType.PILLAR_UP
+				&& this.pendingAction.blockPos().equals(base) && this.plannedRouteReserved
+				&& this.objective != null && token != null && token.equals(this.objective.token())
+				&& this.objective.target() == this.mob.getTarget()
+				&& this.mob.isValidLiveTarget(this.mob.getTarget())
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& this.taskExpiresAt >= world.getTime()
+				&& PressureSettings.isTerrainTraversalEnabled()
+				&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				&& (!this.construction.isActive() || this.construction.isActiveExactPillar());
+	}
+
 	/** Called only with a live indexed action claim; a planned corridor is insufficient. */
 	public boolean ownsLivePillarClearance(BlockPos base, UUID token) {
 		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
