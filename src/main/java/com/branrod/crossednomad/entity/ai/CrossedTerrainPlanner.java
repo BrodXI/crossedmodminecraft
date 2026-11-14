@@ -1028,7 +1028,12 @@ final class CrossedTerrainPlanner {
 				// the real upper crown. The complete prefix/upper route is certified
 				// below; continue backward only from a genuine built cobble landing.
 				long sideProgress = (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz;
-				long minimumProgress = steps - 2L;
+				// A crowd can reuse a full, body-certified seven-rise stair even
+				// when its last support overshoots the moving runner laterally
+				// by three cells. This extra overrun still needs live co-pursuit
+				// demand (or a real existing cobble stair) and a *complete*
+				// upper approach; it never authorizes a partial placement.
+				long minimumProgress = minimumSharedStairProgress(steps);
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
 						|| sideProgress < minimumProgress
 						|| sideProgress <= 0 && (!(terrain instanceof WorldTerrainView worldView)
@@ -1115,6 +1120,12 @@ final class CrossedTerrainPlanner {
 			}
 		}
 		return Optional.empty();
+	}
+
+	static long minimumSharedStairProgress(int steps) {
+		// Preserve established two-cell overrun for short ascents. The only
+		// new case is a 4+ support wall staircase with a complete crown proof.
+		return steps >= 4 ? steps - 3L : steps - 2L;
 	}
 
 	private static boolean hasNearbyNamedCoPursuer(WorldTerrainView terrain) {
