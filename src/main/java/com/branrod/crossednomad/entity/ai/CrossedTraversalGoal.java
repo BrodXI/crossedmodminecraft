@@ -2518,6 +2518,14 @@ public final class CrossedTraversalGoal extends Goal {
 		planTerrain(world, now, null);
 	}
 
+	/** Isolated tagged GameTest diagnostic; never changes planner admission. */
+	private void p43TracePhysicalTerrainGate(long now, String stage, Object detail) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+			CrossedNomad.LOGGER.info("[P43TerrainGate] tick={} actor={} stage={} detail={}",
+					now, this.mob.getUuid(), stage, detail);
+		}
+	}
+
 	private void planTerrain(ServerWorld world, long now, TerrainPlan frontWallPlan) {
 		boolean constructionAllowed = allowsConstruction(this.objective)
 				|| allowsRecentSearchConstruction(this.objective, this.mob.getArchetype(),
@@ -2537,7 +2545,10 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !constructionAllowed && !allowsBreaching(this.objective)) {
 			return;
 		}
-		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
+		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) {
+			p43TracePhysicalTerrainGate(now, "admission-denied", this.mob.getBlockPos());
+			return;
+		}
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2590,6 +2601,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		// Never skip an earlier door or give a route containing a future BREAK to an executor.
 		if (action == null) {
+			p43TracePhysicalTerrainGate(now, "no-first-mutation", plan == null ? "null-plan" : plan.endpoint());
 			recordTerrainPlanFailure(now);
 			return;
 		}
@@ -2618,11 +2630,13 @@ public final class CrossedTraversalGoal extends Goal {
 						this.objective.token(),
 						action.type())) {
 					this.taskTerrain.clear();
+					p43TracePhysicalTerrainGate(now, "route-reservation-denied", action.blockPos());
 					deferTerrainContentionRetry(now);
 					return;
 				}
 				this.plannedRouteReserved = true;
 				this.pendingAction = action;
+				p43TracePhysicalTerrainGate(now, "route-reserved", action.type() + ":" + action.blockPos());
 				rememberFrontWallStair(plan == frontWallPlan ? plan : null, action, now);
 				clearConstructionContinuation();
 				clearTerminalEdgeHold();
@@ -3478,7 +3492,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** A first vacancy hop must already be safe through the entire real sweep. */
 	boolean isImmediatelyClearPillarVacancyStep(ServerWorld world, BlockPos destination, BlockPos base) {
-		return certifyPillarClearance(world, destination, base, true);
+		return certifyPillarClearance(world, destination, base, true, true);
 	}
 
 	/** Only this Goal commands real bodies, after the outer vacancy is actually free. */
@@ -3490,7 +3504,7 @@ public final class CrossedTraversalGoal extends Goal {
 			CrossedPillarVacancyChain.invalidate(this.mob);
 			return false;
 		}
-		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true)) {
+		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true, true)) {
 			// The previous actor has not yet physically vacated, or the terrain
 			// changed. Stop any older command rather than continue into that body.
 			stopOwnedPath();
@@ -3570,6 +3584,11 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
 			boolean checkEntities) {
+		return certifyPillarClearance(world, destination, base, checkEntities, false);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities, boolean allowOnlySeparatingSourceOverlap) {
 		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
@@ -3599,10 +3618,47 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) { return false; }
 		if (!checkEntities) { return true; }
-		return world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end))
-				&& world.getOtherEntities(this.mob, swept,
-						entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept)).isEmpty();
+		if (!world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end))) {
+			return false;
+		}
+		// Keep the proven original four-exit certificate unchanged. Only the
+		// exact NEW vacancy instruction requires explicit swept-entity analysis.
+		if (!allowOnlySeparatingSourceOverlap) { return true; }
+		for (net.minecraft.entity.Entity other : world.getOtherEntities(this.mob, swept,
+				entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
+			// The exact base already contains a real overlapping body. A
+			// cardinal MOVE that monotonically REDUCES that existing overlap
+			// creates no new contact. Vanilla still resolves real collisions;
+			// endpoint overlap, a new swept contact, or movement toward the
+			// existing body all fail closed. Never apply this to placement.
+			if (!allowOnlySeparatingSourceOverlap
+					|| !isSeparatingPreexistingBodyOverlap(body, end, other.getBoundingBox())) {
+				return false;
+			}
+		}
+		return true;
 	}
+	/** A new sweep collision is forbidden; an existing overlap may only decrease. */
+	static boolean isSeparatingPreexistingBodyOverlap(Box from, Box to, Box obstacle) {
+		if (from == null || to == null || obstacle == null || !from.intersects(obstacle)
+				|| to.intersects(obstacle)
+				|| Math.abs(to.getCenter().y - from.getCenter().y) > 1.0E-6D) { return false; }
+		double dx = to.getCenter().x - from.getCenter().x;
+		double dz = to.getCenter().z - from.getCenter().z;
+		if (Math.abs(dx) <= 1.0E-6D && Math.abs(dz) <= 1.0E-6D) { return false; }
+		// Block-cell transitions are already cardinal-only; an off-center actor
+		// may also correct a few centimeters along the other axis. Each actual
+		// component must monotonically separate the two existing AABBs, never
+		// move toward the occupant along either horizontal axis.
+		boolean xSeparates = Math.abs(dx) <= 1.0E-6D || (dx > 0.0D
+				? from.getCenter().x >= obstacle.getCenter().x
+				: from.getCenter().x <= obstacle.getCenter().x);
+		boolean zSeparates = Math.abs(dz) <= 1.0E-6D || (dz > 0.0D
+				? from.getCenter().z >= obstacle.getCenter().z
+				: from.getCenter().z <= obstacle.getCenter().z);
+		return xSeparates && zSeparates;
+	}
+
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
 	/**

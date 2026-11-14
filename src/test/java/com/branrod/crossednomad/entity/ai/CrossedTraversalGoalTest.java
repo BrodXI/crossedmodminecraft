@@ -22,6 +22,26 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void vacancyMoveMayOnlyReduceExistingCollisionNotTunnelIntoNewNeighbor() {
+		Box body = new Box(0.20D, 5.0D, 0.20D, 0.80D, 6.8D, 0.80D);
+		Box overlappingRight = new Box(0.55D, 5.0D, 0.55D, 1.15D, 6.8D, 1.15D);
+		Box left = body.offset(-1.0D, 0.0D, 0.0D);
+		assertTrue(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(body, left, overlappingRight),
+				"one real cardinal step away from an EXISTING overlap is not a new collision");
+		assertFalse(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(body,
+				body.offset(1.0D, 0.0D, 0.0D), overlappingRight),
+				"a move into the same entity cannot gain a clearance certificate");
+		assertFalse(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(body, left,
+				new Box(-0.35D, 5.0D, 0.20D, -0.05D, 6.8D, 0.80D)),
+				"a NEW swept contact with a previously separate body must be rejected");
+		assertFalse(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(body,
+				body.offset(-1.0D, 0.0D, 0.5D), overlappingRight),
+				"an off-center correction toward the overlapping neighbor is not separating");
+		assertTrue(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(body,
+				body.offset(-1.0D, 0.0D, -0.1D), overlappingRight),
+				"small off-center correction away from the neighbor may accompany a real cardinal step");
+	}
+	@Test
 	void farWorldCoordinateClippingDoesNotInventFlushRunUpObstacle() {
 		double t = 0.79D;
 		double ulp = Math.ulp(14_368_953.5D);
