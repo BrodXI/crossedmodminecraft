@@ -244,6 +244,12 @@ final class CrossedTerrainActionExecutor {
 		return isActiveInitializedConstructionAction(ActionType.PILLAR_UP);
 	}
 
+	/** A placement veto has *actually* begun; speculative/planned routes never count. */
+	boolean isObstructedExactPillar() {
+		return isActiveExactPillar() && this.pillarObstructionDeadline > 0L
+				&& (this.pillarPhase == PillarPhase.CENTERING || this.pillarPhase == PillarPhase.ABORT_LANDING);
+	}
+
 	/** A started lateral step has the same exact claim and commit checks as a pillar. */
 	boolean isActiveExactStep() {
 		return isActiveInitializedConstructionAction(ActionType.PLACE_STEP);

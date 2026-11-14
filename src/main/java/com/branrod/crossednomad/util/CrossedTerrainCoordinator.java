@@ -62,7 +62,11 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	/** A specific live pillar lease, never a corridor-wide instruction to move. */
-	public record PillarClearance(UUID owner, BlockPos base, long sequence) {}
+	public record PillarClearance(UUID owner, BlockPos base, long sequence, boolean outerRim) {
+		public PillarClearance(UUID owner, BlockPos base, long sequence) {
+			this(owner, base, sequence, false);
+		}
+	}
 
 	public static synchronized PillarClearance findPillarClearance(Crossed follower) {
 		if (!(follower.getWorld() instanceof ServerWorld world) || follower.getTarget() == null) {
@@ -72,17 +76,26 @@ public final class CrossedTerrainCoordinator {
 		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
 		if (state == null) { return null; }
 		Box body = follower.getBoundingBox();
+		// Only an exact, live owner action qualifies. A one-block rim can yield
+		// *after* a genuine obstruction so that inner bodies have an empty exit.
+		// A larger speculative planned corridor is never a reason to move crew.
+		Box search = body.expand(1.0D, 0.0D, 1.0D);
 		BlockPos.Mutable cell = new BlockPos.Mutable();
-		for (int x = MathHelper.floor(body.minX); x <= MathHelper.floor(body.maxX); x++) {
-			for (int z = MathHelper.floor(body.minZ); z <= MathHelper.floor(body.maxZ); z++) {
+		for (int x = MathHelper.floor(search.minX); x <= MathHelper.floor(search.maxX); x++) {
+			for (int z = MathHelper.floor(search.minZ); z <= MathHelper.floor(search.maxZ); z++) {
 				for (int y = MathHelper.floor(body.minY); y <= MathHelper.floor(body.maxY); y++) {
 					cell.set(x, y, z);
-					if (!body.intersects(new Box(cell))) { continue; }
+					if (!search.intersects(new Box(cell))) { continue; }
 					for (UUID owner : state.claimsByActionCell.ownersAt(cell)) {
 						TerrainClaim claim = state.claim(owner);
-						if (claim == null) { continue; }
-						if (livePillarClearance(follower, world, claim)) {
-							return new PillarClearance(claim.owner(), claim.actionBlock(), claim.sequence());
+						if (claim == null || !livePillarClearance(follower, world, claim)) { continue; }
+						Box baseBody = new Box(claim.actionBlock());
+						boolean outer = !body.intersects(baseBody);
+						if (!outer || (body.intersects(baseBody.expand(1.0D, 0.0D, 1.0D))
+								&& world.getEntity(claim.owner()) instanceof Crossed pillarOwner
+								&& pillarOwner.getTraversalGoal().ownsObstructedPillarClearance(
+										claim.actionBlock(), claim.objectiveToken()))) {
+							return new PillarClearance(claim.owner(), claim.actionBlock(), claim.sequence(), outer);
 						}
 					}
 				}
@@ -97,7 +110,10 @@ public final class CrossedTerrainCoordinator {
 		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
 		TerrainClaim claim = state == null ? null : state.claim(clearance.owner());
 		return claim != null && claim.sequence() == clearance.sequence()
-				&& claim.actionBlock().equals(clearance.base()) && livePillarClearance(follower, world, claim);
+				&& claim.actionBlock().equals(clearance.base()) && livePillarClearance(follower, world, claim)
+				&& (!clearance.outerRim() || (world.getEntity(clearance.owner()) instanceof Crossed pillarOwner
+						&& pillarOwner.getTraversalGoal().ownsObstructedPillarClearance(
+								claim.actionBlock(), claim.objectiveToken())));
 	}
 
 	private static boolean livePillarClearance(Crossed follower, ServerWorld world, TerrainClaim claim) {

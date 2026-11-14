@@ -3454,6 +3454,11 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.mob.isValidLiveTarget(this.mob.getTarget());
 	}
 
+	/** Only a real collision veto on an already claimed, initialized pillar opens the rim. */
+	public boolean ownsObstructedPillarClearance(BlockPos base, UUID token) {
+		return ownsLivePillarClearance(base, token) && this.construction.isObstructedExactPillar();
+	}
+
 	private void clearPillarClearance() {
 		this.pillarClearance = null;
 		this.pillarClearanceDestination = null;
@@ -3486,19 +3491,32 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.pillarClearanceDestination == null
 				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
 			this.pillarClearanceDestination = null;
-			// Spread equally blocked followers across the four cardinal exits.
 			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
 			double bestDistance = Double.POSITIVE_INFINITY;
+			Vec3d fromBase = Vec3d.ofBottomCenter(base);
+			double currentRadiusSquared = this.mob.getPos().squaredDistanceTo(fromBase);
 			for (int i = 0; i < directions.length; i++) {
-				BlockPos candidate = base.offset(directions[(i + offset) % directions.length]);
-				double distance = this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(candidate));
+				Direction side = directions[(i + offset) % directions.length];
+				// One *outer* bystander in the jammed first ring vacates a real
+				// collision-free second-ring stand. Only then can a body inside
+				// the exact claimed cube move into the freed immediate neighbor.
+				// The owner has already hit a physical obstruction veto, and the
+				// lease remains bound to that same player/action, never an area order.
+				BlockPos candidate = base.offset(side, this.pillarClearance.outerRim() ? 2 : 1);
+				Vec3d center = Vec3d.ofBottomCenter(candidate);
+				if (this.pillarClearance.outerRim()
+						&& center.squaredDistanceTo(fromBase) <= currentRadiusSquared + 0.25D) {
+					continue;
+				}
+				double distance = this.mob.getPos().squaredDistanceTo(center);
 				if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
 					this.pillarClearanceDestination = candidate;
 					bestDistance = distance;
 				}
 			}
 		}
+
 		if (this.pillarClearanceDestination == null) { return false; }
 		stopOwnedPath();
 		this.objective = next;
