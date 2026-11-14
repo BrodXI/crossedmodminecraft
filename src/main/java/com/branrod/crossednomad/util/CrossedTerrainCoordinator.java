@@ -455,6 +455,16 @@ public final class CrossedTerrainCoordinator {
 					|| !routesShareObjective(route, objective, objectiveToken)) {
 				continue;
 			}
+			// A completed real support is not an active exclusive MOVE lane.
+			// An independently certified nonempty safe natural path may traverse
+			// it, but never while any live modification claim remains for owner.
+			// Missing or empty path evidence still fails closed.
+			TerrainClaim leaseClaim = dimensionState.claim(route.owner());
+			if (route.actionType().equals(COMPLETED_ACTION)
+					&& remainingNaturalPath != null && !remainingNaturalPath.isEmpty()
+					&& (leaseClaim == null || !isRouteModification(leaseClaim.actionType()))) {
+				continue;
+			}
 			if (remainingNaturalPath == null
 					? routesShareCorridor(route, actorPos, actorPos, route.corridorRadius())
 					: remainingPathSharesRouteCorridor(route, remainingNaturalPath)

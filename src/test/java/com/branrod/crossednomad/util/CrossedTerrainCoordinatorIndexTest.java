@@ -855,7 +855,22 @@ final class CrossedTerrainCoordinatorIndexTest {
 
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, adjacent, objective, target),
-				"the paid support footprint still protects nearby followers");
+				"without a certified path, completed footprint remains protected");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target,
+				List.of(support.add(-2, 0, 0), support.add(-1, 0, 0), support)),
+				"independently certified natural movement can reuse already-built stairs");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target, List.of()),
+				"empty path certificate never authorizes a corridor bypass");
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, support, support.up(), objective, target,
+				"PILLAR_UP", group, owner, 120L, state.nextClaimSequence()));
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target,
+				List.of(support.add(-1, 0, 0), support)),
+				"real live modification claim continues to protect its construction body cell");
+		state.removeClaim(owner);
 		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 				state, follower, support.add(6, 0, 0), objective, target),
 				"the last cell within a completed route's six-block footprint stays protected");
