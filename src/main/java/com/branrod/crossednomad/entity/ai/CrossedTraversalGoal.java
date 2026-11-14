@@ -3439,12 +3439,18 @@ public final class CrossedTraversalGoal extends Goal {
 	/** Only this Goal commands the follower's own grounded MoveControl. */
 	private boolean tickPillarClearance(ServerWorld world, TraversalObjective next, long now) {
 		Path live = this.mob.getNavigation().getCurrentPath();
+        // Only an uncommitted exact pillar owner can relinquish its own
+        // reservation when it overlaps a higher-priority live pillar claim.
+        boolean canYieldOwnPillar = this.pendingAction != null
+                && this.pendingAction.type() == ActionType.PILLAR_UP
+                && !this.construction.isCommittedJumping() && !this.construction.isLanding()
+                && (!this.construction.isActive() || this.construction.isActiveExactPillar());
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
 				|| next.target() == null || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
-				|| this.pendingAction != null || this.waterExit.isActive() || this.v3Route != null
+				|| this.pendingAction != null && !canYieldOwnPillar || this.waterExit.isActive() || this.v3Route != null
 				|| this.parkourReplay.isActive() || this.movementKit.isActive()
-				|| this.ownedTaskApproach || this.ownedRangedReposition
+				|| this.ownedTaskApproach && !canYieldOwnPillar || this.ownedRangedReposition
 				|| (live != null && !live.isFinished() && (this.ownedPath == null
 					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
 					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
@@ -3485,6 +3491,18 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		if (this.pillarClearanceDestination == null) { return false; }
+        if (canYieldOwnPillar) {
+            // Strict total order prevents two adjacent builders from both
+            // dropping a claim and re-acquiring each other's occupied source.
+            if (this.pillarClearance.owner().compareTo(this.mob.getUuid()) >= 0
+                    || !CrossedTerrainCoordinator.isLivePillarClearance(this.mob, this.pillarClearance)) {
+                return false;
+            }
+            // The verified same-target claim, loaded/supported destination,
+            // and full body-envelope check precede this noncommitted cancel.
+            // No block mutation, teleport, or competing MOVE goal is involved.
+            cancelTerrainTask("higher-priority-claimed-pillar-clearance");
+        }
 		stopOwnedPath();
 		this.objective = next;
 		Vec3d center = Vec3d.ofBottomCenter(this.pillarClearanceDestination);
