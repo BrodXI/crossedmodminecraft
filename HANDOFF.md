@@ -2065,12 +2065,12 @@ This is later evidence, not a rewrite of any earlier pending status or dirty his
 ## Local Prism playtest deployment: 2026-11-13 (verified)
 
 - Status: **DEPLOYMENT_VERIFIED**, explicitly requested playtest only; **not a final gameplay/performance release**.
-- Exact gameplay source: \`e5cb6b7d92ac0a3997922cae922c93c756d5c5d6\` from \`research/p43-blocked-edge-safety-20261113\`.
+- Exact gameplay source: `e5cb6b7d92ac0a3997922cae922c93c756d5c5d6` from `research/p43-blocked-edge-safety-20261113`.
 - Source-locked validation: Java 21 test + remapJar GitHub Actions run [43552112489](https://github.com/BrodXI/crossedmodminecraft/actions/runs/43552112489) passed; full unfiltered Fabric GameTests **524/524** passed in run [43513339259](https://github.com/BrodXI/crossedmodminecraft/actions/runs/43513339259); focused physical W11 and descending-corner negative safety tests **2/2** passed in run 43512947249.
-- Deployed CI artifact: \`crossed-build-115\`, file \`libs/crossed-nomad-0.1.0.jar\` (remapped production JAR, not source or dev JAR).
-- Active Prism JAR: \`C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar\`.
-- Old active SHA-256: \`D3026BFA6DBC3347227A299BF82951E6252C9A0A5EB13FB22654D4219EF9AB90\`.
-- New installed SHA-256: \`2991607F6EA833B9715EB23E5E81504A1D3E284C88D0CD7D224A7809671B0CFA\`; matches downloaded GitHub remapped JAR.
-- Verified atomic replacement backup: \`C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261113-223433404-atomic-old-crossed-nomad-0.1.0.jar\`; SHA-256 matches original. A first pre-install copy backup was also retained unchanged.
-- Exactly **1** active \`crossed-nomad*.jar\` under mods after replacement; Prism/Minecraft process was not running at install. Saved worlds, production server port 25565 and dirty local source were not altered.
-- Important unresolved acceptance failure: original real-moving-Survival-player 64-Named W11 cliff stress remains at **0/30,720 within 10 blocks and zero upper-ground samples** in earlier matched/experimental runs. Do not call the overall overhaul finished. The moving-target experiment \`965cc62\` and instrumented diagnostic \`cdb27e6\` were **not** deployed. Future changes must pass physical safety and gameplay-quality qualification before release.
+- Deployed CI artifact: `crossed-build-115`, file `libs/crossed-nomad-0.1.0.jar` (remapped production JAR, not source or dev JAR).
+- Active Prism JAR: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`.
+- Old active SHA-256: `D3026BFA6DBC3347227A299BF82951E6252C9A0A5EB13FB22654D4219EF9AB90`.
+- New installed SHA-256: `2991607F6EA833B9715EB23E5E81504A1D3E284C88D0CD7D224A7809671B0CFA`; matches downloaded GitHub remapped JAR.
+- Verified atomic replacement backup: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261113-223433404-atomic-old-crossed-nomad-0.1.0.jar`; SHA-256 matches original. A first pre-install copy backup was also retained unchanged.
+- Exactly **1** active `crossed-nomad*.jar` under mods after replacement; Prism/Minecraft process was not running at install. Saved worlds, production server port 25565 and dirty local source were not altered.
+- Important unresolved acceptance failure: original real-moving-Survival-player 64-Named W11 cliff stress remains at **0/30,720 within 10 blocks and zero upper-ground samples** in earlier matched/experimental runs. Do not call the overall overhaul finished. The moving-target experiment `965cc62` and instrumented diagnostic `cdb27e6` were **not** deployed. Future changes must pass physical safety and gameplay-quality qualification before release.
