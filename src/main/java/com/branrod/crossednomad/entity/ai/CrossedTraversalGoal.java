@@ -3491,26 +3491,57 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Geometry-only precheck. Never authorizes movement into an occupied cell. */
 	boolean terrainSafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
-		return CrossedPillarTraffic.boundedCardinal(base, source, destination)
-				&& certifyPillarClearance(world, destination, base, false, true, source);
+		return terrainSafeClaimVacancy(world, source, destination, base, null);
+	}
+
+	boolean terrainSafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base,
+			CrossedPillarTraffic.SearchTrace trace) {
+		if (!CrossedPillarTraffic.boundedCardinal(base, source, destination)) {
+			if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId() + ":topology:"
+					+ source + "->" + destination); }
+			return false;
+		}
+		return certifyPillarClearance(world, destination, base, false, true, source, trace);
 	}
 
 	/** Exact endpoint plus full physical swept-body certificate at MOVE time. */
 	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
-		if (!CrossedPillarTraffic.boundedCardinal(base, source, destination)
-				|| !certifyPillarClearance(world, destination, base, false, true, source)) { return false; }
+		return physicallySafeClaimVacancy(world, source, destination, base, null);
+	}
+
+	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base,
+			CrossedPillarTraffic.SearchTrace trace) {
+		if (!CrossedPillarTraffic.boundedCardinal(base, source, destination)) {
+			if (trace != null) { trace.add("physical-reject:actor=" + this.mob.getId() + ":topology:"
+					+ source + "->" + destination); }
+			return false;
+		}
+		if (!certifyPillarClearance(world, destination, base, false, true, source, trace)) { return false; }
 		Vec3d center = CrossedPillarTraffic.axisAlignedTarget(this.mob.getPos(), source, destination);
 		Box from = this.mob.getBoundingBox().contract(0.001D);
 		Box to = from.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
-		if (!CrossedPillarTraffic.clearsClaimBox(to, base)) { return false; }
+		if (!CrossedPillarTraffic.clearsClaimBox(to, base)) {
+			if (trace != null) { trace.add("physical-reject:actor=" + this.mob.getId() + ":endpoint-overlaps-claim:"
+					+ source + "->" + destination + ":end=" + to); }
+			return false;
+		}
 		Box swept = from.union(to);
-		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()
-				|| !world.doesNotIntersectEntities(this.mob,
-						net.minecraft.util.shape.VoxelShapes.cuboid(to))) { return false; }
+		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) {
+			if (trace != null) { trace.add("physical-reject:actor=" + this.mob.getId() + ":swept-block-collision:"
+					+ source + "->" + destination); }
+			return false;
+		}
+		if (!world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(to))) {
+			if (trace != null) { trace.add("physical-reject:actor=" + this.mob.getId() + ":endpoint-entity-collision:"
+					+ source + "->" + destination); }
+			return false;
+		}
 		for (net.minecraft.entity.Entity other : world.getOtherEntities(this.mob, swept,
 				entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
 			if (!separatingAlreadyOverlappingBody(from, to, other.getBoundingBox())) {
+				if (trace != null) { trace.add("physical-reject:actor=" + this.mob.getId()
+						+ ":swept-entity-blocker=" + other.getId() + ":box=" + other.getBoundingBox()); }
 				return false;
 			}
 		}
@@ -3639,10 +3670,19 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
 			boolean checkEntities, boolean allowActualLowerBlockingBody, BlockPos cardinalSource) {
+		return certifyPillarClearance(world, destination, base, checkEntities,
+				allowActualLowerBlockingBody, cardinalSource, null);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities, boolean allowActualLowerBlockingBody, BlockPos cardinalSource,
+			CrossedPillarTraffic.SearchTrace trace) {
 		if ((allowActualLowerBlockingBody
 				? !CrossedPillarTraffic.validClaimBlockingFootHeight(base.getY(), destination.getY())
 				: destination.getY() != base.getY())
 				|| Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+			if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId() + ":foot-height:baseY="
+					+ base.getY() + ":destination=" + destination + ":mobY=" + this.mob.getY()); }
 			return false;
 		}
 		Vec3d center = cardinalSource == null ? Vec3d.ofBottomCenter(destination)
@@ -3650,29 +3690,68 @@ public final class CrossedTraversalGoal extends Goal {
 		Box body = this.mob.getBoundingBox().contract(0.001D);
 		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
-		if (!CrossedPillarTraffic.clearsClaimBox(end, base)) { return false; }
+		if (!CrossedPillarTraffic.clearsClaimBox(end, base)) {
+			if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+					+ ":endpoint-overlaps-claim:destination=" + destination + ":end=" + end); }
+			return false;
+		}
 		Box swept = body.union(end);
 		// Conservative full-footprint support and empty swept body, including
 		// the starting footprint. No diagonal void shortcuts or unloaded reads.
 		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
 			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
 				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
-				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
-						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) { return false; }
+					if (!world.isChunkLoaded(new ChunkPos(floor).toLong())) {
+						if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+								+ ":floor-chunk-unloaded:" + floor); }
+						return false;
+					}
+					if (!world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) {
+						if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+								+ ":floor-out-of-bounds:" + floor); }
+						return false;
+					}
 				BlockState support = world.getBlockState(floor);
-				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
-						|| !support.getFluidState().isEmpty()) { return false; }
+					if (!support.isFullCube(world, floor)) {
+						if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+								+ ":floor-not-full-cube:" + floor + ":state=" + support); }
+						return false;
+					}
+					if (CrossedTerrainGeometry.isHazardous(support) || !support.getFluidState().isEmpty()) {
+						if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+								+ ":floor-hazard-or-fluid:" + floor + ":state=" + support
+								+ ":fluid=" + support.getFluidState()); }
+						return false;
+					}
 				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
 					BlockPos cell = new BlockPos(x, y, z);
-					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) { return false; }
+						if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) {
+							if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+									+ ":body-cell-out-of-bounds:" + cell); }
+							return false;
+						}
 					BlockState state = world.getBlockState(cell);
-					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
+						if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) {
+							if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+									+ ":body-cell-hazard-or-fluid:" + cell + ":state=" + state
+									+ ":fluid=" + state.getFluidState()); }
+							return false;
+						}
 				}
 			}
 		}
-		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
-				&& (!checkEntities || world.doesNotIntersectEntities(
-						this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end)));
+		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) {
+			if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+					+ ":swept-block-collision:" + destination + ":swept=" + swept); }
+			return false;
+		}
+		if (checkEntities && !world.doesNotIntersectEntities(
+				this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end))) {
+			if (trace != null) { trace.add("terrain-reject:actor=" + this.mob.getId()
+					+ ":endpoint-entity-collision:" + destination + ":end=" + end); }
+			return false;
+		}
+		return true;
 	}
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }

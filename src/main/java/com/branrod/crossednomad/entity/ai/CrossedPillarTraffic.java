@@ -73,7 +73,7 @@ final class CrossedPillarTraffic {
     }
 
     /** Diagnostic-only witness collected from the exact bounded search work already performed. */
-    private static final class SearchTrace {
+    static final class SearchTrace {
         private static final int MAX_EVENTS = 48;
         final List<String> events = new ArrayList<>();
         int omittedEvents;
@@ -321,7 +321,7 @@ final class CrossedPillarTraffic {
                     budget[0] = 0;
                     return false;
                 }
-                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, source, next, base)) {
+                if (!actor.getTraversalGoal().terrainSafeClaimVacancy(world, source, next, base, trace)) {
                     if (trace != null) {
                         trace.add("terrain-certificate-rejected:" + source + "->" + next
                                 + ":pos=" + actor.getPos());
@@ -341,7 +341,7 @@ final class CrossedPillarTraffic {
                 List<Entity> blockers = world.getOtherEntities(actor, end,
                         other -> other.isAlive() && other.getBoundingBox().intersects(end));
                 if (blockers.isEmpty()) {
-                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, source, next, base)) {
+                    if (!actor.getTraversalGoal().physicallySafeClaimVacancy(world, source, next, base, trace)) {
                         if (trace != null) { trace.add("swept-physical-certificate-rejected:" + source + "->" + next); }
                         continue;
                     }
