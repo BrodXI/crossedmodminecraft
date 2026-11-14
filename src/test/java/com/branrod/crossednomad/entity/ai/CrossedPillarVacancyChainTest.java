@@ -28,6 +28,18 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void physicalReservationsProtectNearbyBodyFootprintsButNotDistantIndependentClaims() {
+        BlockPos base = new BlockPos(-18_000_000, -58, 17_000_000);
+        assertTrue(CrossedPillarVacancyChain.reservedBodyCellsOverlap(base, base.north()));
+        assertTrue(CrossedPillarVacancyChain.reservedBodyCellsOverlap(base, base.east().north()),
+                "diagonally adjacent reserved bodies still require collision separation");
+        assertFalse(CrossedPillarVacancyChain.reservedBodyCellsOverlap(base, base.east(8)),
+                "distant same-target real pillars should not globally serialize");
+        assertFalse(CrossedPillarVacancyChain.reservedBodyCellsOverlap(base, base.up(3)),
+                "a supported upper deck does not collide with the lower two-block body corridor");
+    }
+
+    @Test
     void boundedVacancyEdgesNeverInventUnloadedLongRangeOrVerticalMoves() {
         BlockPos base = new BlockPos(-18_000_000, -58, 17_000_000);
         assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(base, base, base.north()));

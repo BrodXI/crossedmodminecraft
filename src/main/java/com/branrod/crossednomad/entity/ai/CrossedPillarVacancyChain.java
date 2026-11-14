@@ -20,6 +20,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.world.World;
 
 /**
  * Physical vacancy transfer for one genuinely blocked, live claimed pillar.
@@ -32,6 +34,7 @@ final class CrossedPillarVacancyChain {
     private static final int MAX_SEARCH_VISITS = 28;
     private static final int RETRY_TICKS = 10;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
+    private static final int MAX_SIMULTANEOUS_CLAIMS = 8;
     private static final long LEASE_TICKS = 42L;
     private static final Direction[] CARDINAL = {
             Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST };
@@ -43,15 +46,18 @@ final class CrossedPillarVacancyChain {
     private static final class Plan {
         final UUID owner;
         final UUID target;
+        final RegistryKey<World> dimension;
         final BlockPos base;
         final long claimSequence;
         final long expiry;
         final List<Step> steps; // Reverse vacancy order: first outermost, last base occupant.
         int stage;
 
-        Plan(UUID owner, UUID target, BlockPos base, long claimSequence, long expiry, List<Step> steps) {
+        Plan(UUID owner, UUID target, RegistryKey<World> dimension,
+                BlockPos base, long claimSequence, long expiry, List<Step> steps) {
             this.owner = owner;
             this.target = target;
+            this.dimension = dimension;
             this.base = base.toImmutable();
             this.claimSequence = claimSequence;
             this.expiry = expiry;
@@ -90,12 +96,11 @@ final class CrossedPillarVacancyChain {
             remove(state, existing);
         }
         if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
-        // One already verified shared moving target has one real vacancy
-        // operation at a time. Avoid self-defeating simultaneous clearances
-        // on adjacent pillars by unrelated pursuing Named.
-        for (Plan active : state.byOwner.values()) {
-            if (active.target.equals(owner.getTarget().getUuid()) && valid(world, active, now)) { return; }
-        }
+        // Serialize only truly competing body corridors. Same-target crew
+        // building on independent distant wall faces should not wait through
+        // another pillar's 42-tick lease; disjoint work can progress in
+        // parallel without extra global planning/probe admissions.
+        if (state.byOwner.size() >= MAX_SIMULTANEOUS_CLAIMS) { return; }
         if (state.tick != now) { state.tick = now; state.searches = 0; }
         if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) { return; }
         state.nextSearchByOwner.put(owner.getUuid(), now + RETRY_TICKS);
@@ -113,8 +118,21 @@ final class CrossedPillarVacancyChain {
                     new HashSet<>(), reverse, visited)) { continue; }
             // One actor may not be assigned to two concurrent claimed actions.
             if (reverse.stream().anyMatch(step -> state.byActor.containsKey(step.actor()))) { continue; }
-            Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
-                    claim.sequence(), now + LEASE_TICKS, reverse);
+            Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), world.getRegistryKey(),
+                    base, claim.sequence(), now + LEASE_TICKS, reverse);
+            // Even separate claimed bases may lead to the same future empty
+            // staging cell. Compare the actual short reserved source and
+            // destination footprints (including pillar cubes), not merely
+            // target identity. Every physically overlapping claimed corridor
+            // remains serialized regardless of crew/target group.
+            boolean conflict = false;
+            for (Plan active : state.byOwner.values()) {
+                if (valid(world, active, now) && reservedCorridorsOverlap(active, plan)) {
+                    conflict = true;
+                    break;
+                }
+            }
+            if (conflict) { continue; }
             state.byOwner.put(plan.owner, plan);
             for (Step step : reverse) { state.byActor.put(step.actor(), plan); }
             if (trace) CrossedNomad.LOGGER.info(
@@ -193,6 +211,41 @@ final class CrossedPillarVacancyChain {
         return false;
     }
 
+    /**
+     * Pure overlap predicate for two potentially used real body work cells.
+     * A one-block margin prevents a 0.6-wide mover from entering an adjacent
+     * reserved landing while another original entity moves. No fake corridor
+     * assignment or proximity-only command is produced here.
+     */
+    static boolean reservedBodyCellsOverlap(BlockPos first, BlockPos second) {
+        return first != null && second != null
+                && Math.abs(first.getX() - second.getX()) <= 1
+                && Math.abs(first.getZ() - second.getZ()) <= 1
+                && Math.abs(first.getY() - second.getY()) <= 1;
+    }
+
+    private static boolean reservedCorridorsOverlap(Plan first, Plan second) {
+        // Identical block coordinates in independent dimensions never share
+        // physical occupancy or movement reservations.
+        if (!first.dimension.equals(second.dimension)) { return false; }
+        if (reservedBodyCellsOverlap(first.base, second.base)) { return true; }
+        for (Step a : first.steps) {
+            if (reservedBodyCellsOverlap(a.source(), second.base)
+                    || reservedBodyCellsOverlap(a.destination(), second.base)) { return true; }
+            for (Step b : second.steps) {
+                if (reservedBodyCellsOverlap(a.source(), b.source())
+                        || reservedBodyCellsOverlap(a.source(), b.destination())
+                        || reservedBodyCellsOverlap(a.destination(), b.source())
+                        || reservedBodyCellsOverlap(a.destination(), b.destination())) { return true; }
+            }
+        }
+        for (Step b : second.steps) {
+            if (reservedBodyCellsOverlap(b.source(), first.base)
+                    || reservedBodyCellsOverlap(b.destination(), first.base)) { return true; }
+        }
+        return false;
+    }
+
     /** Pure bound used before any chunk read, entity query or clearance permit. */
     static boolean isBoundedCardinalStep(BlockPos base, BlockPos source, BlockPos destination) {
         if (base == null || source == null || destination == null
@@ -211,9 +264,13 @@ final class CrossedPillarVacancyChain {
                 && actor.getTraversalGoal().eligibleForPhysicalPillarVacancy();
     }
 
-    private static boolean valid(ServerWorld world, Plan plan, long now) {
-        if (now >= plan.expiry || plan.steps.isEmpty()) { return false; }
-        if (!(world.getEntity(plan.owner) instanceof Crossed owner) || !owner.isAlive()
+    private static boolean valid(ServerWorld invokingWorld, Plan plan, long now) {
+        if (plan.steps.isEmpty()) { return false; }
+        ServerWorld world = invokingWorld.getServer().getWorld(plan.dimension);
+        // Use the claiming dimension's time rather than another caller's
+        // clock when revalidating an exact, short-lived physical work lease.
+        if (world == null || world.getTime() >= plan.expiry
+                || !(world.getEntity(plan.owner) instanceof Crossed owner) || !owner.isAlive()
                 || owner.getTarget() == null || !plan.target.equals(owner.getTarget().getUuid())) {
             return false;
         }
@@ -246,7 +303,8 @@ final class CrossedPillarVacancyChain {
         cleanup(state, world, now);
         Plan plan = state.byActor.get(actor.getUuid());
         if (plan == null) { return null; }
-        if (!valid(world, plan, now) || !eligible(actor, plan.target)) {
+        if (!valid(world, plan, now) || !plan.dimension.equals(world.getRegistryKey())
+                || !eligible(actor, plan.target)) {
             remove(state, plan);
             return null;
         }
