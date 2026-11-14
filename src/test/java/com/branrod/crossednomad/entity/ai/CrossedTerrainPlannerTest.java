@@ -47,8 +47,25 @@ final class CrossedTerrainPlannerTest {
 		assertFalse(2 >= CrossedTerrainPlanner.minimumSharedStairProgress(6));
 	}
 
-	@Test
-	void immutableOverlayFastPathsPreserveMembershipAndSource() throws Exception {
+    @Test
+    void frontWallStairReuseRequiresRealPaidCobbleAndExactMove() {
+        BlockPos stand = new BlockPos(3, 3, 3);
+        TerrainAction move = new TerrainAction(ActionType.MOVE, stand, stand.down(), stand,
+                BreakTier.NONE);
+        TerrainAction place = new TerrainAction(ActionType.PLACE_STEP, stand.down(), stand.down(),
+                stand, BreakTier.NONE);
+        TerrainAction breakCell = new TerrainAction(ActionType.BREAK, stand, stand.down(), stand,
+                BreakTier.WEAK);
+        assertTrue(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(place, move), false));
+        assertTrue(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(move), true));
+        assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(move), false));
+        assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(), true));
+        assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(breakCell, move), true));
+        assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(place), true));
+    }
+
+    @Test
+    void immutableOverlayFastPathsPreserveMembershipAndSource() throws Exception {
 		var add = CrossedTerrainPlanner.class.getDeclaredMethod("copyAndAdd", Set.class, long.class);
 		add.setAccessible(true);
 		Set<Long> empty = Set.of();
