@@ -11,9 +11,12 @@ final class CrossedExhaustedFrontierWatch {
 	private static final long MAX_OBSERVED_GAP = 200L;
 	private static final long MAX_WINDOW = 320L;
 	private static final double NEAR_END_SQUARED = 9.0D;
-	// A repeated terminal can be approached from opposite sides. Measure
-	// displacement independently, while keeping every observation near it.
-	private static final double FRONTIER_DISPLACEMENT_SQUARED = 16.0D;
+	// The exact terminal is the stable physical anchor. A mob can walk from
+	// one side of that same lower node to the other while remaining within
+	// NEAR_END_SQUARED, without gaining height or finding a route to the player.
+	// Requiring a second actor-relative anchor would erase valid 80-tick
+	// exhaustion evidence whenever a crowd bounces 4+ blocks across this node.
+
 	private UUID target;
 	private BlockPos terminal;
 	private Vec3d anchor;
@@ -60,7 +63,6 @@ final class CrossedExhaustedFrontierWatch {
 						&& (!continuousPhysicalEvidence || lastPhysicalTick < now - 1)
 				|| now - last > (continuousPhysicalEvidence && lastPhysicalTick >= now - 1
 						? MAX_OBSERVED_GAP : MAX_GAP) || anchor == null
-				|| actor.squaredDistanceTo(anchor) > FRONTIER_DISPLACEMENT_SQUARED
 				|| actor.y >= anchor.y + 0.9
 				|| Math.abs(player.y - lastPlayer.y) > 2.5
 				|| horizontal(player, lastPlayer) > Math.pow(2 + (now-last)*0.8, 2)) {
@@ -96,7 +98,6 @@ final class CrossedExhaustedFrontierWatch {
 				|| lastPhysicalPlayer != null && (Math.abs(player.y-lastPhysicalPlayer.y) > 2.5
 					|| horizontal(player,lastPhysicalPlayer) > 49)
 				|| ((grounded || requiresContinuousPhysicalEvidence) && (actor.y >= anchor.y + 0.9
-					|| actor.squaredDistanceTo(anchor) > FRONTIER_DISPLACEMENT_SQUARED
 					|| actor.squaredDistanceTo(Vec3d.ofBottomCenter(terminal)) > NEAR_END_SQUARED))) {
 			clear();
 			return;
@@ -128,7 +129,6 @@ final class CrossedExhaustedFrontierWatch {
 				|| player.y-anchor.y < 4 || Math.abs(player.y-lastPlayer.y) > 2.5
 				|| horizontal(player,lastPlayer) > Math.pow(2+(now-last)*0.8,2)
 				|| (grounded && (actor.y >= anchor.y+0.9
-					|| actor.squaredDistanceTo(anchor) > FRONTIER_DISPLACEMENT_SQUARED
 					|| actor.squaredDistanceTo(Vec3d.ofBottomCenter(terminal)) > NEAR_END_SQUARED))) {
 			if (exhausted) clear();
 			return false;
