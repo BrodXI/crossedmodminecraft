@@ -1837,6 +1837,17 @@ final class CrossedTerrainActionExecutor {
 
 		switch (this.pillarPhase) {
 			case CENTERING -> {
+				// The exact PILLAR_UP claim and loaded policy have already been
+				// validated above. If a REAL foreign body fills its placement cube,
+				// ask the bystanders' own Goal to clear while this owner is still
+				// physically approaching its center, BEFORE the fixed obstruction
+				// window starts. No speculative route, deadline extension, MOVE
+				// from this executor, or occupancy bypass is introduced.
+				if (shouldCheckPrecenteringPillarBody(this.mob.getArchetype() == CrossedArchetype.NAMED_CREW,
+						this.mob.isOnGround(), this.pillarObstructionDeadline, now, this.mob.getId())
+						&& pillarPlacementOccupied(base)) {
+					CrossedPillarVacancyChain.onPhysicalPillarObstruction(this.mob, base, now);
+				}
 				steerToPillarCenter(base);
 
 				if (!this.mob.isOnGround() || squaredHorizontalDistanceToCenter(base) > PILLAR_CENTER_DISTANCE_SQUARED) {
@@ -1960,6 +1971,13 @@ final class CrossedTerrainActionExecutor {
 				}
 			}
 		}
+	}
+
+	/** Bounded pre-centering occupancy read, only during a live exact pillar. */
+	static boolean shouldCheckPrecenteringPillarBody(boolean named, boolean grounded,
+			long obstructionDeadline, long now, int actorId) {
+		return named && grounded && obstructionDeadline == 0L
+				&& Math.floorMod(now + actorId, 5L) == 0L;
 	}
 
 	/** Vanilla's full cobblestone placement shape, excluding only the builder. */
