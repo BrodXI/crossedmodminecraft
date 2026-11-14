@@ -43,6 +43,8 @@ jobs:
     timeout-minutes: 90
     env:
       CROSSED_CANDIDATE: ${{ inputs.candidate }}
+      # Minecraft CDN rejects Java default TLS ClientHello on this ISP; TLS1.2 succeeds.
+      JAVA_TOOL_OPTIONS: -Dhttps.protocols=TLSv1.2 -Djdk.tls.client.protocols=TLSv1.2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
