@@ -38,7 +38,8 @@ concurrency:
 
 jobs:
   gametest:
-    runs-on: ubuntu-latest
+    # Manually dispatch only to the isolated non-root Docker Linux runner.
+    runs-on: [self-hosted, crossed-nomad-isolated-linux]
     timeout-minutes: 90
     env:
       CROSSED_CANDIDATE: ${{ inputs.candidate }}
