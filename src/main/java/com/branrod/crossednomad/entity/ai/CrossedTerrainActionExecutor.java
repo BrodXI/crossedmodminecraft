@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -283,16 +284,43 @@ final class CrossedTerrainActionExecutor {
 	boolean isValid(long now) {
 		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) { return false; }
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
-		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
-				&& now <= this.planExpiresAt
-				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
-				&& (this.pillarPhase != PillarPhase.CENTERING
-						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
-				&& isLoaded(action.sourcePos()) && isLoaded(action.standPos())
-				&& isLoaded(action.blockPos())
-				&& (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
-						|| this.claimedActionIndex < 0 || CrossedTerrainCoordinator.ownsClaim(this.mob,
-						action.blockPos(), reservationStand(action), this.planObjectiveSource, this.planObjectiveToken));
+        boolean valid = this.mob.getWorld().getRegistryKey().equals(this.planDimension)
+                && now <= this.planExpiresAt
+                && (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
+                && (this.pillarPhase != PillarPhase.CENTERING
+                        || this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
+                && isLoaded(action.sourcePos()) && isLoaded(action.standPos())
+                && isLoaded(action.blockPos())
+                && (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
+                        || this.claimedActionIndex < 0 || CrossedTerrainCoordinator.ownsClaim(this.mob,
+                        action.blockPos(), reservationStand(action), this.planObjectiveSource, this.planObjectiveToken));
+        // Research diagnostic only. Real play and all non-tagged actors take
+        // exactly the unchanged validity expression above.
+        if (!valid && action.type() == ActionType.PILLAR_UP
+                && this.mob.getCommandTags().contains("crossed_nomad.p43_executor_trace")) {
+            boolean dimensionOk = this.mob.getWorld().getRegistryKey().equals(this.planDimension);
+            boolean planTimeOk = now <= this.planExpiresAt;
+            boolean actionTimeOk = this.initializedActionIndex < 0 || now <= this.actionExpiresAt;
+            boolean obstructionOk = this.pillarPhase != PillarPhase.CENTERING
+                    || this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline;
+            boolean cellsLoaded = isLoaded(action.sourcePos()) && isLoaded(action.standPos())
+                    && isLoaded(action.blockPos());
+            boolean claimOk = this.claimedActionIndex < 0 || CrossedTerrainCoordinator.ownsClaim(
+                    this.mob, action.blockPos(), reservationStand(action),
+                    this.planObjectiveSource, this.planObjectiveToken);
+            String reason = !dimensionOk ? "dimension" : !planTimeOk ? "plan-expired"
+                    : !actionTimeOk ? "action-expired"
+                    : !obstructionOk ? "obstruction-deadline"
+                    : !cellsLoaded ? "unloaded-cell"
+                    : !claimOk ? "claim-lost" : "other";
+            CrossedNomad.LOGGER.info("[P43ExecutorInvalid] reason={} tick={} actor={} phase={} initialized={} claimIndex={} owned={} obstructionDeadline={} planExpiry={} actionExpiry={} source={} stand={} base={} physicallyOccupied={}",
+                    reason, now, this.mob.getBlockPos(), this.pillarPhase,
+                    this.initializedActionIndex == this.actionIndex, this.claimedActionIndex,
+                    claimOk, this.pillarObstructionDeadline, this.planExpiresAt, this.actionExpiresAt,
+                    action.sourcePos(), action.standPos(), action.blockPos(),
+                    pillarPlacementOccupied(action.blockPos()));
+        }
+        return valid;
 	}
 
 	void tick() {
