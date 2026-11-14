@@ -79,7 +79,7 @@ def stage_fixture(source):
     fixture = once(fixture,
         '        measure(r,"cliffclear_fixed_sixty_four_named_ONE_player_pursuit",[0,1,8,15,16,17,24,31,32,40,48,56],11.0)',
         '''        print("W11_DIAGNOSTIC_TAG_ONLY: not a paired/fixture-identical performance sample", flush=True)
-        for original_slot in (0, 1, 8, 15, 16, 31):
+        for original_slot in (0, 1, 8, 15, 16, 31, 46, 47, 53, 55, 59, 63):
             for debug_tag in ("crossed_nomad.terrain_debug", "crossed_nomad.ground_pursuit_debug"):
                 response = cmd(r, f"tag @e[tag=V7M{original_slot},limit=1] add {debug_tag}")
                 if "Added tag" not in response:
