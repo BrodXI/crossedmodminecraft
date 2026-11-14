@@ -32,6 +32,22 @@ import net.minecraft.util.math.Direction;
 
 final class CrossedTerrainPlannerTest {
 	@Test
+	void physicallyCompleteCrowdedSevenRiseStairMayOverrunThreeSideCellsOnly() {
+		assertEquals(3L, CrossedTerrainPlanner.minimumSharedStairProgress(6));
+		assertEquals(2L, CrossedTerrainPlanner.minimumSharedStairProgress(5));
+		assertEquals(1L, CrossedTerrainPlanner.minimumSharedStairProgress(4));
+		assertEquals(1L, CrossedTerrainPlanner.minimumSharedStairProgress(3));
+		assertEquals(0L, CrossedTerrainPlanner.minimumSharedStairProgress(2));
+		assertEquals(-1L, CrossedTerrainPlanner.minimumSharedStairProgress(1));
+		// This is ONLY a necessary geometric bound. The real planner still
+		// requires nearby original same-target Named bodies or existing paid
+		// cobble, loaded physical support, free placement and a certified
+		// upper approach before authorizing any terrain action.
+		assertTrue(3 >= CrossedTerrainPlanner.minimumSharedStairProgress(6));
+		assertFalse(2 >= CrossedTerrainPlanner.minimumSharedStairProgress(6));
+	}
+
+	@Test
 	void immutableOverlayFastPathsPreserveMembershipAndSource() throws Exception {
 		var add = CrossedTerrainPlanner.class.getDeclaredMethod("copyAndAdd", Set.class, long.class);
 		add.setAccessible(true);
