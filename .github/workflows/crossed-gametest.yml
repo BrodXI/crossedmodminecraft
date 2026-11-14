@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ''
+      source_sha:
+        description: 'Optional exact lowercase 40-character Git commit SHA (blank = workflow branch).'
+        required: false
+        type: string
+        default: ''
       staircase_focus:
         description: 'Run only the new staircase physical fixture (not full qualification)'
         required: false
@@ -43,10 +48,35 @@ jobs:
     timeout-minutes: 90
     env:
       CROSSED_CANDIDATE: ${{ inputs.candidate }}
+      CROSSED_SOURCE_SHA: ${{ inputs.source_sha }}
       # Minecraft CDN rejects Java default TLS ClientHello on this ISP; TLS1.2 succeeds.
       JAVA_TOOL_OPTIONS: -Dhttps.protocols=TLSv1.2 -Djdk.tls.client.protocols=TLSv1.2
     steps:
+      - name: Validate source pin and disallow mixed archive override
+        shell: bash
+        run: |
+          if [[ -n "$CROSSED_SOURCE_SHA" && ! "$CROSSED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'source_sha must be a full lowercase 40-hex Git SHA' >&2
+            exit 2
+          fi
+          if [[ -n "$CROSSED_SOURCE_SHA" && -n "$CROSSED_CANDIDATE" ]]; then
+            echo 'source_sha and candidate archive cannot both be set' >&2
+            exit 2
+          fi
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - name: Verify checked-out Git commit matches requested source exactly
+        shell: bash
+        run: |
+          expected="${CROSSED_SOURCE_SHA:-${GITHUB_SHA}}"
+          actual="$(git rev-parse HEAD)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Checkout source mismatch: expected=$expected actual=$actual" >&2
+            exit 2
+          fi
+          echo "SOURCE_EXACT_SHA=$actual"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
