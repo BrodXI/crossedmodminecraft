@@ -3456,6 +3456,14 @@ public final class CrossedTraversalGoal extends Goal {
 			clearPillarClearance();
 			this.pillarClearance = CrossedTerrainCoordinator.findPillarClearance(this.mob);
 			if (this.pillarClearance == null) { return false; }
+            // Do not preempt other movement for a tentative planned corridor.
+            // Only an already active, physically claimed pillar can ask a
+            // same-target crew member to take a proven, collision-safe step.
+            // The previous planned-route clearance caused 0/20 upper arrivals.
+            if (this.pillarClearance.plannedRoute()) {
+                clearPillarClearance();
+                return false;
+            }
 			this.pillarClearanceUntil = now + 45L;
 		}
 		if (now >= this.pillarClearanceUntil) { return false; }
