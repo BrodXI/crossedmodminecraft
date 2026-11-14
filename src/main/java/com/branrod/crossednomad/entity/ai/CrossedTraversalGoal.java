@@ -3538,36 +3538,56 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {
+		boolean trace = this.mob.getCommandTags().contains("crossed_nomad.p43_blocker_trace")
+				&& world.getTime() % 40L == 0L;
 		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+			if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=wrong-height", this.mob.getUuid(), destination);
 			return false;
 		}
 		Vec3d center = Vec3d.ofBottomCenter(destination);
 		Box body = this.mob.getBoundingBox().contract(0.001D);
 		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
-		if (end.intersects(new Box(base).expand(0.02D))) { return false; }
+		if (end.intersects(new Box(base).expand(0.02D))) {
+			if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=still-in-base", this.mob.getUuid(), destination);
+			return false;
+		}
 		Box swept = body.union(end);
-		// Conservative full-footprint support and empty swept body, including
-		// the starting footprint. No diagonal void shortcuts or unloaded reads.
 		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
 			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
 				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
 				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
-						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) { return false; }
+						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) {
+					if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=unloaded-floor floor={}", this.mob.getUuid(), destination, floor);
+					return false;
+				}
 				BlockState support = world.getBlockState(floor);
 				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
-						|| !support.getFluidState().isEmpty()) { return false; }
+						|| !support.getFluidState().isEmpty()) {
+					if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=unsupported floor={} block={}", this.mob.getUuid(), destination, floor, support.getBlock());
+					return false;
+				}
 				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
 					BlockPos cell = new BlockPos(x, y, z);
-					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) { return false; }
+					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) {
+						if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=invalid-cell cell={}", this.mob.getUuid(), destination, cell);
+						return false;
+					}
 					BlockState state = world.getBlockState(cell);
-					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
+					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) {
+						if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=hazard-cell cell={}", this.mob.getUuid(), destination, cell);
+						return false;
+					}
 				}
 			}
 		}
-		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
-				&& world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end));
+		boolean block = world.getBlockCollisions(this.mob, swept).iterator().hasNext();
+		boolean entity = !world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end));
+		if (trace) CrossedNomad.LOGGER.info("[P43ExitCertificate] actor={} destination={} reason=final-check block={} entity={} dist2={}",
+				this.mob.getUuid(), destination, block, entity, this.mob.getPos().squaredDistanceTo(center));
+		return !block && !entity;
 	}
+
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
 	/**
