@@ -79,7 +79,11 @@ public final class CrossedTerrainCoordinator {
 		// Only an exact, live owner action qualifies. A one-block rim can yield
 		// *after* a genuine obstruction so that inner bodies have an empty exit.
 		// A larger speculative planned corridor is never a reason to move crew.
-		Box search = body.expand(1.0D, 0.0D, 1.0D);
+		// Search a bounded physical four-cell vacancy chain. Outside the exact
+		// placement cube, only a *live, already obstructed* pillar may request
+		// relay clearance. Avoid scanning the rim on every idle actor tick.
+		boolean scanRim = world.getTime() % 5L == Math.floorMod(follower.getUuid().hashCode(), 5);
+		Box search = scanRim ? body.expand(3.0D, 0.0D, 3.0D) : body;
 		BlockPos.Mutable cell = new BlockPos.Mutable();
 		for (int x = MathHelper.floor(search.minX); x <= MathHelper.floor(search.maxX); x++) {
 			for (int z = MathHelper.floor(search.minZ); z <= MathHelper.floor(search.maxZ); z++) {
@@ -91,7 +95,7 @@ public final class CrossedTerrainCoordinator {
 						if (claim == null || !livePillarClearance(follower, world, claim)) { continue; }
 						Box baseBody = new Box(claim.actionBlock());
 						boolean outer = !body.intersects(baseBody);
-						if (!outer || (body.intersects(baseBody.expand(1.0D, 0.0D, 1.0D))
+						if (!outer || (scanRim && body.intersects(baseBody.expand(3.0D, 0.0D, 3.0D))
 								&& world.getEntity(claim.owner()) instanceof Crossed pillarOwner
 								&& pillarOwner.getTraversalGoal().ownsObstructedPillarClearance(
 										claim.actionBlock(), claim.objectiveToken()))) {

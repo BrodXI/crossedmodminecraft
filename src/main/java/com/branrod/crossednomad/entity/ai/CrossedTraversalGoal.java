@@ -3486,7 +3486,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.pillarClearance == null) { return false; }
 			this.pillarClearanceUntil = now + 45L;
 		}
-		if (now >= this.pillarClearanceUntil) { return false; }
+		if (now >= this.pillarClearanceUntil) { clearPillarClearance(); return false; }
 		BlockPos base = this.pillarClearance.base();
 		if (this.pillarClearanceDestination == null
 				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
@@ -3494,21 +3494,20 @@ public final class CrossedTraversalGoal extends Goal {
 			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
 			double bestDistance = Double.POSITIVE_INFINITY;
-			Vec3d fromBase = Vec3d.ofBottomCenter(base);
-			double currentRadiusSquared = this.mob.getPos().squaredDistanceTo(fromBase);
+			BlockPos actorCell = this.mob.getBlockPos();
 			for (int i = 0; i < directions.length; i++) {
 				Direction side = directions[(i + offset) % directions.length];
-				// One *outer* bystander in the jammed first ring vacates a real
-				// collision-free second-ring stand. Only then can a body inside
-				// the exact claimed cube move into the freed immediate neighbor.
-				// The owner has already hit a physical obstruction veto, and the
-				// lease remains bound to that same player/action, never an area order.
-				BlockPos candidate = base.offset(side, this.pillarClearance.outerRim() ? 2 : 1);
-				Vec3d center = Vec3d.ofBottomCenter(candidate);
+				// Follow a *real vacancy*, one cardinal cell outward from THIS
+				// actor's actual stand. Two/three-ring crew can vacate before
+				// immediately adjacent bodies, then the claimed base occupant.
+				// Never plan a move into another still-occupied body.
+				BlockPos candidate = this.pillarClearance.outerRim()
+						? actorCell.offset(side) : base.offset(side);
 				if (this.pillarClearance.outerRim()
-						&& center.squaredDistanceTo(fromBase) <= currentRadiusSquared + 0.25D) {
+						&& !isOutwardPillarClearanceStep(base, actorCell, candidate)) {
 					continue;
 				}
+				Vec3d center = Vec3d.ofBottomCenter(candidate);
 				double distance = this.mob.getPos().squaredDistanceTo(center);
 				if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
 					this.pillarClearanceDestination = candidate;
@@ -3529,6 +3528,19 @@ public final class CrossedTraversalGoal extends Goal {
 						&& !this.mob.getBoundingBox().intersects(new Box(base).expand(0.10D)) ? 0.0D : 0.8D);
 		this.nextProbeAt = 0L;
 		return true;
+	}
+
+	/** Strict bounded vacancy ordering, no diagonal or speculative inward flow. */
+	static boolean isOutwardPillarClearanceStep(BlockPos base, BlockPos actor, BlockPos candidate) {
+		if (base == null || actor == null || candidate == null || actor.getY() != base.getY()
+				|| candidate.getY() != base.getY()) { return false; }
+		int current = Math.abs(actor.getX() - base.getX()) + Math.abs(actor.getZ() - base.getZ());
+		int after = Math.abs(candidate.getX() - base.getX()) + Math.abs(candidate.getZ() - base.getZ());
+		int xOffset = actor.getX() - base.getX(), zOffset = actor.getZ() - base.getZ();
+		int xMove = candidate.getX() - actor.getX(), zMove = candidate.getZ() - actor.getZ();
+		return current > 0 && current <= 3 && after == current + 1 && after <= 4
+				&& ((xOffset != 0 && xMove == Integer.signum(xOffset) && zMove == 0)
+						|| (zOffset != 0 && zMove == Integer.signum(zOffset) && xMove == 0));
 	}
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {

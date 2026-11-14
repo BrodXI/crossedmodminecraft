@@ -22,6 +22,24 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void realPillarVacancyRelayOnlyStepsCardinalOutwardWithinFourCells() {
+		BlockPos base = new BlockPos(10, 5, 10);
+		assertTrue(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base.east(), base.east(2)), "adjacent blocker can vacate an empty second cell");
+		assertTrue(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base.east(3), base.east(4)), "farther crew can stage outside the jam first");
+		assertFalse(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base.east(), base), "never route a bystander back into exact placement cube");
+		assertFalse(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base, base.east()), "builder's own exact base is not an outer relay");
+		assertFalse(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base.east(4), base.east(5)), "never expand chain past bounded radius");
+		assertFalse(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base.east(), base.east().south()), "never use a diagonal shortcut");
+		assertFalse(CrossedTraversalGoal.isOutwardPillarClearanceStep(
+				base, base.east(), base.east().up()), "never invent airborne support");
+	}
+	@Test
 	void farWorldCoordinateClippingDoesNotInventFlushRunUpObstacle() {
 		double t = 0.79D;
 		double ulp = Math.ulp(14_368_953.5D);
