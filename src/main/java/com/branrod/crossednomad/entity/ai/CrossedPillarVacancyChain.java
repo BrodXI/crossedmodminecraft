@@ -267,7 +267,7 @@ final class CrossedPillarVacancyChain {
                 return new Instruction(plan.base, step.destination(), false);
             }
             if (hasPhysicallyVacatedStep(actor.getBoundingBox(), actor.getPos(),
-                    actor.isOnGround(), step.source(), step.destination())) {
+                    actor.isOnGround(), step.source(), step.destination(), plan.base)) {
                 plan.stage++;
                 if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
                     CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
@@ -282,18 +282,21 @@ final class CrossedPillarVacancyChain {
     }
 
     /**
-     * A vacancy is proven by the original source cube becoming *physically*
-     * entity-free, not by an arbitrarily exact target-center tolerance.
+     * A vacancy is proven only when the full real body has cleared both the
+     * original source cube and the claimed placement cube, not by an
+     * arbitrarily exact target-center tolerance.
      * In a crowd vanilla pushes may stop the mover short of the 0.3-block
-     * center threshold, yet leave its entire real body outside the source.
-     * Never allow airborne, faraway, or source-overlapping moves to advance.
+     * center threshold, yet leave its entire real body outside both protected
+     * cells. Never allow airborne, faraway, source-overlapping, or claim-
+     * overlapping moves to advance.
      * The next actor still requires an independent live swept-body and
      * endpoint-occupancy certificate on the very tick it receives MOVE.
      */
     static boolean hasPhysicallyVacatedStep(Box body, Vec3d location, boolean onGround,
-            BlockPos source, BlockPos destination) {
+            BlockPos source, BlockPos destination, BlockPos base) {
         return body != null && location != null && source != null && destination != null
-                && onGround && !body.intersects(new Box(source))
+                && base != null && onGround && !body.intersects(new Box(source))
+                && !body.intersects(new Box(base).expand(0.02D))
                 && location.squaredDistanceTo(Vec3d.ofBottomCenter(destination)) <= 0.81D;
     }
 

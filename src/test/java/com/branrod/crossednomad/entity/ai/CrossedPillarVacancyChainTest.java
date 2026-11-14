@@ -1,4 +1,4 @@
-﻿package com.branrod.crossednomad.entity.ai;
+package com.branrod.crossednomad.entity.ai;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -25,20 +25,38 @@ final class CrossedPillarVacancyChainTest {
 
     @Test
     void partialRealSidestepMayFreeSourceWithoutReachingArbitraryCenter() {
+        BlockPos base = new BlockPos(0, 65, 1);
         BlockPos source = new BlockPos(0, 65, 0), target = source.east();
         Vec3d physicallyClear = new Vec3d(1.35D, 65.0D, 0.53D);
         Box body = new Box(1.05D, 65.0D, 0.23D, 1.65D, 66.8D, 0.83D);
         assertTrue(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
-                body, physicallyClear, true, source, target),
-                "real full body entirely outside old cube makes a usable physical vacancy");
+                body, physicallyClear, true, source, target, base),
+                "real full body outside source and claimed base makes a usable physical vacancy");
         assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
                 body.offset(-0.12D, 0.0D, 0.0D), physicallyClear.add(-0.12D, 0.0D, 0.0D),
-                true, source, target), "an AABB still touching old source cannot complete a chain stage");
+                true, source, target, base), "an AABB still touching old source cannot complete a chain stage");
         assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
-                body, physicallyClear, false, source, target), "airborne is not supported clearance");
+                body, physicallyClear, false, source, target, base), "airborne is not supported clearance");
         assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
                 body.offset(3.0D, 0.0D, 0.0D), physicallyClear.add(3.0D, 0.0D, 0.0D),
-                true, source, target), "a distant movement is not this committed one-step vacancy");
+                true, source, target, base), "a distant movement is not this committed one-step vacancy");
+    }
+
+    @Test
+    void cannotAdvanceWhileRealBodyStillOverlapsClaimedPillar() {
+        BlockPos base = new BlockPos(0, 65, 0);
+        BlockPos source = new BlockPos(0, 65, -1);
+        BlockPos destination = new BlockPos(-1, 65, -1);
+        Vec3d partialSidestep = new Vec3d(-0.2D, 65.0D, 0.3D);
+        Box body = new Box(-0.5D, 65.0D, 0.0D, 0.1D, 66.8D, 0.6D);
+
+        assertFalse(body.intersects(new Box(source)), "the previous source cube is physically clear");
+        assertTrue(body.intersects(new Box(base)), "the lower body still overlaps the claimed placement cube");
+        assertTrue(partialSidestep.squaredDistanceTo(Vec3d.ofBottomCenter(destination)) <= 0.81D,
+                "the partial sidestep is within the old destination tolerance");
+        assertFalse(CrossedPillarVacancyChain.hasPhysicallyVacatedStep(
+                body, partialSidestep, true, source, destination, base),
+                "source clearance alone cannot complete a stage while the builder's base remains occupied");
     }
 
     @Test
