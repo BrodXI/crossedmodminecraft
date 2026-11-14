@@ -32,6 +32,24 @@ final class CrossedPillarTrafficTest {
     }
 
     @Test
+    void lowerGroundedTorsoMayPhysicallyBlockTheNextClaimedPillar() {
+        BlockPos upperClaim = new BlockPos(12, 64, 10);
+        BlockPos lowerFoot = upperClaim.down();
+        assertTrue(CrossedPillarTraffic.validClaimBlockingFootHeight(
+                upperClaim.getY(), lowerFoot.getY()));
+        assertTrue(CrossedPillarTraffic.boundedCardinal(upperClaim, lowerFoot, lowerFoot.east()),
+                "real body feet one lower can escape horizontally on its own supported ground");
+        assertFalse(CrossedPillarTraffic.boundedCardinal(upperClaim, lowerFoot, lowerFoot.east().up()),
+                "no teleport or synthetic rise onto the upper claim");
+        assertFalse(CrossedPillarTraffic.boundedCardinal(upperClaim,
+                upperClaim.down(2), upperClaim.down(2).east()),
+                "a body two lower cannot physically occupy this upper claim");
+        assertFalse(CrossedPillarTraffic.boundedCardinal(upperClaim,
+                upperClaim.up(), upperClaim.up().east()),
+                "a body above cannot inherit the lower-body clearance permit");
+    }
+
+    @Test
     void supportedVacancyTopologyCannotSkipCellsOrInventAerialMovement() {
         BlockPos base = new BlockPos(-17_345_678, -58, 11_234_567);
         assertTrue(CrossedPillarTraffic.boundedCardinal(base, base, base.west()));

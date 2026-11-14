@@ -3491,12 +3491,12 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Geometry-only precheck. Never authorizes movement into an occupied cell. */
 	boolean terrainSafeClaimVacancy(ServerWorld world, BlockPos destination, BlockPos base) {
-		return certifyPillarClearance(world, destination, base, false);
+		return certifyPillarClearance(world, destination, base, false, true);
 	}
 
 	/** Exact endpoint plus full physical swept-body certificate at MOVE time. */
 	boolean physicallySafeClaimVacancy(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
-		if (!certifyPillarClearance(world, destination, base, false)) { return false; }
+		if (!certifyPillarClearance(world, destination, base, false, true)) { return false; }
 		Vec3d center = CrossedPillarTraffic.axisAlignedTarget(this.mob.getPos(), source, destination);
 		Box from = this.mob.getBoundingBox().contract(0.001D);
 		Box to = from.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
@@ -3626,7 +3626,15 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
 			boolean checkEntities) {
-		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+		return certifyPillarClearance(world, destination, base, checkEntities, false);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities, boolean allowActualLowerBlockingBody) {
+		if ((allowActualLowerBlockingBody
+				? !CrossedPillarTraffic.validClaimBlockingFootHeight(base.getY(), destination.getY())
+				: destination.getY() != base.getY())
+				|| Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
 		Vec3d center = Vec3d.ofBottomCenter(destination);

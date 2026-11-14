@@ -157,9 +157,27 @@ final class CrossedPillarTraffic {
             }
             searchVisits += MAX_SEARCH_NODES - searchVisits - budget[0];
         }
-        if (builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))
+        if (builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
             CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={}",
                     now, builder.getUuid(), base, atBase.size(), lease.chains.size(), usedActors.size(), searchVisits);
+            if (lease.chains.isEmpty()) {
+                // Passive, existing real body positions only. Never run an
+                // uncharged physics probe for trace output or assert a false
+                // clearance solely from an entity's block-coordinate Y.
+                StringBuilder witness = new StringBuilder();
+                int reported = 0;
+                for (Entity other : atBase) {
+                    if (reported++ >= 5) { break; }
+                    witness.append("[").append(other.getId())
+                            .append(":foot=").append(other.getY())
+                            .append(":bodyMin=").append(other.getBoundingBox().minY)
+                            .append(":bodyMax=").append(other.getBoundingBox().maxY)
+                            .append(":at=").append(other.getBlockPos()).append("]");
+                }
+                CrossedNomad.LOGGER.info("[P43MultiRootNoExit] tick={} claimBase={} witness={}",
+                        now, base, witness);
+            }
+        }
         if (!lease.chains.isEmpty()) { state.ownerLeases.put(lease.owner, lease); }
     }
 
@@ -169,9 +187,17 @@ final class CrossedPillarTraffic {
                 && alreadyAssigned <= MAX_TOTAL_ACTORS - newActors;
     }
 
-    /** Pure bounded cardinal topology; does not invent diagonal/vertical hops. */
+    /** A real 1.8-high Named can physically block a NEXT pillar while its
+     * feet are on supported lower terrain. Never make it climb to the claim
+     * height first; move it horizontally from its own actual grounded Y. */
+    static boolean validClaimBlockingFootHeight(int claimBaseY, int actorFootY) {
+        return actorFootY == claimBaseY || actorFootY == claimBaseY - 1;
+    }
+
+    /** Pure bounded cardinal topology; no diagonal or synthetic vertical hops. */
     static boolean boundedCardinal(BlockPos base, BlockPos from, BlockPos to) {
-        if (base == null || from == null || to == null || from.getY() != base.getY()
+        if (base == null || from == null || to == null
+                || !validClaimBlockingFootHeight(base.getY(), from.getY())
                 || to.getY() != from.getY()) { return false; }
         return Math.abs(to.getX() - from.getX()) + Math.abs(to.getZ() - from.getZ()) == 1
                 && Math.abs(from.getX() - base.getX()) + Math.abs(from.getZ() - base.getZ()) <= 4
@@ -193,7 +219,8 @@ final class CrossedPillarTraffic {
             List<Step> reversed, int[] budget, int remainingActors) {
         if (budget[0]-- <= 0 || seen.size() >= Math.min(MAX_CHAIN_ACTORS, remainingActors)
                 || !eligible(actor, target) || used.contains(actor.getUuid())
-                || !seen.add(actor.getUuid()) || actor.getBlockPos().getY() != base.getY()
+                || !seen.add(actor.getUuid())
+                || !validClaimBlockingFootHeight(base.getY(), actor.getBlockPos().getY())
                 || reversed.size() >= MAX_CHAIN_ACTORS) { return false; }
         BlockPos source = actor.getBlockPos();
         int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
