@@ -3487,7 +3487,9 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true)) {
 			// The previous actor has not yet physically vacated, or the terrain
-			// changed: never force a move through a body. Revisit next tick.
+			// changed. Stop any older command rather than continue into that body.
+			stopOwnedPath();
+			this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
 			return true;
 		}
 		stopOwnedPath();

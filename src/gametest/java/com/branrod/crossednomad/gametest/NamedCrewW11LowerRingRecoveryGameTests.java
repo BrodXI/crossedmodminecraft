@@ -154,6 +154,8 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         for (int z = 2; z <= 12; z++) actors.add(spawn(c, new BlockPos(7, 2, z), player));
         for (int z = 3; z <= 11; z++) actors.add(spawn(c, new BlockPos(6, 2, z), player));
         List<NamedCrewCrossedEntity> crew = List.copyOf(actors);
+        // Passive research trace tag. It has no AI, target, motion, or physics effect.
+        crew.forEach(mob -> mob.addCommandTag("crossed_nomad.p43_vacancy_trace"));
         var ids = crew.stream().map(NamedCrewCrossedEntity::getUuid).toList();
         Vec3d[] previous = crew.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
         int[] upper = new int[crew.size()];

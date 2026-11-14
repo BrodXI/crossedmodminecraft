@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 
@@ -63,6 +64,7 @@ final class CrossedPillarVacancyChain {
         final Map<UUID, Plan> byActor = new HashMap<>();
         final Map<UUID, Long> nextSearchByOwner = new HashMap<>();
         long tick = Long.MIN_VALUE;
+        long lastCleanupAt = Long.MIN_VALUE;
         int searches;
     }
 
@@ -74,8 +76,14 @@ final class CrossedPillarVacancyChain {
                 || !owner.isValidLiveTarget(owner.getTarget())) { return; }
         CrossedTerrainCoordinator.PillarClearance claim =
                 CrossedTerrainCoordinator.liveExactPillarClaim(owner, base);
-        if (claim == null) { return; }
+        boolean trace = owner.getCommandTags().contains("crossed_nomad.p43_vacancy_trace");
+        if (claim == null) {
+            if (trace && now % 40L == 0L) CrossedNomad.LOGGER.info(
+                    "[P43VacancyPlan] tick={} owner={} base={} status=no-exact-claim", now, owner.getUuid(), base);
+            return;
+        }
         State state = STATES.computeIfAbsent(world.getServer(), ignored -> new State());
+        cleanup(state, world, now);
         Plan existing = state.byOwner.get(owner.getUuid());
         if (existing != null) {
             if (valid(world, existing, now)) { return; }
@@ -103,8 +111,14 @@ final class CrossedPillarVacancyChain {
                     claim.sequence(), now + LEASE_TICKS, reverse);
             state.byOwner.put(plan.owner, plan);
             for (Step step : reverse) { state.byActor.put(step.actor(), plan); }
+            if (trace) CrossedNomad.LOGGER.info(
+                    "[P43VacancyPlan] tick={} owner={} base={} status=assigned blockers={} steps={}",
+                    now, owner.getUuid(), base, blocking.size(), reverse);
             return;
         }
+        if (trace && now % 20L == 0L) CrossedNomad.LOGGER.info(
+                "[P43VacancyPlan] tick={} owner={} base={} status=no-safe-chain blockers={}",
+                now, owner.getUuid(), base, blocking.size());
     }
 
     /**
@@ -139,11 +153,30 @@ final class CrossedPillarVacancyChain {
             // Recurse through exactly one physically present, independently
             // eligible body. Multiple bodies or an unrelated entity are hard
             // obstacles, not permission to shove, snap, or ignore collision.
-            if (atEnd.size() == 1 && atEnd.get(0) instanceof Crossed other
-                    && !seen.contains(other.getUuid()) && eligible(other, target)
-                    && findVacancy(world, other, base, target, seen, reverse, visits)) {
-                reverse.add(new Step(actor.getUuid(), source, destination));
-                return true;
+            if (!atEnd.isEmpty() && atEnd.size() <= 2
+                    && seen.size() + atEnd.size() <= MAX_STEPS) {
+                // A packed endpoint can contain *two* physical crew. Drain
+                // both independently before this actor is assigned to enter.
+                // Never treat an occupied cell as an immediately free MOVE.
+                int prior = reverse.size();
+                Set<UUID> priorSeen = new HashSet<>(seen);
+                boolean canVacateAll = true;
+                for (Entity occupied : atEnd) {
+                    if (!(occupied instanceof Crossed other) || seen.contains(other.getUuid())
+                            || !eligible(other, target)
+                            || !findVacancy(world, other, base, target, seen, reverse, visits)) {
+                        canVacateAll = false;
+                        break;
+                    }
+                }
+                if (canVacateAll && reverse.size() < MAX_STEPS
+                        && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
+                    reverse.add(new Step(actor.getUuid(), source, destination));
+                    return true;
+                }
+                while (reverse.size() > prior) { reverse.remove(reverse.size() - 1); }
+                seen.clear();
+                seen.addAll(priorSeen);
             }
         }
         seen.remove(actor.getUuid());
@@ -179,6 +212,17 @@ final class CrossedPillarVacancyChain {
         return actual != null && actual.sequence() == plan.claimSequence;
     }
 
+    /** Prune expired plans and failed-search cooldowns at most once per 20 ticks. */
+    private static void cleanup(State state, ServerWorld world, long now) {
+        if (state.lastCleanupAt != Long.MIN_VALUE && now - state.lastCleanupAt < 20L
+                && now >= state.lastCleanupAt) { return; }
+        state.lastCleanupAt = now;
+        for (Plan plan : List.copyOf(state.byOwner.values())) {
+            if (!valid(world, plan, now)) { remove(state, plan); }
+        }
+        state.nextSearchByOwner.entrySet().removeIf(e -> e.getValue() + 20L <= now);
+    }
+
     private static void remove(State state, Plan plan) {
         state.byOwner.remove(plan.owner, plan);
         for (Step step : plan.steps) { state.byActor.remove(step.actor(), plan); }
@@ -189,6 +233,7 @@ final class CrossedPillarVacancyChain {
         if (!(actor.getWorld() instanceof ServerWorld world)) { return null; }
         State state = STATES.get(world.getServer());
         if (state == null) { return null; }
+        cleanup(state, world, now);
         Plan plan = state.byActor.get(actor.getUuid());
         if (plan == null) { return null; }
         if (!valid(world, plan, now) || !eligible(actor, plan.target)) {
@@ -210,6 +255,10 @@ final class CrossedPillarVacancyChain {
             if (actor.getPos().squaredDistanceTo(center) <= 0.09D
                     && !actor.getBoundingBox().intersects(new Box(step.source()))) {
                 plan.stage++;
+                if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+                    CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
+                            now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), step.destination());
+                }
                 return new Instruction(plan.base, step.destination(), false);
             }
             return new Instruction(plan.base, step.destination(), true);
