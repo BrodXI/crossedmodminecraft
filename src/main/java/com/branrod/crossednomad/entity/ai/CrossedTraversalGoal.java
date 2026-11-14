@@ -3199,41 +3199,69 @@ public final class CrossedTraversalGoal extends Goal {
 				&& recentDirectPlayerEvidence;
 	}
 
+	private boolean rejectP43TerrainContext(long now, String reason) {
+		if (this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+			CrossedNomad.LOGGER.info(
+					"[P43TerrainContextReject] tick={} mob={} uuid={} reason={} objective={} action={} taskExpiresAt={} nextProbeAt={} lastProbe={} lastFreshProbeAt={} taskTerrainCells={} serviceActive={} service={}",
+				now, this.mob.getId(), this.mob.getUuid(), reason,
+				this.objective == null ? "none" : this.objective.position(), this.pendingAction,
+				this.taskExpiresAt, this.nextProbeAt, this.lastProbe, this.lastFreshProbeAt,
+				this.taskTerrain.size(), service().isActive(), service().debug());
+		}
+		return false;
+	}
+
 	private boolean terrainContextValid(long now) {
-		if (!PressureSettings.isTerrainTraversalEnabled()) { return false; }
+		if (!PressureSettings.isTerrainTraversalEnabled()) {
+			return rejectP43TerrainContext(now, "terrain-traversal-disabled");
+		}
 		if (this.breachEnclosure != null && (this.objective == null
 				|| !this.breachEnclosure.remainsRelevant(this.mob, this.objective.position()))) {
-			return false;
+			return rejectP43TerrainContext(now, "breach-enclosure-no-longer-relevant");
 		}
 		// Expiry and lease loss are observed even when the shared probe budget returns UNKNOWN.
-		if (service().isActive() && !service().isValid(now)) { return false; }
+		if (service().isActive() && !service().isValid(now)) {
+			return rejectP43TerrainContext(now, "active-service-invalid");
+		}
 		// The existing budget-wait service supplies its own bounded expiry extension.
-		if (!service().isActive() && now > this.taskExpiresAt) { return false; }
+		if (!service().isActive() && now > this.taskExpiresAt) {
+			return rejectP43TerrainContext(now, "inactive-task-expired");
+		}
 		if (this.construction.isLanding() || this.breach.isSettling() || this.opening.isCommittedFall()) { return true; }
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
 		// (or immediately on source arrival). Active windups still validate every tick.
 		if (!service().isActive() && !atPendingActionSource()
 				&& (now < this.nextProbeAt || now < this.probeDeniedUntil)) {
-			if (!(this.mob.getWorld() instanceof ServerWorld world)) { return false; }
+			if (!(this.mob.getWorld() instanceof ServerWorld world)) {
+				return rejectP43TerrainContext(now, "approach-world-not-server");
+			}
 			for (BlockPos pos : this.taskTerrain.keySet()) {
-				if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) { return false; }
+				if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) {
+					return rejectP43TerrainContext(now, "approach-snapshot-chunk-unloaded:" + pos);
+				}
 			}
 			return true;
 		}
 		for (Map.Entry<BlockPos, BlockState> entry : this.taskTerrain.entrySet()) {
-			if (!(this.mob.getWorld() instanceof ServerWorld world)
-					|| !world.isChunkLoaded(new ChunkPos(entry.getKey()).toLong())
-					|| !this.mob.getWorld().getBlockState(entry.getKey()).equals(entry.getValue())
-						&& (this.pendingAction.type() != ActionType.BREAK
-								|| breachCriticalSnapshotCell(this.pendingAction, entry.getKey()))) {
-				return false;
+			if (!(this.mob.getWorld() instanceof ServerWorld world)) {
+				return rejectP43TerrainContext(now, "snapshot-world-not-server:" + entry.getKey());
+			}
+			if (!world.isChunkLoaded(new ChunkPos(entry.getKey()).toLong())) {
+				return rejectP43TerrainContext(now, "snapshot-chunk-unloaded:" + entry.getKey());
+			}
+			BlockState actual = world.getBlockState(entry.getKey());
+			if (!actual.equals(entry.getValue())
+					&& (this.pendingAction.type() != ActionType.BREAK
+							|| breachCriticalSnapshotCell(this.pendingAction, entry.getKey()))) {
+				return rejectP43TerrainContext(now, "snapshot-state-changed:" + entry.getKey()
+						+ ":expected=" + entry.getValue() + ":actual=" + actual);
 			}
 		}
 		if (this.pendingAction.type() == ActionType.BREAK
 				&& (!allowsBreaching(this.objective) || CrossedBlockBreakHelper.getBreakTier(this.mob.getWorld(),
 						this.pendingAction.blockPos(), this.mob.getMaxBreakTier(), this.mob) == BreakTier.NONE)) {
-			return false;
+			return rejectP43TerrainContext(now, "break-permission-or-tier-invalid");
 		}
 		return true;
 	}
