@@ -1131,14 +1131,20 @@ public final class CrossedTraversalGoal extends Goal {
 				if (frontWallPlan == null && detourEnd == null && !complete && !liveComplete
 						&& !usefulPartial && !this.arrived && this.pendingAction == null
 						&& this.lastFreshProbeAt == now && this.escalation.isConfirmed()
-						&& hasNearbyNamedPursuitCrowd(world, next)) {
+						&& fresh != null && fresh.getEnd() != null && !fresh.reachesTarget()
+						&& highestRemainingPathNodeY(fresh) < next.position().getY()
+						&& isSafe(fresh) && hasNearbyNamedPursuitCrowd(world, next)) {
+					// This MUST be an actual lower path terminal from the admitted,
+					// terrain-safe vanilla probe. The player's elevated block itself
+					// is not a detour witness and cannot certify a wall crossing.
+					BlockPos observedLowerEnd = fresh.getEnd().getBlockPos();
 					TerrainPlan crowdedStair = certifyFrontWallPreference(
-							world, next, next.position(), now);
+							world, next, observedLowerEnd, now);
 					if (stairSide(crowdedStair) != null) {
 						frontWallPlan = crowdedStair;
 						this.frontWallWitnessStand = crowdedStair.start();
 						this.frontWallWitnessObjective = next;
-						this.frontWallWitnessEnd = next.position();
+						this.frontWallWitnessEnd = observedLowerEnd;
 					}
 				}
 				if (frontWallPlan == null) {
