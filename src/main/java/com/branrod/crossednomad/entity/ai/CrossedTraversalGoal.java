@@ -3267,9 +3267,21 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		// Expiry and lease loss are observed even when the shared probe budget returns UNKNOWN.
-		if (service().isActive() && !service().isValid(now)) { return false; }
+		if (service().isActive() && !service().isValid(now)) {
+            if (this.mob.getCommandTags().contains("crossed_nomad.p43_context_trace")) {
+                CrossedNomad.LOGGER.info("[P43ContextInvalid] reason=active-service-invalid tick={} mob={} action={} expiry={} lastProbe={}",
+                        now, this.mob.getBlockPos(), this.pendingAction, this.taskExpiresAt, this.lastProbe);
+            }
+            return false;
+        }
 		// The existing budget-wait service supplies its own bounded expiry extension.
-		if (!service().isActive() && now > this.taskExpiresAt) { return false; }
+		if (!service().isActive() && now > this.taskExpiresAt) {
+            if (this.mob.getCommandTags().contains("crossed_nomad.p43_context_trace")) {
+                CrossedNomad.LOGGER.info("[P43ContextInvalid] reason=task-expired tick={} expiry={} mob={} action={}",
+                        now, this.taskExpiresAt, this.mob.getBlockPos(), this.pendingAction);
+            }
+            return false;
+        }
 		if (this.construction.isLanding() || this.breach.isSettling() || this.opening.isCommittedFall()) { return true; }
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
@@ -3288,6 +3300,15 @@ public final class CrossedTraversalGoal extends Goal {
 					|| !this.mob.getWorld().getBlockState(entry.getKey()).equals(entry.getValue())
 						&& (this.pendingAction.type() != ActionType.BREAK
 								|| breachCriticalSnapshotCell(this.pendingAction, entry.getKey()))) {
+                if (this.mob.getCommandTags().contains("crossed_nomad.p43_context_trace")) {
+                    BlockPos cell = entry.getKey();
+                    boolean loaded = this.mob.getWorld() instanceof ServerWorld traceWorld
+                            && traceWorld.isChunkLoaded(new ChunkPos(cell).toLong());
+                    BlockState actual = loaded ? this.mob.getWorld().getBlockState(cell) : null;
+                    CrossedNomad.LOGGER.info("[P43ContextInvalid] reason=snapshot tick={} actor={} cell={} expected={} actual={} loaded={} action={} taskExpiry={}",
+                            now, this.mob.getBlockPos(), cell, entry.getValue(), actual, loaded,
+                            this.pendingAction, this.taskExpiresAt);
+                }
 				return false;
 			}
 		}
