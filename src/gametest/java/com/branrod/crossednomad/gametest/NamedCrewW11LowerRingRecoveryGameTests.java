@@ -27,6 +27,18 @@ import java.util.UUID;
 public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    /**
+     * Include the preexisting strict four-original-Named blocked pillar test
+     * in every focused W11 run. Its original fixture and assertion remain
+     * unchanged: one real acquired PILLAR_UP, three same-target physical
+     * blocking bodies, a paid cobble placement, and an original builder landing.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_real_claimed_pillar_vacancy_chain",
+            tickLimit = 300, required = true)
+    public void namedThreeRealBlockersClearLiveClaimedPillarWithoutPhasing(TestContext c) {
+        new CrossedTraversalGameTests().namedSupportedFirstPillarClearsOriginalCrowd(c);
+    }
+
     @GameTest(templateName = ARENA, batchId = "w11_lower_ring_paid_ascent", tickLimit = 730, required = true)
     public void namedRecoverFromSpentLowerRingWithPaidSupportedUpperPursuit(TestContext c) {
         // The test template is large enough for the existing P43 30-block arena.
