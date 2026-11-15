@@ -2,6 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -326,6 +327,13 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				&& world.isChunkLoaded(new ChunkPos(probe).toLong())
 				&& world.getBlockState(probe).isFullCube(world, probe)
 				&& CrossedMotionModel.isSafeParkourStand(world, probe.up(), this.mob.getWidth())) {
+				// Genuine first-tier cobblestone is physically climbable, but if
+				// another Named still owns the exact live PILLAR_UP landing, an
+				// unsolicited step-up would strand a blocker with no supported
+				// cardinal exit when that builder places the next paid tier.
+				// This is a veto of ordinary pursuit, not a new MOVE command.
+				if (player != null && CrossedTerrainCoordinator.isAnotherLiveNamedPillarColumnEntry(
+						this.mob, probe.up())) { return true; }
 			return false;
 		}
 		// Target loss changes the selected objective to SEARCH/STRUCTURE_SEARCH.

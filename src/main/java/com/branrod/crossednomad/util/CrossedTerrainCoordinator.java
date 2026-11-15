@@ -151,6 +151,46 @@ public final class CrossedTerrainCoordinator {
 				&& owner.getTraversalGoal().ownsLivePillarClearance(claim.actionBlock(), claim.objectiveToken());
 	}
 
+	/** A ground pursuer's last-chance movement fence may refuse stepping UP
+	 * into another builder's exact, unfinished pillar column. It does not stop anyone
+	 * already standing there, veto cardinal evacuation, or reserve completed
+	 * terrain. The stand-cell index avoids world-wide crowd scans. */
+	public static synchronized boolean isAnotherLiveNamedPillarColumnEntry(Crossed follower, BlockPos upperStand) {
+		if (follower == null || upperStand == null || !(follower.getWorld() instanceof ServerWorld world)
+				|| follower.getTarget() == null || !follower.isValidLiveTarget(follower.getTarget())) {
+			return false;
+		}
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		for (UUID ownerId : state.claimsByStandCell.ownersAt(upperStand)) {
+			TerrainClaim claim = state.claim(ownerId);
+			if (isOtherActivePillarColumnClaim(claim, follower.getUuid(),
+					follower.getTarget().getUuid(), upperStand, world.getTime())
+					&& livePillarClearance(follower, world, claim)) { return true; }
+		}
+		// After the first paid support, the owner's NEXT tier claim moves up:
+		// the obstructable previous landing is now its action/base cube, not its
+		// new upper stand. Keep that exact cell protected without extending a
+		// completed claim, scanning a corridor, or inhibiting a body already there.
+		for (UUID ownerId : state.claimsByActionCell.ownersAt(upperStand)) {
+			TerrainClaim claim = state.claim(ownerId);
+			if (isOtherActivePillarColumnClaim(claim, follower.getUuid(),
+					follower.getTarget().getUuid(), upperStand, world.getTime())
+					&& livePillarClearance(follower, world, claim)) { return true; }
+		}
+		return false;
+	}
+
+	static boolean isOtherActivePillarColumnClaim(TerrainClaim claim, UUID follower,
+			UUID target, BlockPos upperStand, long now) {
+		return claim != null && follower != null && target != null && upperStand != null
+				&& "PILLAR_UP".equals(claim.actionType()) && claim.expiresAt() > now
+				&& !claim.owner().equals(follower) && target.equals(claim.objectiveToken())
+				&& (upperStand.equals(claim.standCell()) || upperStand.equals(claim.actionBlock()))
+				&& claim.standCell().equals(claim.actionBlock().up());
+	}
+
 	public static synchronized void register() {
 		if (registered) {
 			return;
