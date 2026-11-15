@@ -599,6 +599,23 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// Passive, tag-only W11 progress witness. Sample every 60 world ticks,
+		// including ticks that return early to finish committed physical actions.
+		// No extra probes, chunk reads, entity scans, or movement authorization.
+		long p43Now = this.mob.getWorld().getTime();
+		if (p43Now % 60L == 0L
+				&& this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+			CrossedNomad.LOGGER.info(
+					"[P43PillarProgress] tick={} mob={} uuid={} foot={} pos={} grounded={} active={} service={} action={} "
+							+ "recentStand={} recentAt={} pillarBase={} retainedStand={} retainedSupports={} "
+							+ "constructionStarts={} probe={} cancel={} cancelAt={} escalation={} arrived={}",
+					p43Now, this.mob.getId(), this.mob.getUuid(), this.mob.getBlockPos(), this.mob.getPos(),
+					this.mob.isOnGround(), service().isActive(), service().debug(), this.pendingAction,
+					this.recentlyGainedStand, this.recentlyGainedAt,
+					this.retainedPillarBaseY, this.retainedPillarStand, this.retainedPillarSupports.size(),
+					this.constructionStarts, this.lastProbe, this.lastTerrainCancellation,
+					this.lastTerrainCancellationAt, this.escalation.isConfirmed(), this.arrived);
+		}
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
