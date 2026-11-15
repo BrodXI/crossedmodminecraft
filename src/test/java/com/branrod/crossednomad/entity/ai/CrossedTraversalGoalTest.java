@@ -401,6 +401,32 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void livePaidPerchPreservesRealHeightOnlyUntilIndependentPlannerFallbackIsExhausted() {
+		BlockPos actualPaidStand = new BlockPos(17, 69, 3);
+		BlockPos movingPlayer = new BlockPos(20, 73, 7);
+		BlockPos lowerOnlyEnd = new BlockPos(20, 67, 3);
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer, lowerOnlyEnd, 69, 0));
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer, lowerOnlyEnd, 69, 1));
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer, lowerOnlyEnd, 69, 2),
+				"two independently failed terrain attempts allow an alternate safe descent");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer, lowerOnlyEnd, 70, 0),
+				"a genuine upward node keeps normal certified vanilla path precedence");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer, actualPaidStand, 69, 0),
+				"level progress must not be suppressed");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer.down(3), lowerOnlyEnd, 69, 0),
+				"target descent releases the paid-perch preference");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsLivePaidPerch(
+				actualPaidStand, movingPlayer.east(16), lowerOnlyEnd, 69, 0),
+				"far-away pursuits cannot inherit a different staircase");
+	}
+
+	@Test
 	void ownedUpperSpurRejectsOnlyDownFirstSuffixWithoutHigherRemainingNode() {
 		BlockPos gained = new BlockPos(-300, 66, -292);
 		BlockPos runner = new BlockPos(-298, 72, -295);

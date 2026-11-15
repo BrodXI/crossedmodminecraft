@@ -4134,7 +4134,23 @@ public final class CrossedTraversalGoal extends Goal {
 					&& lowerPartialAbandonsFreshUpperSpur(this.postStepSpurLandedStand, actor,
 							destination.position(), terminal, firstRemainingY, maxRemainingY,
 							this.postStepSpurLandedAt, this.mob.getWorld().getTime());
-			if (abandonsBuiltStep || abandonsOwnedUpperSpur) {
+				// The old 40-tick witness is intentionally short for a newly built
+				// stand. But a physically grounded Named still on its OWN paid support
+				// should not descend toward a player three or more blocks above solely
+				// because that timer elapsed. Give the regular terrain planner up to
+				// two actual failed attempts to find an upper continuation; then allow
+				// the natural detour again, avoiding a permanent no-exit perch lock.
+				boolean onOwnPaidPerch = (actor.equals(this.recentlyGainedStand)
+						&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
+						|| actor.equals(this.retainedPillarStand)
+						&& sameRetainedPillarObjective(this.retainedPillarObjective, destination))
+						&& world.isChunkLoaded(new ChunkPos(actor.down()).toLong())
+						&& world.getBlockState(actor.down()).isOf(Blocks.COBBLESTONE)
+						&& isSafeParkourStand(world, actor);
+				boolean abandonsLivePaidPerch = onOwnPaidPerch
+						&& lowerPartialAbandonsLivePaidPerch(actor, destination.position(), terminal,
+								maxRemainingY, this.failedTerrainPlanAttempts);
+				if (abandonsBuiltStep || abandonsOwnedUpperSpur || abandonsLivePaidPerch) {
 				BlockPos gained = abandonsOwnedUpperSpur
 						? this.postStepSpurLandedStand : this.recentlyGainedStand;
 				long gainedAt = abandonsOwnedUpperSpur
@@ -4466,10 +4482,25 @@ public final class CrossedTraversalGoal extends Goal {
 				|| Math.abs(planned.getY() - player.getY()) > 2) {
 			return false;
 		}
+
 		long px = (long) planned.getX() - source.getX(), pz = (long) planned.getZ() - source.getZ();
 		long cx = (long) player.getX() - source.getX(), cz = (long) player.getZ() - source.getZ();
 		return (double) px * cx + (double) pz * cz > 0.0D;
 	}
+
+		/** A later, independently certified but lower-only partial must not throw
+		 * away genuine paid elevation before bounded alternate terrain attempts.
+		 * The caller requires a live cobblestone support, grounded body, safe full
+		 * stand, original same-player build witness and a fresh safe incomplete
+		 * path. After two real planner failures, lateral/descent fallback reopens. */
+		static boolean lowerPartialAbandonsLivePaidPerch(BlockPos actor, BlockPos target,
+				BlockPos terminal, int maxRemainingNodeY, int plannerFailures) {
+			return actor != null && target != null && terminal != null
+					&& plannerFailures < 2 && target.getY() >= actor.getY() + 3
+					&& horizontalDistanceSquared(actor, target) <= 100.0D
+					&& terminal.getY() < actor.getY()
+					&& maxRemainingNodeY <= actor.getY();
+		}
 
 	private boolean completedStepTargetValid(TraversalObjective next, long now) {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
