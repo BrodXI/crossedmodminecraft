@@ -101,6 +101,39 @@ final class CrossedElevatedPartialStallWatchTest {
 	}
 
 	@Test
+	void oneCardinalCellMovingRunnerFrontierCountsAsSameLongStalledLowerApproach() {
+		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
+		Vec3d originalBody = new Vec3d(2.5D, 65.0D, 2.5D);
+		BlockPos a = new BlockPos(3, 66, 2);
+		BlockPos b = a.east();
+		assertTrue(CrossedElevatedPartialStallWatch.sameShortLowerFrontier(a, b));
+		assertFalse(CrossedElevatedPartialStallWatch.sameShortLowerFrontier(a, a.east(2)));
+		assertFalse(CrossedElevatedPartialStallWatch.sameShortLowerFrontier(a, a.up()));
+		assertFalse(CrossedElevatedPartialStallWatch.sameShortLowerFrontier(a, a.east().south()));
+		for (int tick = 0; tick < 80; tick += 10) {
+			Vec3d runner = PLAYER_ON_CROWN.add((tick % 40) / 10.0D * 0.3D, 0.0D, 0.0D);
+			assertFalse(probe(watch, PLAYER, originalBody, runner,
+					tick % 20 == 0 ? a : b, tick),
+					"one-block oscillation cannot shortcut the 80-tick observation period");
+		}
+		assertTrue(probe(watch, PLAYER, originalBody, PLAYER_ON_CROWN, a, 80L),
+				"alternating adjacent endpoints still document one real-height plateau");
+		assertTrue(watch.consumeNewStall());
+		assertFalse(probe(watch, PLAYER, originalBody.add(0.0D, 1.0D, 0.0D),
+					PLAYER_ON_CROWN, b, 90L), "a genuine ascent resets even adjacent terminal evidence");
+	}
+
+	@Test
+	void farAndVerticalFrontierChurnNeverBecomesArtificialTerrainFailure() {
+		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
+		Vec3d low = new Vec3d(2.5D, 65.0D, 2.5D);
+		for (int tick = 0; tick <= 180; tick += 10) {
+			BlockPos fresh = new BlockPos(3 + (tick / 10) * 3, 66 + (tick / 10) % 2, 2);
+			assertFalse(probe(watch, PLAYER, low, PLAYER_ON_CROWN, fresh, tick));
+		}
+	}
+
+	@Test
 	void realAscentRetiresOldStallEvenIfPlayerStillHigher() {
 		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
 		Vec3d low = new Vec3d(2.0D, 65.0D, 2.0D);

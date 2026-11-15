@@ -168,13 +168,24 @@ final class CrossedElevatedPartialStallWatch {
 		for (int i = 0; i < RECENT_TERMINAL_SLOTS; i++) {
 			if (!recentTerminal(i, now)) { continue; }
 			for (int j = 0; j < i; j++) {
-				if (recentTerminal(j, now) && this.priorTerminals[i].equals(this.priorTerminals[j])) {
+				if (recentTerminal(j, now) && sameShortLowerFrontier(
+						this.priorTerminals[i], this.priorTerminals[j])) {
 					repeated++;
 					break;
 				}
 			}
 		}
 		return repeated;
+	}
+
+	/** A moving player can shift the *same* obstructed lower frontier by one
+	 * horizontal cell between genuine admitted probes. Keep the comparison
+	 * conservative: same Y and at most one cardinal cell; unrelated turns,
+	 * vertical progress and longer safe detours never count as repetitions. */
+	static boolean sameShortLowerFrontier(BlockPos left, BlockPos right) {
+		if (left == null || right == null || left.getY() != right.getY()) { return false; }
+		return Math.abs((long) left.getX() - right.getX())
+				+ Math.abs((long) left.getZ() - right.getZ()) <= 1L;
 	}
 
 	private boolean recentTerminal(int index, long now) {
