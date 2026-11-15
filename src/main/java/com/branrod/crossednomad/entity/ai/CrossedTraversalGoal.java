@@ -1169,6 +1169,25 @@ public final class CrossedTraversalGoal extends Goal {
 					this.frontWallWitnessEnd = null;
 				}
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
+				// ORIGINAL W11 tagged actors only. Observe the real admitted fresh
+				// path on a genuinely paid, grounded pillar without inventing a
+				// failure, altering precedence, probing again, or consuming a slot.
+				if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")
+						&& this.retainedPillarStand != null
+						&& this.mob.isOnGround() && this.mob.getBlockPos().equals(this.retainedPillarStand)
+						&& next.kind() == TraversalObjective.Kind.PURSUIT) {
+					CrossedNomad.LOGGER.info(
+						"[P43PaidPerchProbe] tick={} actor={} stand={} target={} freshEnd={} nodes={} "
+								+ "freshTop={} complete={} usefulPartial={} exhausted={} lastProbe={} confirmed={} "
+								+ "plannerFailures={} terrainDue={} probeDue={} retainedBaseY={}",
+						now, this.mob.getUuid(), this.retainedPillarStand, next.position(),
+						fresh == null || fresh.getEnd() == null ? "null" : fresh.getEnd().getBlockPos(),
+						fresh == null ? -1 : fresh.getLength() - Math.max(0, fresh.getCurrentNodeIndex()),
+						highestRemainingPathNodeY(fresh), complete, usefulPartial, exhaustedFrontier,
+						this.lastProbe, this.escalation.isConfirmed(), this.failedTerrainPlanAttempts,
+						now >= this.nextTerrainPlanAt, now >= this.nextProbeAt,
+						this.retainedPillarBaseY);
+				}
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
 						// A verified post-construction continuation is actual progress
