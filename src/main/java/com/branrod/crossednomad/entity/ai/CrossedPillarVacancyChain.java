@@ -30,6 +30,8 @@ import net.minecraft.util.math.Vec3d;
 final class CrossedPillarVacancyChain {
     private static final int MAX_STEPS = 4;
     private static final int MAX_SEARCH_VISITS = 28;
+    /** Aggregate across active movements and short held real evacuations. */
+    private static final int MAX_COORDINATED_ACTORS = 12;
     private static final int RETRY_TICKS = 10;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
     // A persistently denied physical MOVE is not a usable vacancy plan.
@@ -109,9 +111,19 @@ final class CrossedPillarVacancyChain {
             // physically occupied again. A fully completed chain must not
             // suppress a fresh bounded search for a new/re-entering body for
             // the rest of its lease; unfinished real moves stay committed.
-            if (hasUnfinishedLeasedMovement(valid(world, existing, now),
+            boolean live = valid(world, existing, now);
+            if (hasUnfinishedLeasedMovement(live,
                     existing.stage, existing.steps.size())) { return; }
-            remove(state, existing);
+            if (canHoldCompletedPhysicalStages(live, existing.stage, existing.steps.size())) {
+                // The old four real bodies already vacated. Retain their
+                // stopped, claim-bound instructions until their ORIGINAL
+                // expiry while making room for a fresh owner-level search.
+                // Otherwise a completed first chain re-enters the same cube
+                // while a second actual blocker is still being evacuated.
+                state.byOwner.remove(existing.owner, existing);
+            } else {
+                remove(state, existing);
+            }
         }
         if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
         // One already verified shared moving target has one real vacancy
@@ -145,17 +157,19 @@ final class CrossedPillarVacancyChain {
             if (!(entity instanceof Crossed first) || !eligible(first, owner.getTarget().getUuid())) {
                 continue;
             }
+            if (state.byActor.containsKey(first.getUuid())) { continue; }
             if (seen.contains(first.getUuid())) {
                 coveredBlockers++;
                 continue;
             }
             if (!hasAvailableVacancyCapacity(reverse.size(), visits[0])) { break; }
             if (findVacancy(world, first, base, owner.getUuid(), owner.getBoundingBox(),
-                    owner.getTarget().getUuid(), seen, reverse, visits)) {
+                    owner.getTarget().getUuid(), state.byActor.keySet(), seen, reverse, visits)) {
                 coveredBlockers++;
             }
         }
         if (!reverse.isEmpty()
+                && canCoordinateAdditionalActors(state.byActor.size(), reverse.size())
                 && reverse.stream().noneMatch(step -> state.byActor.containsKey(step.actor()))) {
             Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
                     claim.sequence(), now + LEASE_TICKS, reverse);
@@ -178,9 +192,9 @@ final class CrossedPillarVacancyChain {
      */
     private static boolean findVacancy(ServerWorld world, Crossed actor, BlockPos base,
             UUID builderId, Box builderBody, UUID target,
-            Set<UUID> seen, List<Step> reverse, int[] visits) {
+            Set<UUID> assigned, Set<UUID> seen, List<Step> reverse, int[] visits) {
         if (seen.size() >= MAX_STEPS || visits[0]++ >= MAX_SEARCH_VISITS
-                || !seen.add(actor.getUuid()) || !eligible(actor, target)
+                || assigned.contains(actor.getUuid()) || !seen.add(actor.getUuid()) || !eligible(actor, target)
                 || actor.getBlockPos().getY() != base.getY()) { return false; }
         BlockPos source = actor.getBlockPos();
         int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
@@ -227,6 +241,7 @@ final class CrossedPillarVacancyChain {
                 // If a prior step still projects into this corridor, moving it
                 // again would violate the single-physical-stage order.
                 if (projected != null || !(other instanceof Crossed crew)
+                        || assigned.contains(crew.getUuid())
                         || seen.contains(crew.getUuid()) || !eligible(crew, target)) {
                     obstructing.add(other);
                     break;
@@ -257,11 +272,12 @@ final class CrossedPillarVacancyChain {
                 Set<UUID> priorSeen = new HashSet<>(seen);
                 boolean canVacateAll = true;
                 for (Entity occupied : edge.bodies()) {
-                    if (!(occupied instanceof Crossed other) || seen.contains(other.getUuid())
+                    if (!(occupied instanceof Crossed other) || assigned.contains(other.getUuid())
+                            || seen.contains(other.getUuid())
                             || !eligible(other, target)
                             || projectedEarlierVacancyBody(other, reverse) != null
                             || !findVacancy(world, other, base, builderId, builderBody,
-                                    target, seen, reverse, visits)) {
+                                    target, assigned, seen, reverse, visits)) {
                         canVacateAll = false;
                         break;
                     }
@@ -372,6 +388,15 @@ final class CrossedPillarVacancyChain {
                 && scheduledSteps < MAX_STEPS && consumedVisits < MAX_SEARCH_VISITS;
     }
 
+    static boolean canHoldCompletedPhysicalStages(boolean live, int completedSteps, int totalSteps) {
+        return live && totalSteps > 0 && totalSteps <= MAX_STEPS && completedSteps == totalSteps;
+    }
+
+    static boolean canCoordinateAdditionalActors(int existingActors, int newActors) {
+        return existingActors >= 0 && newActors > 0 && newActors <= MAX_STEPS
+                && existingActors <= MAX_COORDINATED_ACTORS - newActors;
+    }
+
     /** The caller just ran (and failed) the unchanged MOVE-time physics
      * certificate. Retire only a continuous same-stage denial; do not extend
      * its lease, issue movement, or retry an unrelated actor's instruction. */
@@ -429,6 +454,15 @@ final class CrossedPillarVacancyChain {
             BlockPos source, BlockPos destination, BlockPos base) {
         return body != null && actorBlock != null && onGround
                 && actorBlock.equals(destination)
+                && remainsPhysicallyClearOfCompletedStage(body, onGround, source, base);
+    }
+
+    /** Once an actual destination has been witnessed, later holds do not
+     * fabricate another arrival. They must STILL keep the entire live body
+     * clear of source and exact claimed cube, regardless of crowd pushes. */
+    static boolean remainsPhysicallyClearOfCompletedStage(Box body, boolean onGround,
+            BlockPos source, BlockPos base) {
+        return body != null && source != null && base != null && onGround
                 && !body.intersects(new Box(source))
                 && !body.intersects(new Box(base).expand(0.02D));
     }
@@ -459,6 +493,13 @@ final class CrossedPillarVacancyChain {
         for (Plan plan : List.copyOf(state.byOwner.values())) {
             if (!valid(world, plan, now)) { remove(state, plan); }
         }
+        // Completed stages may remain as detached, nonmoving hold orders.
+        // Expire those exact original leases even when their original actors
+        // unload or stop ticking. This is at most 12 lookups each 20 ticks,
+        // not a global entity scan or an unbounded historical actor set.
+        state.byActor.entrySet().removeIf(entry ->
+                state.byOwner.get(entry.getValue().owner) != entry.getValue()
+                        && !valid(world, entry.getValue(), now));
         state.nextSearchByOwner.entrySet().removeIf(e -> e.getValue() + 20L <= now);
     }
 
@@ -483,6 +524,12 @@ final class CrossedPillarVacancyChain {
                     "[P43VacancyInvalid] tick={} owner={} actor={} base={} stage={}/{} valid={} eligible={} expiry={} pos={} body={}",
                     now, plan.owner, actor.getUuid(), plan.base, plan.stage, plan.steps.size(),
                     planValid, actorEligible, plan.expiry, actor.getPos(), actor.getBoundingBox());
+            if (trace && !planValid && now < plan.expiry
+                    && world.getEntity(plan.owner) instanceof Crossed owner) {
+                CrossedNomad.LOGGER.info("[P43VacancyClaimLost] tick={} owner={} base={} detail={}",
+                        now, plan.owner, plan.base,
+                        CrossedTerrainCoordinator.debugExactPillarClaimLoss(owner, plan.base));
+            }
             remove(state, plan);
             return null;
         }
@@ -495,6 +542,14 @@ final class CrossedPillarVacancyChain {
                 return new Instruction(plan.base, step.source(), actor.getBlockPos(), false);
             }
             if (i < plan.stage) {
+                if (!remainsPhysicallyClearOfCompletedStage(
+                        actor.getBoundingBox(), actor.isOnGround(), step.source(), plan.base)) {
+                    // An earlier supposedly vacated physical body was pushed
+                    // back onto the source/claim. Never keep relying on the
+                    // old stage witness or issue downstream blocked moves.
+                    remove(state, plan);
+                    return null;
+                }
                 return new Instruction(plan.base, step.source(), step.destination(), false);
             }
             Vec3d center = axisAlignedTarget(actor.getPos(), step.source(), step.destination());

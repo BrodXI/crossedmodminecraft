@@ -298,6 +298,60 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void genuinelyCompletedVacanciesStayCoordinatedAcrossSuccessiveSameClaimSearches() {
+        assertTrue(CrossedPillarVacancyChain.canHoldCompletedPhysicalStages(true, 2, 2),
+                "only physically completed stages may be held while the exact claim remains live");
+        assertTrue(CrossedPillarVacancyChain.canCoordinateAdditionalActors(2, 4),
+                "the next real blocked root may acquire its own four distinct actors");
+        assertTrue(CrossedPillarVacancyChain.canCoordinateAdditionalActors(8, 4),
+                "at most twelve actual actors can participate across completed and active chains");
+        assertFalse(CrossedPillarVacancyChain.canCoordinateAdditionalActors(9, 4),
+                "a fourth chain must not silently increase the physical crowd budget");
+        assertFalse(CrossedPillarVacancyChain.canCoordinateAdditionalActors(12, 1));
+        assertFalse(CrossedPillarVacancyChain.canCoordinateAdditionalActors(2, 5),
+                "a single new active chain never exceeds four stages");
+        assertFalse(CrossedPillarVacancyChain.canCoordinateAdditionalActors(-1, 1));
+        assertFalse(CrossedPillarVacancyChain.canCoordinateAdditionalActors(0, 0));
+        assertFalse(CrossedPillarVacancyChain.canHoldCompletedPhysicalStages(true, 1, 2),
+                "a partial chain must keep its current original owner lease");
+        assertFalse(CrossedPillarVacancyChain.canHoldCompletedPhysicalStages(false, 2, 2),
+                "expired or revoked exact claim cannot retain any actor hold");
+        assertFalse(CrossedPillarVacancyChain.canHoldCompletedPhysicalStages(true, 0, 0));
+        assertFalse(CrossedPillarVacancyChain.canHoldCompletedPhysicalStages(true, 5, 5));
+    }
+
+    @Test
+    void completedHoldRejectsRealSourceOrClaimReentryAndUnstableBodies() {
+        BlockPos source = new BlockPos(0, 64, 0);
+        BlockPos base = source.east();
+        BlockPos destination = source.west();
+        Box beginning = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        Box actuallyVacated = beginning.offset(-1D, 0D, 0D);
+        assertTrue(CrossedPillarVacancyChain.physicallyVacatedStep(
+                actuallyVacated, destination, true, source, destination, base));
+        assertTrue(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                actuallyVacated, true, source, base),
+                "only a previous real arrival may justify keeping the actor idle");
+        assertTrue(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                actuallyVacated.offset(-0.05D, 0D, 0D), true, source, base),
+                "small physical shifts away from the real source must remain safe");
+        assertFalse(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                beginning, true, source, base),
+                "a completed actor pushed back into the real source invalidates the old chain");
+        assertFalse(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                beginning.offset(0.9D, 0D, 0D), true, source, base),
+                "re-entering the claimed pillar cube cannot masquerade as continued clearance");
+        assertFalse(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                actuallyVacated, false, source, base));
+        assertFalse(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                null, true, source, base));
+        assertFalse(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                actuallyVacated, true, null, base));
+        assertFalse(CrossedPillarVacancyChain.remainsPhysicallyClearOfCompletedStage(
+                actuallyVacated, true, source, null));
+    }
+
+    @Test
     void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
         long obstructionStartedAt = 1_004L;
         long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;
