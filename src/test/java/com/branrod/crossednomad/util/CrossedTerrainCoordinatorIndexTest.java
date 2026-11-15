@@ -59,6 +59,55 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
+	void liveClaimProtectsOnlyExactUnfinishedPillarColumnFromOtherFollowers() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID builder = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		UUID otherTarget = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos bottom = new BlockPos(-12, 64, 6);
+		BlockPos upper = bottom.up();
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, bottom, upper, upper.up(6), target,
+				"PILLAR_UP", group, builder, 142L, state.nextClaimSequence()));
+		var claim = state.claim(builder);
+		assertTrue(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, target, bottom, 141L),
+				"a follower may not enter the owner-claimed base while work remains live");
+		assertTrue(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, target, upper, 141L),
+				"the future landing is also reserved while the next support is unfinished");
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, builder, target, upper, 141L), "the real builder must retain its own construction path");
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, otherTarget, upper, 141L), "another live target is unrelated");
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, target, bottom.east(), 141L), "neighboring safe walking must remain available");
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, target, upper.up(), 141L), "no broad vertical no-go column");
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, target, upper, 142L), "the exact expiration must release the cell");
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, null, target, upper, 140L));
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, null, upper, 140L));
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				claim, follower, target, null, 140L));
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, bottom, upper, upper.up(6), target,
+				"MOVE", group, builder, 162L, state.nextClaimSequence()));
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				state.claim(builder), follower, target, upper, 141L),
+				"an ordinary MOVE never closes an elevated walking cell");
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, bottom, upper, upper.up(6), target,
+				"PILLAR_UP", group, builder, 172L, state.nextClaimSequence()));
+		state.removeClaim(builder);
+		assertFalse(CrossedTerrainCoordinator.protectsLivePillarColumnCell(
+				state.claim(builder), follower, target, upper, 160L), "completion releases all exact protection");
+	}
+
+	@Test
 	void routeIndexFindsNeighborsAcrossPositiveAndNegativeBucketBoundaries() {
 		CrossedTerrainCoordinator.RouteOwnerIndex index = new CrossedTerrainCoordinator.RouteOwnerIndex();
 		UUID positiveNeighbor = UUID.randomUUID();
