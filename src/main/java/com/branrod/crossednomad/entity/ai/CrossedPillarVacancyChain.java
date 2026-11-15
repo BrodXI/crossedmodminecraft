@@ -106,16 +106,37 @@ final class CrossedPillarVacancyChain {
 
     private CrossedPillarVacancyChain() {}
 
+    /** Only tagged original physical fixtures emit bounded passive reasons
+     * for a skipped obstruction search. No extra entity/world probes or
+     * movement permissions; ordinary untagged gameplay remains unchanged. */
+    private static void traceSkippedObstruction(Crossed owner, BlockPos base,
+            long now, String reason, State state) {
+        if (owner == null || now % 20L != 0L
+                || !owner.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) { return; }
+        CrossedNomad.LOGGER.info(
+                "[P43VacancySkip] tick={} owner={} base={} reason={} target={} activeOwners={} coordinatedActors={} searches={}",
+                now, owner.getUuid(), base, reason,
+                owner.getTarget() == null ? "none" : owner.getTarget().getUuid(),
+                state == null ? 0 : state.byOwner.size(),
+                state == null ? 0 : state.byActor.size(),
+                state == null ? 0 : state.searches);
+    }
+
     /** Called only after the executor's real same-block placement-occupancy veto. */
     static synchronized void onPhysicalPillarObstruction(Crossed owner, BlockPos base, long now) {
         if (!(owner.getWorld() instanceof ServerWorld world) || owner.getTarget() == null
-                || !owner.isValidLiveTarget(owner.getTarget())) { return; }
+                || !owner.isValidLiveTarget(owner.getTarget())) {
+            traceSkippedObstruction(owner, base, now, "no-live-target-or-world", null);
+            return;
+        }
         CrossedTerrainCoordinator.PillarClearance claim =
                 CrossedTerrainCoordinator.liveExactPillarClaim(owner, base);
         boolean trace = owner.getCommandTags().contains("crossed_nomad.p43_vacancy_trace");
         if (claim == null) {
             if (trace && now % 40L == 0L) CrossedNomad.LOGGER.info(
-                    "[P43VacancyPlan] tick={} owner={} base={} status=no-exact-claim", now, owner.getUuid(), base);
+                    "[P43VacancyPlan] tick={} owner={} base={} status=no-exact-claim detail={}",
+                    now, owner.getUuid(), base,
+                    CrossedTerrainCoordinator.debugExactPillarClaimLoss(owner, base));
             return;
         }
         State state = STATES.computeIfAbsent(world.getServer(), ignored -> new State());
@@ -127,13 +148,22 @@ final class CrossedPillarVacancyChain {
             // suppress a fresh bounded search for a new/re-entering body for
             // the rest of its lease; unfinished real moves stay committed.
             if (hasUnfinishedLeasedMovement(valid(world, existing, now),
-                    existing.stage, existing.steps.size())) { return; }
+                    existing.stage, existing.steps.size())) {
+                traceSkippedObstruction(owner, base, now, "unfinished-owner-lease", state);
+                return;
+            }
             remove(state, existing);
         }
         // A newly claimed builder cannot also remain a mover in an unrelated
         // live clearance lease, even when both pillar regions are disjoint.
-        if (state.byActor.containsKey(owner.getUuid())) { return; }
-        if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
+        if (state.byActor.containsKey(owner.getUuid())) {
+            traceSkippedObstruction(owner, base, now, "owner-already-moving", state);
+            return;
+        }
+        if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) {
+            traceSkippedObstruction(owner, base, now, "search-cooldown", state);
+            return;
+        }
         // Adjacent builders chasing the same player must not enlist one another
         // into opposing physical vacancy chains. Truly distant pillars are a
         // different obstruction, though: serializing a west-flank clearance
@@ -142,15 +172,24 @@ final class CrossedPillarVacancyChain {
         // not just the two claimed center points.
         for (Plan active : state.byOwner.values()) {
             if (active.target.equals(owner.getTarget().getUuid()) && valid(world, active, now)
-                    && !spatiallyIndependentPillarClaims(active.base, base)) { return; }
+                    && !spatiallyIndependentPillarClaims(active.base, base)) {
+                traceSkippedObstruction(owner, base, now, "conflicting-active-lease", state);
+                return;
+            }
         }
         // Multiple geographically independent leases still count against the
         // original aggregate coordination ceiling. Never enroll a thirteenth
         // body or search an unbounded number of alternate actors.
         if (!hasAggregateVacancyCapacity(
-                state.byOwner.size() + state.byActor.size(), 2)) { return; }
+                state.byOwner.size() + state.byActor.size(), 2)) {
+            traceSkippedObstruction(owner, base, now, "aggregate-12-cap", state);
+            return;
+        }
         if (state.tick != now) { state.tick = now; state.searches = 0; }
-        if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) { return; }
+        if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) {
+            traceSkippedObstruction(owner, base, now, "per-tick-search-cap", state);
+            return;
+        }
         state.nextSearchByOwner.put(owner.getUuid(), now + RETRY_TICKS);
 
         // The actual placement cube is the sole root of a chain. There is no
