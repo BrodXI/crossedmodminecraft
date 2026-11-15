@@ -3651,7 +3651,13 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
 			boolean checkEntities, boolean allowOnlySeparatingSourceOverlap, BlockPos cardinalSource) {
-		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+		// A two-block-tall grounded bystander may overlap an elevated pillar
+		// cube with its torso while its feet are one level lower. Only a real
+		// bounded vacancy instruction may clear that actor at their SAME feet
+		// height. Ordinary follower clearance still requires base-level feet.
+		if ((cardinalSource == null ? destination.getY() != base.getY()
+				: !CrossedPillarVacancyChain.isBoundedCardinalStep(base, cardinalSource, destination))
+				|| Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
 		Vec3d center = cardinalSource == null ? Vec3d.ofBottomCenter(destination)

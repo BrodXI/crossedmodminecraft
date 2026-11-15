@@ -211,8 +211,9 @@ final class CrossedPillarVacancyChain {
             UUID builderId, Box builderBody, UUID target,
             Set<UUID> seen, List<Step> reverse, int[] visits) {
         if (seen.size() >= MAX_STEPS || visits[0]++ >= MAX_SEARCH_VISITS
-                || !seen.add(actor.getUuid()) || !eligible(actor, target)
-                || actor.getBlockPos().getY() != base.getY()) { return false; }
+                || !eligible(actor, target)
+                || !isGroundedPillarVacancyLevel(base, actor.getBlockPos())
+                || !seen.add(actor.getUuid())) { return false; }
         BlockPos source = actor.getBlockPos();
         int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
         // Empty cardinal exits always win before a recursive chain. In the
@@ -382,10 +383,21 @@ final class CrossedPillarVacancyChain {
                         tightFrom, tightTo, builderBody);
     }
 
+    /** A grounded, two-block-tall Named standing one level below the next
+     * pillar's placement cube can physically obstruct it with their torso.
+     * The only permitted response is a SAME-level cardinal step from their
+     * actual feet; do not turn this into a climb, drop, or fake clearance. */
+    static boolean isGroundedPillarVacancyLevel(BlockPos base, BlockPos actorFeet) {
+        return base != null && actorFeet != null
+                && ((long) base.getY() - actorFeet.getY() == 0L
+                        || (long) base.getY() - actorFeet.getY() == 1L);
+    }
+
     /** Pure bound used before any chunk read, entity query or clearance permit. */
     static boolean isBoundedCardinalStep(BlockPos base, BlockPos source, BlockPos destination) {
         if (base == null || source == null || destination == null
-                || source.getY() != base.getY() || destination.getY() != source.getY()) { return false; }
+                || !isGroundedPillarVacancyLevel(base, source)
+                || destination.getY() != source.getY()) { return false; }
         int sourceRadius = Math.abs(source.getX() - base.getX()) + Math.abs(source.getZ() - base.getZ());
         int endRadius = Math.abs(destination.getX() - base.getX()) + Math.abs(destination.getZ() - base.getZ());
         return sourceRadius <= MAX_STEPS && endRadius <= MAX_STEPS

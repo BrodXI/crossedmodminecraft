@@ -423,4 +423,86 @@ final class CrossedPillarVacancyChainTest {
         assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(
                 base, base.north(7), base.north(8)), "no distant unsolicited pursuit command");
     }
+
+    @Test
+    void secondTierPillarMayRecruitOnlyGroundedSameFootHeightCardinalTorsoClearance() {
+        BlockPos placement = new BlockPos(0, 65, 0);
+        BlockPos lowerFeet = placement.down();
+        BlockPos east = lowerFeet.east();
+        assertTrue(CrossedPillarVacancyChain.isGroundedPillarVacancyLevel(placement, placement));
+        assertTrue(CrossedPillarVacancyChain.isGroundedPillarVacancyLevel(placement, lowerFeet));
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, lowerFeet, east));
+        assertTrue(CrossedPillarVacancyChain.isOnLivePlannedStep(lowerFeet, placement, lowerFeet, east));
+        assertTrue(CrossedPillarVacancyChain.isOnLivePlannedStep(east, placement, lowerFeet, east));
+        assertFalse(CrossedPillarVacancyChain.isOnLivePlannedStep(
+                lowerFeet.south(), placement, lowerFeet, east), "a displaced actor cannot inherit the instruction");
+
+        assertFalse(CrossedPillarVacancyChain.isGroundedPillarVacancyLevel(placement, placement.up()));
+        assertFalse(CrossedPillarVacancyChain.isGroundedPillarVacancyLevel(placement, placement.down(2)));
+        assertFalse(CrossedPillarVacancyChain.isGroundedPillarVacancyLevel(null, lowerFeet));
+        assertFalse(CrossedPillarVacancyChain.isGroundedPillarVacancyLevel(placement, null));
+        assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, placement.up(), placement.up().east()));
+        assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, placement.down(2), placement.down(2).east()));
+        assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, lowerFeet, placement.east()),
+                "same X/Z with rising feet is never a horizontal vacancy");
+        assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, lowerFeet, lowerFeet.east().south()),
+                "no diagonal MOVE even if it clears the placement cube");
+        assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(
+                placement, lowerFeet.east(4), lowerFeet.east(5)), "the original four-step radius is unchanged");
+    }
+
+    @Test
+    void lowerFeetTorsoIsRealClaimObstructionUntilGroundedBodyFullyEvacuates() {
+        BlockPos placement = new BlockPos(0, 65, 0);
+        BlockPos feet = placement.down();
+        BlockPos east = feet.east();
+        Box source = new Box(0.30D, 64.0D, 0.20D, 0.90D, 65.95D, 0.80D);
+        Box end = source.offset(1D, 0D, 0D);
+        assertTrue(source.intersects(new Box(placement)), "torso above the lower feet blocks the higher cube");
+        assertFalse(end.intersects(new Box(placement).expand(0.02D)));
+        assertFalse(CrossedPillarVacancyChain.physicallyVacatedStep(
+                source, feet, true, feet, east, placement), "original block and torso are not completion");
+        assertTrue(CrossedPillarVacancyChain.physicallyVacatedStep(
+                end, east, true, feet, east, placement), "actual grounded, separate body can complete");
+        assertFalse(CrossedPillarVacancyChain.physicallyVacatedStep(
+                end, east, false, feet, east, placement), "falling actors never complete a stage");
+        assertFalse(CrossedPillarVacancyChain.physicallyVacatedStep(
+                end, feet, true, feet, east, placement), "a claimed endpoint never overrides real actor location");
+
+        Box marginal = new Box(1.01D, 64D, 0.20D, 1.61D, 65.95D, 0.80D);
+        assertFalse(marginal.intersects(new Box(placement)));
+        assertFalse(marginal.intersects(new Box(feet)));
+        assertFalse(CrossedPillarVacancyChain.physicallyVacatedStep(
+                marginal, east, true, feet, east, placement), "the real claim clearance margin must also be free");
+    }
+
+    @Test
+    void lowerFeetCardinalEvacuationNeverCutsThroughBuilderOrNewSweptBodies() {
+        BlockPos placement = new BlockPos(0, 65, 0);
+        BlockPos feet = placement.down();
+        Box actor = new Box(0.30D, 64D, 0.20D, 0.90D, 65.95D, 0.80D);
+        Box east = actor.offset(1D, 0D, 0D);
+        Box west = actor.offset(-1D, 0D, 0D);
+        Box builder = new Box(-0.10D, 64D, 0.20D, 0.50D, 65.95D, 0.80D);
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, feet, feet.east()));
+        assertTrue(CrossedPillarVacancyChain.hasSafeBuilderSweep(actor, east, builder),
+                "an existing lower-feet overlap may separate monotonically");
+        assertFalse(CrossedPillarVacancyChain.hasSafeBuilderSweep(actor, west, builder),
+                "moving through the same builder is not evacuation");
+        Box newlyTouchedBody = new Box(0.95D, 64D, 0.20D, 1.05D, 65.95D, 0.80D);
+        assertFalse(actor.intersects(newlyTouchedBody));
+        assertFalse(east.intersects(newlyTouchedBody));
+        assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                actor.contract(0.001D), east.contract(0.001D), newlyTouchedBody, null),
+                "an empty endpoint cannot approve a new body collision in the corridor");
+        assertTrue(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                actor.contract(0.001D), east.contract(0.001D), newlyTouchedBody,
+                newlyTouchedBody.offset(0D, 0D, 2D)),
+                "only a separately completed predecessor may clear the swept corridor");
+        assertFalse(CrossedPillarVacancyChain.isBoundedCardinalStep(placement, feet, feet.east().up()));
+        assertEquals(42L, CrossedPillarVacancyChain.LEASE_TICKS);
+        assertTrue(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(3, 27));
+        assertFalse(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(4, 27));
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(8, 5));
+    }
 }
