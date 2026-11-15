@@ -1386,11 +1386,15 @@ public final class CrossedTraversalGoal extends Goal {
 							return;
 						}
 						if (this.pendingAction == null
-								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
+								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) {
+							traceP43TerrainAdmission(now, "selected-guidance-alternative");
+							return;
+						}
 					}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
+				traceP43TerrainAdmission(now, "shared-route-failed-probe-yield");
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
@@ -2570,6 +2574,19 @@ public final class CrossedTraversalGoal extends Goal {
 		planTerrain(world, now, null);
 	}
 
+	/** Diagnostic-only admission outcome for actors whose fresh FAILED probes
+	 * never become physical construction. No additional planners or scans. */
+	private void traceP43TerrainAdmission(long now, String reason) {
+		if (!this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) { return; }
+		if ("cooldown-or-world-policy".equals(reason) && now % 40L >= 10L) { return; }
+		CrossedNomad.LOGGER.info(
+				"[P43TerrainAdmission] tick={} mob={} foot={} reason={} probe={} escalation={} "
+						+ "nextPlanAt={} failures={} action={} routeReserved={} constructStarts={}",
+				now, this.mob.getId(), this.mob.getBlockPos(), reason, this.lastProbe,
+				this.escalation.isConfirmed(), this.nextTerrainPlanAt, this.failedTerrainPlanAttempts,
+				this.pendingAction, this.plannedRouteReserved, this.constructionStarts);
+	}
+
 	private void planTerrain(ServerWorld world, long now, TerrainPlan frontWallPlan) {
 		boolean constructionAllowed = allowsConstruction(this.objective)
 				|| allowsRecentSearchConstruction(this.objective, this.mob.getArchetype(),
@@ -2587,9 +2604,13 @@ public final class CrossedTraversalGoal extends Goal {
 		this.worldModificationRestricted = !modificationAllowed;
 		if (now < this.nextTerrainPlanAt || !modificationAllowed || !PressureSettings.isTerrainTraversalEnabled()
 				|| !constructionAllowed && !allowsBreaching(this.objective)) {
+			traceP43TerrainAdmission(now, "cooldown-or-world-policy");
 			return;
 		}
-		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
+		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) {
+			traceP43TerrainAdmission(now, "terrain-planner-slot-denied");
+			return;
+		}
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2624,7 +2645,10 @@ public final class CrossedTraversalGoal extends Goal {
 				&& (action == null || CrossedConstructionService.isConstruction(action.type()))
 				&& allowsBreaching(this.objective)
 				&& !this.mob.isTerrainBreakRecoveryActive()) {
-			if (!tryAcquirePlannerSlot(world, PlannerSite.TERRAIN_BREAK)) { return; }
+			if (!tryAcquirePlannerSlot(world, PlannerSite.TERRAIN_BREAK)) {
+				traceP43TerrainAdmission(now, "terrain-break-planner-slot-denied");
+				return;
+			}
 			String p43BreakSnapshot = p43GameTestSnapshot(world, "TERRAIN_BREAK",
 					constructionAllowed, true, false, failures,
 					exactGoalRangeSquared, committedPillarBaseY);
@@ -2642,12 +2666,16 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		// Never skip an earlier door or give a route containing a future BREAK to an executor.
 		if (action == null) {
+			traceP43TerrainAdmission(now, "no-certified-mutation-action");
 			recordTerrainPlanFailure(now);
 			return;
 		}
 			if (!CrossedConstructionService.isConstruction(action.type())
 					&& !CrossedOpeningService.isOpening(action.type())
-					&& action.type() != ActionType.BREAK) { return; }
+				&& action.type() != ActionType.BREAK) {
+			traceP43TerrainAdmission(now, "mutation-kind-not-admitted");
+			return;
+		}
 				this.failedTerrainPlanAttempts = 0;
 				this.taskTerrain.clear();
 			// This task executes exactly one mutation and replans afterward. Capturing future
@@ -2656,6 +2684,7 @@ public final class CrossedTraversalGoal extends Goal {
 			for (BlockPos center : List.of(action.sourcePos(), action.standPos(), action.blockPos())) {
 				for (BlockPos pos : BlockPos.iterate(center.add(-1, -1, -1), center.add(1, 2, 1))) {
 					if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) {
+				traceP43TerrainAdmission(now, "action-snapshot-chunk-unloaded");
 						this.taskTerrain.clear();
 						return;
 					}
@@ -2669,12 +2698,14 @@ public final class CrossedTraversalGoal extends Goal {
 						this.objective.position(),
 						this.objective.token(),
 						action.type())) {
+			traceP43TerrainAdmission(now, "route-reservation-denied");
 					this.taskTerrain.clear();
 					deferTerrainContentionRetry(now);
 					return;
 				}
 				this.plannedRouteReserved = true;
 				this.pendingAction = action;
+		traceP43TerrainAdmission(now, "exact-mutation-reserved");
 				rememberFrontWallStair(plan == frontWallPlan ? plan : null, action, now);
 				clearConstructionContinuation();
 				clearTerminalEdgeHold();
