@@ -898,7 +898,7 @@ public final class CrossedTraversalGoal extends Goal {
 						this.elevatedPartialStallWatch.pauseForExactTask(now);
 					}
 				brakeFinishedPartialAtUnsupportedEdge(live, liveComplete, now);
-			boolean progressed = observeProgress(now, live);
+			boolean progressed = observeProgress(now, live, liveComplete);
 			if (handleCrowdPassageYield(next, now, progressed, resolutionTarget)) {
 			return;
 		}
@@ -4425,7 +4425,7 @@ public final class CrossedTraversalGoal extends Goal {
 		return false;
 	}
 
-	private boolean observeProgress(long now, Path live) {
+	private boolean observeProgress(long now, Path live, boolean liveComplete) {
 		Vec3d pos = this.mob.getPos();
 		if (this.objective != null
 				&& this.objective.kind() == TraversalObjective.Kind.PURSUIT
@@ -4465,9 +4465,41 @@ public final class CrossedTraversalGoal extends Goal {
 				&& nearPartialEnd(this.mob.getBlockPos(), this.constructionContinuationStand);
 		if (!continuationWalk) {
 				this.escalation.observeProgress(now, this.mob.horizontalCollision,
-						progressed && !verticalPartialStalled);
+						progressed && !verticalPartialStalled && !groundedPaidPerchShuffleWithoutHeight(liveComplete));
 		}
 		return progressed;
+	}
+
+	/** A small forward X/Z shuffle INSIDE the exact paid one-block perch has
+	 * not overcome a six-high wall. Preserve measured FAILED-probe history
+	 * until a genuinely different supported path or upward movement appears;
+	 * never manufacture a failed probe or authorize a terrain mutation here.
+	 * Physical progress used by other Goal paths remains unchanged. */
+	private boolean groundedPaidPerchShuffleWithoutHeight(boolean liveComplete) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| this.retainedPillarStand == null || this.retainedPillarObjective == null
+				|| this.objective == null || this.objective.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(this.objective.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(this.objective.position())
+				|| !sameRetainedPillarObjective(this.retainedPillarObjective, this.objective)
+				|| this.pendingAction != null || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !shouldIgnorePaidPerchHorizontalShuffle(this.retainedPillarStand,
+						this.mob.getBlockPos(), player.getBlockPos(), this.mob.isOnGround(),
+						this.lastProbe == TraversalEscalation.Probe.FAILED, liveComplete)
+				|| !world.isChunkLoaded(new ChunkPos(this.retainedPillarStand.down()).toLong())) {
+			return false;
+		}
+		return world.getBlockState(this.retainedPillarStand.down()).isOf(Blocks.COBBLESTONE);
+	}
+
+	static boolean shouldIgnorePaidPerchHorizontalShuffle(BlockPos paidStand, BlockPos actor,
+			BlockPos target, boolean grounded, boolean previousFreshProbeFailed, boolean liveComplete) {
+		return paidStand != null && actor != null && target != null && grounded
+				&& previousFreshProbeFailed && !liveComplete && paidStand.equals(actor)
+				&& target.getY() >= actor.getY() + 3
+				&& horizontalDistanceSquared(actor, target) <= 100.0D;
 	}
 
 	static boolean isConstructionContinuation(Path path, BlockPos continuationStand) {

@@ -427,6 +427,52 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void smallShuffleOnExactPaidPillarDoesNotEraseTwoRealFailedProbeEscalation() {
+		BlockPos paidStand = new BlockPos(17, 69, 3);
+		BlockPos movingPlayer = new BlockPos(20, 75, 7);
+		assertTrue(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, movingPlayer, true, true, false),
+				"within the same grounded paid cell, sub-block centering cannot gain six blocks of height");
+		TraversalEscalation realProbeHistory = new TraversalEscalation();
+		realProbeHistory.recordFreshProbe(100L, TraversalEscalation.Probe.FAILED);
+		realProbeHistory.observeProgress(107L, false, false);
+		realProbeHistory.recordFreshProbe(112L, TraversalEscalation.Probe.FAILED);
+		assertTrue(realProbeHistory.isConfirmed(),
+				"only two actually admitted FAILED probes separated by ten ticks authorize escalation");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand.up(), movingPlayer, true, true, false),
+				"genuine vertical gain can reset the failure witness");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand.east(), movingPlayer, true, true, false),
+				"a full real block of outward movement is no longer a same-cell shuffle");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, movingPlayer, false, true, false),
+				"an airborne actor cannot pin stale grounded evidence");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, movingPlayer, true, false, false),
+				"an unproven/usable previous probe does not qualify");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, movingPlayer, true, true, true),
+				"complete natural walking routes retain normal physical precedence");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, paidStand.up(2), true, true, false),
+				"a target already reachable at similar height does not justify stalled ascent");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, movingPlayer.east(15), true, true, false),
+				"a distant runner's new terrain cannot inherit old failure evidence");
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				null, paidStand, movingPlayer, true, true, false));
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, null, movingPlayer, true, true, false));
+		assertFalse(CrossedTraversalGoal.shouldIgnorePaidPerchHorizontalShuffle(
+				paidStand, paidStand, null, true, true, false));
+		realProbeHistory.observeProgress(113L, false, true);
+		realProbeHistory.recordFreshProbe(114L, TraversalEscalation.Probe.FAILED);
+		assertFalse(realProbeHistory.isConfirmed(),
+				"actual independently meaningful progress must still retire prior escalation evidence");
+	}
+
+	@Test
 	void ownedUpperSpurRejectsOnlyDownFirstSuffixWithoutHigherRemainingNode() {
 		BlockPos gained = new BlockPos(-300, 66, -292);
 		BlockPos runner = new BlockPos(-298, 72, -295);
