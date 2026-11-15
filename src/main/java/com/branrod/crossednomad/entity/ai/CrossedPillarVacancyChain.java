@@ -91,7 +91,12 @@ final class CrossedPillarVacancyChain {
         cleanup(state, world, now);
         Plan existing = state.byOwner.get(owner.getUuid());
         if (existing != null) {
-            if (valid(world, existing, now)) { return; }
+            // This callback occurs only after the SAME actual pillar cube is
+            // physically occupied again. A fully completed chain must not
+            // suppress a fresh bounded search for a new/re-entering body for
+            // the rest of its lease; unfinished real moves stay committed.
+            if (hasUnfinishedLeasedMovement(valid(world, existing, now),
+                    existing.stage, existing.steps.size())) { return; }
             remove(state, existing);
         }
         if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
@@ -207,6 +212,12 @@ final class CrossedPillarVacancyChain {
         return sourceRadius <= MAX_STEPS && endRadius <= MAX_STEPS
                 && Math.abs(source.getX() - destination.getX())
                     + Math.abs(source.getZ() - destination.getZ()) == 1;
+    }
+
+    /** On a genuine renewed placement obstruction, only unfinished live
+     * physical stages may keep the existing same-owner search slot. */
+    static boolean hasUnfinishedLeasedMovement(boolean live, int stage, int totalSteps) {
+        return live && totalSteps > 0 && stage < totalSteps;
     }
 
     /** A displaced actor must not inherit a one-cell instruction from an

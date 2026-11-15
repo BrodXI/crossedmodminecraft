@@ -11,6 +11,18 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarVacancyChainTest {
     @Test
+    void completedPhysicalVacancyCannotBlockRenewedRealPillarObstructionUntilLeaseExpiry() {
+        assertTrue(CrossedPillarVacancyChain.hasUnfinishedLeasedMovement(true, 1, 4),
+                "an actual unfinished four-body chain retains its original lease");
+        assertFalse(CrossedPillarVacancyChain.hasUnfinishedLeasedMovement(true, 4, 4),
+                "a fully physically vacated chain must not monopolize a reoccupied pillar cube");
+        assertFalse(CrossedPillarVacancyChain.hasUnfinishedLeasedMovement(false, 1, 4),
+                "lost claims never authorize lingering physical movement orders");
+        assertFalse(CrossedPillarVacancyChain.hasUnfinishedLeasedMovement(true, 0, 0),
+                "an empty plan cannot block a real new clearance search");
+    }
+
+    @Test
     void cardinalVacancyPreservesUnchangedAxisAndRequiresActualSourceAndClaimClearance() {
         BlockPos source = new BlockPos(0, 64, 1);
         BlockPos destination = source.east();
