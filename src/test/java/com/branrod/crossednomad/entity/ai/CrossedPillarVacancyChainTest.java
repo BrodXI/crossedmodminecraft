@@ -298,6 +298,62 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void disjointOriginalClaimBlockerCanPhysicallyMoveAlongsideSeparateThreeActorVacancyChain() {
+        BlockPos base = new BlockPos(0, 64, 0);
+        // Exact ordering observed on original strict20 at tick 1045: one
+        // independent northern blocker and a three-person eastbound queue.
+        var steps = List.of(
+                plannedCardinal(61L, base.north(), base.north(2)),
+                plannedCardinal(62L, base.east(2), base.east(3)),
+                plannedCardinal(63L, base.east(), base.east(2)),
+                plannedCardinal(64L, base, base.east()));
+        assertEquals(0, CrossedPillarVacancyChain.physicalPredecessorMask(steps, 0));
+        assertEquals(0, CrossedPillarVacancyChain.physicalPredecessorMask(steps, 1),
+                "a proven disjoint second MOVE can start at the same real tick as the first");
+        assertEquals(1 << 1, CrossedPillarVacancyChain.physicalPredecessorMask(steps, 2));
+        assertEquals(1 << 2, CrossedPillarVacancyChain.physicalPredecessorMask(steps, 3));
+        assertTrue(CrossedPillarVacancyChain.physicalPredecessorsCompleted(
+                CrossedPillarVacancyChain.physicalPredecessorMask(steps, 1), 0));
+        assertFalse(CrossedPillarVacancyChain.physicalPredecessorsCompleted(
+                CrossedPillarVacancyChain.physicalPredecessorMask(steps, 2), 0),
+                "the inner chain cannot move while the original outer body is still in its sweep");
+        assertTrue(CrossedPillarVacancyChain.physicalPredecessorsCompleted(
+                CrossedPillarVacancyChain.physicalPredecessorMask(steps, 2), 1 << 1),
+                "only actual completed outer movement releases its dependent real stage");
+        assertFalse(CrossedPillarVacancyChain.physicalPredecessorsCompleted(
+                CrossedPillarVacancyChain.physicalPredecessorMask(steps, 3), 1 << 1));
+        assertTrue(CrossedPillarVacancyChain.physicalPredecessorsCompleted(
+                CrossedPillarVacancyChain.physicalPredecessorMask(steps, 3), (1 << 1) | (1 << 2)),
+                "the separate northern actor may still be moving without blocking a disjoint corridor");
+        assertEquals(4, steps.size(), "concurrent work never grows the original four-actor limit");
+    }
+
+    @Test
+    void crossingFutureSweepsCannotRunConcurrentlyEvenWhenOriginalBodiesAreDisjoint() {
+        BlockPos from = new BlockPos(0, 64, 0);
+        var east = plannedCardinal(65L, from, from.east());
+        var south = plannedCardinal(66L, from.east().north(), from.east());
+        assertFalse(east.sourceBody().intersects(south.sourceBody()),
+                "the original bodies alone do not detect the intersecting future paths");
+        assertEquals(1, CrossedPillarVacancyChain.physicalPredecessorMask(List.of(east, south), 1),
+                "full projected swept corridors, not endpoint occupancy, determine parallel safety");
+        assertFalse(CrossedPillarVacancyChain.physicalPredecessorsCompleted(1, 0),
+                "a crossing actor must wait for its predecessor's real physical clearance");
+        assertFalse(CrossedPillarVacancyChain.physicalPredecessorsCompleted(-1, 0),
+                "a missing geometric certificate cannot authorize any MOVE");
+    }
+
+    private static CrossedPillarVacancyChain.Step plannedCardinal(long id, BlockPos source,
+            BlockPos destination) {
+        Box realSource = new Box(source.getX() + 0.2D, source.getY(), source.getZ() + 0.2D,
+                source.getX() + 0.8D, source.getY() + 1.8D, source.getZ() + 0.8D);
+        Box realDestination = realSource.offset(destination.getX() - source.getX(),
+                0D, destination.getZ() - source.getZ());
+        return new CrossedPillarVacancyChain.Step(
+                new UUID(0L, id), source, destination, realDestination, realSource);
+    }
+
+    @Test
     void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
         long obstructionStartedAt = 1_004L;
         long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;

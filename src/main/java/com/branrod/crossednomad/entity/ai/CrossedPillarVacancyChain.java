@@ -48,7 +48,11 @@ final class CrossedPillarVacancyChain {
 
     record Instruction(BlockPos base, BlockPos source, BlockPos destination, boolean moving) {}
     /** End body is a planning-only reservation, never physical proof of arrival. */
-    record Step(UUID actor, BlockPos source, BlockPos destination, Box projectedBody) {
+    record Step(UUID actor, BlockPos source, BlockPos destination, Box projectedBody, Box sourceBody) {
+        // Four-argument construction is retained for existing pure geometry tests.
+        Step(UUID actor, BlockPos source, BlockPos destination, Box projectedBody) {
+            this(actor, source, destination, projectedBody, new Box(source));
+        }
         @Override public String toString() {
             return "Step[actor=" + actor + ", source=" + source + ", destination=" + destination + "]";
         }
@@ -63,10 +67,14 @@ final class CrossedPillarVacancyChain {
         final long claimSequence;
         final long expiry;
         final List<Step> steps; // Reverse vacancy order: first outermost, last base occupant.
-        int stage;
-        long firstDeniedAt = Long.MIN_VALUE;
-        long lastDeniedAt = Long.MIN_VALUE;
-        int deniedStage = -1;
+        // At most four actual moves; independent, disjoint swept corridors may
+        // advance concurrently. A dependent stage still waits for every real
+        // predecessor's grounded source AND claim vacancy witness.
+        final int[] requiredEarlierMask;
+        final long[] firstDeniedAt;
+        final long[] lastDeniedAt;
+        int completedMask;
+        int stage; // Number of ACTUALLY completed bodies, not a speculative prefix.
 
         Plan(UUID owner, UUID target, BlockPos base, long claimSequence, long expiry, List<Step> steps) {
             this.owner = owner;
@@ -75,6 +83,14 @@ final class CrossedPillarVacancyChain {
             this.claimSequence = claimSequence;
             this.expiry = expiry;
             this.steps = List.copyOf(steps);
+            this.requiredEarlierMask = new int[steps.size()];
+            this.firstDeniedAt = new long[steps.size()];
+            this.lastDeniedAt = new long[steps.size()];
+            java.util.Arrays.fill(this.firstDeniedAt, Long.MIN_VALUE);
+            java.util.Arrays.fill(this.lastDeniedAt, Long.MIN_VALUE);
+            for (int i = 0; i < steps.size(); i++) {
+                this.requiredEarlierMask[i] = physicalPredecessorMask(this.steps, i);
+            }
         }
     }
 
@@ -239,7 +255,7 @@ final class CrossedPillarVacancyChain {
                     && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
                 // Two branches can see the same empty cell before either moves.
                 // One actual vacant staging space can be reserved only once.
-                reverse.add(new Step(actor.getUuid(), source, destination, end));
+                reverse.add(new Step(actor.getUuid(), source, destination, end, body));
                 return true;
             }
             if (!obstructing.isEmpty() && obstructing.size() <= 2
@@ -274,7 +290,8 @@ final class CrossedPillarVacancyChain {
                         && priorProjectedStagesClear(actor.getBoundingBox().contract(0.001D),
                                 edge.end().contract(0.001D), reverse)
                         && reverse.stream().noneMatch(step -> step.destination().equals(edge.destination()))) {
-                    reverse.add(new Step(actor.getUuid(), source, edge.destination(), edge.end()));
+                    reverse.add(new Step(actor.getUuid(), source, edge.destination(), edge.end(),
+                            actor.getBoundingBox()));
                     return true;
                 }
                 while (reverse.size() > prior) { reverse.remove(reverse.size() - 1); }
@@ -372,6 +389,34 @@ final class CrossedPillarVacancyChain {
                 && scheduledSteps < MAX_STEPS && consumedVisits < MAX_SEARCH_VISITS;
     }
 
+    /** Plan-time O(4^2) dependency certificate, no world scan or extra actor.
+     * Two real cardinal moves are concurrent ONLY if their complete contracted
+     * swept bodies are disjoint. Crossing corridors still drain sequentially;
+     * all moves independently face the unchanged live MOVE-time certificate. */
+    static int physicalPredecessorMask(List<Step> steps, int index) {
+        if (steps == null || index < 0 || index >= steps.size()
+                || steps.size() > MAX_STEPS) { return -1; }
+        Step current = steps.get(index);
+        if (current.sourceBody() == null || current.projectedBody() == null) { return -1; }
+        Box corridor = current.sourceBody().contract(0.001D)
+                .union(current.projectedBody().contract(0.001D));
+        int dependencies = 0;
+        for (int j = 0; j < index; j++) {
+            Step earlier = steps.get(j);
+            if (earlier.sourceBody() == null || earlier.projectedBody() == null
+                    || corridor.intersects(earlier.sourceBody().contract(0.001D)
+                            .union(earlier.projectedBody().contract(0.001D)))) {
+                dependencies |= 1 << j;
+            }
+        }
+        return dependencies;
+    }
+
+    static boolean physicalPredecessorsCompleted(int requiredEarlierMask, int completedMask) {
+        return requiredEarlierMask >= 0 && completedMask >= 0
+                && (requiredEarlierMask & completedMask) == requiredEarlierMask;
+    }
+
     /** The caller just ran (and failed) the unchanged MOVE-time physics
      * certificate. Retire only a continuous same-stage denial; do not extend
      * its lease, issue movement, or retry an unrelated actor's instruction. */
@@ -380,19 +425,24 @@ final class CrossedPillarVacancyChain {
         State state = STATES.get(world.getServer());
         if (state == null) { return; }
         Plan plan = state.byActor.get(actor.getUuid());
-        if (plan == null || !valid(world, plan, now) || plan.stage >= plan.steps.size()
-                || !plan.steps.get(plan.stage).actor().equals(actor.getUuid())) { return; }
-        if (isNewDeniedStage(plan.deniedStage, plan.lastDeniedAt, plan.stage, now)) {
-            plan.firstDeniedAt = now;
-            plan.deniedStage = plan.stage;
+        if (plan == null || !valid(world, plan, now) || plan.stage >= plan.steps.size()) { return; }
+        int stageIndex = -1;
+        for (int i = 0; i < plan.steps.size(); i++) {
+            if (plan.steps.get(i).actor().equals(actor.getUuid())) { stageIndex = i; break; }
         }
-        plan.lastDeniedAt = now;
-        if (shouldRetirePhysicalDenial(plan.firstDeniedAt, now)) {
+        if (stageIndex < 0 || (plan.completedMask & (1 << stageIndex)) != 0
+                || !physicalPredecessorsCompleted(
+                        plan.requiredEarlierMask[stageIndex], plan.completedMask)) { return; }
+        if (isNewDeniedStage(stageIndex, plan.lastDeniedAt[stageIndex], stageIndex, now)) {
+            plan.firstDeniedAt[stageIndex] = now;
+        }
+        plan.lastDeniedAt[stageIndex] = now;
+        if (shouldRetirePhysicalDenial(plan.firstDeniedAt[stageIndex], now)) {
             if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
                 CrossedNomad.LOGGER.info(
                         "[P43VacancyInvalid] tick={} owner={} actor={} base={} stage={}/{} reason=continuous-live-move-denial firstDenied={} expiry={}",
-                        now, plan.owner, actor.getUuid(), plan.base, plan.stage, plan.steps.size(),
-                        plan.firstDeniedAt, plan.expiry);
+                        now, plan.owner, actor.getUuid(), plan.base, stageIndex, plan.steps.size(),
+                        plan.firstDeniedAt[stageIndex], plan.expiry);
             }
             remove(state, plan);
         }
@@ -495,17 +545,18 @@ final class CrossedPillarVacancyChain {
         for (int i = 0; i < plan.steps.size(); i++) {
             Step step = plan.steps.get(i);
             if (!step.actor().equals(actor.getUuid())) { continue; }
-            if (i > plan.stage) {
+            if (!physicalPredecessorsCompleted(plan.requiredEarlierMask[i], plan.completedMask)) {
                 // The predecessor must not drift back into an outer mover's
                 // staging cell while the real vacancy chain is being drained.
                 return new Instruction(plan.base, step.source(), actor.getBlockPos(), false);
             }
-            if (i < plan.stage) {
+            if ((plan.completedMask & (1 << i)) != 0) {
                 return new Instruction(plan.base, step.source(), step.destination(), false);
             }
             Vec3d center = axisAlignedTarget(actor.getPos(), step.source(), step.destination());
             if (physicallyVacatedStep(actor.getBoundingBox(), actor.getBlockPos(), actor.isOnGround(),
                     step.source(), step.destination(), plan.base)) {
+                plan.completedMask |= 1 << i;
                 plan.stage++;
                 if (trace) {
                     CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
