@@ -226,6 +226,78 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void newlyDiscoveredDependencyMustAlsoClearTheParentsEntireSweptBody() {
+        BlockPos claim = new BlockPos(0, 64, 0);
+        Box parentFrom = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D).contract(0.001D);
+        Box parentTo = parentFrom.offset(1D, 0D, 0D);
+        Box earlierAtStart = new Box(1.1D, 64D, 1.2D, 1.7D, 65.8D, 1.8D);
+        Box earlierPlannedAtEnd = earlierAtStart.offset(0D, 0D, -1D);
+        var previouslyUnknown = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 51L), claim.east().south(), claim.east(), earlierPlannedAtEnd);
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(
+                claim, previouslyUnknown.source(), previouslyUnknown.destination()));
+        assertFalse(parentFrom.union(parentTo).intersects(earlierAtStart),
+                "the dependent actor is outside the original parent's scan");
+        assertTrue(CrossedPillarVacancyChain.priorProjectedStagesClear(parentFrom, parentTo, List.of()),
+                "the planner originally sees an apparently safe parent sweep");
+        assertFalse(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                parentFrom, parentTo, List.of(previouslyUnknown)),
+                "a recursively added predecessor must not be allowed to MOVE into that same corridor");
+        var physicallyClear = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 52L), claim.east().south(), claim.east().south(2),
+                earlierAtStart.offset(0D, 0D, 1D));
+        assertTrue(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                parentFrom, parentTo, List.of(physicallyClear)),
+                "a certified cardinal exit to a physically disjoint body must remain eligible");
+    }
+
+    @Test
+    void genuineSeparatingBodyOverlapDoesNotDeadlockAProjectedEarlierStage() {
+        Box moving = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D).contract(0.001D);
+        Box parentEast = moving.offset(1D, 0D, 0D);
+        Box alreadyProjected = new Box(0.0D, 64D, 0.2D, 0.6D, 65.8D, 0.8D);
+        var stage = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 54L), new BlockPos(-1, 64, 1), new BlockPos(-1, 64, 0), alreadyProjected);
+        assertTrue(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(
+                moving, parentEast, alreadyProjected));
+        assertTrue(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                moving, parentEast, List.of(stage)),
+                "a physical body may move strictly away from an existing overlap");
+        assertFalse(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                moving, moving.offset(-1D, 0D, 0D), List.of(stage)),
+                "same two bodies cannot be made collision-safe by reversing toward the overlap");
+    }
+
+    @Test
+    void persistentPhysicalMoveDenialRetiresOnlyTheSameConsecutiveRealStage() {
+        assertTrue(CrossedPillarVacancyChain.isNewDeniedStage(-1, Long.MIN_VALUE, 0, 100L));
+        assertFalse(CrossedPillarVacancyChain.isNewDeniedStage(0, 100L, 0, 101L));
+        assertTrue(CrossedPillarVacancyChain.isNewDeniedStage(0, 100L, 1, 101L),
+                "a new stage does not inherit the old physical denial");
+        assertTrue(CrossedPillarVacancyChain.isNewDeniedStage(0, 100L, 0, 102L),
+                "a missed or permitted tick breaks a consecutive denial sequence");
+        assertTrue(CrossedPillarVacancyChain.isNewDeniedStage(0, 101L, 0, 100L),
+                "clock rollback must not accumulate rejected ticks");
+        for (long tick = 100; tick < 106; tick++) {
+            assertFalse(CrossedPillarVacancyChain.shouldRetirePhysicalDenial(100L, tick));
+        }
+        assertTrue(CrossedPillarVacancyChain.shouldRetirePhysicalDenial(100L, 106L),
+                "continuously refused real MOVE should yield the plan for bounded replanning");
+        assertFalse(CrossedPillarVacancyChain.shouldRetirePhysicalDenial(Long.MIN_VALUE, 106L));
+        assertFalse(CrossedPillarVacancyChain.shouldRetirePhysicalDenial(107L, 106L));
+    }
+
+    @Test
+    void vacancyCapacityNeverExceedsFourRealActorsOrSharedTwentyEightVisits() {
+        assertTrue(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(0, 0));
+        assertTrue(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(3, 27));
+        assertFalse(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(4, 0));
+        assertFalse(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(0, 28));
+        assertFalse(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(-1, 0));
+        assertFalse(CrossedPillarVacancyChain.hasAvailableVacancyCapacity(0, -1));
+    }
+
+    @Test
     void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
         long obstructionStartedAt = 1_004L;
         long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;

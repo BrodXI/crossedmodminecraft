@@ -32,6 +32,10 @@ final class CrossedPillarVacancyChain {
     private static final int MAX_SEARCH_VISITS = 28;
     private static final int RETRY_TICKS = 10;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
+    // A persistently denied physical MOVE is not a usable vacancy plan.
+    // Never try to drive through it or consume the remainder of a 42-tick
+    // lease while the live collision certificate continuously says no.
+    private static final int BLOCKED_MOVE_REPLAN_TICKS = 6;
     static final long LEASE_TICKS = 42L;
     // A builder can encounter an already-running same-target clearance lease.
     // Keep its exact pillar action alive through that lease and one full
@@ -49,6 +53,8 @@ final class CrossedPillarVacancyChain {
             return "Step[actor=" + actor + ", source=" + source + ", destination=" + destination + "]";
         }
     }
+    /** Deferred, already scanned physical dependency. Never a MOVE permit. */
+    private record BlockedEdge(BlockPos destination, Box end, List<Entity> bodies) {}
 
     private static final class Plan {
         final UUID owner;
@@ -58,6 +64,9 @@ final class CrossedPillarVacancyChain {
         final long expiry;
         final List<Step> steps; // Reverse vacancy order: first outermost, last base occupant.
         int stage;
+        long firstDeniedAt = Long.MIN_VALUE;
+        long lastDeniedAt = Long.MIN_VALUE;
+        int deniedStage = -1;
 
         Plan(UUID owner, UUID target, BlockPos base, long claimSequence, long expiry, List<Step> steps) {
             this.owner = owner;
@@ -140,7 +149,7 @@ final class CrossedPillarVacancyChain {
                 coveredBlockers++;
                 continue;
             }
-            if (reverse.size() >= MAX_STEPS || visits[0] >= MAX_SEARCH_VISITS) { break; }
+            if (!hasAvailableVacancyCapacity(reverse.size(), visits[0])) { break; }
             if (findVacancy(world, first, base, owner.getUuid(), owner.getBoundingBox(),
                     owner.getTarget().getUuid(), seen, reverse, visits)) {
                 coveredBlockers++;
@@ -175,6 +184,12 @@ final class CrossedPillarVacancyChain {
                 || actor.getBlockPos().getY() != base.getY()) { return false; }
         BlockPos source = actor.getBlockPos();
         int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
+        // Empty cardinal exits always win before a recursive chain. In the
+        // strict20 trace, one root used all four actor slots for just one of
+        // multiple actual placement blockers while other roots still waited.
+        // Record only four already scanned dependencies for a second pass;
+        // this adds no entity queries or graph nodes beyond the hard bounds.
+        List<BlockedEdge> dependent = null;
         for (int i = 0; i < CARDINAL.length; i++) {
             BlockPos destination = source.offset(CARDINAL[(i + offset) % CARDINAL.length]);
             if (!isBoundedCardinalStep(base, source, destination)
@@ -227,15 +242,21 @@ final class CrossedPillarVacancyChain {
                 reverse.add(new Step(actor.getUuid(), source, destination, end));
                 return true;
             }
-            // A swept blocker, whether on the endpoint or between centers,
-            // must physically move first. No pushing through a live entity,
-            // enlarged crew coordinator, or assumed future empty space.
             if (!obstructing.isEmpty() && obstructing.size() <= 2
                     && seen.size() + obstructing.size() <= MAX_STEPS) {
+                if (dependent == null) { dependent = new ArrayList<>(4); }
+                dependent.add(new BlockedEdge(destination, end, obstructing));
+            }
+        }
+        // Only after all independently certified direct exits failed do we
+        // attempt physical occupancy chains. Each deferred edge uses its one
+        // original bounded swept-entity query, not a second world scan.
+        if (dependent != null) {
+            for (BlockedEdge edge : dependent) {
                 int prior = reverse.size();
                 Set<UUID> priorSeen = new HashSet<>(seen);
                 boolean canVacateAll = true;
-                for (Entity occupied : obstructing) {
+                for (Entity occupied : edge.bodies()) {
                     if (!(occupied instanceof Crossed other) || seen.contains(other.getUuid())
                             || !eligible(other, target)
                             || projectedEarlierVacancyBody(other, reverse) != null
@@ -245,9 +266,15 @@ final class CrossedPillarVacancyChain {
                         break;
                     }
                 }
+                // Recursion just introduced previously unknown physical
+                // landing boxes. Recheck the parent's sweep against ALL of
+                // those planned endpoints before committing its MOVE; the
+                // earlier pre-recursion check alone misses this deadlock.
                 if (canVacateAll && reverse.size() < MAX_STEPS
-                        && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
-                    reverse.add(new Step(actor.getUuid(), source, destination, end));
+                        && priorProjectedStagesClear(actor.getBoundingBox().contract(0.001D),
+                                edge.end().contract(0.001D), reverse)
+                        && reverse.stream().noneMatch(step -> step.destination().equals(edge.destination()))) {
+                    reverse.add(new Step(actor.getUuid(), source, edge.destination(), edge.end()));
                     return true;
                 }
                 while (reverse.size() > prior) { reverse.remove(reverse.size() - 1); }
@@ -338,6 +365,47 @@ final class CrossedPillarVacancyChain {
      * physical stages may keep the existing same-owner search slot. */
     static boolean hasUnfinishedLeasedMovement(boolean live, int stage, int totalSteps) {
         return live && totalSteps > 0 && stage < totalSteps;
+    }
+
+    static boolean hasAvailableVacancyCapacity(int scheduledSteps, int consumedVisits) {
+        return scheduledSteps >= 0 && consumedVisits >= 0
+                && scheduledSteps < MAX_STEPS && consumedVisits < MAX_SEARCH_VISITS;
+    }
+
+    /** The caller just ran (and failed) the unchanged MOVE-time physics
+     * certificate. Retire only a continuous same-stage denial; do not extend
+     * its lease, issue movement, or retry an unrelated actor's instruction. */
+    static synchronized void notePhysicalMoveDenied(Crossed actor, long now) {
+        if (!(actor.getWorld() instanceof ServerWorld world)) { return; }
+        State state = STATES.get(world.getServer());
+        if (state == null) { return; }
+        Plan plan = state.byActor.get(actor.getUuid());
+        if (plan == null || !valid(world, plan, now) || plan.stage >= plan.steps.size()
+                || !plan.steps.get(plan.stage).actor().equals(actor.getUuid())) { return; }
+        if (isNewDeniedStage(plan.deniedStage, plan.lastDeniedAt, plan.stage, now)) {
+            plan.firstDeniedAt = now;
+            plan.deniedStage = plan.stage;
+        }
+        plan.lastDeniedAt = now;
+        if (shouldRetirePhysicalDenial(plan.firstDeniedAt, now)) {
+            if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+                CrossedNomad.LOGGER.info(
+                        "[P43VacancyInvalid] tick={} owner={} actor={} base={} stage={}/{} reason=continuous-live-move-denial firstDenied={} expiry={}",
+                        now, plan.owner, actor.getUuid(), plan.base, plan.stage, plan.steps.size(),
+                        plan.firstDeniedAt, plan.expiry);
+            }
+            remove(state, plan);
+        }
+    }
+
+    static boolean isNewDeniedStage(int oldStage, long lastDeniedAt, int stage, long now) {
+        return oldStage != stage || lastDeniedAt == Long.MIN_VALUE
+                || now <= lastDeniedAt || now - lastDeniedAt != 1L;
+    }
+
+    static boolean shouldRetirePhysicalDenial(long firstDeniedAt, long now) {
+        return firstDeniedAt != Long.MIN_VALUE && now >= firstDeniedAt
+                && now - firstDeniedAt >= BLOCKED_MOVE_REPLAN_TICKS;
     }
 
     /** A displaced actor must not inherit a one-cell instruction from an

@@ -3522,6 +3522,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(),
 				true, true, order.source())) {
+			CrossedPillarVacancyChain.notePhysicalMoveDenied(this.mob, now);
 			if (now % 10L == 0L
 					&& this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
 				// Only report the existing live certificate's verdict; never spend
