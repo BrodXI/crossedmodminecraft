@@ -354,6 +354,14 @@ final class CrossedPillarTraffic {
         Assignment assignment = state.actorAssignments.get(actor.getUuid());
         if (assignment == null) { return null; }
         Lease lease = assignment.lease();
+        if (now >= lease.expiresAt
+                && actor.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+            CrossedNomad.LOGGER.info(
+                    "[P43StageLeaseExpired] tick={} owner={} actor={} base={} chainStage={}/{} actorBlock={} body={}",
+                    now, lease.owner, actor.getUuid(), lease.base,
+                    assignment.chain().stage, assignment.chain().ordered.size(),
+                    actor.getBlockPos(), actor.getBoundingBox());
+        }
         if (!valid(world, lease, now) || !eligible(actor, lease.target)) {
             release(state, lease);
             return null;
@@ -382,6 +390,16 @@ final class CrossedPillarTraffic {
                         now, lease.owner, actor.getUuid(), chain.stage, chain.ordered.size(),
                         step.source(), step.destination());
             return new Order(lease.base, step.source(), step.destination(), false);
+        }
+        if (now % 10L == 0L
+                && actor.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+            CrossedNomad.LOGGER.info(
+                    "[P43StageWaiting] tick={} owner={} actor={} stage={}/{} leaseExpiresAt={} source={} destination={} actualBlock={} actualPos={} bodyOverSource={} bodyOverClaim={} destinationReached={}",
+                    now, lease.owner, actor.getUuid(), chain.stage, chain.ordered.size(),
+                    lease.expiresAt, step.source(), step.destination(), actor.getBlockPos(), actor.getPos(),
+                    actor.getBoundingBox().intersects(new Box(step.source())),
+                    !clearsClaimBox(actor.getBoundingBox(), lease.base),
+                    actor.getBlockPos().equals(step.destination()));
         }
         return new Order(lease.base, step.source(), step.destination(), true);
     }

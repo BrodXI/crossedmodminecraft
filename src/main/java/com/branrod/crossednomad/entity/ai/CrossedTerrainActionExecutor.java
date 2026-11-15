@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -122,6 +123,7 @@ final class CrossedTerrainActionExecutor {
 	private long nextRetainedRouteRefreshAt;
 	private PillarPhase pillarPhase = PillarPhase.CENTERING;
 	private long pillarObstructionDeadline;
+	private long lastP43DeadlineTraceAt = Long.MIN_VALUE;
 	private OpenDropPhase openDropPhase = OpenDropPhase.CENTERING;
 	private boolean openDropDescentObserved;
 	private RegistryKey<World> committedFallDimension;
@@ -283,6 +285,20 @@ final class CrossedTerrainActionExecutor {
 	boolean isValid(long now) {
 		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) { return false; }
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
+		if (action.type() == ActionType.PILLAR_UP
+				&& this.pillarPhase == PillarPhase.CENTERING
+				&& this.pillarObstructionDeadline > 0L && now > this.pillarObstructionDeadline
+				&& this.lastP43DeadlineTraceAt != now
+				&& this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+			// Passive evidence from the original validity rejection: no extra
+			// collision scans, claim probes, movements or lease extensions.
+			this.lastP43DeadlineTraceAt = now;
+			CrossedNomad.LOGGER.info(
+					"[P43BuilderDeadline] tick={} actor={} base={} phase={} deadline={} actionExpiresAt={} planExpiresAt={} body={} actorGrounded={}",
+					now, this.mob.getUuid(), action.blockPos(), this.pillarPhase,
+					this.pillarObstructionDeadline, this.actionExpiresAt, this.planExpiresAt,
+					this.mob.getBoundingBox(), this.mob.isOnGround());
+		}
 		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
 				&& now <= this.planExpiresAt
 				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
