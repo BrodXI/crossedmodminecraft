@@ -3486,13 +3486,15 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/** Geometry-only certificate for planning a still-occupied endpoint in a chain. */
-	boolean isBlockSafePillarVacancyStep(ServerWorld world, BlockPos destination, BlockPos base) {
-		return certifyPillarClearance(world, destination, base, false);
+	boolean isBlockSafePillarVacancyStep(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
+		return CrossedPillarVacancyChain.isBoundedCardinalStep(base, source, destination)
+				&& certifyPillarClearance(world, destination, base, false, false, source);
 	}
 
 	/** A first vacancy hop must already be safe through the entire real sweep. */
-	boolean isImmediatelyClearPillarVacancyStep(ServerWorld world, BlockPos destination, BlockPos base) {
-		return certifyPillarClearance(world, destination, base, true, true);
+	boolean isImmediatelyClearPillarVacancyStep(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
+		return CrossedPillarVacancyChain.isBoundedCardinalStep(base, source, destination)
+				&& certifyPillarClearance(world, destination, base, true, true, source);
 	}
 
 	/** Only this Goal commands real bodies, after the outer vacancy is actually free. */
@@ -3504,7 +3506,13 @@ public final class CrossedTraversalGoal extends Goal {
 			CrossedPillarVacancyChain.invalidate(this.mob);
 			return false;
 		}
-		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true, true)) {
+		if (order.moving() && !CrossedPillarVacancyChain.isOnLivePlannedStep(
+				this.mob.getBlockPos(), order.base(), order.source(), order.destination())) {
+			CrossedPillarVacancyChain.invalidate(this.mob);
+			return false;
+		}
+		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(),
+				true, true, order.source())) {
 			if (now % 10L == 0L
 					&& this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
 				// Only report the existing live certificate's verdict; never spend
@@ -3522,7 +3530,8 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		stopOwnedPath();
 		this.objective = next;
-		Vec3d end = order.moving() ? Vec3d.ofBottomCenter(order.destination()) : this.mob.getPos();
+		Vec3d end = order.moving() ? CrossedPillarVacancyChain.axisAlignedTarget(
+				this.mob.getPos(), order.source(), order.destination()) : this.mob.getPos();
 		this.mob.getMoveControl().moveTo(end.x, end.y, end.z, order.moving() ? 0.8D : 0.0D);
 		this.nextProbeAt = 0L;
 		return true;
@@ -3598,10 +3607,17 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
 			boolean checkEntities, boolean allowOnlySeparatingSourceOverlap) {
+		return certifyPillarClearance(world, destination, base, checkEntities,
+				allowOnlySeparatingSourceOverlap, null);
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base,
+			boolean checkEntities, boolean allowOnlySeparatingSourceOverlap, BlockPos cardinalSource) {
 		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
 			return false;
 		}
-		Vec3d center = Vec3d.ofBottomCenter(destination);
+		Vec3d center = cardinalSource == null ? Vec3d.ofBottomCenter(destination)
+				: CrossedPillarVacancyChain.axisAlignedTarget(this.mob.getPos(), cardinalSource, destination);
 		Box body = this.mob.getBoundingBox().contract(0.001D);
 		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());

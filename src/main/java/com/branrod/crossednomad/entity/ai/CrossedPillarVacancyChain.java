@@ -42,7 +42,7 @@ final class CrossedPillarVacancyChain {
             Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST };
     private static final Map<MinecraftServer, State> STATES = new WeakHashMap<>();
 
-    record Instruction(BlockPos base, BlockPos destination, boolean moving) {}
+    record Instruction(BlockPos base, BlockPos source, BlockPos destination, boolean moving) {}
     private record Step(UUID actor, BlockPos source, BlockPos destination) {}
 
     private static final class Plan {
@@ -148,17 +148,17 @@ final class CrossedPillarVacancyChain {
             BlockPos destination = source.offset(CARDINAL[(i + offset) % CARDINAL.length]);
             if (!isBoundedCardinalStep(base, source, destination)
                     || destination.equals(base)
-                    || !actor.getTraversalGoal().isBlockSafePillarVacancyStep(world, destination, base)) {
+                    || !actor.getTraversalGoal().isBlockSafePillarVacancyStep(world, source, destination, base)) {
                 continue;
             }
             Box body = actor.getBoundingBox();
-            Vec3d center = Vec3d.ofBottomCenter(destination);
+            Vec3d center = axisAlignedTarget(actor.getPos(), source, destination);
             Box end = body.offset(center.x - actor.getX(), center.y - actor.getY(),
                     center.z - actor.getZ());
             List<Entity> atEnd = world.getOtherEntities(actor, end,
                     entity -> entity.isAlive() && entity.getBoundingBox().intersects(end));
             if (atEnd.isEmpty() && (reverse.size() > 0
-                    || actor.getTraversalGoal().isImmediatelyClearPillarVacancyStep(world, destination, base))
+                    || actor.getTraversalGoal().isImmediatelyClearPillarVacancyStep(world, source, destination, base))
                     && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
                 // Two branches can see the same empty cell before either moves.
                 // One actual vacant staging space can be reserved only once.
@@ -207,6 +207,31 @@ final class CrossedPillarVacancyChain {
         return sourceRadius <= MAX_STEPS && endRadius <= MAX_STEPS
                 && Math.abs(source.getX() - destination.getX())
                     + Math.abs(source.getZ() - destination.getZ()) == 1;
+    }
+
+    /** A displaced actor must not inherit a one-cell instruction from an
+     * unrelated current block, even if the original planned edge is valid. */
+    static boolean isOnLivePlannedStep(BlockPos actual, BlockPos base, BlockPos source, BlockPos destination) {
+        return actual != null && isBoundedCardinalStep(base, source, destination)
+                && (actual.equals(source) || actual.equals(destination));
+    }
+
+    /** A cardinal vacancy has one intentional travel axis. Never add a
+     * diagonal centering component toward a second real body in a crowd. */
+    static Vec3d axisAlignedTarget(Vec3d position, BlockPos source, BlockPos destination) {
+        return source.getX() != destination.getX()
+                ? new Vec3d(destination.getX() + 0.5D, position.y, position.z)
+                : new Vec3d(position.x, position.y, destination.getZ() + 0.5D);
+    }
+
+    /** The original live body, not approximate block-center arrival, is the
+     * vacancy witness. Actual MOVE retains independent swept collision checks. */
+    static boolean physicallyVacatedStep(Box body, BlockPos actorBlock, boolean onGround,
+            BlockPos source, BlockPos destination, BlockPos base) {
+        return body != null && actorBlock != null && onGround
+                && actorBlock.equals(destination)
+                && !body.intersects(new Box(source))
+                && !body.intersects(new Box(base).expand(0.02D));
     }
 
     private static boolean eligible(Crossed actor, UUID target) {
@@ -268,20 +293,20 @@ final class CrossedPillarVacancyChain {
             if (i > plan.stage) {
                 // The predecessor must not drift back into an outer mover's
                 // staging cell while the real vacancy chain is being drained.
-                return new Instruction(plan.base, actor.getBlockPos(), false);
+                return new Instruction(plan.base, step.source(), actor.getBlockPos(), false);
             }
             if (i < plan.stage) {
-                return new Instruction(plan.base, step.destination(), false);
+                return new Instruction(plan.base, step.source(), step.destination(), false);
             }
-            Vec3d center = Vec3d.ofBottomCenter(step.destination());
-            if (actor.getPos().squaredDistanceTo(center) <= 0.09D
-                    && !actor.getBoundingBox().intersects(new Box(step.source()))) {
+            Vec3d center = axisAlignedTarget(actor.getPos(), step.source(), step.destination());
+            if (physicallyVacatedStep(actor.getBoundingBox(), actor.getBlockPos(), actor.isOnGround(),
+                    step.source(), step.destination(), plan.base)) {
                 plan.stage++;
                 if (trace) {
                     CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
                             now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), step.destination());
                 }
-                return new Instruction(plan.base, step.destination(), false);
+                return new Instruction(plan.base, step.source(), step.destination(), false);
             }
             if (trace && now % 10L == 0L) {
                 CrossedNomad.LOGGER.info(
@@ -292,7 +317,7 @@ final class CrossedPillarVacancyChain {
                         actor.getBoundingBox().intersects(new Box(plan.base).expand(0.02D)),
                         actor.getPos().squaredDistanceTo(center), actor.isOnGround());
             }
-            return new Instruction(plan.base, step.destination(), true);
+            return new Instruction(plan.base, step.source(), step.destination(), true);
         }
         remove(state, plan);
         return null;
