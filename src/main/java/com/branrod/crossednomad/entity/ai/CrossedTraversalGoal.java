@@ -2622,6 +2622,14 @@ public final class CrossedTraversalGoal extends Goal {
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() != null) {
+			// Exact, short-lived physically unserviceable pillar sites are
+			// alternate-plan hints, not terrain failures or movement permits.
+			failures.addAll(CrossedPillarTraffic.recentNoVacancyPillars(
+					this.mob, this.objective.target().getUuid(), now));
+		}
 		int committedPillarBaseY = committedPillarBaseY(world);
 		// A living player occupies the destination block. The terrain planner
 		// should prove an adjacent, body-clear approach, not search for a place

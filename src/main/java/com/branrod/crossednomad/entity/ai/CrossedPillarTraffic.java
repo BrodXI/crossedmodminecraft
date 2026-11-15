@@ -3,6 +3,7 @@ package com.branrod.crossednomad.entity.ai;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -14,12 +15,14 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 
 import net.minecraft.entity.Entity;
+import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 
 /**
  * Bounded vacancy coordination for multiple *actual* physical bodies in one
@@ -35,6 +38,12 @@ final class CrossedPillarTraffic {
     private static final int MAX_SEARCHES_PER_TICK = 2;
     private static final long SEARCH_RETRY_TICKS = 12L;
     private static final long MAX_LEASE_TICKS = 40L;
+    // Repeatedly re-selecting an exactly claimed pillar with no certified
+    // vacancy spends other actors' scarce planner admissions without changing
+    // its physical geometry. This is only a bounded advisory to the planner:
+    // no terrain claim is released and no movement/placement is authorized.
+    private static final long NO_VACANCY_ADVISORY_TICKS = 300L;
+    private static final int MAX_NO_VACANCY_SITES = 8;
     private static final Direction[] CARDINAL = {
             Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST
     };
@@ -42,6 +51,7 @@ final class CrossedPillarTraffic {
 
     record Order(BlockPos base, BlockPos source, BlockPos destination, boolean move) {}
     private record Step(UUID actor, BlockPos source, BlockPos destination) {}
+    private record NoVacancySite(RegistryKey<World> dimension, UUID target, BlockPos base) {}
     private static final class Chain {
         final List<Step> ordered; // Outermost empty vacancy first, placement-cell occupant last.
         int stage;
@@ -67,6 +77,7 @@ final class CrossedPillarTraffic {
         final Map<UUID, Lease> ownerLeases = new HashMap<>();
         final Map<UUID, Assignment> actorAssignments = new HashMap<>();
         final Map<UUID, Long> nextAttempt = new HashMap<>();
+        final Map<NoVacancySite, Long> noVacancySites = new LinkedHashMap<>();
         long currentTick = Long.MIN_VALUE;
         long cleanupTick = Long.MIN_VALUE;
         int searches;
@@ -149,6 +160,7 @@ final class CrossedPillarTraffic {
             }
         }
         int searchVisits = 0;
+        int rootsSearched = 0;
         for (Entity at : atBase) {
             if (lease.chains.size() >= MAX_ROOT_BODIES || usedActors.size() >= MAX_TOTAL_ACTORS
                     || searchVisits >= MAX_SEARCH_NODES) { break; }
@@ -170,6 +182,7 @@ final class CrossedPillarTraffic {
             HashSet<UUID> seen = new HashSet<>();
             int[] budget = {MAX_SEARCH_NODES - searchVisits};
             int remainingActors = MAX_TOTAL_ACTORS - usedActors.size();
+            rootsSearched++;
             boolean foundVacancy = seekVacancy(world, root, base, target, usedActors, occupiedStaging,
                     seen, moves, budget, remainingActors, trace);
             boolean acceptedChain = foundVacancy && !moves.isEmpty()
@@ -190,6 +203,19 @@ final class CrossedPillarTraffic {
                 }
             }
             searchVisits += MAX_SEARCH_NODES - searchVisits - budget[0];
+        }
+        if (shouldRecordNoVacancyAdvisory(rootsSearched, searchVisits, lease.chains.size())) {
+            NoVacancySite key = new NoVacancySite(world.getRegistryKey(), target, base.toImmutable());
+            state.noVacancySites.remove(key);
+            state.noVacancySites.put(key, now + NO_VACANCY_ADVISORY_TICKS);
+            while (state.noVacancySites.size() > MAX_NO_VACANCY_SITES) {
+                state.noVacancySites.remove(state.noVacancySites.keySet().iterator().next());
+            }
+            if (traceEnabled) {
+                CrossedNomad.LOGGER.info(
+                        "[P43NoVacancyAdvisory] tick={} base={} target={} roots={} visits={} expiresAt={}",
+                        now, base, target, rootsSearched, searchVisits, now + NO_VACANCY_ADVISORY_TICKS);
+            }
         }
         if (traceEnabled) {
             CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} scheduledChains={} assignedActors={} searches={} trace={}",
@@ -217,6 +243,43 @@ final class CrossedPillarTraffic {
     static boolean withinTotalActorLimit(int alreadyAssigned, int newActors) {
         return alreadyAssigned >= 0 && newActors > 0
                 && alreadyAssigned <= MAX_TOTAL_ACTORS - newActors;
+    }
+
+    /** A physical search with no vacancy is evidence only if it genuinely
+     * inspected roots and did not exhaust its bounded search/probe allowance. */
+    static boolean shouldRecordNoVacancyAdvisory(int searchedRoots, int visitedNodes, int chainsStarted) {
+        return searchedRoots > 0 && visitedNodes > 0 && visitedNodes < MAX_SEARCH_NODES
+                && chainsStarted == 0;
+    }
+
+    static boolean advisoryIsLive(long now, long expiresAt) {
+        return now < expiresAt;
+    }
+
+    static CrossedTerrainPlanner.TerrainActionKey advisoryPillarKey(BlockPos base) {
+        return new CrossedTerrainPlanner.TerrainActionKey(
+                CrossedTerrainPlanner.ActionType.PILLAR_UP, base, base, base.up());
+    }
+
+    /** Only affects candidate selection, never live claim validity, MOVE or
+     * physical vacancy certification. Sites expire and are dimension/target scoped. */
+    static synchronized Set<CrossedTerrainPlanner.TerrainActionKey> recentNoVacancyPillars(
+            Crossed actor, UUID target, long now) {
+        if (actor == null || target == null || !(actor.getWorld() instanceof ServerWorld world)) {
+            return Set.of();
+        }
+        State state = SERVERS.get(world.getServer());
+        if (state == null) { return Set.of(); }
+        cleanup(world, state, now);
+        Set<CrossedTerrainPlanner.TerrainActionKey> result = new HashSet<>();
+        for (Map.Entry<NoVacancySite, Long> entry : state.noVacancySites.entrySet()) {
+            NoVacancySite key = entry.getKey();
+            if (key.target().equals(target) && key.dimension().equals(world.getRegistryKey())
+                    && advisoryIsLive(now, entry.getValue())) {
+                result.add(advisoryPillarKey(key.base()));
+            }
+        }
+        return result;
     }
 
     /** A real 1.8-high Named can physically block a NEXT pillar while its
@@ -485,6 +548,7 @@ final class CrossedPillarTraffic {
             if (!valid(world, plan, now)) { release(state, plan); }
         }
         state.nextAttempt.entrySet().removeIf(entry -> entry.getValue() + 20L <= now);
+        state.noVacancySites.entrySet().removeIf(entry -> !advisoryIsLive(now, entry.getValue()));
     }
 
     /** Called in an individual actor's Goal tick, O(1) in idle gameplay. */

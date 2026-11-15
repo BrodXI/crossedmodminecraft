@@ -11,6 +11,35 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarTrafficTest {
     @Test
+    void unserviceablePillarAdvisoryRequiresRealBoundedSearchWithoutChain() {
+        assertTrue(CrossedPillarTraffic.shouldRecordNoVacancyAdvisory(4, 4, 0),
+                "four physically blocked occupants with no certified exit justify a temporary alternate site");
+        assertFalse(CrossedPillarTraffic.shouldRecordNoVacancyAdvisory(0, 0, 0),
+                "a claim without any inspected physical bodies is not evidence");
+        assertFalse(CrossedPillarTraffic.shouldRecordNoVacancyAdvisory(4, 28, 0),
+                "budget exhaustion is UNKNOWN, not a certified unserviceable site");
+        assertFalse(CrossedPillarTraffic.shouldRecordNoVacancyAdvisory(4, 4, 1),
+                "an actually scheduled safe chain keeps the exact builder's site available");
+        assertFalse(CrossedPillarTraffic.shouldRecordNoVacancyAdvisory(1, 0, 0),
+                "an uncharged or unvisited candidate cannot blacklist terrain");
+    }
+
+    @Test
+    void noVacancyHintExpiresAndOnlyMatchesTheExactPillarMutation() {
+        BlockPos base = new BlockPos(17, 83, -4);
+        var key = CrossedPillarTraffic.advisoryPillarKey(base);
+        assertEquals(CrossedTerrainPlanner.ActionType.PILLAR_UP, key.type());
+        assertEquals(base, key.blockPos());
+        assertEquals(base, key.sourcePos());
+        assertEquals(base.up(), key.standPos());
+        assertFalse(key.equals(CrossedPillarTraffic.advisoryPillarKey(base.east())),
+                "a distinct column remains independently plannable");
+        assertTrue(CrossedPillarTraffic.advisoryIsLive(1299L, 1300L));
+        assertFalse(CrossedPillarTraffic.advisoryIsLive(1300L, 1300L));
+        assertFalse(CrossedPillarTraffic.advisoryIsLive(1301L, 1300L));
+    }
+
+    @Test
     void axisAlignedMovePreservesPerpendicularPhysicalSeparation() {
         Vec3d from = new Vec3d(10.18D, 5.0D, 20.81D);
         BlockPos base = new BlockPos(10, 5, 20);
