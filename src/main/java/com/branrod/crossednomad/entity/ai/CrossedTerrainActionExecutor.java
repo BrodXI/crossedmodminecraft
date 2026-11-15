@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
+import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -307,6 +308,7 @@ final class CrossedTerrainActionExecutor {
 		}
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
 		if (!isValid(now)) {
+			traceP43Pillar("plan-not-valid", now);
 			cancelPlanForReevaluation(now);
 			return;
 		}
@@ -1798,6 +1800,7 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		if (!isPillarBaseReady(base, stand)) {
+			traceP43Pillar("base-not-ready", now);
 			invalidatePlan(ActionInvalidation.TEMPORARY_STAND_INVALID, now);
 			return;
 		}
@@ -1849,6 +1852,7 @@ final class CrossedTerrainActionExecutor {
 				}
 				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
 					beginPillarObstruction(now);
+					if (now % 10L == 0L) { traceP43Pillar("physical-base-occupied", now); }
 					CrossedPillarVacancyChain.onPhysicalPillarObstruction(this.mob, base, now);
 					return;
 				}
@@ -1859,6 +1863,7 @@ final class CrossedTerrainActionExecutor {
 				// fresh probe, so this one bounded jump/support/landing sequence must finish
 				// without turning UNKNOWN airborne state into a new mutation authorization.
 				this.pillarPhase = PillarPhase.COMMITTED_JUMPING;
+				traceP43Pillar("physical-takeoff", now);
 				if (this.pillarObstructionDeadline > 0L) {
 					// A retry admitted before the fixed deadline still owns one
 					// physical jump, even if its apex/landing crosses that deadline.
@@ -1890,6 +1895,7 @@ final class CrossedTerrainActionExecutor {
 								new Box(base).contract(0.001D),
 								CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty()) {
 					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
+						traceP43Pillar("apex-blocked-by-body", now);
 						beginPillarAbort(now);
 					} else {
 						yieldPlanForContention(now);
@@ -1906,6 +1912,7 @@ final class CrossedTerrainActionExecutor {
 					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 							&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(world, base, placement, this.mob)
 							&& pillarPlacementOccupied(base)) {
+						traceP43Pillar("apex-placement-body-veto", now);
 						beginPillarAbort(now);
 						return;
 					}
@@ -1924,6 +1931,7 @@ final class CrossedTerrainActionExecutor {
 				}
 
 				materialOwner.commitConstructionMaterial();
+				traceP43Pillar("real-cobblestone-placed", now);
 				this.mob.swingHand(Hand.MAIN_HAND);
 				this.mob.playSound(
 						SoundEvents.BLOCK_STONE_PLACE,
@@ -2336,6 +2344,7 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private void completeAction(boolean terrainAccessChanged) {
+		traceP43Pillar("action-complete", this.mob.getWorld().getTime());
 		if (this.mode == Mode.WATER_EXIT && this.plan != null
 				&& this.actionIndex + 1 < this.plan.actions().size()) {
 			clearBreakProgress();
@@ -2838,6 +2847,7 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private void invalidatePlan(ActionInvalidation invalidation, long now) {
+		traceP43Pillar("invalidate-" + invalidation, now);
 		this.lastInvalidation = invalidation;
 		this.lastInvalidationAt = now;
 		if (!invalidation.learnsAction()) {
@@ -2851,6 +2861,7 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private void yieldPlanForContention(long now) {
+		traceP43Pillar("contention-yield", now);
 		long jitter = Math.floorMod(this.mob.getId(), 7);
 		this.nextPlanAt = Math.max(
 				this.nextPlanAt,
@@ -2859,10 +2870,27 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	private void cancelPlanForReevaluation(long now) {
+		traceP43Pillar("re-evaluate", now);
 		this.nextPlanAt = Math.max(
 				this.nextPlanAt,
 				now + PressureSettings.getTerrainReplanCooldownTicks());
 		clearPlan();
+	}
+
+	/** Passive physical-construction trace. Never scans entities, plans, or issues MOVE. */
+	private void traceP43Pillar(String event, long now) {
+		if (this.mode != Mode.CONSTRUCTION || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) {
+			return;
+		}
+		TerrainAction action = this.plan.actions().get(this.actionIndex);
+		if (action.type() != ActionType.PILLAR_UP) { return; }
+		CrossedNomad.LOGGER.info(
+				"[P43Pillar] event={} tick={} actor={} base={} stand={} phase={} bodyPos={} onGround={} "
+						+ "actionExpiry={} obstructionDeadline={} retries={} availableBlocks={}",
+				event, now, this.mob.getUuid(), action.blockPos(), action.standPos(), this.pillarPhase,
+				this.mob.getPos(), this.mob.isOnGround(), this.actionExpiresAt,
+				this.pillarObstructionDeadline, this.failedPlanAttempts, this.mob.getBuildBlocksAvailable());
 	}
 
 	private void recordPlanFailure(long now) {
