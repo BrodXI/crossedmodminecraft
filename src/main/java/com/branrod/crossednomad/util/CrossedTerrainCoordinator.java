@@ -151,41 +151,6 @@ public final class CrossedTerrainCoordinator {
 				&& owner.getTraversalGoal().ownsLivePillarClearance(claim.actionBlock(), claim.objectiveToken());
 	}
 
-	/** Prevent an ordinary follower from *entering* the unsupported top of an
-	 * unfinished live pillar. An actor already on the cell is not frozen: their
-	 * existing physical clearance or outward walking remains separately owned by
-	 * CrossedTraversalGoal. No completed support, stale claim, remote corridor or
-	 * unrelated player is protected by this exact-cell query. */
-	public static synchronized boolean shouldYieldToLivePillarColumnEntry(Crossed follower, BlockPos cell) {
-		if (follower == null || cell == null || !(follower.getWorld() instanceof ServerWorld world)
-				|| follower.getTarget() == null || !follower.isValidLiveTarget(follower.getTarget())) { return false; }
-		ServerState server = SERVER_STATES.get(world.getServer());
-		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
-		if (state == null) { return false; }
-		for (UUID ownerId : state.claimsByActionCell.ownersAt(cell)) {
-			TerrainClaim claim = state.claim(ownerId);
-			if (protectsLivePillarColumnCell(claim, follower.getUuid(), follower.getTarget().getUuid(),
-					cell, world.getTime()) && livePillarClearance(follower, world, claim)) { return true; }
-		}
-		for (UUID ownerId : state.claimsByStandCell.ownersAt(cell)) {
-			TerrainClaim claim = state.claim(ownerId);
-			if (protectsLivePillarColumnCell(claim, follower.getUuid(), follower.getTarget().getUuid(),
-					cell, world.getTime()) && livePillarClearance(follower, world, claim)) { return true; }
-		}
-		return false;
-	}
-
-	/** Pure exact-claim eligibility; live-world owner and target are rechecked by
-	 * livePillarClearance before a running Goal yields its own walking path. */
-	static boolean protectsLivePillarColumnCell(TerrainClaim claim, UUID followerId,
-			UUID targetId, BlockPos cell, long now) {
-		return claim != null && followerId != null && targetId != null && cell != null
-				&& "PILLAR_UP".equals(claim.actionType()) && claim.expiresAt() > now
-				&& !claim.owner().equals(followerId) && targetId.equals(claim.objectiveToken())
-				&& claim.standCell().equals(claim.actionBlock().up())
-				&& (claim.actionBlock().equals(cell) || claim.standCell().equals(cell));
-	}
-
 	public static synchronized void register() {
 		if (registered) {
 			return;

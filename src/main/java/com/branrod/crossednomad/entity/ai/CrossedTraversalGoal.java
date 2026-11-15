@@ -718,12 +718,6 @@ public final class CrossedTraversalGoal extends Goal {
 					if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
 							&& (tickPhysicalPillarVacancy(clearanceWorld, next, now)
 								|| tickPillarClearance(clearanceWorld, next, now))) { return; }
-				// A freshly paid one-block support can be climbed by a different
-				// follower while its owner is still extending the exact pillar. That
-				// follower then has no supported cardinal exit and physically pins the
-				// next tier. Prevent NEW walking entry to only the actual live claimed
-				// column, not movement of existing occupants or completed routes.
-				if (stopOwnedWalkEnteringLivePillar(next, now)) { return; }
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
 					if (this.postStepSpurLandedObjective != null
 							&& !sameRetainedPillarObjective(this.postStepSpurLandedObjective, next)) {
@@ -1327,7 +1321,6 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 						}
 					if (usefulPartial && !exhaustedFrontier) {
-						if (walkWouldEnterLivePillar(fresh, next)) { stopOwnedPath(); return; }
 					long requestBefore = groundPursuitDebugRequestRevision();
 					Path pathBefore = this.mob.getNavigation().getCurrentPath();
 					if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
@@ -1344,7 +1337,6 @@ public final class CrossedTraversalGoal extends Goal {
 						if (this.pendingAction == null) {
 							Path shared = this.guidance.reuse(raw);
 							if (isComplete(shared, raw)) {
-									if (walkWouldEnterLivePillar(shared, next)) { stopOwnedPath(); return; }
 								if (this.mob.getNavigation().startMovingAlong(shared, raw.speed())) { rememberOwnedPath(raw.target() == null ? 0 : 1, false); }
 								resetTerrainPlanBackoff(now);
 								resetEscalationEvidence();
@@ -1382,7 +1374,6 @@ public final class CrossedTraversalGoal extends Goal {
 				if (exhaustedFrontier) { return; }
 
 					if (complete) {
-						if (walkWouldEnterLivePillar(fresh, next)) { stopOwnedPath(); return; }
 				long requestBefore = groundPursuitDebugRequestRevision();
 				Path pathBefore = this.mob.getNavigation().getCurrentPath();
 					if (recoveringStalledPursuit) {
@@ -3513,49 +3504,6 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.pendingAction.blockPos().equals(base) && this.objective != null
 				&& token.equals(this.objective.token()) && this.objective.target() == this.mob.getTarget()
 				&& this.mob.isValidLiveTarget(this.mob.getTarget());
-	}
-
-	/** Bounded, indexed lookahead for ordinary walking, never a new MOVE or
-	 * terrain claim. Only the next three nearby natural nodes are examined, and
-	 * only against another builder's live EXACT same-player pillar claim. A
-	 * completed support is never a permanent no-go zone. Actors already on a
-	 * claimed cell are allowed to walk OUT; no fake evacuation is credited. */
-	private boolean walkWouldEnterLivePillar(Path path, TraversalObjective next) {
-		if (path == null || path.isFinished() || next == null
-				|| next.kind() != TraversalObjective.Kind.PURSUIT
-				|| !(next.target() instanceof PlayerEntity player)
-				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
-				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
-				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) { return false; }
-		BlockPos feet = this.mob.getBlockPos();
-		int start = Math.max(0, path.getCurrentNodeIndex());
-		for (int i = start; i < Math.min(path.getLength(), start + 3); i++) {
-			BlockPos cell = path.getNode(i).getBlockPos();
-			if (cell.equals(feet) || Math.abs(cell.getX() - feet.getX()) > 2
-					|| Math.abs(cell.getZ() - feet.getZ()) > 2
-					|| Math.abs(cell.getY() - feet.getY()) > 2) { continue; }
-			if (CrossedTerrainCoordinator.shouldYieldToLivePillarColumnEntry(this.mob, cell)) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	/** Stop only the exact Goal-owned walk before it enters an unfinished
-	 * one-block pillar. The ordinary search can choose another real route when
-	 * available; an already grounded participant still uses physical vacancy. */
-	private boolean stopOwnedWalkEnteringLivePillar(TraversalObjective next, long now) {
-		if (this.pendingAction != null || this.ownedTaskApproach || this.ownedRangedReposition
-				|| this.ownedPath == null || this.mob.getNavigation().getCurrentPath() != this.ownedPath
-				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
-				|| request.crossedNomad$getRequestRevision() != this.ownedRequest
-				|| !walkWouldEnterLivePillar(this.ownedPath, next)) { return false; }
-		stopOwnedPath();
-		if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace") && now % 20L == 0L) {
-			CrossedNomad.LOGGER.info("[P43PillarEntryYield] tick={} actor={} pos={} target={}",
-					now, this.mob.getUuid(), this.mob.getBlockPos(), next.target().getUuid());
-		}
-		return true;
 	}
 
 	/** Only idle original Named may join a real same-player physical vacancy plan. */
