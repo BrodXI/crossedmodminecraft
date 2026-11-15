@@ -599,6 +599,15 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// Passive research-only long-horizon observation of ORIGINAL pursuers.
+		// No path probes, entity searches, extra MOVE or world mutation.
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.mob.getTarget() instanceof net.minecraft.entity.player.PlayerEntity
+				&& this.mob.getWorld().getTime() % 100L == 0L) {
+			CrossedNomad.LOGGER.info("[P43NamedState] tick={} actor={} pos={} block={} grounded={} state={}",
+					this.mob.getWorld().getTime(), this.mob.getUuid(), this.mob.getPos(),
+					this.mob.getBlockPos(), this.mob.isOnGround(), getDebugStateKey());
+		}
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
