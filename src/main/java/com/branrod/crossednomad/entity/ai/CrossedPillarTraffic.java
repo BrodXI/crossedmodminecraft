@@ -427,6 +427,29 @@ final class CrossedPillarTraffic {
                 && mob.getTraversalGoal().eligibleForClaimVacancy();
     }
 
+    /** A completed physical stage may finish under its ORIGINAL short lease.
+     * Never prolong that lease or the builder's original action timeout. */
+    static boolean withinExistingPhysicalLeaseGrace(long now, long obstructionDeadline,
+            long actionExpiresAt, long leaseExpiresAt, boolean physicallyMoved) {
+        return physicallyMoved && obstructionDeadline > 0L && now > obstructionDeadline
+                && now <= actionExpiresAt && now < leaseExpiresAt;
+    }
+
+    /** Only a real, already-moving exact-claim chain may outlive the builder's
+     * first obstruction wait. Scheduled-only and revoked chains grant no grace. */
+    static synchronized boolean hasLivePhysicalClearanceProgress(Crossed builder, BlockPos base,
+            long now, long obstructionDeadline, long actionExpiresAt) {
+        if (builder == null || base == null || !(builder.getWorld() instanceof ServerWorld world)) {
+            return false;
+        }
+        State state = SERVERS.get(world.getServer());
+        Lease lease = state == null ? null : state.ownerLeases.get(builder.getUuid());
+        return lease != null && lease.owner.equals(builder.getUuid()) && lease.base.equals(base)
+                && withinExistingPhysicalLeaseGrace(now, obstructionDeadline, actionExpiresAt,
+                        lease.expiresAt, lease.chains.stream().anyMatch(chain -> chain.stage > 0))
+                && valid(world, lease, now);
+    }
+
     private static boolean valid(ServerWorld world, Lease lease, long now) {
         if (now >= lease.expiresAt || lease.chains.isEmpty()) { return false; }
         if (!(world.getEntity(lease.owner) instanceof Crossed owner) || owner.getTarget() == null

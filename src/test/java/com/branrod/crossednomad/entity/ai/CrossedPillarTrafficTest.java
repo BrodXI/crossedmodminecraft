@@ -52,6 +52,31 @@ final class CrossedPillarTrafficTest {
     }
 
     @Test
+    void alreadyMovingExactClearanceHasOnlyItsOriginalBoundedLeaseGrace() {
+        long firstBlock = 993L;
+        long originalDeadline = firstBlock + 45L;
+        long actionDeadline = firstBlock + 76L;
+        long existingLeaseExpiry = 1067L;
+        assertTrue(CrossedPillarTraffic.withinExistingPhysicalLeaseGrace(
+                1039L, originalDeadline, actionDeadline, existingLeaseExpiry, true),
+                "a genuine movement stage at 1037 must not be discarded at the 1038 builder deadline");
+        assertFalse(CrossedPillarTraffic.withinExistingPhysicalLeaseGrace(
+                1039L, originalDeadline, actionDeadline, existingLeaseExpiry, false),
+                "scheduled-only chains never extend a builder's obstruction window");
+        assertFalse(CrossedPillarTraffic.withinExistingPhysicalLeaseGrace(
+                existingLeaseExpiry, originalDeadline, actionDeadline, existingLeaseExpiry, true),
+                "the 40-tick traffic lease cannot renew implicitly");
+        assertFalse(CrossedPillarTraffic.withinExistingPhysicalLeaseGrace(
+                actionDeadline + 1L, originalDeadline, actionDeadline, actionDeadline + 40L, true),
+                "a traffic lease cannot bypass the executor's original action expiry");
+        assertFalse(CrossedPillarTraffic.withinExistingPhysicalLeaseGrace(
+                originalDeadline, originalDeadline, actionDeadline, existingLeaseExpiry, true),
+                "ordinary centering is governed by the unchanged original deadline");
+        assertFalse(CrossedPillarTraffic.withinExistingPhysicalLeaseGrace(
+                1039L, 0L, actionDeadline, existingLeaseExpiry, true));
+    }
+
+    @Test
     void lowerGroundedTorsoMayPhysicallyBlockTheNextClaimedPillar() {
         BlockPos upperClaim = new BlockPos(12, 64, 10);
         BlockPos lowerFoot = upperClaim.down();

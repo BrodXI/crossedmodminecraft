@@ -309,7 +309,9 @@ final class CrossedTerrainActionExecutor {
 			return rejectP43ServiceValidity(now, action, "action-expired");
 		}
 		if (this.pillarPhase == PillarPhase.CENTERING
-				&& this.pillarObstructionDeadline != 0L && now > this.pillarObstructionDeadline) {
+				&& this.pillarObstructionDeadline != 0L && now > this.pillarObstructionDeadline
+				&& !CrossedPillarTraffic.hasLivePhysicalClearanceProgress(this.mob, action.blockPos(),
+						now, this.pillarObstructionDeadline, this.actionExpiresAt)) {
 			return rejectP43ServiceValidity(now, action, "pillar-obstruction-deadline-expired");
 		}
 		if (!isLoaded(action.sourcePos())) {
@@ -1877,7 +1879,9 @@ final class CrossedTerrainActionExecutor {
 					return;
 				}
 
-				if (this.pillarObstructionDeadline > 0L && now > this.pillarObstructionDeadline) {
+				if (this.pillarObstructionDeadline > 0L && now > this.pillarObstructionDeadline
+						&& !CrossedPillarTraffic.hasLivePhysicalClearanceProgress(this.mob, base,
+								now, this.pillarObstructionDeadline, this.actionExpiresAt)) {
 					yieldPlanForContention(now);
 					return;
 				}
