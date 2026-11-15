@@ -2575,16 +2575,23 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/** Diagnostic-only admission outcome for actors whose fresh FAILED probes
-	 * never become physical construction. No additional planners or scans. */
+	 * never become physical construction. Extra route inspection is sampled
+	 * and only enabled by the isolated GameTest command tag. */
 	private void traceP43TerrainAdmission(long now, String reason) {
 		if (!this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) { return; }
 		if ("cooldown-or-world-policy".equals(reason) && now % 40L >= 10L) { return; }
+		String routeWitness = "not-sampled";
+		if ("shared-route-failed-probe-yield".equals(reason) && now % 40L < 10L
+				&& this.objective != null) {
+			routeWitness = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+					this.mob, this.objective.position(), this.objective.token());
+		}
 		CrossedNomad.LOGGER.info(
 				"[P43TerrainAdmission] tick={} mob={} foot={} reason={} probe={} escalation={} "
-						+ "nextPlanAt={} failures={} action={} routeReserved={} constructStarts={}",
+						+ "nextPlanAt={} failures={} action={} routeReserved={} constructStarts={} routeWitness={}",
 				now, this.mob.getId(), this.mob.getBlockPos(), reason, this.lastProbe,
 				this.escalation.isConfirmed(), this.nextTerrainPlanAt, this.failedTerrainPlanAttempts,
-				this.pendingAction, this.plannedRouteReserved, this.constructionStarts);
+				this.pendingAction, this.plannedRouteReserved, this.constructionStarts, routeWitness);
 	}
 
 	private void planTerrain(ServerWorld world, long now, TerrainPlan frontWallPlan) {
