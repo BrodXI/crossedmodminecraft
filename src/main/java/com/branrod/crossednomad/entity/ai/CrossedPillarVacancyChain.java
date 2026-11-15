@@ -119,7 +119,7 @@ final class CrossedPillarVacancyChain {
             if (!(entity instanceof Crossed first) || !eligible(first, owner.getTarget().getUuid())) { continue; }
             List<Step> reverse = new ArrayList<>(MAX_STEPS);
             int[] visited = {0};
-            if (!findVacancy(world, first, base, owner.getTarget().getUuid(),
+            if (!findVacancy(world, first, base, owner.getBoundingBox(), owner.getTarget().getUuid(),
                     new HashSet<>(), reverse, visited)) { continue; }
             // One actor may not be assigned to two concurrent claimed actions.
             if (reverse.stream().anyMatch(step -> state.byActor.containsKey(step.actor()))) { continue; }
@@ -142,7 +142,8 @@ final class CrossedPillarVacancyChain {
      * At most 28 small local certificates per obstruction retry; this never
      * consumes, bypasses or changes the 4/32 planner/probe budgets.
      */
-    private static boolean findVacancy(ServerWorld world, Crossed actor, BlockPos base, UUID target,
+    private static boolean findVacancy(ServerWorld world, Crossed actor, BlockPos base,
+            Box builderBody, UUID target,
             Set<UUID> seen, List<Step> reverse, int[] visits) {
         if (seen.size() >= MAX_STEPS || visits[0]++ >= MAX_SEARCH_VISITS
                 || !seen.add(actor.getUuid()) || !eligible(actor, target)
@@ -160,6 +161,13 @@ final class CrossedPillarVacancyChain {
             Vec3d center = axisAlignedTarget(actor.getPos(), source, destination);
             Box end = body.offset(center.x - actor.getX(), center.y - actor.getY(),
                     center.z - actor.getZ());
+            // Endpoint queries catch the owner only at the destination. A
+            // recursive occupied-endpoint chain could previously plan a MOVE
+            // whose swept corridor hits the actual builder between endpoints,
+            // which the sole MOVE issuer correctly refused on every tick.
+            // Reject such impossible edges before spending more chain visits.
+            // Actual execution still certifies all live entities independently.
+            if (!hasSafeBuilderSweep(body, end, builderBody)) { continue; }
             List<Entity> atEnd = world.getOtherEntities(actor, end,
                     entity -> entity.isAlive() && entity.getBoundingBox().intersects(end));
             if (atEnd.isEmpty() && (reverse.size() > 0
@@ -184,7 +192,7 @@ final class CrossedPillarVacancyChain {
                 for (Entity occupied : atEnd) {
                     if (!(occupied instanceof Crossed other) || seen.contains(other.getUuid())
                             || !eligible(other, target)
-                            || !findVacancy(world, other, base, target, seen, reverse, visits)) {
+                            || !findVacancy(world, other, base, builderBody, target, seen, reverse, visits)) {
                         canVacateAll = false;
                         break;
                     }
@@ -201,6 +209,20 @@ final class CrossedPillarVacancyChain {
         }
         seen.remove(actor.getUuid());
         return false;
+    }
+
+    /**
+     * Planning-only early veto for the real, immobile claimed pillar builder.
+     * Match the MOVE issuer's contracted swept AABB and its strict separation
+     * exception. No world scan, new movement authority or collision bypass.
+     */
+    static boolean hasSafeBuilderSweep(Box from, Box to, Box builderBody) {
+        if (from == null || to == null || builderBody == null) { return false; }
+        Box tightFrom = from.contract(0.001D);
+        Box tightTo = to.contract(0.001D);
+        return !tightFrom.union(tightTo).intersects(builderBody)
+                || CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(
+                        tightFrom, tightTo, builderBody);
     }
 
     /** Pure bound used before any chunk read, entity query or clearance permit. */

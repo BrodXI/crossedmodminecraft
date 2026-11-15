@@ -66,6 +66,68 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void planTimeBuilderSweepRejectsWrongWayCardinalDespiteAnEmptyEndpoint() {
+        BlockPos base = new BlockPos(0, 64, 0);
+        Box builder = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        // The bystander is genuinely off-center inside the actual claim cube.
+        // Moving west clears the endpoint, but first penetrates the builder.
+        Box bystander = new Box(0.45D, 64D, 0.2D, 1.05D, 65.8D, 0.8D);
+        Vec3d actualPosition = bystander.getCenter();
+        Vec3d west = CrossedPillarVacancyChain.axisAlignedTarget(
+                actualPosition, base, base.west());
+        Box westEnd = bystander.offset(west.x - actualPosition.x, 0D, west.z - actualPosition.z);
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(base, base, base.west()));
+        assertTrue(bystander.intersects(builder), "this is a real, preexisting owner overlap");
+        assertFalse(westEnd.intersects(builder), "endpoint-only tests miss the unsafe swept path");
+        assertFalse(CrossedPillarVacancyChain.hasSafeBuilderSweep(bystander, westEnd, builder),
+                "do not issue a vacancy instruction that actual live MOVE must deny");
+    }
+
+    @Test
+    void planTimeBuilderSweepAllowsRealSeparationWithoutMakingTheBuilderMove() {
+        BlockPos base = new BlockPos(0, 64, 0);
+        Box builder = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        Box bystander = new Box(0.45D, 64D, 0.2D, 1.05D, 65.8D, 0.8D);
+        Vec3d current = bystander.getCenter();
+        Vec3d east = CrossedPillarVacancyChain.axisAlignedTarget(current, base, base.east());
+        Box eastEnd = bystander.offset(east.x - current.x, 0D, east.z - current.z);
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(base, base, base.east()));
+        assertFalse(eastEnd.intersects(builder));
+        assertTrue(CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(
+                bystander.contract(0.001D), eastEnd.contract(0.001D), builder),
+                "the same strict separation certificate must also hold in live MOVE");
+        assertTrue(CrossedPillarVacancyChain.hasSafeBuilderSweep(bystander, eastEnd, builder),
+                "a physically safe exit must not be lost while rejecting wrong-way moves");
+    }
+
+    @Test
+    void planTimeBuilderSweepRejectsNewSweptContactsAndPreservesParallelRoutes() {
+        Box bystander = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        Box future = bystander.offset(1D, 0D, 0D);
+        Box builderInCorridor = new Box(0.9D, 64D, 0.2D, 1.1D, 65.8D, 0.8D);
+        assertFalse(bystander.intersects(builderInCorridor));
+        assertFalse(future.intersects(builderInCorridor));
+        assertTrue(bystander.union(future).intersects(builderInCorridor));
+        assertFalse(CrossedPillarVacancyChain.hasSafeBuilderSweep(
+                bystander, future, builderInCorridor),
+                "a new swept collision cannot be legalized by a vacant endpoint");
+
+        Box builderBesideCorridor = builderInCorridor.offset(0D, 0D, 2D);
+        assertTrue(CrossedPillarVacancyChain.hasSafeBuilderSweep(
+                bystander, future, builderBesideCorridor),
+                "parallel cardinal movement must remain possible without new world probes");
+        assertFalse(CrossedPillarVacancyChain.hasSafeBuilderSweep(null, future, builderBesideCorridor));
+
+        // Preserve the same strict wrong-way rule on the north/south axis.
+        Box north = new Box(0.2D, 64D, 0.45D, 0.8D, 65.8D, 1.05D);
+        Box builder = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        assertFalse(CrossedPillarVacancyChain.hasSafeBuilderSweep(
+                north, north.offset(0D, 0D, -1D), builder));
+        assertTrue(CrossedPillarVacancyChain.hasSafeBuilderSweep(
+                north, north.offset(0D, 0D, 1D), builder));
+    }
+
+    @Test
     void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
         long obstructionStartedAt = 1_004L;
         long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;
