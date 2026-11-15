@@ -3505,6 +3505,15 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		if (order.moving() && !certifyPillarClearance(world, order.destination(), order.base(), true, true)) {
+			if (now % 10L == 0L
+					&& this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+				// Only report the existing live certificate's verdict; never spend
+				// extra physics probes or issue another MOVE for diagnostics.
+				CrossedNomad.LOGGER.info(
+						"[P43VacancyMoveDenied] tick={} actor={} base={} destination={} position={} body={} grounded={}",
+						now, this.mob.getUuid(), order.base(), order.destination(),
+						this.mob.getPos(), this.mob.getBoundingBox(), this.mob.isOnGround());
+			}
 			// The previous actor has not yet physically vacated, or the terrain
 			// changed. Stop any older command rather than continue into that body.
 			stopOwnedPath();

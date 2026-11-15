@@ -251,7 +251,14 @@ final class CrossedPillarVacancyChain {
         cleanup(state, world, now);
         Plan plan = state.byActor.get(actor.getUuid());
         if (plan == null) { return null; }
-        if (!valid(world, plan, now) || !eligible(actor, plan.target)) {
+        boolean planValid = valid(world, plan, now);
+        boolean actorEligible = eligible(actor, plan.target);
+        boolean trace = actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace");
+        if (!planValid || !actorEligible) {
+            if (trace) CrossedNomad.LOGGER.info(
+                    "[P43VacancyInvalid] tick={} owner={} actor={} base={} stage={}/{} valid={} eligible={} expiry={} pos={} body={}",
+                    now, plan.owner, actor.getUuid(), plan.base, plan.stage, plan.steps.size(),
+                    planValid, actorEligible, plan.expiry, actor.getPos(), actor.getBoundingBox());
             remove(state, plan);
             return null;
         }
@@ -270,11 +277,20 @@ final class CrossedPillarVacancyChain {
             if (actor.getPos().squaredDistanceTo(center) <= 0.09D
                     && !actor.getBoundingBox().intersects(new Box(step.source()))) {
                 plan.stage++;
-                if (actor.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+                if (trace) {
                     CrossedNomad.LOGGER.info("[P43VacancyProgress] tick={} owner={} actor={} finished={}/{} destination={}",
                             now, plan.owner, actor.getUuid(), plan.stage, plan.steps.size(), step.destination());
                 }
                 return new Instruction(plan.base, step.destination(), false);
+            }
+            if (trace && now % 10L == 0L) {
+                CrossedNomad.LOGGER.info(
+                        "[P43VacancyWait] tick={} owner={} actor={} stage={}/{} expiry={} source={} destination={} actualBlock={} actualPos={} bodyOverSource={} bodyOverClaim={} destinationDistanceSquared={} grounded={}",
+                        now, plan.owner, actor.getUuid(), plan.stage + 1, plan.steps.size(), plan.expiry,
+                        step.source(), step.destination(), actor.getBlockPos(), actor.getPos(),
+                        actor.getBoundingBox().intersects(new Box(step.source())),
+                        actor.getBoundingBox().intersects(new Box(plan.base).expand(0.02D)),
+                        actor.getPos().squaredDistanceTo(center), actor.isOnGround());
             }
             return new Instruction(plan.base, step.destination(), true);
         }
