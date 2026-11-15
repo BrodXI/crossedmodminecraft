@@ -98,8 +98,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final int TERMINAL_EDGE_HOLD_TICKS = 80;
 	private static final double TERMINAL_EDGE_HOLD_RADIUS_SQUARED = 4.0D;
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
-	/** Only one same-player Named vertical step may survive modest canopy-runner motion. */
-	private static final double RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED = 16.0D;
+	/** An exact active PILLAR_UP may survive eight blocks of same-player motion, covering the fixed 90-tick obstruction window. */
+	private static final double RETAINED_NAMED_ACTIVE_PILLAR_TARGET_DRIFT_SQUARED = 64.0D;
+	/** Lateral PLACE_STEP retention remains bounded to four blocks. */
+	private static final double RETAINED_NAMED_STEP_TARGET_DRIFT_SQUARED = 16.0D;
 	private static final double RETAINED_NAMED_PILLAR_TARGET_FROM_SOURCE_SQUARED = 100.0D;
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
 	/** The exact new step must be physically reached soon; it is not a permanent goal. */
@@ -3110,11 +3112,19 @@ public final class CrossedTraversalGoal extends Goal {
 					|| current.getY() < action.standPos().getY() + 2
 					|| Math.abs(current.getY() - planned.getY()) > 2
 					|| horizontalDistanceSquared(planned, current)
-							> RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+							> RETAINED_NAMED_ACTIVE_PILLAR_TARGET_DRIFT_SQUARED
 					|| horizontalDistanceSquared(action.sourcePos(), current)
 							> RETAINED_NAMED_PILLAR_TARGET_FROM_SOURCE_SQUARED) {
 				return false;
 			}
+				long plannedDx = (long) planned.getX() - action.sourcePos().getX();
+				long plannedDz = (long) planned.getZ() - action.sourcePos().getZ();
+				long currentDx = (long) current.getX() - action.sourcePos().getX();
+				long currentDz = (long) current.getZ() - action.sourcePos().getZ();
+				if ((plannedDx != 0L || plannedDz != 0L)
+						&& plannedDx * currentDx + plannedDz * currentDz <= 0L) {
+					return false;
+				}
 			return action.standPos().getSquaredDistance(current)
 					< action.sourcePos().getSquaredDistance(current);
 		}
@@ -3145,7 +3155,7 @@ public final class CrossedTraversalGoal extends Goal {
 					|| current.getY() < action.standPos().getY() + 2
 					|| Math.abs(current.getY() - planned.getY()) > 2
 					|| horizontalDistanceSquared(planned, current)
-							> RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+							> RETAINED_NAMED_STEP_TARGET_DRIFT_SQUARED
 					|| horizontalDistanceSquared(action.sourcePos(), current)
 							> RETAINED_NAMED_PILLAR_TARGET_FROM_SOURCE_SQUARED) {
 				return false;
@@ -3222,7 +3232,7 @@ public final class CrossedTraversalGoal extends Goal {
 				|| planned.getY() < action.standPos().getY() + 2
 				|| current.getY() < action.standPos().getY() + 2
 				|| Math.abs(current.getY() - planned.getY()) > 2
-				|| horizontalDistanceSquared(planned, current) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED) {
+				|| horizontalDistanceSquared(planned, current) > RETAINED_NAMED_ACTIVE_PILLAR_TARGET_DRIFT_SQUARED) {
 			return false;
 		}
 		// Do not keep a distant ascent after a reversal across its source.
@@ -4568,7 +4578,7 @@ public final class CrossedTraversalGoal extends Goal {
 				|| horizontalDistanceSquared(source, actor) > 2.0D
 				|| horizontalDistanceSquared(stand, actor) > 2.0D
 				|| planned.getY() < stand.getY() + 2 || player.getY() < stand.getY() + 2
-				|| horizontalDistanceSquared(planned, player) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+				|| horizontalDistanceSquared(planned, player) > RETAINED_NAMED_STEP_TARGET_DRIFT_SQUARED
 				|| Math.abs(planned.getY() - player.getY()) > 2) {
 			return false;
 		}

@@ -1853,7 +1853,13 @@ final class CrossedTerrainActionExecutor {
 				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
 					beginPillarObstruction(now);
 					if (now % 10L == 0L) { traceP43Pillar("physical-base-occupied", now); }
-					CrossedPillarVacancyChain.onPhysicalPillarObstruction(this.mob, base, now);
+					if (CrossedPillarVacancyChain.onPhysicalPillarObstruction(this.mob, base, now)) {
+						// Three consecutive, identical bounded searches found no legal
+						// same-feet-Y cardinal chain. Retire only this exact PILLAR_UP
+						// action; the Goal resumes ordinary pursuit and replanning.
+						traceP43Pillar("no-safe-vacancy-yield", now);
+						invalidatePlan(ActionInvalidation.NO_PROGRESS, now);
+					}
 					return;
 				}
 				// Takeoff is the atomic commitment boundary for a pillar. Reaching this

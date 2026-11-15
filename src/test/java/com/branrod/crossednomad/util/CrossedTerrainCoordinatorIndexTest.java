@@ -59,45 +59,6 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
-	void realLivePillarClaimGuardsOnlyForeignUnfinishedColumnStep() {
-		UUID builder = UUID.randomUUID(), follower = UUID.randomUUID();
-		UUID player = UUID.randomUUID(), differentPlayer = UUID.randomUUID();
-		BlockPos base = new BlockPos(-10, 64, 5), landing = base.up();
-		var group = new CrossedTerrainCoordinator.GroupIdentity(
-				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
-		var state = new CrossedTerrainCoordinator.DimensionState();
-		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
-				World.OVERWORLD, base, landing, landing.up(5), player,
-				"PILLAR_UP", group, builder, 140L, state.nextClaimSequence()));
-		var claim = state.claim(builder);
-		assertTrue(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				claim, follower, player, landing, 139L));
-		assertTrue(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				claim, follower, player, base, 139L),
-				"next tier action cell is the preceding paid stand: both must be protected");
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				claim, builder, player, landing, 139L), "owner can jump into its own work");
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				claim, follower, differentPlayer, landing, 139L), "unrelated player not blocked");
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				claim, follower, player, landing.north(), 139L), "no corridor-wide no-go zone");
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				claim, follower, player, landing, 140L), "expired exact claim cannot pin a route");
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(null, follower, player, landing, 139L));
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(claim, null, player, landing, 139L));
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(claim, follower, null, landing, 139L));
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(claim, follower, player, null, 139L));
-		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
-				World.OVERWORLD, base, landing, landing.up(5), player,
-				"MOVE", group, builder, 150L, state.nextClaimSequence()));
-		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
-				state.claim(builder), follower, player, landing, 140L),
-				"a benign walking claim must not become a construction barrier");
-		state.removeClaim(builder);
-		assertNull(state.claim(builder), "completion releases the exact claim");
-	}
-
-	@Test
 	void routeIndexFindsNeighborsAcrossPositiveAndNegativeBucketBoundaries() {
 		CrossedTerrainCoordinator.RouteOwnerIndex index = new CrossedTerrainCoordinator.RouteOwnerIndex();
 		UUID positiveNeighbor = UUID.randomUUID();

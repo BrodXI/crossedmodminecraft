@@ -32,6 +32,7 @@ final class CrossedPillarVacancyChain {
     private static final int MAX_SEARCH_VISITS = 28;
     private static final int MAX_TOTAL_COORDINATED_ACTORS = 12;
     private static final int RETRY_TICKS = 10;
+    private static final int NO_SAFE_SEARCHES_BEFORE_YIELD = 3;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
     // A persistently denied physical MOVE is not a usable vacancy plan.
     // Never try to drive through it or consume the remainder of a 42-tick
@@ -42,6 +43,8 @@ final class CrossedPillarVacancyChain {
     // Keep its exact pillar action alive through that lease and one full
     // replacement lease; the generic 45-tick action wait ended only 3 ticks
     // after the first 42-tick vacancy lease expired.
+    // This 90-tick ceiling may be shortened only by three identical bounded
+    // searches proving that the exact obstruction has no legal vacancy chain.
     static final long PILLAR_OBSTRUCTION_WAIT_TICKS = LEASE_TICKS * 2L + 6L;
     private static final Direction[] CARDINAL = {
             Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST };
@@ -56,6 +59,14 @@ final class CrossedPillarVacancyChain {
         }
         @Override public String toString() {
             return "Step[actor=" + actor + ", source=" + source + ", destination=" + destination + "]";
+        }
+    }
+    /** Consecutive complete bounded searches for the same exact blocked claim. */
+    record NoSafeWitness(BlockPos base, long claimSequence, Set<UUID> blockers,
+            long firstAt, long lastAt, int searches) {
+        NoSafeWitness {
+            base = base.toImmutable();
+            blockers = Set.copyOf(blockers);
         }
     }
     /** Deferred, already scanned physical dependency. Never a MOVE permit. */
@@ -99,6 +110,7 @@ final class CrossedPillarVacancyChain {
         final Map<UUID, Plan> byOwner = new HashMap<>();
         final Map<UUID, Plan> byActor = new HashMap<>();
         final Map<UUID, Long> nextSearchByOwner = new HashMap<>();
+        final Map<UUID, NoSafeWitness> noSafeByOwner = new HashMap<>();
         long tick = Long.MIN_VALUE;
         long lastCleanupAt = Long.MIN_VALUE;
         int searches;
@@ -122,22 +134,49 @@ final class CrossedPillarVacancyChain {
                 state == null ? 0 : state.searches);
     }
 
+    /**
+     * Record only a completed bounded search that found no legal physical chain.
+     * A changed base, claim sequence, blocker set, or long retry gap starts a
+     * new witness. Skipped searches and assigned chains must never advance it.
+     */
+    static NoSafeWitness observeNoSafeSearch(NoSafeWitness previous, BlockPos base,
+            long claimSequence, Set<UUID> blockers, long now) {
+        if (base == null || blockers == null || blockers.isEmpty()) { return null; }
+        if (previous != null && previous.base().equals(base)
+                && previous.claimSequence() == claimSequence
+                && previous.blockers().equals(blockers)
+                && now > previous.lastAt()
+                && now - previous.lastAt() <= RETRY_TICKS * 2L) {
+            return new NoSafeWitness(base, claimSequence, blockers,
+                    previous.firstAt(), now, previous.searches() + 1);
+        }
+        return new NoSafeWitness(base, claimSequence, blockers, now, now, 1);
+    }
+
+    static boolean isUnresolvableNoSafeSearch(NoSafeWitness witness, long now) {
+        return witness != null && witness.searches() >= NO_SAFE_SEARCHES_BEFORE_YIELD
+                && now >= witness.lastAt()
+                && now - witness.firstAt() >= (NO_SAFE_SEARCHES_BEFORE_YIELD - 1L) * RETRY_TICKS;
+    }
+
     /** Called only after the executor's real same-block placement-occupancy veto. */
-    static synchronized void onPhysicalPillarObstruction(Crossed owner, BlockPos base, long now) {
+    static synchronized boolean onPhysicalPillarObstruction(Crossed owner, BlockPos base, long now) {
         if (!(owner.getWorld() instanceof ServerWorld world) || owner.getTarget() == null
                 || !owner.isValidLiveTarget(owner.getTarget())) {
             traceSkippedObstruction(owner, base, now, "no-live-target-or-world", null);
-            return;
+            return false;
         }
         CrossedTerrainCoordinator.PillarClearance claim =
                 CrossedTerrainCoordinator.liveExactPillarClaim(owner, base);
         boolean trace = owner.getCommandTags().contains("crossed_nomad.p43_vacancy_trace");
+        State existingState = STATES.get(world.getServer());
         if (claim == null) {
+            if (existingState != null) { existingState.noSafeByOwner.remove(owner.getUuid()); }
             if (trace && now % 40L == 0L) CrossedNomad.LOGGER.info(
                     "[P43VacancyPlan] tick={} owner={} base={} status=no-exact-claim detail={}",
                     now, owner.getUuid(), base,
                     CrossedTerrainCoordinator.debugExactPillarClaimLoss(owner, base));
-            return;
+            return false;
         }
         State state = STATES.computeIfAbsent(world.getServer(), ignored -> new State());
         cleanup(state, world, now);
@@ -150,19 +189,20 @@ final class CrossedPillarVacancyChain {
             if (hasUnfinishedLeasedMovement(valid(world, existing, now),
                     existing.stage, existing.steps.size())) {
                 traceSkippedObstruction(owner, base, now, "unfinished-owner-lease", state);
-                return;
+                return false;
             }
             remove(state, existing);
         }
         // A newly claimed builder cannot also remain a mover in an unrelated
         // live clearance lease, even when both pillar regions are disjoint.
         if (state.byActor.containsKey(owner.getUuid())) {
+            state.noSafeByOwner.remove(owner.getUuid());
             traceSkippedObstruction(owner, base, now, "owner-already-moving", state);
-            return;
+            return false;
         }
         if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) {
             traceSkippedObstruction(owner, base, now, "search-cooldown", state);
-            return;
+            return false;
         }
         // Adjacent builders chasing the same player must not enlist one another
         // into opposing physical vacancy chains. Truly distant pillars are a
@@ -173,8 +213,9 @@ final class CrossedPillarVacancyChain {
         for (Plan active : state.byOwner.values()) {
             if (active.target.equals(owner.getTarget().getUuid()) && valid(world, active, now)
                     && !spatiallyIndependentPillarClaims(active.base, base)) {
+                state.noSafeByOwner.remove(owner.getUuid());
                 traceSkippedObstruction(owner, base, now, "conflicting-active-lease", state);
-                return;
+                return false;
             }
         }
         // Multiple geographically independent leases still count against the
@@ -182,13 +223,14 @@ final class CrossedPillarVacancyChain {
         // body or search an unbounded number of alternate actors.
         if (!hasAggregateVacancyCapacity(
                 state.byOwner.size() + state.byActor.size(), 2)) {
+            state.noSafeByOwner.remove(owner.getUuid());
             traceSkippedObstruction(owner, base, now, "aggregate-12-cap", state);
-            return;
+            return false;
         }
         if (state.tick != now) { state.tick = now; state.searches = 0; }
         if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) {
             traceSkippedObstruction(owner, base, now, "per-tick-search-cap", state);
-            return;
+            return false;
         }
         state.nextSearchByOwner.put(owner.getUuid(), now + RETRY_TICKS);
 
@@ -197,6 +239,10 @@ final class CrossedPillarVacancyChain {
         Box placement = new Box(base);
         List<Entity> blocking = world.getOtherEntities(owner, placement,
                 entity -> entity.isAlive() && entity.getBoundingBox().intersects(placement));
+        if (blocking.isEmpty()) {
+            state.noSafeByOwner.remove(owner.getUuid());
+            return false;
+        }
         // The physical placement cube can contain multiple original bodies.
         // Clearing only the first one repeatedly consumed an entire leased
         // turn while the builder's same claimed cell stayed blocked by the
@@ -228,18 +274,38 @@ final class CrossedPillarVacancyChain {
                 coveredBlockers++;
             }
         }
-        if (!reverse.isEmpty()
-                && hasAggregateVacancyCapacity(
-                        state.byOwner.size() + state.byActor.size(), reverse.size() + 1)
-                && reverse.stream().noneMatch(step -> state.byActor.containsKey(step.actor()))) {
-            Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
-                    claim.sequence(), now + LEASE_TICKS, reverse);
-            state.byOwner.put(plan.owner, plan);
-            for (Step step : reverse) { state.byActor.put(step.actor(), plan); }
+        if (!reverse.isEmpty()) {
+            if (hasAggregateVacancyCapacity(
+                    state.byOwner.size() + state.byActor.size(), reverse.size() + 1)
+                    && reverse.stream().noneMatch(step -> state.byActor.containsKey(step.actor()))) {
+                Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
+                        claim.sequence(), now + LEASE_TICKS, reverse);
+                state.byOwner.put(plan.owner, plan);
+                for (Step step : reverse) { state.byActor.put(step.actor(), plan); }
+                state.noSafeByOwner.remove(owner.getUuid());
+                if (trace) CrossedNomad.LOGGER.info(
+                        "[P43VacancyPlan] tick={} owner={} base={} status=assigned blockers={} coveredBlockers={} visits={} steps={}",
+                        now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0], reverse);
+                return false;
+            }
+            state.noSafeByOwner.remove(owner.getUuid());
+            traceSkippedObstruction(owner, base, now, "vacancy-capacity-or-actor-lease", state);
+            return false;
+        }
+
+        Set<UUID> blockerIds = new HashSet<>(blocking.size());
+        for (Entity blocked : blocking) { blockerIds.add(blocked.getUuid()); }
+        NoSafeWitness witness = observeNoSafeSearch(
+                state.noSafeByOwner.get(owner.getUuid()), base, claim.sequence(), blockerIds, now);
+        state.noSafeByOwner.put(owner.getUuid(), witness);
+        if (isUnresolvableNoSafeSearch(witness, now)) {
+            state.noSafeByOwner.remove(owner.getUuid());
+            state.nextSearchByOwner.remove(owner.getUuid());
             if (trace) CrossedNomad.LOGGER.info(
-                    "[P43VacancyPlan] tick={} owner={} base={} status=assigned blockers={} coveredBlockers={} visits={} steps={}",
-                    now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0], reverse);
-            return;
+                    "[P43VacancyFallback] tick={} owner={} base={} claimSequence={} searches={} elapsed={} blockers={}",
+                    now, owner.getUuid(), base, claim.sequence(), witness.searches(),
+                    now - witness.firstAt(), blockerIds);
+            return true;
         }
         if (trace) {
             StringBuilder observed = new StringBuilder(96);
@@ -256,6 +322,7 @@ final class CrossedPillarVacancyChain {
                     now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0],
                     java.util.Arrays.toString(rejected), observed);
         }
+        return false;
     }
 
     /**
@@ -699,6 +766,8 @@ final class CrossedPillarVacancyChain {
         if (!(actor.getWorld() instanceof ServerWorld world)) { return; }
         State state = STATES.get(world.getServer());
         if (state == null) { return; }
+        state.noSafeByOwner.remove(actor.getUuid());
+        state.nextSearchByOwner.remove(actor.getUuid());
         Plan plan = state.byActor.get(actor.getUuid());
         if (plan != null) { remove(state, plan); }
     }

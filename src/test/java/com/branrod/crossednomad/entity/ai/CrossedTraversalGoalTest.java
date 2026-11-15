@@ -657,11 +657,11 @@ final class CrossedTraversalGoalTest {
 				planned, planned.south(2), pillar),
 				"two-block canopy runner drift must not abort the exact vertical step during centering");
 		assertTrue(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
-				planned, planned.south(4), pillar),
-				"one bounded vertical step remains relevant for at most four blocks of canopy drift");
+				planned, planned.south(8), pillar),
+				"the exact pillar action survives the full bounded 90-tick obstruction window");
 		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
-				planned, planned.south(5), pillar),
-				"a five-block shift is not justified by the observed two-block centering drift");
+				planned, planned.south(9), pillar),
+				"a nine-block shift leaves the exact pillar's bounded relevance envelope");
 		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
 				planned, planned.south(9), pillar), "a player leaving the canopy region retires the pillar");
 		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
@@ -676,6 +676,14 @@ final class CrossedTraversalGoalTest {
 				planned, planned.south(2),
 						action(ActionType.PILLAR_UP, source, source, source.east().up())),
 				"nonvertical or malformed pillar geometry is never retained");
+		BlockPos eastSource = new BlockPos(0, 64, 0);
+		TerrainAction eastPillar = action(ActionType.PILLAR_UP, eastSource, eastSource, eastSource.up());
+		BlockPos eastPlanned = new BlockPos(4, 72, 0);
+		assertTrue(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				eastPlanned, eastPlanned.east(4), eastPillar));
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(
+				eastPlanned, new BlockPos(-1, 72, 0), eastPillar),
+				"a target reversing behind the exact pillar source retires the old ascent");
 	}
 
 	@Test
@@ -687,8 +695,8 @@ final class CrossedTraversalGoalTest {
 		assertFalse(CrossedTraversalGoal.locallyRelevantConstructionDestination(planned, drift, pillar));
 		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(planned, drift, pillar));
 		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift, pillar));
-		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(4), pillar));
-		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(5), pillar));
+		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(8), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(9), pillar));
 		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.down(5), pillar));
 		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, source.west().up(7), pillar));
 		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift,

@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,48 @@ import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarVacancyChainTest {
+    @Test
+    void onlyThreeConsecutiveIdenticalBoundedNoSafeSearchesRetireTheExactPillarAction() {
+        BlockPos base = new BlockPos(12, -58, 34);
+        UUID blocker = new UUID(0L, 101L);
+        UUID replacementBlocker = new UUID(0L, 102L);
+
+        var first = CrossedPillarVacancyChain.observeNoSafeSearch(
+                null, base, 7L, Set.of(blocker), 100L);
+        assertEquals(1, first.searches());
+        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(first, 100L));
+
+        var second = CrossedPillarVacancyChain.observeNoSafeSearch(
+                first, base, 7L, Set.of(blocker), 110L);
+        assertEquals(2, second.searches());
+        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(second, 110L));
+
+        var third = CrossedPillarVacancyChain.observeNoSafeSearch(
+                second, base, 7L, Set.of(blocker), 120L);
+        assertEquals(3, third.searches());
+        assertTrue(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(third, 120L));
+
+        var changedBlocker = CrossedPillarVacancyChain.observeNoSafeSearch(
+                third, base, 7L, Set.of(replacementBlocker), 130L);
+        assertEquals(1, changedBlocker.searches(), "a different real blocker starts a new witness");
+        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(changedBlocker, 130L));
+
+        var changedClaim = CrossedPillarVacancyChain.observeNoSafeSearch(
+                third, base, 8L, Set.of(blocker), 130L);
+        assertEquals(1, changedClaim.searches(), "a replacement live claim starts a new witness");
+
+        var changedBase = CrossedPillarVacancyChain.observeNoSafeSearch(
+                third, base.east(), 7L, Set.of(blocker), 130L);
+        assertEquals(1, changedBase.searches(), "a different pillar cube starts a new witness");
+
+        var staleGap = CrossedPillarVacancyChain.observeNoSafeSearch(
+                third, base, 7L, Set.of(blocker), 150L);
+        assertEquals(1, staleGap.searches(), "a gap beyond two retry intervals breaks consecutiveness");
+        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(staleGap, 150L));
+        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(third, 119L),
+                "clock rollback cannot retire a construction action");
+    }
+
     @Test
     void completedPhysicalVacancyCannotBlockRenewedRealPillarObstructionUntilLeaseExpiry() {
         assertTrue(CrossedPillarVacancyChain.hasUnfinishedLeasedMovement(true, 1, 4),
