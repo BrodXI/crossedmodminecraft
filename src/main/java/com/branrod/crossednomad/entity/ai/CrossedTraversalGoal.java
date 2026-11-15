@@ -4140,16 +4140,20 @@ public final class CrossedTraversalGoal extends Goal {
 				// because that timer elapsed. Give the regular terrain planner up to
 				// two actual failed attempts to find an upper continuation; then allow
 				// the natural detour again, avoiding a permanent no-exit perch lock.
-				boolean onOwnPaidPerch = (actor.equals(this.recentlyGainedStand)
+				// Cheap geometry/failed-planner gate FIRST. Only a lower-only
+				// incomplete partial can justify revalidating the live full-body
+				// support; normal path probes incur no extra world shape reads.
+				boolean paidPerchDescent = lowerPartialAbandonsLivePaidPerch(actor,
+						destination.position(), terminal, maxRemainingY,
+						this.failedTerrainPlanAttempts);
+				boolean onOwnPaidPerch = paidPerchDescent && (actor.equals(this.recentlyGainedStand)
 						&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
 						|| actor.equals(this.retainedPillarStand)
 						&& sameRetainedPillarObjective(this.retainedPillarObjective, destination))
 						&& world.isChunkLoaded(new ChunkPos(actor.down()).toLong())
 						&& world.getBlockState(actor.down()).isOf(Blocks.COBBLESTONE)
 						&& isSafeParkourStand(world, actor);
-				boolean abandonsLivePaidPerch = onOwnPaidPerch
-						&& lowerPartialAbandonsLivePaidPerch(actor, destination.position(), terminal,
-								maxRemainingY, this.failedTerrainPlanAttempts);
+				boolean abandonsLivePaidPerch = onOwnPaidPerch;
 				if (abandonsBuiltStep || abandonsOwnedUpperSpur || abandonsLivePaidPerch) {
 				BlockPos gained = abandonsOwnedUpperSpur
 						? this.postStepSpurLandedStand : this.recentlyGainedStand;
