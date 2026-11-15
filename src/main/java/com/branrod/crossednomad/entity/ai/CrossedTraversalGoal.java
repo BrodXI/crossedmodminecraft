@@ -1209,6 +1209,23 @@ public final class CrossedTraversalGoal extends Goal {
 									remainingNaturalRouteCells(fresh));
 					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
+						// Passive fresh-probe classification witness: use only the
+						// already admitted vanilla Path and existing decision booleans.
+						// The tag is limited to the isolated physical research fixture.
+						if (now % 40L < 10L
+								&& this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
+							CrossedNomad.LOGGER.info(
+									"[P43FreshProbe] tick={} mob={} actor={} target={} probe={} complete={} liveComplete={} "
+											+ "partial={} exhausted={} pathReach={} pathNodes={} end={} maxPathY={} "
+											+ "watchTracking={} escalationBefore={} pendingAction={}",
+									now, this.mob.getId(), this.mob.getPos(), next.position(), this.lastProbe,
+									complete, liveComplete, usefulPartial, exhaustedFrontier,
+									fresh != null && fresh.reachesTarget(), fresh == null ? 0 : fresh.getLength(),
+									fresh == null || fresh.getEnd() == null ? null : fresh.getEnd().getBlockPos(),
+									fresh == null ? Integer.MIN_VALUE : highestRemainingPathNodeY(fresh),
+									this.elevatedPartialStallWatch.isTracking(), this.escalation.isConfirmed(),
+									this.pendingAction);
+						}
 				if (continuationPartial) {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
