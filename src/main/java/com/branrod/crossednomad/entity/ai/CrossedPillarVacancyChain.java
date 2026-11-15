@@ -43,7 +43,12 @@ final class CrossedPillarVacancyChain {
     private static final Map<MinecraftServer, State> STATES = new WeakHashMap<>();
 
     record Instruction(BlockPos base, BlockPos source, BlockPos destination, boolean moving) {}
-    private record Step(UUID actor, BlockPos source, BlockPos destination) {}
+    /** End body is a planning-only reservation, never physical proof of arrival. */
+    record Step(UUID actor, BlockPos source, BlockPos destination, Box projectedBody) {
+        @Override public String toString() {
+            return "Step[actor=" + actor + ", source=" + source + ", destination=" + destination + "]";
+        }
+    }
 
     private static final class Plan {
         final UUID owner;
@@ -115,27 +120,46 @@ final class CrossedPillarVacancyChain {
         Box placement = new Box(base);
         List<Entity> blocking = world.getOtherEntities(owner, placement,
                 entity -> entity.isAlive() && entity.getBoundingBox().intersects(placement));
+        // The physical placement cube can contain multiple original bodies.
+        // Clearing only the first one repeatedly consumed an entire leased
+        // turn while the builder's same claimed cell stayed blocked by the
+        // others. Accumulate independently certified, ordered moves for as
+        // many of the ACTUAL present blockers as four bodies / 28 search
+        // visits allow. Each subsequent root is checked against the predicted
+        // endpoints of already queued outer stages. No actor moves until the
+        // Goal rechecks the exact live claim and every preceding real stage.
+        List<Step> reverse = new ArrayList<>(MAX_STEPS);
+        Set<UUID> seen = new HashSet<>();
+        int[] visits = {0};
+        int coveredBlockers = 0;
         for (Entity entity : blocking) {
-            if (!(entity instanceof Crossed first) || !eligible(first, owner.getTarget().getUuid())) { continue; }
-            List<Step> reverse = new ArrayList<>(MAX_STEPS);
-            int[] visited = {0};
-            if (!findVacancy(world, first, base, owner.getUuid(), owner.getBoundingBox(),
-                    owner.getTarget().getUuid(),
-                    new HashSet<>(), reverse, visited)) { continue; }
-            // One actor may not be assigned to two concurrent claimed actions.
-            if (reverse.stream().anyMatch(step -> state.byActor.containsKey(step.actor()))) { continue; }
+            if (!(entity instanceof Crossed first) || !eligible(first, owner.getTarget().getUuid())) {
+                continue;
+            }
+            if (seen.contains(first.getUuid())) {
+                coveredBlockers++;
+                continue;
+            }
+            if (reverse.size() >= MAX_STEPS || visits[0] >= MAX_SEARCH_VISITS) { break; }
+            if (findVacancy(world, first, base, owner.getUuid(), owner.getBoundingBox(),
+                    owner.getTarget().getUuid(), seen, reverse, visits)) {
+                coveredBlockers++;
+            }
+        }
+        if (!reverse.isEmpty()
+                && reverse.stream().noneMatch(step -> state.byActor.containsKey(step.actor()))) {
             Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
                     claim.sequence(), now + LEASE_TICKS, reverse);
             state.byOwner.put(plan.owner, plan);
             for (Step step : reverse) { state.byActor.put(step.actor(), plan); }
             if (trace) CrossedNomad.LOGGER.info(
-                    "[P43VacancyPlan] tick={} owner={} base={} status=assigned blockers={} steps={}",
-                    now, owner.getUuid(), base, blocking.size(), reverse);
+                    "[P43VacancyPlan] tick={} owner={} base={} status=assigned blockers={} coveredBlockers={} visits={} steps={}",
+                    now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0], reverse);
             return;
         }
         if (trace && now % 20L == 0L) CrossedNomad.LOGGER.info(
-                "[P43VacancyPlan] tick={} owner={} base={} status=no-safe-chain blockers={}",
-                now, owner.getUuid(), base, blocking.size());
+                "[P43VacancyPlan] tick={} owner={} base={} status=no-safe-chain blockers={} coveredBlockers={} visits={}",
+                now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0]);
     }
 
     /**
@@ -177,6 +201,7 @@ final class CrossedPillarVacancyChain {
             Box tightFrom = body.contract(0.001D);
             Box tightEnd = end.contract(0.001D);
             Box swept = tightFrom.union(tightEnd);
+            if (!priorProjectedStagesClear(tightFrom, tightEnd, reverse)) { continue; }
             List<Entity> obstructing = new ArrayList<>(2);
             for (Entity other : world.getOtherEntities(actor, swept,
                     entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
@@ -199,7 +224,7 @@ final class CrossedPillarVacancyChain {
                     && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
                 // Two branches can see the same empty cell before either moves.
                 // One actual vacant staging space can be reserved only once.
-                reverse.add(new Step(actor.getUuid(), source, destination));
+                reverse.add(new Step(actor.getUuid(), source, destination, end));
                 return true;
             }
             // A swept blocker, whether on the endpoint or between centers,
@@ -222,7 +247,7 @@ final class CrossedPillarVacancyChain {
                 }
                 if (canVacateAll && reverse.size() < MAX_STEPS
                         && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
-                    reverse.add(new Step(actor.getUuid(), source, destination));
+                    reverse.add(new Step(actor.getUuid(), source, destination, end));
                     return true;
                 }
                 while (reverse.size() > prior) { reverse.remove(reverse.size() - 1); }
@@ -240,12 +265,32 @@ final class CrossedPillarVacancyChain {
     private static Box projectedEarlierVacancyBody(Entity actor, List<Step> reverse) {
         for (Step step : reverse) {
             if (!step.actor().equals(actor.getUuid())) { continue; }
-            if (!actor.getBlockPos().equals(step.source())) { return actor.getBoundingBox(); }
-            Vec3d end = axisAlignedTarget(actor.getPos(), step.source(), step.destination());
-            return actor.getBoundingBox().offset(end.x - actor.getX(), end.y - actor.getY(),
-                    end.z - actor.getZ());
+            return step.projectedBody();
         }
         return null;
+    }
+
+    /** A prior mover presently outside the sweep could still be scheduled to
+     * step INTO it. Such a chain would deadlock after the preceding stage.
+     * All future bodies are already known; at most four immutable box tests,
+     * no additional entity lookup or world query. */
+    static boolean priorProjectedStagesClear(Box from, Box to, List<Step> prior) {
+        if (from == null || to == null || prior == null) { return false; }
+        for (Step stage : prior) {
+            if (!scheduledBodyPermitsSweep(from, to, stage.projectedBody())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Match the live MOVE rule even after a predecessor physically vacates:
+     * its destination can only stay touching a later mover if that mover's
+     * body already overlaps it and moves strictly away, never through it. */
+    private static boolean scheduledBodyPermitsSweep(Box from, Box to, Box earlierFuture) {
+        if (from == null || to == null || earlierFuture == null) { return false; }
+        return !from.union(to).intersects(earlierFuture)
+                || CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(from, to, earlierFuture);
     }
 
     /** Pure collision predicate matching the Goal's swept contact semantics.
@@ -256,7 +301,9 @@ final class CrossedPillarVacancyChain {
             Box other, Box scheduledFuture) {
         if (tightFrom == null || tightEnd == null || other == null) { return false; }
         Box swept = tightFrom.union(tightEnd);
-        if (scheduledFuture != null) { return !swept.intersects(scheduledFuture); }
+        if (scheduledFuture != null) {
+            return scheduledBodyPermitsSweep(tightFrom, tightEnd, scheduledFuture);
+        }
         return !swept.intersects(other)
                 || CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(
                         tightFrom, tightEnd, other);

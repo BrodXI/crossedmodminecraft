@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
+import java.util.UUID;
+
 import org.junit.jupiter.api.Test;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -164,6 +167,62 @@ final class CrossedPillarVacancyChainTest {
                 "an unapproved vertical displacement cannot claim a separating cardinal vacancy");
         assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(null,
                 bystander, builder, null), "missing physical bodies never authorize progress");
+    }
+
+    @Test
+    void multipleRealClaimBlockersCanReserveDistinctPhysicalStagesWithoutFabricatingVacancy() {
+        BlockPos base = new BlockPos(0, 64, 0);
+        Box left = new Box(0.05D, 64D, 0.2D, 0.65D, 65.8D, 0.8D);
+        Box right = new Box(0.55D, 64D, 0.2D, 1.15D, 65.8D, 0.8D);
+        Box leftEnd = left.offset(-1.0D, 0D, 0D);
+        Box rightEnd = right.offset(1.0D, 0D, 0D);
+        var first = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 1L), base, base.west(), leftEnd);
+        var second = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 2L), base, base.east(), rightEnd);
+        assertTrue(left.intersects(new Box(base)) && right.intersects(new Box(base)),
+                "both original blockers occupy the same real placement cube");
+        assertTrue(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                right.contract(0.001D), rightEnd.contract(0.001D), List.of(first)),
+                "the next genuine blocker may be scheduled after an independently supported first exit");
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(base, first.source(), first.destination()));
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(base, second.source(), second.destination()));
+        assertFalse(CrossedPillarVacancyChain.physicallyVacatedStep(
+                left, base, true, first.source(), first.destination(), base),
+                "no stage is complete merely because a future AABB was reserved");
+        assertTrue(CrossedPillarVacancyChain.physicallyVacatedStep(
+                leftEnd, base.west(), true, first.source(), first.destination(), base));
+        assertTrue(CrossedPillarVacancyChain.physicallyVacatedStep(
+                rightEnd, base.east(), true, second.source(), second.destination(), base));
+        assertFalse(CrossedPillarVacancyChain.physicallyVacatedStep(
+                rightEnd, base.east(), false, second.source(), second.destination(), base));
+    }
+
+    @Test
+    void plannedFirstStageCannotMoveIntoLaterStagesSweptBodyEvenFromOutsideIt() {
+        BlockPos source = new BlockPos(0, 64, 1);
+        Box secondBody = new Box(0.2D, 64D, 1.2D, 0.8D, 65.8D, 1.8D);
+        Box secondEnd = secondBody.offset(1D, 0D, 0D);
+        // First mover's current body is entirely outside the second one's
+        // corridor, but its RESERVED future body would enter the corridor.
+        Box outerCurrent = new Box(1.2D, 64D, 2.2D, 1.8D, 65.8D, 2.8D);
+        Box futureInside = outerCurrent.offset(0D, 0D, -1D);
+        assertFalse(secondBody.union(secondEnd).intersects(outerCurrent));
+        assertTrue(secondBody.union(secondEnd).intersects(futureInside));
+        var badStage = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 3L), source.east().south(), source.east(), futureInside);
+        assertTrue(CrossedPillarVacancyChain.isBoundedCardinalStep(
+                source, badStage.source(), badStage.destination()));
+        assertFalse(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                secondBody.contract(0.001D), secondEnd.contract(0.001D), List.of(badStage)),
+                "a future intersecting AABB cannot be hidden by a presently empty corridor");
+        var goodStage = new CrossedPillarVacancyChain.Step(
+                new UUID(0L, 3L), source.east().south(), source.east().south(2),
+                outerCurrent.offset(0D, 0D, 1D));
+        assertTrue(CrossedPillarVacancyChain.priorProjectedStagesClear(
+                secondBody.contract(0.001D), secondEnd.contract(0.001D), List.of(goodStage)));
+        assertFalse(CrossedPillarVacancyChain.priorProjectedStagesClear(null,
+                secondEnd, List.of(goodStage)));
     }
 
     @Test
