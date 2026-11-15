@@ -298,6 +298,45 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void distantOriginalCrowdPillarsCanClearIndependentlyWithoutOverlappingBoundedBodies() {
+        BlockPos west = new BlockPos(6, -58, 3);
+        BlockPos east = new BlockPos(2, -58, 11);
+        assertTrue(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(west, east),
+                "the recorded original crowded fixture has two genuinely separate obstructed sites");
+        assertTrue(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(
+                new BlockPos(0, 64, 0), new BlockPos(0, 64, 11)));
+        assertTrue(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(7, 5),
+                "four actual movers and their live pillar builder fit the existing twelve-person ceiling");
+        assertTrue(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(10, 2),
+                "one remaining real mover and their builder may use the last two positions");
+    }
+
+    @Test
+    void touchingClaimFrontiersWrongHeightsAndThirteenthBodyRemainDenied() {
+        BlockPos origin = new BlockPos(0, 64, 0);
+        assertFalse(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(
+                origin, origin.east(10)), "the full radius and collision margin must not be cut short");
+        assertFalse(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(
+                origin, origin.east(4).south(6)),
+                "diagonal separation must account for both local search radii");
+        assertFalse(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(
+                origin, origin.east(11).up()), "another elevation cannot justify a same-plane corridor proof");
+        assertFalse(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(null, origin));
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(8, 5));
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(11, 2));
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(0, 6),
+                "one builder cannot recruit more than four original physical movers");
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(-1, 1));
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(0, 0));
+        assertFalse(CrossedPillarVacancyChain.hasAggregateVacancyCapacity(11, 1),
+                "a vacancy cannot omit its original real builder from the global count");
+        assertTrue(CrossedPillarVacancyChain.spatiallyIndependentPillarClaims(
+                new BlockPos(-18_000_000, -58, 17_000_000),
+                new BlockPos(18_000_000, -58, -17_000_000)),
+                "world-scale positions must use long subtraction without overflow");
+    }
+
+    @Test
     void disjointOriginalClaimBlockerCanPhysicallyMoveAlongsideSeparateThreeActorVacancyChain() {
         BlockPos base = new BlockPos(0, 64, 0);
         // Exact ordering observed on original strict20 at tick 1045: one

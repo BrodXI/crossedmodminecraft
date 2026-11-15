@@ -30,6 +30,7 @@ import net.minecraft.util.math.Vec3d;
 final class CrossedPillarVacancyChain {
     private static final int MAX_STEPS = 4;
     private static final int MAX_SEARCH_VISITS = 28;
+    private static final int MAX_TOTAL_COORDINATED_ACTORS = 12;
     private static final int RETRY_TICKS = 10;
     private static final int MAX_NEW_SEARCHES_PER_TICK = 2;
     // A persistently denied physical MOVE is not a usable vacancy plan.
@@ -129,13 +130,25 @@ final class CrossedPillarVacancyChain {
                     existing.stage, existing.steps.size())) { return; }
             remove(state, existing);
         }
+        // A newly claimed builder cannot also remain a mover in an unrelated
+        // live clearance lease, even when both pillar regions are disjoint.
+        if (state.byActor.containsKey(owner.getUuid())) { return; }
         if (now < state.nextSearchByOwner.getOrDefault(owner.getUuid(), Long.MIN_VALUE)) { return; }
-        // One already verified shared moving target has one real vacancy
-        // operation at a time. Avoid self-defeating simultaneous clearances
-        // on adjacent pillars by unrelated pursuing Named.
+        // Adjacent builders chasing the same player must not enlist one another
+        // into opposing physical vacancy chains. Truly distant pillars are a
+        // different obstruction, though: serializing a west-flank clearance
+        // behind an east-flank clearance needlessly delays both builders.
+        // Independence is proved using the complete four-cardinal-step bound,
+        // not just the two claimed center points.
         for (Plan active : state.byOwner.values()) {
-            if (active.target.equals(owner.getTarget().getUuid()) && valid(world, active, now)) { return; }
+            if (active.target.equals(owner.getTarget().getUuid()) && valid(world, active, now)
+                    && !spatiallyIndependentPillarClaims(active.base, base)) { return; }
         }
+        // Multiple geographically independent leases still count against the
+        // original aggregate coordination ceiling. Never enroll a thirteenth
+        // body or search an unbounded number of alternate actors.
+        if (!hasAggregateVacancyCapacity(
+                state.byOwner.size() + state.byActor.size(), 2)) { return; }
         if (state.tick != now) { state.tick = now; state.searches = 0; }
         if (state.searches++ >= MAX_NEW_SEARCHES_PER_TICK) { return; }
         state.nextSearchByOwner.put(owner.getUuid(), now + RETRY_TICKS);
@@ -172,6 +185,8 @@ final class CrossedPillarVacancyChain {
             }
         }
         if (!reverse.isEmpty()
+                && hasAggregateVacancyCapacity(
+                        state.byOwner.size() + state.byActor.size(), reverse.size() + 1)
                 && reverse.stream().noneMatch(step -> state.byActor.containsKey(step.actor()))) {
             Plan plan = new Plan(owner.getUuid(), owner.getTarget().getUuid(), base,
                     claim.sequence(), now + LEASE_TICKS, reverse);
@@ -387,6 +402,26 @@ final class CrossedPillarVacancyChain {
     static boolean hasAvailableVacancyCapacity(int scheduledSteps, int consumedVisits) {
         return scheduledSteps >= 0 && consumedVisits >= 0
                 && scheduledSteps < MAX_STEPS && consumedVisits < MAX_SEARCH_VISITS;
+    }
+
+    /** Two local vacancy regions can never share a physical body or cardinal
+     * swept corridor when their real placement cells are farther apart than
+     * both bounded four-step search radii, plus a two-cell collision margin.
+     * Use long arithmetic at world borders and fail closed on different Y. */
+    static boolean spatiallyIndependentPillarClaims(BlockPos a, BlockPos b) {
+        if (a == null || b == null || a.getY() != b.getY()) { return false; }
+        long separation = Math.abs((long) a.getX() - b.getX())
+                + Math.abs((long) a.getZ() - b.getZ());
+        return separation > 2L * MAX_STEPS + 2L;
+    }
+
+    static boolean hasAggregateVacancyCapacity(int alreadyCoordinated, int newlyCoordinated) {
+        // Include each actual builder plus its at-most-four physical movers;
+        // an owner who also appears in another plan may be counted twice, which
+        // is conservative and cannot silently exceed the global twelve cap.
+        return alreadyCoordinated >= 0 && newlyCoordinated >= 2
+                && newlyCoordinated <= MAX_STEPS + 1
+                && alreadyCoordinated <= MAX_TOTAL_COORDINATED_ACTORS - newlyCoordinated;
     }
 
     /** Plan-time O(4^2) dependency certificate, no world scan or extra actor.
