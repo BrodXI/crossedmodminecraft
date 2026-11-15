@@ -208,9 +208,14 @@ final class CrossedPillarVacancyChain {
         List<Step> reverse = new ArrayList<>(MAX_STEPS);
         Set<UUID> seen = new HashSet<>();
         int[] visits = {0};
+        // Passive fixture-only counters. They account for rejection by the
+        // EXISTING bounded certificates, without probing blocks/entities a
+        // second time or granting a new movement path.
+        int[] rejected = trace ? new int[7] : null;
         int coveredBlockers = 0;
         for (Entity entity : blocking) {
             if (!(entity instanceof Crossed first) || !eligible(first, owner.getTarget().getUuid())) {
+                if (rejected != null) { rejected[0]++; }
                 continue;
             }
             if (seen.contains(first.getUuid())) {
@@ -219,7 +224,7 @@ final class CrossedPillarVacancyChain {
             }
             if (!hasAvailableVacancyCapacity(reverse.size(), visits[0])) { break; }
             if (findVacancy(world, first, base, owner.getUuid(), owner.getBoundingBox(),
-                    owner.getTarget().getUuid(), seen, reverse, visits)) {
+                    owner.getTarget().getUuid(), seen, reverse, visits, rejected)) {
                 coveredBlockers++;
             }
         }
@@ -236,9 +241,21 @@ final class CrossedPillarVacancyChain {
                     now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0], reverse);
             return;
         }
-        if (trace && now % 20L == 0L) CrossedNomad.LOGGER.info(
-                "[P43VacancyPlan] tick={} owner={} base={} status=no-safe-chain blockers={} coveredBlockers={} visits={}",
-                now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0]);
+        if (trace) {
+            StringBuilder observed = new StringBuilder(96);
+            for (int i = 0; i < Math.min(4, blocking.size()); i++) {
+                Entity blocked = blocking.get(i);
+                if (i != 0) { observed.append(';'); }
+                observed.append(blocked.getUuid()).append("@feet=")
+                        .append(blocked.getBlockPos().getY())
+                        .append("/ground=").append(blocked.isOnGround());
+            }
+            CrossedNomad.LOGGER.info(
+                    "[P43VacancyPlan] tick={} owner={} base={} status=no-safe-chain blockers={} coveredBlockers={} "
+                            + "visits={} rejected(ineligible,root,bounds,block,owner,prior,immediate)={} firstBodies={}",
+                    now, owner.getUuid(), base, blocking.size(), coveredBlockers, visits[0],
+                    java.util.Arrays.toString(rejected), observed);
+        }
     }
 
     /**
@@ -248,11 +265,14 @@ final class CrossedPillarVacancyChain {
      */
     private static boolean findVacancy(ServerWorld world, Crossed actor, BlockPos base,
             UUID builderId, Box builderBody, UUID target,
-            Set<UUID> seen, List<Step> reverse, int[] visits) {
+            Set<UUID> seen, List<Step> reverse, int[] visits, int[] rejected) {
         if (seen.size() >= MAX_STEPS || visits[0]++ >= MAX_SEARCH_VISITS
                 || !eligible(actor, target)
                 || !isGroundedPillarVacancyLevel(base, actor.getBlockPos())
-                || !seen.add(actor.getUuid())) { return false; }
+                || !seen.add(actor.getUuid())) {
+            if (rejected != null) { rejected[1]++; }
+            return false;
+        }
         BlockPos source = actor.getBlockPos();
         int offset = Math.floorMod(actor.getUuid().hashCode(), CARDINAL.length);
         // Empty cardinal exits always win before a recursive chain. In the
@@ -263,9 +283,12 @@ final class CrossedPillarVacancyChain {
         List<BlockedEdge> dependent = null;
         for (int i = 0; i < CARDINAL.length; i++) {
             BlockPos destination = source.offset(CARDINAL[(i + offset) % CARDINAL.length]);
-            if (!isBoundedCardinalStep(base, source, destination)
-                    || destination.equals(base)
-                    || !actor.getTraversalGoal().isBlockSafePillarVacancyStep(world, source, destination, base)) {
+            if (!isBoundedCardinalStep(base, source, destination) || destination.equals(base)) {
+                if (rejected != null) { rejected[2]++; }
+                continue;
+            }
+            if (!actor.getTraversalGoal().isBlockSafePillarVacancyStep(world, source, destination, base)) {
+                if (rejected != null) { rejected[3]++; }
                 continue;
             }
             Box body = actor.getBoundingBox();
@@ -278,7 +301,10 @@ final class CrossedPillarVacancyChain {
             // which the sole MOVE issuer correctly refused on every tick.
             // Reject such impossible edges before spending more chain visits.
             // Actual execution still certifies all live entities independently.
-            if (!hasSafeBuilderSweep(body, end, builderBody)) { continue; }
+            if (!hasSafeBuilderSweep(body, end, builderBody)) {
+                if (rejected != null) { rejected[4]++; }
+                continue;
+            }
             // A vacant ENDPOINT is insufficient: another physical body can
             // stand between two cardinal centers without touching either end.
             // Query the exact tight swept AABB ONCE, replacing the old endpoint
@@ -287,7 +313,10 @@ final class CrossedPillarVacancyChain {
             Box tightFrom = body.contract(0.001D);
             Box tightEnd = end.contract(0.001D);
             Box swept = tightFrom.union(tightEnd);
-            if (!priorProjectedStagesClear(tightFrom, tightEnd, reverse)) { continue; }
+            if (!priorProjectedStagesClear(tightFrom, tightEnd, reverse)) {
+                if (rejected != null) { rejected[5]++; }
+                continue;
+            }
             List<Entity> obstructing = new ArrayList<>(2);
             for (Entity other : world.getOtherEntities(actor, swept,
                     entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
@@ -313,6 +342,7 @@ final class CrossedPillarVacancyChain {
                 reverse.add(new Step(actor.getUuid(), source, destination, end, body));
                 return true;
             }
+            if (rejected != null && obstructing.isEmpty()) { rejected[6]++; }
             if (!obstructing.isEmpty() && obstructing.size() <= 2
                     && seen.size() + obstructing.size() <= MAX_STEPS) {
                 if (dependent == null) { dependent = new ArrayList<>(4); }
@@ -332,7 +362,7 @@ final class CrossedPillarVacancyChain {
                             || !eligible(other, target)
                             || projectedEarlierVacancyBody(other, reverse) != null
                             || !findVacancy(world, other, base, builderId, builderBody,
-                                    target, seen, reverse, visits)) {
+                                target, seen, reverse, visits, rejected)) {
                         canVacateAll = false;
                         break;
                     }
