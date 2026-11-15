@@ -90,9 +90,11 @@ final class CrossedPillarTraffic {
     private CrossedPillarTraffic() {}
 
     /** Called exclusively from a real CENTERING placement-occupancy veto. */
-    static synchronized void blocked(Crossed builder, BlockPos base, long now) {
+    /** Returns false only after a bounded, eligible search found no certified
+     * exit. That builder can yield its claim instead of holding dead-end terrain. */
+    static synchronized boolean blocked(Crossed builder, BlockPos base, long now) {
         if (!(builder.getWorld() instanceof ServerWorld world) || builder.getTarget() == null
-                || !builder.isValidLiveTarget(builder.getTarget())) { return; }
+                || !builder.isValidLiveTarget(builder.getTarget())) { return true; }
         State state = SERVERS.computeIfAbsent(world.getServer(), ignored -> new State());
         boolean traceEnabled = builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace");
         SearchTrace trace = traceEnabled ? new SearchTrace() : null;
@@ -103,24 +105,26 @@ final class CrossedPillarTraffic {
             active = null;
         }
         if (active != null && active.chains.stream().anyMatch(
-                chain -> chain.stage < chain.ordered.size())) { return; }
+                chain -> chain.stage < chain.ordered.size())) { return true; }
         // All physical movement from the prior batch finished. Keep its
         // cleared actors stationary and try another batch of *different*
         // blocking bodies, without renewing the builder's original deadline.
-        if (now < state.nextAttempt.getOrDefault(builder.getUuid(), Long.MIN_VALUE)) { return; }
+        if (now < state.nextAttempt.getOrDefault(builder.getUuid(), Long.MIN_VALUE)) { return true; }
         if (state.currentTick != now) { state.currentTick = now; state.searches = 0; }
-        if (state.searches++ >= MAX_SEARCHES_PER_TICK) { return; }
+        if (state.searches++ >= MAX_SEARCHES_PER_TICK) { return true; }
         state.nextAttempt.put(builder.getUuid(), now + SEARCH_RETRY_TICKS);
         UUID target = builder.getTarget().getUuid();
         // Do not impose conflicting movement schedules on distinct builders of
         // the same target. This does NOT release either real terrain claim.
         for (Lease plan : state.ownerLeases.values()) {
-            if (plan != active && target.equals(plan.target) && valid(world, plan, now)) { return; }
+            if (plan != active && target.equals(plan.target) && valid(world, plan, now)) { return true; }
         }
         Box placement = new Box(base);
         List<Entity> atBase = world.getOtherEntities(builder, placement,
                 other -> other.isAlive() && other.getBoundingBox().intersects(placement));
-        if (atBase.isEmpty()) { return; }
+        if (atBase.isEmpty()) { return true; }
+        boolean allEligible = atBase.stream().allMatch(
+                entity -> entity instanceof Crossed follower && eligible(follower, target));
         CrossedTerrainCoordinator.PillarClearance claim = null;
         for (Entity at : atBase) {
             if (!(at instanceof Crossed follower) || !eligible(follower, target)) { continue; }
@@ -135,9 +139,9 @@ final class CrossedPillarTraffic {
             if (builder.getCommandTags().contains("crossed_nomad.p43_multi_root_trace"))
                 CrossedNomad.LOGGER.info("[P43MultiRoot] tick={} owner={} base={} blockers={} result=no-live-exact-claim",
                         now, builder.getUuid(), base, atBase.size());
-            return;
+            return true;
         } // Exact live claim is the sole authority.
-        if (active != null && active.claimSequence != claim.sequence()) { return; }
+        if (active != null && active.claimSequence != claim.sequence()) { return true; }
         Lease lease = active != null ? active : new Lease(builder.getUuid(), target, base,
                 claim.sequence(), now + MAX_LEASE_TICKS);
         Set<UUID> usedActors = new HashSet<>();
@@ -149,6 +153,7 @@ final class CrossedPillarTraffic {
             }
         }
         int searchVisits = 0;
+        boolean budgetDenied = false;
         for (Entity at : atBase) {
             if (lease.chains.size() >= MAX_ROOT_BODIES || usedActors.size() >= MAX_TOTAL_ACTORS
                     || searchVisits >= MAX_SEARCH_NODES) { break; }
@@ -172,6 +177,7 @@ final class CrossedPillarTraffic {
             int remainingActors = MAX_TOTAL_ACTORS - usedActors.size();
             boolean foundVacancy = seekVacancy(world, root, base, target, usedActors, occupiedStaging,
                     seen, moves, budget, remainingActors, trace);
+            if (budget[0] <= 0) { budgetDenied = true; }
             boolean acceptedChain = foundVacancy && !moves.isEmpty()
                     && withinTotalActorLimit(usedActors.size(), moves.size());
             if (trace != null) {
@@ -211,6 +217,15 @@ final class CrossedPillarTraffic {
             }
         }
         if (!lease.chains.isEmpty()) { state.ownerLeases.put(lease.owner, lease); }
+        return !shouldYieldForCertifiedNoExit(lease.chains.isEmpty(), allEligible,
+                searchVisits, budgetDenied || searchVisits >= MAX_SEARCH_NODES);
+    }
+
+    /** UNKNOWN/budget denial is not evidence of a safe or unsafe exit. Yield
+     * only if actual eligible blockers received a completed bounded search. */
+    static boolean shouldYieldForCertifiedNoExit(boolean noChains, boolean allEligible,
+            int searchVisits, boolean budgetDenied) {
+        return noChains && allEligible && searchVisits > 0 && !budgetDenied;
     }
 
     /** Never enroll a 13th distinct body, even across separate claim batches. */
