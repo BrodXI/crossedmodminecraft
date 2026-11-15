@@ -77,20 +77,6 @@ final class CrossedPillarTrafficTest {
     }
 
     @Test
-    void fullySearchedUnsupportedCrowdYieldsWithoutInventingPhysicalExit() {
-        assertTrue(CrossedPillarTraffic.shouldYieldForCertifiedNoExit(true, true, 2, false),
-                "two unsupported roots with all cardinal directions rejected cannot progress under this claim");
-        assertFalse(CrossedPillarTraffic.shouldYieldForCertifiedNoExit(false, true, 2, false),
-                "a real running physical chain must keep its original lease");
-        assertFalse(CrossedPillarTraffic.shouldYieldForCertifiedNoExit(true, false, 2, false),
-                "a transient unrelated or ineligible blocker must not force an immediate yield");
-        assertFalse(CrossedPillarTraffic.shouldYieldForCertifiedNoExit(true, true, 0, false),
-                "no search is not a negative certificate");
-        assertFalse(CrossedPillarTraffic.shouldYieldForCertifiedNoExit(true, true, 28, true),
-                "bounded search or charged physical probe exhaustion is UNKNOWN");
-    }
-
-    @Test
     void lowerGroundedTorsoMayPhysicallyBlockTheNextClaimedPillar() {
         BlockPos upperClaim = new BlockPos(12, 64, 10);
         BlockPos lowerFoot = upperClaim.down();

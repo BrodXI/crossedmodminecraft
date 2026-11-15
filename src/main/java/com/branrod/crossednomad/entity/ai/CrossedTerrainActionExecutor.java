@@ -1889,13 +1889,7 @@ final class CrossedTerrainActionExecutor {
 					beginPillarObstruction(now);
 					// Only a real, already vetoed, exact PILLAR_UP cell may request
 					// bounded movement of its physical same-target bystanders.
-					if (!CrossedPillarTraffic.blocked(this.mob, base, now)) {
-						if (this.mob.getCommandTags().contains("crossed_nomad.p43_multi_root_trace")) {
-							CrossedNomad.LOGGER.info("[P43NoExitYield] tick={} mob={} base={}",
-									now, this.mob.getUuid(), base);
-						}
-						yieldPlanForContention(now);
-					}
+					CrossedPillarTraffic.blocked(this.mob, base, now);
 					return;
 				}
 				// Takeoff is the atomic commitment boundary for a pillar. Reaching this
