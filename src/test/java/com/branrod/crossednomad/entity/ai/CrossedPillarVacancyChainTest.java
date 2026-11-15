@@ -128,6 +128,45 @@ final class CrossedPillarVacancyChainTest {
     }
 
     @Test
+    void sweptCorridorFindsRealIntermediateBodyMissedByEndpointOnlyPlanning() {
+        Box from = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        Box to = from.offset(1D, 0D, 0D);
+        Box middleCrew = new Box(0.9D, 64D, 0.2D, 1.1D, 65.8D, 0.8D);
+        assertFalse(from.intersects(middleCrew));
+        assertFalse(to.intersects(middleCrew), "the old endpoint-only query incorrectly sees no blocker");
+        assertTrue(from.union(to).intersects(middleCrew));
+        assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                from, to, middleCrew, null),
+                "the new bounded planner must find and physically drain a body in the corridor");
+        assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                from, to, middleCrew, middleCrew.offset(0.2D, 0D, 0D)),
+                "a scheduled earlier stage cannot be assumed clear while its projected body still intersects");
+        assertTrue(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                from, to, middleCrew, middleCrew.offset(0D, 0D, 2D)),
+                "a real cardinal evacuation to outside the swept corridor makes the later route feasible");
+    }
+
+    @Test
+    void separationOfExistingOverlapIsAllowedButNewContactAndWrongDirectionAreNot() {
+        Box builder = new Box(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
+        Box bystander = new Box(0.45D, 64D, 0.2D, 1.05D, 65.8D, 0.8D);
+        assertTrue(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                bystander.contract(0.001D), bystander.offset(1D, 0D, 0D).contract(0.001D),
+                builder, null),
+                "preexisting overlaps that strictly separate need no additional vacancy stage");
+        assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                bystander.contract(0.001D), bystander.offset(-1D, 0D, 0D).contract(0.001D),
+                builder, null),
+                "moving through the original overlapping body must fail closed");
+        assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(
+                bystander.contract(0.001D), bystander.offset(0D, 1D, 0D).contract(0.001D),
+                builder, null),
+                "an unapproved vertical displacement cannot claim a separating cardinal vacancy");
+        assertFalse(CrossedPillarVacancyChain.sweptBodyClearAfterEarlierVacancy(null,
+                bystander, builder, null), "missing physical bodies never authorize progress");
+    }
+
+    @Test
     void pillarObstructionWaitCoversExpiredAndReplacementVacancyLeases() {
         long obstructionStartedAt = 1_004L;
         long firstLeaseExpiresAt = obstructionStartedAt + CrossedPillarVacancyChain.LEASE_TICKS;

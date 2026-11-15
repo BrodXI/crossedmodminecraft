@@ -119,7 +119,8 @@ final class CrossedPillarVacancyChain {
             if (!(entity instanceof Crossed first) || !eligible(first, owner.getTarget().getUuid())) { continue; }
             List<Step> reverse = new ArrayList<>(MAX_STEPS);
             int[] visited = {0};
-            if (!findVacancy(world, first, base, owner.getBoundingBox(), owner.getTarget().getUuid(),
+            if (!findVacancy(world, first, base, owner.getUuid(), owner.getBoundingBox(),
+                    owner.getTarget().getUuid(),
                     new HashSet<>(), reverse, visited)) { continue; }
             // One actor may not be assigned to two concurrent claimed actions.
             if (reverse.stream().anyMatch(step -> state.byActor.containsKey(step.actor()))) { continue; }
@@ -143,7 +144,7 @@ final class CrossedPillarVacancyChain {
      * consumes, bypasses or changes the 4/32 planner/probe budgets.
      */
     private static boolean findVacancy(ServerWorld world, Crossed actor, BlockPos base,
-            Box builderBody, UUID target,
+            UUID builderId, Box builderBody, UUID target,
             Set<UUID> seen, List<Step> reverse, int[] visits) {
         if (seen.size() >= MAX_STEPS || visits[0]++ >= MAX_SEARCH_VISITS
                 || !seen.add(actor.getUuid()) || !eligible(actor, target)
@@ -168,9 +169,32 @@ final class CrossedPillarVacancyChain {
             // Reject such impossible edges before spending more chain visits.
             // Actual execution still certifies all live entities independently.
             if (!hasSafeBuilderSweep(body, end, builderBody)) { continue; }
-            List<Entity> atEnd = world.getOtherEntities(actor, end,
-                    entity -> entity.isAlive() && entity.getBoundingBox().intersects(end));
-            if (atEnd.isEmpty() && (reverse.size() > 0
+            // A vacant ENDPOINT is insufficient: another physical body can
+            // stand between two cardinal centers without touching either end.
+            // Query the exact tight swept AABB ONCE, replacing the old endpoint
+            // query (not adding an entity scan). The live MOVE certificate uses
+            // precisely this contracted sweep and remains the final authority.
+            Box tightFrom = body.contract(0.001D);
+            Box tightEnd = end.contract(0.001D);
+            Box swept = tightFrom.union(tightEnd);
+            List<Entity> obstructing = new ArrayList<>(2);
+            for (Entity other : world.getOtherEntities(actor, swept,
+                    entity -> entity.isAlive() && entity.getBoundingBox().intersects(swept))) {
+                if (other.getUuid().equals(builderId)) { continue; } // separately checked above
+                Box projected = projectedEarlierVacancyBody(other, reverse);
+                if (sweptBodyClearAfterEarlierVacancy(tightFrom, tightEnd,
+                        other.getBoundingBox(), projected)) { continue; }
+                // If a prior step still projects into this corridor, moving it
+                // again would violate the single-physical-stage order.
+                if (projected != null || !(other instanceof Crossed crew)
+                        || seen.contains(crew.getUuid()) || !eligible(crew, target)) {
+                    obstructing.add(other);
+                    break;
+                }
+                obstructing.add(other);
+                if (obstructing.size() > 2) { break; }
+            }
+            if (obstructing.isEmpty() && (reverse.size() > 0
                     || actor.getTraversalGoal().isImmediatelyClearPillarVacancyStep(world, source, destination, base))
                     && reverse.stream().noneMatch(step -> step.destination().equals(destination))) {
                 // Two branches can see the same empty cell before either moves.
@@ -178,21 +202,20 @@ final class CrossedPillarVacancyChain {
                 reverse.add(new Step(actor.getUuid(), source, destination));
                 return true;
             }
-            // Recurse through exactly one physically present, independently
-            // eligible body. Multiple bodies or an unrelated entity are hard
-            // obstacles, not permission to shove, snap, or ignore collision.
-            if (!atEnd.isEmpty() && atEnd.size() <= 2
-                    && seen.size() + atEnd.size() <= MAX_STEPS) {
-                // A packed endpoint can contain *two* physical crew. Drain
-                // both independently before this actor is assigned to enter.
-                // Never treat an occupied cell as an immediately free MOVE.
+            // A swept blocker, whether on the endpoint or between centers,
+            // must physically move first. No pushing through a live entity,
+            // enlarged crew coordinator, or assumed future empty space.
+            if (!obstructing.isEmpty() && obstructing.size() <= 2
+                    && seen.size() + obstructing.size() <= MAX_STEPS) {
                 int prior = reverse.size();
                 Set<UUID> priorSeen = new HashSet<>(seen);
                 boolean canVacateAll = true;
-                for (Entity occupied : atEnd) {
+                for (Entity occupied : obstructing) {
                     if (!(occupied instanceof Crossed other) || seen.contains(other.getUuid())
                             || !eligible(other, target)
-                            || !findVacancy(world, other, base, builderBody, target, seen, reverse, visits)) {
+                            || projectedEarlierVacancyBody(other, reverse) != null
+                            || !findVacancy(world, other, base, builderId, builderBody,
+                                    target, seen, reverse, visits)) {
                         canVacateAll = false;
                         break;
                     }
@@ -209,6 +232,34 @@ final class CrossedPillarVacancyChain {
         }
         seen.remove(actor.getUuid());
         return false;
+    }
+
+    /** The already scheduled outer mover is only absent after actually moving
+     * to its cardinal endpoint. Forecast that full body for planning, then
+     * independently require real completed physical vacancy at execution. */
+    private static Box projectedEarlierVacancyBody(Entity actor, List<Step> reverse) {
+        for (Step step : reverse) {
+            if (!step.actor().equals(actor.getUuid())) { continue; }
+            if (!actor.getBlockPos().equals(step.source())) { return actor.getBoundingBox(); }
+            Vec3d end = axisAlignedTarget(actor.getPos(), step.source(), step.destination());
+            return actor.getBoundingBox().offset(end.x - actor.getX(), end.y - actor.getY(),
+                    end.z - actor.getZ());
+        }
+        return null;
+    }
+
+    /** Pure collision predicate matching the Goal's swept contact semantics.
+     * Unplanned bodies can remain only when an existing overlap is strictly
+     * separating. A scheduled preceding mover must instead end fully clear
+     * of this candidate's complete swept corridor. */
+    static boolean sweptBodyClearAfterEarlierVacancy(Box tightFrom, Box tightEnd,
+            Box other, Box scheduledFuture) {
+        if (tightFrom == null || tightEnd == null || other == null) { return false; }
+        Box swept = tightFrom.union(tightEnd);
+        if (scheduledFuture != null) { return !swept.intersects(scheduledFuture); }
+        return !swept.intersects(other)
+                || CrossedTraversalGoal.isSeparatingPreexistingBodyOverlap(
+                        tightFrom, tightEnd, other);
     }
 
     /**
