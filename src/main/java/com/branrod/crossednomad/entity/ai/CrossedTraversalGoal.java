@@ -1396,6 +1396,20 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
+	/** A physically confirmed lower cliff is ready to spend one of the shared
+	 * four planner slots on its REAL, admitted terrain recovery. Trying an
+	 * optional speculative V3 search first can consume that same hard slot
+	 * without finding any complete route, leaving another grounded builder
+	 * waiting. This only defers V3 on an actual due terrain-planning tick;
+	 * outside that tick its full certified route search remains available.
+	 * No slot is reserved, synthesized, or added by this predicate. */
+	static boolean prioritizeDueConfirmedElevationTerrain(boolean completeWalkKnown,
+			boolean previousFreshFailuresConfirmed, int verticalRise,
+			boolean terrainAttemptDue, boolean realConstructionAllowed) {
+		return !completeWalkKnown && previousFreshFailuresConfirmed
+				&& verticalRise >= 3 && terrainAttemptDue && realConstructionAllowed;
+	}
+
 	/**
 	 * Only a complete, live-world-certified route gets movement ownership. Partial frontiers,
 	 * unproven jump trajectories and budget-limited searches never displace a safe walk or
@@ -1461,6 +1475,20 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (completeWalk != null && proposedIntercept.equals(target)
 				&& estimatedCompleteWalkTicks(completeWalk, next) <= 16.0D) {
+			return V3Selection.SKIPPED;
+		}
+		// The current live player is several grounded blocks ABOVE this Named,
+		// and independently confirmed failed natural probes already authorize a
+		// real terrain plan. Preserve the shared 4-admission budget for that
+		// attempt instead of competing with a speculative V3 search on this tick.
+		// All physical construction, claim, failed-ticket and collision checks
+		// remain in the original planner and executor; no early mutation here.
+		if (prioritizeDueConfirmedElevationTerrain(
+				completeWalk != null, this.escalation.isConfirmed(),
+				target.getY() - this.mob.getBlockY(), now >= this.nextTerrainPlanAt,
+				allowsConstruction(next) && PressureSettings.isTerrainTraversalEnabled()
+						&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world))) {
+			p43TracePhysicalTerrainGate(now, "v3-yields-due-elevated-terrain", target);
 			return V3Selection.SKIPPED;
 		}
 		if (!tryAcquirePlannerSlot(world, PlannerSite.V3)) {
@@ -7508,6 +7536,17 @@ public final class CrossedTraversalGoal extends Goal {
 							site.name(), traceContext, traceSink);
 		}
 		p43GameTestAfterFairAdmission(world, observedSite, eventKey, admitted);
+			// Original W11 actors carry a diagnostic tag. Observe actual planner
+			// admissions for the two competing sites without changing scheduler
+			// ordering, tickets or CPU work in normal (untagged) gameplay.
+			if ((site == PlannerSite.V3 || site == PlannerSite.TERRAIN)
+					&& this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+				CrossedNomad.LOGGER.info(
+						"[P43PlannerSite] tick={} actor={} site={} admitted={} confirmed={} rise={} terrainDue={}",
+						serverTick, this.mob.getUuid(), site, admitted, this.escalation.isConfirmed(),
+						this.objective == null ? 0 : this.objective.position().getY() - this.mob.getBlockY(),
+						serverTick >= this.nextTerrainPlanAt);
+			}
 		return admitted;
 	}
 

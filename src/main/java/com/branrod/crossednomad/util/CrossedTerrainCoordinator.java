@@ -106,17 +106,16 @@ public final class CrossedTerrainCoordinator {
 		return new PillarClearance(owner.getUuid(), base, claim.sequence());
 	}
 
-	/** Failure-only passive diagnostic for original physically traced W11 actors.
-	 * It never refreshes, creates, or authorizes a claim. Normal pursuit never
-	 * calls it, so there is no hot-path scan or new world mutation authority. */
+	/** Tagged GameTest failure diagnostics only. Never renews, acquires or
+	 * changes a claim and does not run on the normal untagged pursuit path. */
 	public static synchronized String debugExactPillarClaimLoss(Crossed owner, BlockPos base) {
 		if (owner == null || base == null || !(owner.getWorld() instanceof ServerWorld world)) {
 			return "owner-or-world-unavailable";
 		}
 		ServerState server = SERVER_STATES.get(world.getServer());
-		DimensionState dimension = server == null ? null : server.findDimension(world.getRegistryKey());
-		TerrainClaim claim = dimension == null ? null : dimension.claim(owner.getUuid());
-		RouteLease route = dimension == null ? null : dimension.route(owner.getUuid());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		TerrainClaim claim = state == null ? null : state.claim(owner.getUuid());
+		RouteLease route = state == null ? null : state.route(owner.getUuid());
 		if (claim == null) { return "no-claim route=" + (route == null ? "none" : route.actionType()); }
 		return "claimType=" + claim.actionType()
 				+ " claimBaseMatch=" + claim.actionBlock().equals(base)
@@ -124,10 +123,9 @@ public final class CrossedTerrainCoordinator {
 				+ " claimTTL=" + (claim.expiresAt() - world.getTime())
 				+ " targetTokenMatch=" + (owner.getTarget() != null
 						&& owner.getTarget().getUuid().equals(claim.objectiveToken()))
-				+ " claimedGroupMatch=" + claim.group().equals(groupIdentity(owner))
+				+ " groupMatch=" + claim.group().equals(groupIdentity(owner))
 				+ " route=" + (route == null ? "none" : route.actionType())
 				+ " routeTTL=" + (route == null ? -1L : route.expiresAt() - world.getTime())
-				+ " routeGroupMatch=" + (route != null && route.group().equals(claim.group()))
 				+ " actionActive=" + owner.getTraversalGoal().ownsLivePillarClearance(base, claim.objectiveToken());
 	}
 
