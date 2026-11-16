@@ -2,6 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -326,6 +327,24 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				&& world.isChunkLoaded(new ChunkPos(probe).toLong())
 				&& world.getBlockState(probe).isFullCube(world, probe)
 				&& CrossedMotionModel.isSafeParkourStand(world, probe.up(), this.mob.getWidth())) {
+			// Only forbid entering a genuinely live other-Named PILLAR_UP column
+			// when the new stand is an isolated supported perch. The ordinary
+			// one-block step-up allowance is essential on normal stairs and
+			// built usable steps. This does not evict anyone already on a perch
+			// or interfere with a builder's committed exact physical motion.
+			if (player != null
+					&& CrossedTerrainCoordinator.isAnotherLiveNamedIsolatedPillarEntry(
+							this.mob, probe.up(), stand ->
+								world.isChunkLoaded(new ChunkPos(stand).toLong())
+										&& CrossedMotionModel.isSafeParkourStand(
+												world, stand, this.mob.getWidth()))) {
+				if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
+					com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+							"[P43PillarEntryBrake] tick={} follower={} stand={}",
+							world.getTime(), this.mob.getUuid(), probe.up());
+				}
+				return true;
+			}
 			return false;
 		}
 		// Target loss changes the selected objective to SEARCH/STRUCTURE_SEARCH.

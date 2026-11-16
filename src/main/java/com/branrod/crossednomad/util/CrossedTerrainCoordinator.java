@@ -191,6 +191,83 @@ public final class CrossedTerrainCoordinator {
 		return state == null ? Set.of() : state.recentBlockedPillars(targetToken, now);
 	}
 
+	/**
+	 * A physically grounded Named must not step UP onto an isolated support
+	 * occupied by another Named's actively executing exact PILLAR_UP column.
+	 * The first paid perch becomes the next tier's action/base cell; both
+	 * claimed cells are indexed. Completed/planned-only routes have no authority.
+	 *
+	 * This is only a veto of unsolicited ordinary ground entry: it never orders
+	 * a follower to MOVE, touches an existing occupant, or changes exact claims.
+	 * A real supported same-height/downward cardinal exit leaves the normal
+	 * one-block step-up allowance intact.
+	 */
+	public static synchronized boolean isAnotherLiveNamedIsolatedPillarEntry(
+			Crossed follower, BlockPos upperStand,
+			java.util.function.Predicate<BlockPos> safeStand) {
+		if (follower == null || upperStand == null || safeStand == null
+				|| follower.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(follower.getWorld() instanceof ServerWorld world)
+				|| !(follower.getTarget() instanceof PlayerEntity player)
+				|| !follower.isValidLiveTarget(player)) {
+			return false;
+		}
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		boolean exactLive = false;
+		for (UUID ownerId : state.claimsByStandCell.ownersAt(upperStand)) {
+			TerrainClaim claim = state.claim(ownerId);
+			if (isOtherActivePillarColumnClaim(claim, follower.getUuid(),
+					player.getUuid(), upperStand, world.getTime())
+					&& liveNamedPillarClaim(follower, world, claim)) {
+				exactLive = true;
+				break;
+			}
+		}
+		if (!exactLive) {
+			for (UUID ownerId : state.claimsByActionCell.ownersAt(upperStand)) {
+				TerrainClaim claim = state.claim(ownerId);
+				if (isOtherActivePillarColumnClaim(claim, follower.getUuid(),
+						player.getUuid(), upperStand, world.getTime())
+						&& liveNamedPillarClaim(follower, world, claim)) {
+					exactLive = true;
+					break;
+				}
+			}
+		}
+		if (!exactLive) { return false; }
+		return !hasSupportedCardinalPillarExit(upperStand, safeStand);
+	}
+
+	private static boolean liveNamedPillarClaim(
+			Crossed follower, ServerWorld world, TerrainClaim claim) {
+		return world.getEntity(claim.owner()) instanceof Crossed owner
+				&& owner.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& livePillarClearance(follower, world, claim);
+	}
+
+	static boolean hasSupportedCardinalPillarExit(BlockPos stand,
+			java.util.function.Predicate<BlockPos> safeStand) {
+		if (stand == null || safeStand == null) { return false; }
+		for (net.minecraft.util.math.Direction direction : net.minecraft.util.math.Direction.Type.HORIZONTAL) {
+			BlockPos adjacent = stand.offset(direction);
+			if (safeStand.test(adjacent) || safeStand.test(adjacent.down())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	static boolean isOtherActivePillarColumnClaim(TerrainClaim claim,
+			UUID follower, UUID target, BlockPos upperStand, long now) {
+		return claim != null && follower != null && target != null && upperStand != null
+				&& "PILLAR_UP".equals(claim.actionType()) && claim.expiresAt() > now
+				&& !claim.owner().equals(follower) && target.equals(claim.objectiveToken())
+				&& (upperStand.equals(claim.standCell()) || upperStand.equals(claim.actionBlock()))
+				&& claim.standCell().equals(claim.actionBlock().up());
+	}
+
 	public static synchronized void register() {
 		if (registered) {
 			return;

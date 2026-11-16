@@ -20,6 +20,56 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
+	void liveClaimIsolatedPerchEntryGuardKeepsSupportedExitsAndOtherPlayersFree() {
+		UUID builder = new UUID(0L, 831L);
+		UUID follower = new UUID(0L, 832L);
+		UUID player = new UUID(0L, 833L);
+		UUID unrelated = new UUID(0L, 834L);
+		BlockPos base = new BlockPos(9, -57, 3);
+		BlockPos upper = base.up();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, new UUID(0L, 835L));
+		var state = new CrossedTerrainCoordinator.DimensionState();
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, base, upper, upper.up(5), player,
+				"PILLAR_UP", group, builder, 140L, state.nextClaimSequence()));
+		var claim = state.claim(builder);
+		assertTrue(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				claim, follower, player, base, 139L),
+				"first paid perch is the next exact PILLAR_UP action cell");
+		assertTrue(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				claim, follower, player, upper, 139L),
+				"the true upcoming landing is also protected");
+		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				claim, builder, player, base, 139L), "builder can complete own exact column");
+		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				claim, follower, unrelated, base, 139L), "a different player's pursuit is unaffected");
+		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				claim, follower, player, base, 140L), "expired claim is never an indefinite hold");
+		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				claim, follower, player, base.east(), 139L), "adjacent ordinary supported paths remain free");
+		assertFalse(CrossedTerrainCoordinator.hasSupportedCardinalPillarExit(base,
+				feet -> false), "single paid support with no safe cardinal exit is isolated");
+		assertTrue(CrossedTerrainCoordinator.hasSupportedCardinalPillarExit(base,
+				feet -> feet.equals(base.west())),
+				"a real level support is an exit, so the ordinary step-up remains valid");
+		assertTrue(CrossedTerrainCoordinator.hasSupportedCardinalPillarExit(base,
+				feet -> feet.equals(base.south().down())),
+				"a real one-block descent is also a supported exit");
+		assertFalse(CrossedTerrainCoordinator.hasSupportedCardinalPillarExit(base,
+				feet -> feet.equals(base.up()) || feet.equals(base.down())),
+				"above/below same column never counts as a cardinal evacuation");
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, base, upper, upper.up(5), player,
+				"MOVE", group, builder, 150L, state.nextClaimSequence()));
+		assertFalse(CrossedTerrainCoordinator.isOtherActivePillarColumnClaim(
+				state.claim(builder), follower, player, base, 140L),
+				"unrelated navigation cannot inherit a construction block");
+		state.removeClaim(builder);
+		assertNull(state.claim(builder), "finished pillar releases exact claim");
+	}
+
+	@Test
 	void physicallyRetiredPillarFailuresAreBoundedPerDimensionAndTarget() {
 		var state = new CrossedTerrainCoordinator.DimensionState();
 		UUID player = new UUID(0L, 101L);
