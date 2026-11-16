@@ -337,7 +337,12 @@ public final class CrossedGroundMoveControl extends MoveControl {
 							this.mob, probe.up(), stand ->
 								world.isChunkLoaded(new ChunkPos(stand).toLong())
 										&& CrossedMotionModel.isSafeParkourStand(
-												world, stand, this.mob.getWidth()))) {
+													world, stand, this.mob.getWidth()),
+							stand -> world.doesNotIntersectEntities(this.mob,
+									net.minecraft.util.shape.VoxelShapes.cuboid(this.mob.getBoundingBox().offset(
+											stand.getX() + 0.5D - this.mob.getX(),
+											stand.getY() - this.mob.getY(),
+											stand.getZ() + 0.5D - this.mob.getZ()).contract(0.015D))))) {
 				if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) {
 					com.branrod.crossednomad.CrossedNomad.LOGGER.info(
 							"[P43PillarEntryBrake] tick={} follower={} stand={}",

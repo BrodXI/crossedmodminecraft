@@ -207,8 +207,10 @@ public final class CrossedTerrainCoordinator {
 	 */
 	public static synchronized boolean isAnotherLiveNamedIsolatedPillarEntry(
 			Crossed follower, BlockPos upperStand,
-			java.util.function.Predicate<BlockPos> safeStand) {
+			java.util.function.Predicate<BlockPos> safeStand,
+			java.util.function.Predicate<BlockPos> physicallyVacantStand) {
 		if (follower == null || upperStand == null || safeStand == null
+				|| physicallyVacantStand == null
 				|| follower.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| !(follower.getWorld() instanceof ServerWorld world)
 				|| !(follower.getTarget() instanceof PlayerEntity player)
@@ -240,7 +242,10 @@ public final class CrossedTerrainCoordinator {
 			}
 		}
 		if (!exactLive) { return false; }
-		return !hasSupportedCardinalPillarExit(upperStand, safeStand);
+		// A geometrically supported down-step occupied by another real body
+		// is not an immediately usable cardinal exit. This is only evaluated
+		// for an exact active foreign pillar claim (up to eight neighbors).
+		return !hasVacantSupportedCardinalPillarExit(upperStand, safeStand, physicallyVacantStand);
 	}
 
 	private static boolean liveNamedPillarClaim(
@@ -252,12 +257,20 @@ public final class CrossedTerrainCoordinator {
 
 	static boolean hasSupportedCardinalPillarExit(BlockPos stand,
 			java.util.function.Predicate<BlockPos> safeStand) {
-		if (stand == null || safeStand == null) { return false; }
+		return hasVacantSupportedCardinalPillarExit(stand, safeStand, ignored -> true);
+	}
+
+	/** A real safe exit needs geometry AND an unoccupied landing; a crowded
+	 * lower floor is not an available escape from a claimed paid pillar perch. */
+	static boolean hasVacantSupportedCardinalPillarExit(BlockPos stand,
+			java.util.function.Predicate<BlockPos> safeStand,
+			java.util.function.Predicate<BlockPos> physicallyVacantStand) {
+		if (stand == null || safeStand == null || physicallyVacantStand == null) { return false; }
 		for (net.minecraft.util.math.Direction direction : net.minecraft.util.math.Direction.Type.HORIZONTAL) {
 			BlockPos adjacent = stand.offset(direction);
-			if (safeStand.test(adjacent) || safeStand.test(adjacent.down())) {
-				return true;
-			}
+			if (safeStand.test(adjacent) && physicallyVacantStand.test(adjacent)) { return true; }
+			BlockPos lower = adjacent.down();
+			if (safeStand.test(lower) && physicallyVacantStand.test(lower)) { return true; }
 		}
 		return false;
 	}
