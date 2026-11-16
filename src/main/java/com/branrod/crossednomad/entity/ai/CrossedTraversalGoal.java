@@ -268,6 +268,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos retainedPillarStand;
 	private TraversalObjective retainedPillarObjective;
 	private final HashSet<BlockPos> retainedPillarSupports = new HashSet<>();
+	/** A proved paid perch may occasionally try V3 without starving due terrain. */
+	private long nextPaidPerchV3At;
 	private final CrossedConstructionService construction;
 	private final CrossedBreachService breach;
 	private final CrossedOpeningService opening;
@@ -1452,6 +1454,24 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/**
+	 * A genuinely completed cobblestone pillar provides a new REAL elevated
+	 * takeoff, unlike a speculative virtual support. Once it is within four
+	 * blocks of the live player's height, a bounded V3 probe may compete with
+	 * construction on one of the existing four planner slots, at most every
+	 * 20 ticks. A safe known complete walk is unaffected.
+	 */
+	static boolean shouldProbePaidPerchV3(BlockPos paidStand, BlockPos actorStand,
+			BlockPos livePlayerStand, boolean grounded, boolean sameObjective,
+			boolean realPaidSupport, boolean completeWalkKnown, long now, long nextProbeAt) {
+		return paidStand != null && paidStand.equals(actorStand)
+				&& livePlayerStand != null && grounded && sameObjective
+				&& realPaidSupport && !completeWalkKnown && now >= nextProbeAt
+				&& livePlayerStand.getY() - actorStand.getY() >= 2
+				&& livePlayerStand.getY() - actorStand.getY() <= 4
+				&& horizontalDistanceSquared(actorStand, livePlayerStand) <= 64.0D;
+	}
+
+	/**
 	 * Only a complete, live-world-certified route gets movement ownership. Partial frontiers,
 	 * unproven jump trajectories and budget-limited searches never displace a safe walk or
 	 * authorize construction/breach. All action executors remain under this Goal.
@@ -1518,6 +1538,18 @@ public final class CrossedTraversalGoal extends Goal {
 				&& estimatedCompleteWalkTicks(completeWalk, next) <= 16.0D) {
 			return V3Selection.SKIPPED;
 		}
+		// A retained completed PILLAR_UP support is real physical terrain: from
+		// its exact live stand, a short V3 climb/jump may complete the remaining
+		// ascent faster than rebuilding. Probe only with a real owned cobblestone
+		// support, a close elevated live player, and a 20-tick cooldown.
+		boolean realPaidPerchSupport = this.retainedPillarStand != null
+				&& this.retainedPillarSupports.contains(this.retainedPillarStand.down())
+				&& world.isChunkLoaded(new ChunkPos(this.retainedPillarStand.down()).toLong())
+				&& world.getBlockState(this.retainedPillarStand.down()).isOf(Blocks.COBBLESTONE);
+		boolean paidPerchV3 = shouldProbePaidPerchV3(
+				this.retainedPillarStand, this.mob.getBlockPos(), target, this.mob.isOnGround(),
+				sameRetainedPillarObjective(this.retainedPillarObjective, next),
+				realPaidPerchSupport, completeWalk != null, now, this.nextPaidPerchV3At);
 		// The current live player is several grounded blocks ABOVE this Named,
 		// and independently confirmed failed natural probes already authorize a
 		// real terrain plan. Preserve the shared 4-admission budget for that
@@ -1528,12 +1560,17 @@ public final class CrossedTraversalGoal extends Goal {
 				completeWalk != null, this.escalation.isConfirmed(),
 				target.getY() - this.mob.getBlockY(), now >= this.nextTerrainPlanAt,
 				allowsConstruction(next) && PressureSettings.isTerrainTraversalEnabled()
-						&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world))) {
+						&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world))
+				&& !paidPerchV3) {
 			p43TracePhysicalTerrainGate(now, "v3-yields-due-elevated-terrain", target);
 			return V3Selection.SKIPPED;
 		}
 		if (!tryAcquirePlannerSlot(world, PlannerSite.V3)) {
 			return completeWalk == null ? V3Selection.DEFERRED : V3Selection.SKIPPED;
+		}
+		if (paidPerchV3) {
+			this.nextPaidPerchV3At = now + 20L;
+			p43TracePhysicalTerrainGate(now, "paid-perch-v3-certified-probe", target);
 		}
 		java.util.function.BiPredicate<BlockPos, BlockPos> knownUnsafeJump =
 				(from, to) -> isRejectedAutonomousParkour(syntheticParkourLink(from, to, now), now);
