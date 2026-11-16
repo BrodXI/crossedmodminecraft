@@ -3649,6 +3649,16 @@ public final class CrossedTraversalGoal extends Goal {
 				&& certifyPillarClearance(world, destination, base, false, false, source);
 	}
 
+	/** Passive fixture-only reason for a rejected physical vacancy edge. */
+	private void tracePillarVacancyGeometryFailure(BlockPos source, BlockPos destination,
+			BlockPos base, String reason, BlockPos witness, Box swept) {
+		if (!this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")) { return; }
+		CrossedNomad.LOGGER.info(
+				"[P43VacancyGeometry] tick={} actor={} source={} destination={} base={} reason={} witness={} feet={} body={} swept={}",
+				this.mob.getWorld().getTime(), this.mob.getUuid(), source, destination, base,
+				reason, witness, this.mob.getBlockPos(), this.mob.getBoundingBox(), swept);
+	}
+
 	/** A first vacancy hop must already be safe through the entire real sweep. */
 	boolean isImmediatelyClearPillarVacancyStep(ServerWorld world, BlockPos source, BlockPos destination, BlockPos base) {
 		return CrossedPillarVacancyChain.isBoundedCardinalStep(base, source, destination)
@@ -3779,6 +3789,10 @@ public final class CrossedTraversalGoal extends Goal {
 		if ((cardinalSource == null ? destination.getY() != base.getY()
 				: !CrossedPillarVacancyChain.isBoundedCardinalStep(base, cardinalSource, destination))
 				|| Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+			if (cardinalSource != null) {
+				tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+						"invalid-cardinal-or-feet-height", null, null);
+			}
 			return false;
 		}
 		Vec3d center = cardinalSource == null ? Vec3d.ofBottomCenter(destination)
@@ -3786,27 +3800,63 @@ public final class CrossedTraversalGoal extends Goal {
 		Box body = this.mob.getBoundingBox().contract(0.001D);
 		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
-		if (end.intersects(new Box(base).expand(0.02D))) { return false; }
+		if (end.intersects(new Box(base).expand(0.02D))) {
+			if (cardinalSource != null) {
+				tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+						"endpoint-still-overlaps-claim", base, body.union(end));
+			}
+			return false;
+		}
 		Box swept = body.union(end);
 		// Conservative full-footprint support and empty swept body, including
 		// the starting footprint. No diagonal void shortcuts or unloaded reads.
 		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
 			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
 				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
-				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
-						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) { return false; }
+					if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
+							|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) {
+						if (cardinalSource != null) {
+							tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+									"support-unloaded-or-outside-world", floor, swept);
+					}
+						return false;
+					}
 				BlockState support = world.getBlockState(floor);
 				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
-						|| !support.getFluidState().isEmpty()) { return false; }
+							|| !support.getFluidState().isEmpty()) {
+						if (cardinalSource != null) {
+							tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+									"support-not-full-safe-dry:" + support, floor, swept);
+					}
+						return false;
+					}
 				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
 					BlockPos cell = new BlockPos(x, y, z);
-					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) { return false; }
+						if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) {
+							if (cardinalSource != null) {
+								tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+										"body-cell-outside-world", cell, swept);
+						}
+							return false;
+						}
 					BlockState state = world.getBlockState(cell);
-					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
+						if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) {
+							if (cardinalSource != null) {
+								tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+										"body-cell-hazard-or-fluid:" + state, cell, swept);
+						}
+							return false;
+						}
 				}
 			}
 		}
-		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) { return false; }
+		if (world.getBlockCollisions(this.mob, swept).iterator().hasNext()) {
+			if (cardinalSource != null) {
+				tracePillarVacancyGeometryFailure(cardinalSource, destination, base,
+						"swept-block-collision", null, swept);
+			}
+			return false;
+		}
 		if (!checkEntities) { return true; }
 		if (!world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end))) {
 			return false;
