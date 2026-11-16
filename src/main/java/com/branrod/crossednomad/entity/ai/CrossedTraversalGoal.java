@@ -743,8 +743,7 @@ public final class CrossedTraversalGoal extends Goal {
 				boolean retainConstruction = this.pendingAction != null
 						&& CrossedConstructionService.isConstruction(this.pendingAction.type())
 						&& canRetainLocalConstruction(next);
-				boolean retainPursuitFailureEvidence = this.pendingAction == null
-					&& this.objective != null
+				boolean retainSamePlayerPillarFailures = this.objective != null
 					&& this.objective.kind() == TraversalObjective.Kind.PURSUIT
 					&& next.kind() == TraversalObjective.Kind.PURSUIT
 					&& next.target() != null && next.target() == this.objective.target()
@@ -753,6 +752,8 @@ public final class CrossedTraversalGoal extends Goal {
 					&& next.dimension().equals(this.objective.dimension())
 					&& java.util.Objects.equals(next.advisoryActionPos(), this.objective.advisoryActionPos())
 					&& next.destructiveEntryAllowed() == this.objective.destructiveEntryAllowed();
+				boolean retainPursuitFailureEvidence = this.pendingAction == null
+						&& retainSamePlayerPillarFailures;
 				// Phase 1B: same-player one-block zigzags do not evict an owned, still-usable
 				// complete walking route. The immutable committed target/course sets a bounded
 				// switching cost; meaningful reversals, obstructions and identity changes replan.
@@ -798,7 +799,14 @@ public final class CrossedTraversalGoal extends Goal {
 						}
 				if (changed) { this.objectiveAnchor = next; }
 				cancelTerrainTask("objective-changed-or-target-drift");
-					this.construction.resetFailures();
+					// Same live player's footstep cannot erase a real 90-tick
+					// obstructed-pillar NO_PROGRESS ticket. A new target still
+					// clears all failures, and other mutations replan normally.
+					if (retainSamePlayerPillarFailures) {
+						this.construction.retainFailedPillarsForMovingPlayer(now);
+					} else {
+						this.construction.resetFailures();
+					}
 					this.breach.resetFailures();
 					this.opening.resetFailures();
 					this.waterExit.resetFailures();

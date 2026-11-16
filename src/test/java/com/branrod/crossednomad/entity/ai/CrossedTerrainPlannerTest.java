@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,6 +75,62 @@ final class CrossedTerrainPlannerTest {
 	private static final Cell CLOSED_ENTRY = new Cell(true, false, true, false, true, false, BreakTier.WEAK);
 	private static final Cell WATER = new Cell(true, false, false, false, false, true, BreakTier.NONE);
 	private static final Cell UNLOADED = new Cell(false, false, false, false, false, true, BreakTier.NONE);
+
+	@Test
+	void movingPlayerPreservesOnlyLiveFailedPillarSites() {
+		BlockPos stand = pos(0, 1, 0);
+		TerrainAction blocked = new TerrainAction(ActionType.PILLAR_UP,
+				stand, stand, stand.up(), BreakTier.NONE);
+		TerrainAction expired = new TerrainAction(ActionType.PILLAR_UP,
+				stand.east(), stand.east(), stand.east().up(), BreakTier.NONE);
+		TerrainAction unrelated = new TerrainAction(ActionType.PLACE_STEP,
+				stand.south(), stand, stand.south().up(), BreakTier.NONE);
+		Map<TerrainActionKey, Long> remembered = new LinkedHashMap<>();
+		remembered.put(TerrainActionKey.of(blocked), 1644L + 1200L);
+		remembered.put(TerrainActionKey.of(expired), 1649L);
+		remembered.put(TerrainActionKey.of(unrelated), 1644L + 1200L);
+		CrossedTerrainActionExecutor.retainOnlyUnexpiredPillarFailures(remembered, 1649L);
+		assertEquals(Set.of(TerrainActionKey.of(blocked)), remembered.keySet(),
+				"a moving player cannot wipe a real blocked column or poison other mutations");
+		CrossedTerrainActionExecutor.retainOnlyUnexpiredPillarFailures(remembered, 2844L);
+		assertTrue(remembered.isEmpty(), "expired physical obstruction tickets must age out");
+	}
+
+	@Test
+	void blockedPillarTicketMakesTerrainPlannerSeekDifferentSupportedColumn() {
+		GridTerrain terrain = new GridTerrain();
+		terrain.flatArea(-2, 2, -2, 2, 1);
+		for (int x = -2; x <= 2; x++) {
+			for (int z = -2; z <= 2; z++) {
+				terrain.put(pos(x, 4, z), AIR);
+				terrain.put(pos(x, 5, z), AIR);
+			}
+		}
+		BlockPos start = pos(0, 1, 0);
+		BlockPos objective = pos(0, 4, 0);
+		Capabilities capabilities = pillarOnly(4, 4, 512, 12);
+		TerrainPlan first = CrossedTerrainPlanner.findExactMutationPlan(
+				terrain, start, objective, capabilities, Set.of()).orElseThrow();
+		TerrainAction initialPillar = first.actions().stream()
+				.filter(action -> action.type() == ActionType.PILLAR_UP)
+				.findFirst().orElseThrow();
+		assertEquals(start, initialPillar.blockPos());
+
+		Map<TerrainActionKey, Long> remembered = new LinkedHashMap<>();
+		remembered.put(TerrainActionKey.of(initialPillar), 2844L);
+		CrossedTerrainActionExecutor.retainOnlyUnexpiredPillarFailures(remembered, 1649L);
+		TerrainPlan alternate = CrossedTerrainPlanner.findExactMutationPlan(
+				terrain, start, objective, capabilities, remembered.keySet()).orElseThrow();
+		assertTrue(alternate.reachesGoal(), "an alternate must prove a complete ascent");
+		assertTrue(alternate.actions().stream()
+				.anyMatch(action -> action.type() == ActionType.PILLAR_UP
+						&& !action.blockPos().equals(initialPillar.blockPos())),
+				"the planner must actually change the pillar site, not repeat the failed cube");
+		assertFalse(alternate.actions().stream().anyMatch(action ->
+				TerrainActionKey.of(action).equals(TerrainActionKey.of(initialPillar))),
+				"no route may silently reintroduce the forbidden first pillar");
+		assertReplayInvariants(terrain, alternate, capabilities);
+	}
 
 	@Test
 	void usesAnUnmodifiedWalkOnOpenGround() {

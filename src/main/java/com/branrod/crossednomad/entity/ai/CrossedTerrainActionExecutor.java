@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -233,6 +234,23 @@ final class CrossedTerrainActionExecutor {
 		this.failedTerrainActions.clear();
 		this.failedPlanAttempts = 0;
 		this.nextPlanAt = 0L;
+	}
+
+	/**
+	 * Same-player movement changes the block objective, not the physical safety
+	 * of an obstructed pillar. Retain only its unexpired exact NO_PROGRESS ticket;
+	 * other terrain failures are re-evaluated against the player's new position.
+	 * A different target still uses resetFailures() and clears every ticket.
+	 */
+	void retainFailedPillarsForMovingPlayer(long now) {
+		retainOnlyUnexpiredPillarFailures(this.failedTerrainActions, now);
+		this.failedPlanAttempts = 0;
+		this.nextPlanAt = 0L;
+	}
+
+	static void retainOnlyUnexpiredPillarFailures(Map<TerrainActionKey, Long> failures, long now) {
+		failures.entrySet().removeIf(entry -> entry.getValue() <= now
+				|| entry.getKey().type() != ActionType.PILLAR_UP);
 	}
 
 	boolean isConstructionCommittedJumping() {

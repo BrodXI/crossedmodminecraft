@@ -41,5 +41,8 @@ final class CrossedConstructionService implements CrossedExactTerrainService {
 	public long nextAttemptAt() { return this.executor.nextAttemptAt(); }
 	public Set<TerrainActionKey> failedActions(long now) { return this.executor.failedActions(now); }
 	public void resetFailures() { this.executor.resetFailures(); }
+	void retainFailedPillarsForMovingPlayer(long now) {
+		this.executor.retainFailedPillarsForMovingPlayer(now);
+	}
 	public String debug() { return this.executor.debug(); }
 }
