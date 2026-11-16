@@ -2631,6 +2631,14 @@ public final class CrossedTraversalGoal extends Goal {
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
 		failures.addAll(this.opening.failedActions(now));
+		// A second Named may inherit only a real, retired, same-player blocked
+		// pillar cube. Other players, ordinary walking and other mutations keep
+		// their independent choices; this uses the existing planner admission.
+		for (BlockPos failedBase : CrossedTerrainCoordinator.recentPhysicallyBlockedPillars(
+				this.mob, this.objective.token(), now)) {
+			failures.add(new TerrainActionKey(ActionType.PILLAR_UP,
+					failedBase, failedBase, failedBase.up()));
+		}
 		int committedPillarBaseY = committedPillarBaseY(world);
 		// A living player occupies the destination block. The terrain planner
 		// should prove an adjacent, body-clear approach, not search for a place

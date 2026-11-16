@@ -1799,6 +1799,9 @@ final class CrossedTerrainActionExecutor {
 			&& shouldRetireExpiredPillarObstruction(
 				now, this.pillarObstructionDeadline, hasCurrentObjective())) {
 			traceP43Pillar("obstruction-deadline-retire", now);
+			if (CrossedTerrainCoordinator.rememberPhysicallyBlockedPillar(this.mob, base)) {
+				traceP43Pillar("shared-blocked-site-recorded", now);
+			}
 			invalidatePlan(ActionInvalidation.NO_PROGRESS, now);
 			return;
 		}
@@ -1979,6 +1982,9 @@ final class CrossedTerrainActionExecutor {
 					if (shouldRetireExpiredPillarObstruction(
 							now, this.pillarObstructionDeadline, hasCurrentObjective())) {
 						traceP43Pillar("obstruction-deadline-retire", now);
+						if (CrossedTerrainCoordinator.rememberPhysicallyBlockedPillar(this.mob, base)) {
+							traceP43Pillar("shared-blocked-site-recorded", now);
+						}
 						invalidatePlan(ActionInvalidation.NO_PROGRESS, now);
 					} else {
 						yieldPlanForContention(now);

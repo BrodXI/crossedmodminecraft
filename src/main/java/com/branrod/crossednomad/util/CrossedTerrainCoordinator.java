@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -15,10 +16,12 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
@@ -35,6 +38,10 @@ import net.minecraft.world.World;
  * other's route at the same time.
  */
 public final class CrossedTerrainCoordinator {
+	// Only a FULL 90-tick, physically obstructed live pillar may produce a shared
+	// site ticket. The bounded 180-tick memory is not a claim or MOVE order.
+	static final long SHARED_BLOCKED_PILLAR_SITE_TICKS = 180L;
+	static final int MAX_SHARED_BLOCKED_PILLAR_SITES = 12;
 	private static final int CLAIM_TTL_TICKS = 60;
 	private static final int ROUTE_TTL_TICKS = 100;
 	private static final int MAX_RETAINED_ROUTE_CELLS = 128;
@@ -149,6 +156,39 @@ public final class CrossedTerrainCoordinator {
 		return world.getEntity(claim.owner()) instanceof Crossed owner
 				&& owner.isAlive() && owner.getTarget() == follower.getTarget()
 				&& owner.getTraversalGoal().ownsLivePillarClearance(claim.actionBlock(), claim.objectiveToken());
+	}
+
+	/**
+	 * Share only an exact, source-verified pillar obstruction after the original
+	 * 90-tick retirement. A second Named chasing the same live player must not
+	 * burn another lease and material on that still-blocked cube immediately.
+	 * No follower movement or construction claim is changed by this ticket.
+	 */
+	public static synchronized boolean rememberPhysicallyBlockedPillar(Crossed owner, BlockPos base) {
+		if (owner == null || base == null || owner.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(owner.getWorld() instanceof ServerWorld world)
+				|| !(owner.getTarget() instanceof PlayerEntity player)
+				|| !owner.isValidLiveTarget(player)
+				|| liveExactPillarClaim(owner, base) == null) { return false; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		state.rememberBlockedPillar(player.getUuid(), base, world.getTime());
+		return true;
+	}
+
+	/** Source-local, capped failed-site hints for one live player, not global bans. */
+	public static synchronized Set<BlockPos> recentPhysicallyBlockedPillars(
+			Crossed follower, UUID targetToken, long now) {
+		if (follower == null || targetToken == null
+				|| follower.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(follower.getWorld() instanceof ServerWorld world)
+				|| !(follower.getTarget() instanceof PlayerEntity player)
+				|| !follower.isValidLiveTarget(player)
+				|| !targetToken.equals(player.getUuid())) { return Set.of(); }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		return state == null ? Set.of() : state.recentBlockedPillars(targetToken, now);
 	}
 
 	public static synchronized void register() {
@@ -1960,6 +2000,8 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	static final class DimensionState {
+		private record FailedPillarSite(UUID target, BlockPos base) {}
+		private final LinkedHashMap<FailedPillarSite, Long> blockedPillarSites = new LinkedHashMap<>();
 		private final Map<UUID, TerrainClaim> claimsByOwner = new HashMap<>();
 		private final CellOwnerIndex claimsByActionCell = new CellOwnerIndex();
 		private final CellOwnerIndex claimsByStandCell = new CellOwnerIndex();
@@ -1970,6 +2012,33 @@ public final class CrossedTerrainCoordinator {
 		private long claimSequence;
 		private long routeSequence;
 		private long routeGeneration;
+
+		void rememberBlockedPillar(UUID target, BlockPos base, long now) {
+			if (target == null || base == null) { return; }
+			this.expireBlockedPillars(now);
+			FailedPillarSite site = new FailedPillarSite(target, base.toImmutable());
+			this.blockedPillarSites.remove(site);
+			while (this.blockedPillarSites.size() >= MAX_SHARED_BLOCKED_PILLAR_SITES) {
+				Iterator<FailedPillarSite> oldest = this.blockedPillarSites.keySet().iterator();
+				oldest.next();
+				oldest.remove();
+			}
+			this.blockedPillarSites.put(site, now + SHARED_BLOCKED_PILLAR_SITE_TICKS);
+		}
+
+		Set<BlockPos> recentBlockedPillars(UUID target, long now) {
+			this.expireBlockedPillars(now);
+			if (target == null) { return Set.of(); }
+			Set<BlockPos> result = new LinkedHashSet<>();
+			for (FailedPillarSite site : this.blockedPillarSites.keySet()) {
+				if (site.target().equals(target)) { result.add(site.base()); }
+			}
+			return result.isEmpty() ? Set.of() : Set.copyOf(result);
+		}
+
+		private void expireBlockedPillars(long now) {
+			this.blockedPillarSites.entrySet().removeIf(entry -> entry.getValue() <= now);
+		}
 
 		long nextClaimSequence() {
 			return this.claimSequence++;
@@ -2181,6 +2250,7 @@ public final class CrossedTerrainCoordinator {
 		}
 
 		private void cleanup(long now) {
+			this.expireBlockedPillars(now);
 			Iterator<Map.Entry<UUID, TerrainClaim>> claimIterator = this.claimsByOwner.entrySet().iterator();
 			while (claimIterator.hasNext()) {
 				TerrainClaim claim = claimIterator.next().getValue();
@@ -2214,7 +2284,8 @@ public final class CrossedTerrainCoordinator {
 		}
 
 		private boolean isEmpty() {
-			return this.claimsByOwner.isEmpty() && this.routesByOwner.isEmpty();
+			return this.claimsByOwner.isEmpty() && this.routesByOwner.isEmpty()
+					&& this.blockedPillarSites.isEmpty();
 		}
 	}
 

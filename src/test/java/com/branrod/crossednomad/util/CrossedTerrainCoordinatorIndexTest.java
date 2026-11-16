@@ -20,6 +20,32 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
+	void physicallyRetiredPillarFailuresAreBoundedPerDimensionAndTarget() {
+		var state = new CrossedTerrainCoordinator.DimensionState();
+		UUID player = new UUID(0L, 101L);
+		UUID otherPlayer = new UUID(0L, 102L);
+		BlockPos blocked = new BlockPos(13, -57, 3);
+		assertTrue(state.recentBlockedPillars(player, 100L).isEmpty());
+		state.rememberBlockedPillar(player, blocked, 100L);
+		assertEquals(Set.of(blocked), state.recentBlockedPillars(player, 101L));
+		assertTrue(state.recentBlockedPillars(otherPlayer, 101L).isEmpty(),
+				"different pursued players must not inherit another player's obstruction");
+		state.rememberBlockedPillar(player, blocked, 120L);
+		assertEquals(Set.of(blocked), state.recentBlockedPillars(player, 280L),
+				"a fresh confirmed obstruction refreshes only the exact site");
+		assertTrue(state.recentBlockedPillars(player, 300L).isEmpty(),
+				"shared hints expire; they are never indefinite claims");
+		for (int i = 0; i < CrossedTerrainCoordinator.MAX_SHARED_BLOCKED_PILLAR_SITES + 1; i++) {
+			state.rememberBlockedPillar(player, blocked.east(i), 400L + i);
+		}
+		assertEquals(CrossedTerrainCoordinator.MAX_SHARED_BLOCKED_PILLAR_SITES,
+				state.recentBlockedPillars(player, 414L).size());
+		assertFalse(state.recentBlockedPillars(player, 414L).contains(blocked),
+				"oldest blocked site is evicted rather than growing without bound");
+		assertTrue(state.recentBlockedPillars(player, 900L).isEmpty());
+	}
+
+	@Test
 	void onlyActualWorldMutationsElectAGroupRouteOwner() {
 		for (String action : List.of(
 				"OPEN",
