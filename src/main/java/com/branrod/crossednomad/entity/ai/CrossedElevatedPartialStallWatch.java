@@ -22,7 +22,12 @@ final class CrossedElevatedPartialStallWatch {
 	static final int MAX_NEAR_PARTIAL_NODES = 12;
 	private static final double MIN_TARGET_ABOVE = 4.0D;
 	private static final double MIN_TERMINAL_BELOW_TARGET = 3.0D;
-	private static final double MAX_HORIZONTAL_DISTANCE_SQUARED = 8.0D * 8.0D;
+	// A seven-high moving target can stay 9-17 horizontal blocks away across
+	// the entire plateau even while every fresh safe partial remains below it.
+	// Distance is ONLY a gate to observe repeated 80-tick vertical stagnation:
+	// independent fresh failures, planner admission, and live physics still
+	// separately gate every terrain mutation.
+	private static final double MAX_HORIZONTAL_DISTANCE_SQUARED = 18.0D * 18.0D;
 	private static final double MAX_TARGET_STEP_SQUARED = 7.0D * 7.0D;
 	private static final double MAX_TARGET_STEP_Y = 2.5D;
 	private static final double GENUINE_ASCENT = 0.9D;

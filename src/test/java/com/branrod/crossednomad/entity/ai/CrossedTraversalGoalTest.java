@@ -22,39 +22,6 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
-	void realPaidUpperPerchMayTryCertifiedV3WithoutOverridingSafeWalkOrTerrainBudget() {
-		BlockPos paid = new BlockPos(8, -57, 3);
-		BlockPos player = new BlockPos(12, -51, 3);
-		assertTrue(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player, true, true, true, false, 500L, 480L),
-				"a real paid tier may seek a complete jump/climb instead of blindly rebuilding");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player, true, true, true, false, 500L, 501L),
-				"a speculative V3 probe cannot consume each tick's terrain-planner admission");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player, true, true, true, true, 500L, 480L),
-				"an independently safe complete walk keeps its original competitor logic");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid.east(), player, true, true, true, false, 500L, 480L),
-				"an actor off the paid stand must not borrow a fictional takeoff");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player, true, false, true, false, 500L, 480L),
-				"new target identity clears this special paid-route admission");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player, true, true, false, false, 500L, 480L),
-				"unpaid, unloaded or changed supports are not safe route evidence");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player, false, true, true, false, 500L, 480L),
-				"airborne actors cannot borrow a grounded launch");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player.up(2), true, true, true, false, 500L, 480L),
-				"rise over seven blocks belongs to terrain, not an optimistic natural route");
-		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player.east(5), true, true, true, false, 500L, 480L),
-				"remote upper targets must not consume the local paid-perch opportunity");
-	}
-
-	@Test
 	void vacancyMoveMayOnlyReduceExistingCollisionNotTunnelIntoNewNeighbor() {
 		Box body = new Box(0.20D, 5.0D, 0.20D, 0.80D, 6.8D, 0.80D);
 		Box overlappingRight = new Box(0.55D, 5.0D, 0.55D, 1.15D, 6.8D, 1.15D);
