@@ -2676,6 +2676,18 @@ public final class CrossedTraversalGoal extends Goal {
 			failures.add(new TerrainActionKey(ActionType.PILLAR_UP,
 					failedBase, failedBase, failedBase.up()));
 		}
+		// An actor already performing the exact same upward mutation should
+		// not lure a second planner onto its occupied paid perch. Claim identity,
+		// same live player and the old coordinator corridor are unchanged.
+		Set<BlockPos> activeOtherPillars = CrossedTerrainCoordinator.liveOtherNamedPillarBases(
+				this.mob, this.objective.token(), now);
+		for (BlockPos activeBase : activeOtherPillars) {
+			failures.add(new TerrainActionKey(ActionType.PILLAR_UP,
+					activeBase, activeBase, activeBase.up()));
+		}
+		if (!activeOtherPillars.isEmpty()) {
+			p43TracePhysicalTerrainGate(now, "other-live-pillar-site-avoided", activeOtherPillars);
+		}
 		int committedPillarBaseY = committedPillarBaseY(world);
 		// A living player occupies the destination block. The terrain planner
 		// should prove an adjacent, body-clear approach, not search for a place
