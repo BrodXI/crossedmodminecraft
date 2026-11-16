@@ -2947,6 +2947,25 @@ final class CrossedTerrainActionExecutor {
 				event, now, this.mob.getUuid(), action.blockPos(), action.standPos(), this.pillarPhase,
 				this.mob.getPos(), this.mob.isOnGround(), this.actionExpiresAt,
 				this.pillarObstructionDeadline, this.failedPlanAttempts, this.mob.getBuildBlocksAvailable());
+		// Strictly passive, test-tagged evidence at the actual placement veto:
+		// an adjacent ground-level torso can intersect the NEXT paid block even
+		// though no follower ever stepped onto the claimed upper perch. Do not
+		// alter collision results, the 90-tick deadline or MOVE authority.
+		if (this.mob.getCommandTags().contains("crossed_nomad.p43_vacancy_trace")
+				&& ("physical-base-occupied".equals(event)
+						|| "apex-blocked-by-body".equals(event)
+						|| "apex-placement-body-veto".equals(event))) {
+			int count = 0;
+			for (Entity other : this.mob.getWorld().getOtherEntities(this.mob, new Box(action.blockPos()),
+					entity -> entity.isAlive() && entity.getBoundingBox().intersects(new Box(action.blockPos())))) {
+				if (++count > 4) { break; }
+				CrossedNomad.LOGGER.info(
+						"[P43PillarBlocker] tick={} builder={} base={} blocker={} feet={} body={} "
+								+ "onGround={} relativeFeetToBase={}",
+						now, this.mob.getUuid(), action.blockPos(), other.getUuid(), other.getPos(),
+						other.getBoundingBox(), other.isOnGround(), other.getY() - action.blockPos().getY());
+			}
+		}
 	}
 
 	private void recordPlanFailure(long now) {
