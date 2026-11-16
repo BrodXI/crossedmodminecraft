@@ -22,6 +22,38 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void freshFailedCloseElevatedPursuitCanCompareCertifiedConstructionWithoutPrematureClaims() {
+		BlockPos grounded = new BlockPos(7, -58, 7);
+		BlockPos elevatedPlayer = new BlockPos(9, -51, 7);
+		assertTrue(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, true, false, false, TraversalEscalation.Probe.FAILED,
+				grounded, elevatedPlayer),
+				"a fresh failed exact nearby seven-high pursuit may seek a verified build");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, true, false, false, TraversalEscalation.Probe.USABLE,
+				grounded, elevatedPlayer), "a usable path is not an independently failed probe");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, true, false, true, TraversalEscalation.Probe.FAILED,
+				grounded, elevatedPlayer), "a complete walk remains a genuine competitor");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				false, true, false, false, TraversalEscalation.Probe.FAILED,
+				grounded, elevatedPlayer), "no unrelated follower movement changes");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, false, false, false, TraversalEscalation.Probe.FAILED,
+				grounded, elevatedPlayer), "airborne actors cannot claim safe start");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, true, true, false, TraversalEscalation.Probe.FAILED,
+				grounded, elevatedPlayer), "fluid and mounted actors must follow their normal authority");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, true, false, false, TraversalEscalation.Probe.FAILED,
+				grounded, new BlockPos(9, -55, 7)), "a modest step-up cannot force construction");
+		assertFalse(CrossedTraversalGoal.shouldCompareDirectElevatedConstruction(
+				true, true, false, false, TraversalEscalation.Probe.FAILED,
+				grounded, new BlockPos(19, -51, 7)),
+				"a distant player must not borrow a local direct-build proof");
+	}
+
+	@Test
 	void vacancyMoveMayOnlyReduceExistingCollisionNotTunnelIntoNewNeighbor() {
 		Box body = new Box(0.20D, 5.0D, 0.20D, 0.80D, 6.8D, 0.80D);
 		Box overlappingRight = new Box(0.55D, 5.0D, 0.55D, 1.15D, 6.8D, 1.15D);

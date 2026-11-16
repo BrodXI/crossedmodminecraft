@@ -77,6 +77,34 @@ final class CrossedTerrainPlannerTest {
 	private static final Cell UNLOADED = new Cell(false, false, false, false, false, true, BreakTier.NONE);
 
 	@Test
+	void elevatedDirectPursuitCanCertifyRealPaidAscentWhenNoNaturalRouteExists() {
+		GridTerrain terrain = new GridTerrain();
+		terrain.flatArea(-2, 2, -2, 2, 1);
+		for (int x = -2; x <= 2; x++) {
+			for (int z = -2; z <= 2; z++) {
+				for (int y = 4; y <= 9; y++) {
+					terrain.put(pos(x, y, z), AIR);
+				}
+			}
+		}
+		BlockPos start = pos(0, 1, 0);
+		BlockPos elevatedPlayer = pos(0, 7, 0);
+		assertTrue(CrossedTerrainPlanner.findExactMutationPlan(
+				terrain, start, elevatedPlayer, movementOnly(4, 512, 18), Set.of()).isEmpty(),
+				"ordinary walking cannot claim a seven-high natural arrival");
+		Capabilities paidPillar = pillarOnly(8, 8, 512, 18);
+		TerrainPlan plan = CrossedTerrainPlanner.findExactMutationPlan(
+				terrain, start, elevatedPlayer, paidPillar, Set.of()).orElseThrow();
+		// The bounded search may return a physically verified first stage rather
+		// than a complete seven-high ETA. Require actual upward geometry, not a
+		// fabricated complete arrival, and replay all paid supports.
+		assertTrue(plan.endpoint().getY() > start.getY(),
+				"a staged exact plan must prove a real grounded upward stand");
+		assertTrue(plan.actions().stream().anyMatch(a -> a.type() == ActionType.PILLAR_UP));
+		assertReplayInvariants(terrain, plan, paidPillar);
+	}
+
+	@Test
 	void movingPlayerPreservesOnlyLiveFailedPillarSites() {
 		BlockPos stand = pos(0, 1, 0);
 		TerrainAction blocked = new TerrainAction(ActionType.PILLAR_UP,

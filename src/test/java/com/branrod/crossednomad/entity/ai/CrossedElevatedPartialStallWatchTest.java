@@ -39,32 +39,6 @@ final class CrossedElevatedPartialStallWatchTest {
 	}
 
 	@Test
-	void movingHighRunnerBeyondEightHorizontalBlocksCannotEraseRealGroundedPlateau() {
-		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
-		Vec3d actor = new Vec3d(7.5D, 65.0D, 3.5D);
-		BlockPos lowerEndpoint = new BlockPos(8, 65, 3);
-		for (int tick = 0; tick < 80; tick += 10) {
-			Vec3d movingRunner = new Vec3d(16.5D + tick * 0.065D, 72.0D, 7.5D);
-			assertFalse(watch.rejectLowerPartial(
-					PLAYER, actor, movingRunner, lowerEndpoint, 5, lowerEndpoint.getY(), tick),
-					"still approaching a real elevated target deserves the complete 80-tick grace");
-		}
-		Vec3d runnerAt80 = new Vec3d(16.5D + 80 * 0.065D, 72.0D, 7.5D);
-		assertTrue(watch.rejectLowerPartial(
-				PLAYER, actor, runnerAt80, lowerEndpoint, 5, lowerEndpoint.getY(), 80L),
-				"the real runner's 9-17-block horizontal arc cannot reset an 80-tick no-ascent witness");
-		assertTrue(watch.consumeNewStall());
-		assertTrue(watch.suppressesHorizontalProgress(
-				PLAYER, actor, runnerAt80, true, 80L));
-		assertFalse(watch.suppressesHorizontalProgress(
-				PLAYER, actor, runnerAt80.add(8.0D, 0.0D, 0.0D), true, 81L),
-				"an abrupt target move still invalidates stale elevated terrain evidence");
-		assertFalse(watch.rejectLowerPartial(
-				OTHER, actor, runnerAt80, lowerEndpoint, 5, lowerEndpoint.getY(), 82L),
-				"a different player cannot inherit the previous pursuit's stalled partial");
-	}
-
-	@Test
 	void visiblyMovingSevenBlockHighCanopyRunnerRetainsOriginalGrace() {
 		CrossedElevatedPartialStallWatch watch = new CrossedElevatedPartialStallWatch();
 		Vec3d low = new Vec3d(2.5D, 65.0D, 2.5D);

@@ -1402,7 +1402,27 @@ public final class CrossedTraversalGoal extends Goal {
 					resetTerrainPlanBackoff(now);
 					return;
 				}
-					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
+					// A genuinely current FAILED natural probe immediately below a
+					// nearby high player may compare a physically certified exact
+					// construction route. The terrain planner is still bounded,
+					// allowed to say no, and cannot execute without live checks.
+					// No early obstruction retirement, claim override or MOVE change.
+					boolean directElevatedFailure = this.pendingAction == null
+							&& next.kind() == TraversalObjective.Kind.PURSUIT
+							&& next.target() instanceof PlayerEntity elevatedPlayer
+							&& this.mob.getTarget() == elevatedPlayer
+							&& this.mob.isValidLiveTarget(elevatedPlayer)
+							&& next.position().equals(elevatedPlayer.getBlockPos())
+							&& allowsConstruction(next)
+							&& PressureSettings.isTerrainTraversalEnabled()
+							&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+							&& shouldCompareDirectElevatedConstruction(
+									this.mob.getArchetype() == CrossedArchetype.NAMED_CREW,
+									this.mob.isOnGround(), this.mob.isInFluid() || this.mob.hasVehicle(),
+									complete || liveComplete, this.lastProbe,
+									this.mob.getBlockPos(), next.position());
+					if (!complete && (this.pendingAction != null
+							|| this.escalation.isConfirmed() || directElevatedFailure)) {
 				if (this.pendingAction == null) { planTerrain(world, now, frontWallPlan); }
 			if (this.pendingAction != null) {
 				approachOrExecute(world, now);
@@ -1434,6 +1454,23 @@ public final class CrossedTraversalGoal extends Goal {
 			stopOwnedPath();
 		}
 		}
+
+	/**
+	 * A short, still-current FAILED natural route to a nearby player at least
+	 * four blocks higher is not a complete walk. Consider a verified terrain
+	 * competitor without inventing an arrival or certifying any mutation here.
+	 * The exact planner still runs under its existing per-tick admission and
+	 * requires live world permission, real materials, and safe continuation.
+	 */
+	static boolean shouldCompareDirectElevatedConstruction(boolean namedPursuit,
+			boolean grounded, boolean fluidOrVehicle, boolean safeCompleteKnown,
+			TraversalEscalation.Probe freshProbe, BlockPos actor, BlockPos player) {
+		return namedPursuit && grounded && !fluidOrVehicle && !safeCompleteKnown
+				&& freshProbe == TraversalEscalation.Probe.FAILED
+				&& actor != null && player != null
+				&& player.getY() - actor.getY() >= 4
+				&& horizontalDistanceSquared(actor, player) <= 64.0D;
+	}
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
