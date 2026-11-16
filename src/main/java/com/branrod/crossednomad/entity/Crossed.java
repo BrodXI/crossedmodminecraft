@@ -682,8 +682,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 				|| !(this.getTarget() instanceof PlayerEntity target)
 				|| !this.isValidLiveTarget(target)
 				|| !(this.getWorld() instanceof ServerWorld world)) { return; }
-		if (!world.getBlockCollisions(this, CrossedGroundContactGeometry.slice(this.getBoundingBox()))
-				.iterator().hasNext()) {
+		if (!CrossedGroundContactGeometry.hasFullFootprintSupport(this.getBoundingBox(),
+					probe -> world.getBlockCollisions(this, probe).iterator().hasNext())) {
 			this.setOnGround(false);
 		}
 	}
@@ -1218,6 +1218,12 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	@Override
 	public LivingEntity getTarget() {
 		LivingEntity target = super.getTarget();
+		// The confined break's *own* validity check must inspect the retained
+		// identity without recursively requesting a second admission check.
+		// Outside that exact scoped check, all ordinary tracking rules remain.
+		if (this.traversalGoal != null && this.traversalGoal.isValidatingConfinedBreachTarget()) {
+			return target;
+		}
 		if (target != null && !canTrackLiveTarget(target)) {
 			this.traversalTargetRevision++;
 			super.setTarget(null);

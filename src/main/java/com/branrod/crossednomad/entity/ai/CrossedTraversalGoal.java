@@ -3572,19 +3572,34 @@ public final class CrossedTraversalGoal extends Goal {
 				this.pendingAction != null && service().isActive());
 	}
 
+	/** Only the exact, already-admitted confined break validation may inspect
+	 * the retained super.getTarget() without reentering admission. The executor
+	 * still checks its true objective, windup, claim and current live target. */
+	private boolean validatingConfinedBreachTarget;
+
+	public boolean isValidatingConfinedBreachTarget() {
+		return this.validatingConfinedBreachTarget;
+	}
+
 	/** Preserve an already-started confined escape while its same live player moves out of sight or range. */
 	public boolean isCertifiedConfinedBreachFor(LivingEntity target) {
-		return target instanceof PlayerEntity && this.mob.isValidLiveTarget(target)
-				&& this.pendingAction != null && this.pendingAction.type() == ActionType.BREAK
-				&& this.pendingBreachObjective != null
-				&& this.pendingBreachObjective.kind() == TraversalObjective.Kind.PURSUIT
-				&& this.pendingBreachObjective.target() == target
-				&& this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
-				&& this.objective.target() == target
-				&& this.breachEnclosure != null && this.breach.isActive()
-				&& this.breach.activeBreakWindupTicks() > 0
-				&& this.breach.isValid(this.mob.getWorld().getTime())
-				&& this.breachEnclosure.remainsRelevant(this.mob, target.getBlockPos());
+		if (this.validatingConfinedBreachTarget
+				|| !(target instanceof PlayerEntity) || !this.mob.isValidLiveTarget(target)
+				|| this.pendingAction == null || this.pendingAction.type() != ActionType.BREAK
+				|| this.pendingBreachObjective == null
+				|| this.pendingBreachObjective.kind() != TraversalObjective.Kind.PURSUIT
+				|| this.pendingBreachObjective.target() != target
+				|| this.objective == null || this.objective.kind() != TraversalObjective.Kind.PURSUIT
+				|| this.objective.target() != target
+				|| this.breachEnclosure == null || !this.breach.isActive()
+				|| this.breach.activeBreakWindupTicks() <= 0) { return false; }
+		this.validatingConfinedBreachTarget = true;
+		try {
+			return this.breach.isValid(this.mob.getWorld().getTime())
+					&& this.breachEnclosure.remainsRelevant(this.mob, target.getBlockPos());
+		} finally {
+			this.validatingConfinedBreachTarget = false;
+		}
 	}
 
 	static boolean terrainAccessPrivilege(boolean pendingAction, boolean plannedRouteReserved, boolean exactServiceActive) {

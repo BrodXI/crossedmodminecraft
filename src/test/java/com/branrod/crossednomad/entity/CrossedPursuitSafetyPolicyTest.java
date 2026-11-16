@@ -7,17 +7,23 @@ import org.junit.jupiter.api.Test;
 
 final class CrossedPursuitSafetyPolicyTest {
 	@Test
-	void lostSupportGroundContactUsesRealFullFootprintBelowFeet() {
-		var body = new net.minecraft.util.math.Box(4.1D, 12.0D, 8.2D,
-				4.9D, 13.8D, 8.8D);
-		var contact = CrossedGroundContactGeometry.slice(body);
-		assertTrue(contact.minY < body.minY && contact.maxY < body.minY);
-		assertTrue(contact.maxY > body.minY - 0.14D,
-				"only a genuine immediate supporting collision counts as grounded");
-		assertTrue(contact.minX < body.maxX && contact.maxX > body.minX - 0.01D,
-				"probe uses almost the entire actor footprint rather than a center ray");
-		assertTrue(contact.minZ < body.maxZ && contact.maxZ > body.minZ - 0.01D);
+	void lostSupportRequiresCollisionUnderAllFourMeasuredFootprintCorners() {
+		var body = new net.minecraft.util.math.Box(0.65D, 12.0D, 0.25D,
+				1.25D, 13.8D, 0.85D);
+		var partialSupport = new net.minecraft.util.math.Box(0.0D, 11.0D, 0.0D,
+				1.0D, 12.0D, 1.0D);
+		var fullSupport = new net.minecraft.util.math.Box(0.0D, 11.0D, 0.0D,
+				2.0D, 12.0D, 1.0D);
+		assertFalse(CrossedGroundContactGeometry.hasFullFootprintSupport(body,
+				probe -> probe.intersects(partialSupport)),
+				"a support touching only the left edge is not a safe full-footprint grounded arrival");
+		assertTrue(CrossedGroundContactGeometry.hasFullFootprintSupport(body,
+				probe -> probe.intersects(fullSupport)),
+				"genuine fully supported collision remains grounded");
+		assertFalse(CrossedGroundContactGeometry.hasFullFootprintSupport(body,
+				probe -> false), "removed source support cannot be replaced by an invented floor");
 	}
+
 	@Test
 	void onlyNamedAirborneReplaySuppressesCrowdPush() {
 		assertFalse(CrossedPursuitSafetyPolicy.shouldSuppressNamedAirborneParkourPush(true, false, false),
