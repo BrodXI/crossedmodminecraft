@@ -1455,8 +1455,8 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/**
 	 * A genuinely completed cobblestone pillar provides a new REAL elevated
-	 * takeoff, unlike a speculative virtual support. Once it is within four
-	 * blocks of the live player's height, a bounded V3 probe may compete with
+	 * takeoff, unlike a speculative virtual support. Once the remaining rise
+	 * is at most seven blocks, a bounded V3 probe may compete with
 	 * construction on one of the existing four planner slots, at most every
 	 * 20 ticks. A safe known complete walk is unaffected.
 	 */
@@ -1467,7 +1467,7 @@ public final class CrossedTraversalGoal extends Goal {
 				&& livePlayerStand != null && grounded && sameObjective
 				&& realPaidSupport && !completeWalkKnown && now >= nextProbeAt
 				&& livePlayerStand.getY() - actorStand.getY() >= 2
-				&& livePlayerStand.getY() - actorStand.getY() <= 4
+				&& livePlayerStand.getY() - actorStand.getY() <= 7
 				&& horizontalDistanceSquared(actorStand, livePlayerStand) <= 64.0D;
 	}
 

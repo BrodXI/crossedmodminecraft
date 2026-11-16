@@ -23,7 +23,7 @@ import net.minecraft.util.math.Vec3d;
 final class CrossedTraversalGoalTest {
 	@Test
 	void realPaidUpperPerchMayTryCertifiedV3WithoutOverridingSafeWalkOrTerrainBudget() {
-		BlockPos paid = new BlockPos(8, -55, 3);
+		BlockPos paid = new BlockPos(8, -57, 3);
 		BlockPos player = new BlockPos(12, -51, 3);
 		assertTrue(CrossedTraversalGoal.shouldProbePaidPerchV3(
 				paid, paid, player, true, true, true, false, 500L, 480L),
@@ -47,8 +47,8 @@ final class CrossedTraversalGoalTest {
 				paid, paid, player, false, true, true, false, 500L, 480L),
 				"airborne actors cannot borrow a grounded launch");
 		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
-				paid, paid, player.up(), true, true, true, false, 500L, 480L),
-				"rise over four blocks belongs to the terrain planner, not an optimistic jump");
+				paid, paid, player.up(2), true, true, true, false, 500L, 480L),
+				"rise over seven blocks belongs to terrain, not an optimistic natural route");
 		assertFalse(CrossedTraversalGoal.shouldProbePaidPerchV3(
 				paid, paid, player.east(5), true, true, true, false, 500L, 480L),
 				"remote upper targets must not consume the local paid-perch opportunity");
