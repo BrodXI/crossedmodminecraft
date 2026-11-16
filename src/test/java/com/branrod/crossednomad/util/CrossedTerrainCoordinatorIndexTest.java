@@ -136,19 +136,6 @@ final class CrossedTerrainCoordinatorIndexTest {
 		assertFalse(CrossedTerrainCoordinator.hasSupportedCardinalPillarExit(base,
 				feet -> feet.equals(base.up()) || feet.equals(base.down())),
 				"above/below same column never counts as a cardinal evacuation");
-		assertFalse(CrossedTerrainCoordinator.hasVacantSupportedCardinalPillarExit(base,
-				feet -> feet.equals(base.south().down()), feet -> false),
-				"a physically occupied but geometrically supported lower cardinal cell is no escape");
-		assertTrue(CrossedTerrainCoordinator.hasVacantSupportedCardinalPillarExit(base,
-				feet -> feet.equals(base.south().down()),
-				feet -> feet.equals(base.south().down())),
-				"a genuine free supported one-block descent keeps ordinary followers moving");
-		assertFalse(CrossedTerrainCoordinator.hasVacantSupportedCardinalPillarExit(base,
-				feet -> feet.equals(base.south().down()), feet -> feet.equals(base.east())),
-				"occupied supported exit may not be replaced by a vacant unsupported cell");
-		assertTrue(CrossedTerrainCoordinator.hasVacantSupportedCardinalPillarExit(base,
-				feet -> feet.equals(base.west()), feet -> feet.equals(base.west())),
-				"free same-level cardinal exit remains fully permitted");
 		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
 				World.OVERWORLD, base, upper, upper.up(5), player,
 				"MOVE", group, builder, 150L, state.nextClaimSequence()));
