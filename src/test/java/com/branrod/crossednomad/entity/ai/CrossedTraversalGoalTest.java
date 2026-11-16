@@ -54,6 +54,25 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void sharedPillarLeaseAllowsOnlyIndependentFailedElevatedPlanningNotUnsafeMovement() {
+		assertTrue(CrossedTraversalGoal.shouldCompareIndependentElevatedTerrainAfterSharedYield(
+				true, true, false, true),
+				"one fresh failed vertical route may seek a different certified build site");
+		assertFalse(CrossedTraversalGoal.shouldCompareIndependentElevatedTerrainAfterSharedYield(
+				true, true, true, true),
+				"a body already inside the live exact pillar cannot bypass its vacancy owner");
+		assertFalse(CrossedTraversalGoal.shouldCompareIndependentElevatedTerrainAfterSharedYield(
+				true, false, false, true),
+				"normal followers and usable player walks keep strict shared route yielding");
+		assertFalse(CrossedTraversalGoal.shouldCompareIndependentElevatedTerrainAfterSharedYield(
+				true, true, false, false),
+				"an attempt may not evade the existing terrain replan cooldown");
+		assertFalse(CrossedTraversalGoal.shouldCompareIndependentElevatedTerrainAfterSharedYield(
+				false, true, false, true),
+				"without another active route the regular terrain precedence is unchanged");
+	}
+
+	@Test
 	void vacancyMoveMayOnlyReduceExistingCollisionNotTunnelIntoNewNeighbor() {
 		Box body = new Box(0.20D, 5.0D, 0.20D, 0.80D, 6.8D, 0.80D);
 		Box overlappingRight = new Box(0.55D, 5.0D, 0.55D, 1.15D, 6.8D, 1.15D);
