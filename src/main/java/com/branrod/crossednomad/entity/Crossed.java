@@ -677,13 +677,15 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	 * and super.move remain the sole physical descent mechanism. */
 	private void reconcileNamedGroundContactAfterSupportLoss(MovementType movementType) {
 		if (movementType != MovementType.SELF || this.getArchetype() != CrossedArchetype.NAMED_CREW
-				|| !this.isOnGround() || this.isInFluid() || this.hasVehicle()
+				|| !this.isOnGround() || this.getNavigation().getCurrentPath() != null
+				|| this.isInFluid() || this.hasVehicle()
 				|| this.isTerrainModificationRouteActive()
 				|| !(this.getTarget() instanceof PlayerEntity target)
 				|| !this.isValidLiveTarget(target)
 				|| !(this.getWorld() instanceof ServerWorld world)) { return; }
-		// A retired path may leave MoveControl active; only actual collision
-		// under the measured feet can justify the grounded flag.
+		// A retired path can leave MoveControl active even though no navigation
+		// path remains. Do not disturb an actively executing certified path;
+		// after retirement, only real support can justify onGround.
 		if (!CrossedGroundContactGeometry.hasActualFootCollision(this.getBoundingBox(),
 					probe -> world.getBlockCollisions(this, probe).iterator().hasNext())) {
 			this.setOnGround(false);
