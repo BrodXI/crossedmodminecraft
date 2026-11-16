@@ -20,43 +20,6 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
-	void onlyAnActiveSameTargetForeignPillarClaimExcludesTheExactCube() {
-		var state = new CrossedTerrainCoordinator.DimensionState();
-		UUID follower = new UUID(0L, 410L);
-		UUID owner = new UUID(0L, 411L);
-		UUID player = new UUID(0L, 412L);
-		UUID otherPlayer = new UUID(0L, 413L);
-		BlockPos base = new BlockPos(18, -57, 3);
-		BlockPos actor = new BlockPos(17, -58, 3);
-		var group = new CrossedTerrainCoordinator.GroupIdentity(
-				CrossedTerrainCoordinator.GroupKind.CREW, new UUID(0L, 414L));
-		var route = new CrossedTerrainCoordinator.RouteLease(
-				World.OVERWORLD, group, owner, new BlockPos(25, -51, 6),
-				player, base, base.up(), "PILLAR_UP", 6.0D, 140L, state.nextRouteSequence());
-		state.putRoute(route);
-		assertTrue(state.activeOtherPillarBases(follower, player, actor, 100L, claim -> true).isEmpty(),
-				"a planned route alone cannot exclude a future action");
-		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
-				World.OVERWORLD, base, base.up(), route.objective(), player,
-				"PILLAR_UP", group, owner, 140L, state.nextClaimSequence()));
-		assertEquals(Set.of(base), state.activeOtherPillarBases(
-				follower, player, actor, 100L, claim -> true));
-		assertTrue(state.activeOtherPillarBases(owner, player, actor, 100L, claim -> true).isEmpty(),
-				"the builder must always be able to extend its own claimed pillar");
-		assertTrue(state.activeOtherPillarBases(follower, otherPlayer, actor, 100L, claim -> true).isEmpty(),
-				"another player cannot inherit this construction contention");
-		assertTrue(state.activeOtherPillarBases(follower, player, actor.east(20), 100L, claim -> true).isEmpty(),
-				"a distant crowd cannot globally poison this pillar");
-		assertTrue(state.activeOtherPillarBases(follower, player, actor, 100L, claim -> false).isEmpty(),
-				"a stale or physically invalid owner claim must not exclude a site");
-		assertTrue(state.activeOtherPillarBases(follower, player, actor, 140L, claim -> true).isEmpty(),
-				"both leases must remain unexpired");
-		state.removeClaim(owner);
-		assertTrue(state.activeOtherPillarBases(follower, player, actor, 100L, claim -> true).isEmpty(),
-				"completed or released exact work must immediately free the site");
-	}
-
-	@Test
 	void physicallyRetiredPillarFailuresAreBoundedPerDimensionAndTarget() {
 		var state = new CrossedTerrainCoordinator.DimensionState();
 		UUID player = new UUID(0L, 101L);

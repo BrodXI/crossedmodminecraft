@@ -177,29 +177,6 @@ public final class CrossedTerrainCoordinator {
 		return true;
 	}
 
-	/**
-	 * A second Named can plan around a PILLAR_UP cube that another Named is
-	 * actually changing right now. This is a planner hint, never an additional
-	 * claim, a follower movement order, or an early obstruction retirement.
-	 * A route reservation without a live exact owner claim is not sufficient.
-	 */
-	public static synchronized Set<BlockPos> liveOtherNamedPillarBases(
-			Crossed follower, UUID targetToken, long now) {
-		if (follower == null || targetToken == null
-				|| follower.getArchetype() != CrossedArchetype.NAMED_CREW
-				|| !(follower.getWorld() instanceof ServerWorld world)
-				|| !(follower.getTarget() instanceof PlayerEntity player)
-				|| !follower.isValidLiveTarget(player)
-				|| !targetToken.equals(player.getUuid())) {
-			return Set.of();
-		}
-		ServerState server = SERVER_STATES.get(world.getServer());
-		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
-		return state == null ? Set.of() : state.activeOtherPillarBases(
-				follower.getUuid(), targetToken, follower.getBlockPos(), now,
-				claim -> livePillarClearance(follower, world, claim));
-	}
-
 	/** Source-local, capped failed-site hints for one live player, not global bans. */
 	public static synchronized Set<BlockPos> recentPhysicallyBlockedPillars(
 			Crossed follower, UUID targetToken, long now) {
@@ -2047,42 +2024,6 @@ public final class CrossedTerrainCoordinator {
 				oldest.remove();
 			}
 			this.blockedPillarSites.put(site, now + SHARED_BLOCKED_PILLAR_SITE_TICKS);
-		}
-
-		/** Uses the already indexed route corridor, with bounded output and a
-		 * live exact claim certificate. Completed routes, planned-only routes,
-		 * stale leases and unrelated players never poison another path. */
-		Set<BlockPos> activeOtherPillarBases(UUID follower, UUID target, BlockPos actor,
-				long now, java.util.function.Predicate<TerrainClaim> liveClaim) {
-			if (follower == null || target == null || actor == null || liveClaim == null) {
-				return Set.of();
-			}
-			Set<BlockPos> sites = new LinkedHashSet<>();
-			for (RouteLease route : routesNearAny(follower, actor, actor, 8)) {
-				TerrainClaim claim = claim(route.owner());
-				if (route.owner().equals(follower)
-						|| !"PILLAR_UP".equals(route.actionType())
-						|| route.expiresAt() <= now || claim == null
-						|| !"PILLAR_UP".equals(claim.actionType())
-						|| claim.expiresAt() <= now
-						|| !target.equals(route.objectiveToken())
-						|| !target.equals(claim.objectiveToken())
-						|| !route.actionBlock().equals(claim.actionBlock())
-						|| !claim.standCell().equals(claim.actionBlock().up())
-						|| !route.standCell().equals(claim.standCell())) {
-					continue;
-				}
-				long dx = (long) actor.getX() - claim.actionBlock().getX();
-				long dz = (long) actor.getZ() - claim.actionBlock().getZ();
-				if (dx * dx + dz * dz > 64L || !liveClaim.test(claim)) {
-					continue;
-				}
-				sites.add(claim.actionBlock());
-				if (sites.size() >= MAX_SHARED_BLOCKED_PILLAR_SITES) {
-					break;
-				}
-			}
-			return sites.isEmpty() ? Set.of() : Set.copyOf(sites);
 		}
 
 		Set<BlockPos> recentBlockedPillars(UUID target, long now) {

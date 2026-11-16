@@ -1394,6 +1394,19 @@ public final class CrossedTraversalGoal extends Goal {
 						if (this.pendingAction == null
 								&& this.escalation.isConfirmed() && this.guidance.selectAlternative(raw)) { return; }
 					}
+			if (this.lastProbe == TraversalEscalation.Probe.FAILED
+					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+							this.mob, next.position(), next.token())) {
+				cancelTerrainTask("shared-route-failed-probe-yield");
+					stopOwnedPath();
+					resetTerrainPlanBackoff(now);
+					return;
+				}
+					// A genuinely current FAILED natural probe immediately below a
+					// nearby high player may compare a physically certified exact
+					// construction route. The terrain planner is still bounded,
+					// allowed to say no, and cannot execute without live checks.
+					// No early obstruction retirement, claim override or MOVE change.
 					boolean directElevatedFailure = this.pendingAction == null
 							&& next.kind() == TraversalObjective.Kind.PURSUIT
 							&& next.target() instanceof PlayerEntity elevatedPlayer
@@ -1408,32 +1421,6 @@ public final class CrossedTraversalGoal extends Goal {
 									this.mob.isOnGround(), this.mob.isInFluid() || this.mob.hasVehicle(),
 									complete || liveComplete, this.lastProbe,
 									this.mob.getBlockPos(), next.position());
-					boolean sharedFailedProbeYield = this.lastProbe == TraversalEscalation.Probe.FAILED
-							&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-									this.mob, next.position(), next.token());
-					if (sharedFailedProbeYield) {
-						// This only compares a new candidate; the original coordinator
-						// STILL exclusively reserves every selected modification route.
-						// Never admit an actor already physically inside the live claim.
-						boolean compareIndependent = shouldCompareIndependentElevatedTerrainAfterSharedYield(
-								true, directElevatedFailure,
-								CrossedTerrainCoordinator.findPillarClearance(this.mob) != null,
-								now >= this.nextTerrainPlanAt);
-						if (compareIndependent) {
-							p43TracePhysicalTerrainGate(now, "shared-route-independent-terrain-probe", next.position());
-							planTerrain(world, now, frontWallPlan);
-							if (this.pendingAction != null) {
-								approachOrExecute(world, now);
-								return;
-							}
-						}
-						// If an independent exact route was not actually reserved, the
-						// previous conservative yield still wins over natural movement.
-						cancelTerrainTask("shared-route-failed-probe-yield");
-						stopOwnedPath();
-						if (!compareIndependent) { resetTerrainPlanBackoff(now); }
-						return;
-					}
 					if (!complete && (this.pendingAction != null
 							|| this.escalation.isConfirmed() || directElevatedFailure)) {
 				if (this.pendingAction == null) { planTerrain(world, now, frontWallPlan); }
@@ -1483,17 +1470,6 @@ public final class CrossedTraversalGoal extends Goal {
 				&& actor != null && player != null
 				&& player.getY() - actor.getY() >= 4
 				&& horizontalDistanceSquared(actor, player) <= 64.0D;
-	}
-
-	/** A rival's active mutation keeps movement ownership. Only a separate
-	 * physically certified, source-pinned terrain candidate may compete if
-	 * the actor is not itself blocking the live claim and its own normal
-	 * planner cooldown permits the attempt. No bypass of final route claims. */
-	static boolean shouldCompareIndependentElevatedTerrainAfterSharedYield(
-			boolean sharedYield, boolean directElevatedFailure,
-			boolean overlappingLiveClaim, boolean terrainAttemptDue) {
-		return sharedYield && directElevatedFailure && !overlappingLiveClaim
-				&& terrainAttemptDue;
 	}
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
@@ -2699,18 +2675,6 @@ public final class CrossedTraversalGoal extends Goal {
 				this.mob, this.objective.token(), now)) {
 			failures.add(new TerrainActionKey(ActionType.PILLAR_UP,
 					failedBase, failedBase, failedBase.up()));
-		}
-		// An actor already performing the exact same upward mutation should
-		// not lure a second planner onto its occupied paid perch. Claim identity,
-		// same live player and the old coordinator corridor are unchanged.
-		Set<BlockPos> activeOtherPillars = CrossedTerrainCoordinator.liveOtherNamedPillarBases(
-				this.mob, this.objective.token(), now);
-		for (BlockPos activeBase : activeOtherPillars) {
-			failures.add(new TerrainActionKey(ActionType.PILLAR_UP,
-					activeBase, activeBase, activeBase.up()));
-		}
-		if (!activeOtherPillars.isEmpty()) {
-			p43TracePhysicalTerrainGate(now, "other-live-pillar-site-avoided", activeOtherPillars);
 		}
 		int committedPillarBaseY = committedPillarBaseY(world);
 		// A living player occupies the destination block. The terrain planner
