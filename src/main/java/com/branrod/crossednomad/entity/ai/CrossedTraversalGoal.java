@@ -1472,6 +1472,12 @@ public final class CrossedTraversalGoal extends Goal {
 				&& horizontalDistanceSquared(actor, player) <= 64.0D;
 	}
 
+	/** Fast direct-elevation comparisons do not bypass destructive escalation;
+	 * physically certified paid construction retains its original early permit. */
+	static boolean mayBeginEarlyElevatedMutation(ActionType type, boolean escalationConfirmed) {
+		return type != ActionType.BREAK || escalationConfirmed;
+	}
+
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
 	/** A physically confirmed lower cliff is ready to spend one of the shared
@@ -2731,6 +2737,12 @@ public final class CrossedTraversalGoal extends Goal {
 			if (!CrossedConstructionService.isConstruction(action.type())
 					&& !CrossedOpeningService.isOpening(action.type())
 					&& action.type() != ActionType.BREAK) { return; }
+				// One failed natural probe admits an early certified build, not an
+				// early destructive BREAK. The latter needs confirmed escalation.
+				if (!mayBeginEarlyElevatedMutation(action.type(), this.escalation.isConfirmed())) {
+					p43TracePhysicalTerrainGate(now, "early-break-awaits-confirmation", action.blockPos());
+					return;
+				}
 				this.failedTerrainPlanAttempts = 0;
 				this.taskTerrain.clear();
 			// This task executes exactly one mutation and replans afterward. Capturing future
@@ -4498,6 +4510,14 @@ public final class CrossedTraversalGoal extends Goal {
 		this.failedRangedRepositions = 0;
 		this.rangedRepositionBlockedUntil = now + FAILED_RANGED_REPOSITION_COOLDOWN_TICKS;
 		return false;
+	}
+
+	/** Compatibility with original physical Goal introspection. This derives
+	 * completion from the same real safety check used in the ordinary tick. */
+	private boolean observeProgress(long now, Path live) {
+		boolean liveComplete = live != null && this.objective != null
+				&& isSafe(live) && isCompleteAfterSafetyCheck(live, this.objective);
+		return observeProgress(now, live, liveComplete);
 	}
 
 	private boolean observeProgress(long now, Path live, boolean liveComplete) {

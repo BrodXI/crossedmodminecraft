@@ -670,12 +670,30 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		return isTerrainAccessActive();
 	}
 
+	/** A withdrawn paid support leaves no collision face. On the first idle
+	 * movement after the original source path retires, vanilla's stale grounded
+	 * state cannot be a license for another horizontal step across open air.
+	 * This only reconciles the flag with actual world collision; normal gravity
+	 * and super.move remain the sole physical descent mechanism. */
+	private void reconcileNamedGroundContactAfterSupportLoss(MovementType movementType) {
+		if (movementType != MovementType.SELF || this.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !this.isOnGround() || !this.getNavigation().isIdle()
+				|| this.isInFluid() || this.hasVehicle() || this.isTerrainModificationRouteActive()
+				|| !(this.getTarget() instanceof PlayerEntity target)
+				|| !this.isValidLiveTarget(target)
+				|| !(this.getWorld() instanceof ServerWorld world)) { return; }
+		if (!world.getBlockCollisions(this, CrossedGroundContactGeometry.slice(this.getBoundingBox()))
+				.iterator().hasNext()) {
+			this.setOnGround(false);
+		}
+	}
+
 	/** Last physical fence for a grounded Named chasing a player beyond unsupported
-	 * terrain. Vanilla travel can contain sideways impulses from several crewmates
-	 * even after MoveControl has stopped its own outward command. A certified jump,
-	 * climb or exact terrain edit remains owned by its normal executor. */
+	 * terrain. Vanilla travel may contain sideways impulses from crewmates; real
+	 * certified jumps, climbs, exact edits and falling keep physics authority. */
 	@Override
 	public void move(MovementType movementType, Vec3d movement) {
+		reconcileNamedGroundContactAfterSupportLoss(movementType);
 		if (movementType == MovementType.SELF
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
 				&& control.mustBrakeUncertifiedPhysicalStep(movement)) {

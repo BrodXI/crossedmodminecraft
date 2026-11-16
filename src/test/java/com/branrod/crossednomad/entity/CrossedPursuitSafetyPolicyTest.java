@@ -7,6 +7,18 @@ import org.junit.jupiter.api.Test;
 
 final class CrossedPursuitSafetyPolicyTest {
 	@Test
+	void lostSupportGroundContactUsesRealFullFootprintBelowFeet() {
+		var body = new net.minecraft.util.math.Box(4.1D, 12.0D, 8.2D,
+				4.9D, 13.8D, 8.8D);
+		var contact = CrossedGroundContactGeometry.slice(body);
+		assertTrue(contact.minY < body.minY && contact.maxY < body.minY);
+		assertTrue(contact.maxY > body.minY - 0.14D,
+				"only a genuine immediate supporting collision counts as grounded");
+		assertTrue(contact.minX < body.maxX && contact.maxX > body.minX - 0.01D,
+				"probe uses almost the entire actor footprint rather than a center ray");
+		assertTrue(contact.minZ < body.maxZ && contact.maxZ > body.minZ - 0.01D);
+	}
+	@Test
 	void onlyNamedAirborneReplaySuppressesCrowdPush() {
 		assertFalse(CrossedPursuitSafetyPolicy.shouldSuppressNamedAirborneParkourPush(true, false, false),
 				"grounded pursuers must keep ordinary collision separation");

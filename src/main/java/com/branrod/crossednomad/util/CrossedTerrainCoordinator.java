@@ -45,6 +45,9 @@ public final class CrossedTerrainCoordinator {
 	private static final int CLAIM_TTL_TICKS = 60;
 	private static final int ROUTE_TTL_TICKS = 100;
 	private static final int MAX_RETAINED_ROUTE_CELLS = 128;
+	// One owner can physically spend at most sixteen supports before its
+	// bounded inventory is exhausted; do not extend prior completed handoffs.
+	private static final int MAX_COMPLETED_HANDOFFS_PER_OWNER = 16;
 	private static final int MAX_ACTIVE_ROUTE_CELLS = MAX_RETAINED_ROUTE_CELLS + 2;
 	private static final int MIN_ROUTE_CORRIDOR_RADIUS = 6;
 	/*
@@ -2083,6 +2086,7 @@ public final class CrossedTerrainCoordinator {
 		private final CellOwnerIndex claimsByActionCell = new CellOwnerIndex();
 		private final CellOwnerIndex claimsByStandCell = new CellOwnerIndex();
 		private final Map<UUID, RouteLease> routesByOwner = new HashMap<>();
+		private final Map<UUID, ArrayList<RouteLease>> completedHandoffsByOwner = new HashMap<>();
 		private final Map<GroupIdentity, RouteGroupIndex> routesByGroup = new HashMap<>();
 		private final RouteOwnerIndex allRoutes = new RouteOwnerIndex();
 		private final Map<UUID, OwnershipProof> ownershipProofsByOwner = new HashMap<>();
@@ -2210,6 +2214,11 @@ public final class CrossedTerrainCoordinator {
 
 		void putRoute(RouteLease route) {
 			RouteLease existing = this.routesByOwner.get(route.owner());
+			if (existing != null && existing.actionType().equals(COMPLETED_ACTION)
+					&& (!route.actionType().equals(COMPLETED_ACTION)
+							|| !existing.corridorCells().equals(route.corridorCells()))) {
+				this.archiveCompletedHandoff(existing);
+			}
 			if (existing != null
 					&& existing.group().equals(route.group())
 					&& existing.corridorCells().equals(route.corridorCells())) {
@@ -2225,6 +2234,31 @@ public final class CrossedTerrainCoordinator {
 			this.routesByOwner.put(route.owner(), route);
 			this.routesByGroup.computeIfAbsent(route.group(), ignored -> new RouteGroupIndex()).add(route);
 			this.allRoutes.add(route.owner(), route.corridorCells());
+			this.routeGeneration++;
+			this.ownershipProofsByOwner.remove(route.owner());
+		}
+
+		/** Physically paid completed route is a separate fixed-expiry coordination
+		 * lane, never a second active mutation or a renewed owner's claim. */
+		private void archiveCompletedHandoff(RouteLease completed) {
+			ArrayList<RouteLease> history = this.completedHandoffsByOwner.computeIfAbsent(
+					completed.owner(), ignored -> new ArrayList<>());
+			history.add(completed);
+			this.routesByGroup.computeIfAbsent(completed.group(), ignored -> new RouteGroupIndex()).add(completed);
+			this.allRoutes.add(completed.owner(), completed.corridorCells());
+			this.routeGeneration++;
+			while (history.size() > MAX_COMPLETED_HANDOFFS_PER_OWNER) {
+				this.removeHistoricalRouteFromIndexes(history.remove(0));
+			}
+		}
+
+		private void removeHistoricalRouteFromIndexes(RouteLease route) {
+			this.allRoutes.remove(route.owner(), route.corridorCells());
+			RouteGroupIndex groupIndex = this.routesByGroup.get(route.group());
+			if (groupIndex != null) {
+				groupIndex.remove(route);
+				if (groupIndex.isEmpty()) { this.routesByGroup.remove(route.group()); }
+			}
 			this.routeGeneration++;
 			this.ownershipProofsByOwner.remove(route.owner());
 		}
@@ -2257,6 +2291,13 @@ public final class CrossedTerrainCoordinator {
 			this.ownershipProofsByOwner.remove(owner);
 		}
 
+		private void addOwnerRoutes(ArrayList<RouteLease> routes, UUID candidate) {
+			RouteLease active = this.routesByOwner.get(candidate);
+			if (active != null) { routes.add(active); }
+			List<RouteLease> completed = this.completedHandoffsByOwner.get(candidate);
+			if (completed != null) { routes.addAll(completed); }
+		}
+
 		ArrayList<RouteLease> routesNearAny(
 				UUID owner,
 				BlockPos actionBlock,
@@ -2270,10 +2311,7 @@ public final class CrossedTerrainCoordinator {
 
 			ArrayList<RouteLease> routes = new ArrayList<>(candidates.size());
 			for (UUID candidate : candidates) {
-				RouteLease route = this.routesByOwner.get(candidate);
-				if (route != null) {
-					routes.add(route);
-				}
+				this.addOwnerRoutes(routes, candidate);
 			}
 			routes.sort(Comparator.comparingLong(RouteLease::sequence));
 			return routes;
@@ -2291,10 +2329,7 @@ public final class CrossedTerrainCoordinator {
 
 			ArrayList<RouteLease> routes = new ArrayList<>(candidates.size());
 			for (UUID candidate : candidates) {
-				RouteLease route = this.routesByOwner.get(candidate);
-				if (route != null) {
-					routes.add(route);
-				}
+				this.addOwnerRoutes(routes, candidate);
 			}
 			routes.sort(Comparator.comparingLong(RouteLease::sequence));
 			return routes;
@@ -2317,17 +2352,19 @@ public final class CrossedTerrainCoordinator {
 
 			ArrayList<RouteLease> routes = new ArrayList<>(candidates.size());
 			for (UUID candidate : candidates) {
-				RouteLease route = this.routesByOwner.get(candidate);
-				if (route != null && route.group().equals(group)) {
-					routes.add(route);
+				ArrayList<RouteLease> ownerRoutes = new ArrayList<>();
+				this.addOwnerRoutes(ownerRoutes, candidate);
+				for (RouteLease route : ownerRoutes) {
+					if (route.group().equals(group)) { routes.add(route); }
 				}
 			}
 			routes.sort(Comparator.comparingLong(RouteLease::sequence));
 			return routes;
 		}
 
-		private void cleanup(long now) {
+		void cleanup(long now) {
 			this.expireBlockedPillars(now);
+			this.expireCompletedHandoffs(now);
 			Iterator<Map.Entry<UUID, TerrainClaim>> claimIterator = this.claimsByOwner.entrySet().iterator();
 			while (claimIterator.hasNext()) {
 				TerrainClaim claim = claimIterator.next().getValue();
@@ -2360,9 +2397,26 @@ public final class CrossedTerrainCoordinator {
 			}
 		}
 
+		private void expireCompletedHandoffs(long now) {
+			Iterator<Map.Entry<UUID, ArrayList<RouteLease>>> owners =
+					this.completedHandoffsByOwner.entrySet().iterator();
+			while (owners.hasNext()) {
+				ArrayList<RouteLease> history = owners.next().getValue();
+				Iterator<RouteLease> entries = history.iterator();
+				while (entries.hasNext()) {
+					RouteLease prior = entries.next();
+					if (prior.expiresAt() <= now) {
+						entries.remove();
+						this.removeHistoricalRouteFromIndexes(prior);
+					}
+				}
+				if (history.isEmpty()) { owners.remove(); }
+			}
+		}
+
 		private boolean isEmpty() {
 			return this.claimsByOwner.isEmpty() && this.routesByOwner.isEmpty()
-					&& this.blockedPillarSites.isEmpty();
+					&& this.completedHandoffsByOwner.isEmpty() && this.blockedPillarSites.isEmpty();
 		}
 	}
 

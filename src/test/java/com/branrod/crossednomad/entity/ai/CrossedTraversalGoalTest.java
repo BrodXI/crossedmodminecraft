@@ -22,6 +22,24 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedTraversalGoalTest {
 	@Test
+	void originalPhysicalProbeIntrospectionRemainsCompatible() throws NoSuchMethodException {
+		assertEquals(boolean.class, CrossedTraversalGoal.class.getDeclaredMethod(
+				"observeProgress", long.class, net.minecraft.entity.ai.pathing.Path.class).getReturnType(),
+				"original full physical GameTest must inspect the real Goal without a server crash");
+	}
+
+	@Test
+	void earlyDirectElevationAllowsCertifiedConstructionButNotUnconfirmedBreaking() {
+		assertFalse(CrossedTraversalGoal.mayBeginEarlyElevatedMutation(ActionType.BREAK, false),
+				"one failed probe cannot preempt confirmed destructive escalation");
+		assertTrue(CrossedTraversalGoal.mayBeginEarlyElevatedMutation(ActionType.BREAK, true),
+				"confirmed break retains its normal authority");
+		assertTrue(CrossedTraversalGoal.mayBeginEarlyElevatedMutation(ActionType.PILLAR_UP, false),
+				"early certified paid pillar remains eligible for seven-high pursuit");
+		assertTrue(CrossedTraversalGoal.mayBeginEarlyElevatedMutation(ActionType.PLACE_STEP, false),
+				"early certified paid step remains eligible");
+	}
+	@Test
 	void freshFailedCloseElevatedPursuitCanCompareCertifiedConstructionWithoutPrematureClaims() {
 		BlockPos grounded = new BlockPos(7, -58, 7);
 		BlockPos elevatedPlayer = new BlockPos(9, -51, 7);

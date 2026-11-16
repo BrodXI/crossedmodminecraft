@@ -20,6 +20,39 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
+	void paidCorridorSurvivesNextActiveActionAndOwnReleaseUntilOriginalExpiry() {
+		var state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), player = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		BlockPos objective = new BlockPos(12, 8, 0);
+		BlockPos paid = new BlockPos(0, 3, 0);
+		BlockPos next = new BlockPos(2, 3, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, objective, player, paid, paid.up(),
+				"COMPLETED", 6.0D, List.of(paid), List.of(paid), 100L, state.nextRouteSequence()));
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, objective, player, next, next.up(),
+				"PILLAR_UP", 6.0D, List.of(next), List.of(), 150L, state.nextRouteSequence()));
+		assertEquals("PILLAR_UP", state.route(owner).actionType(), "real next action remains current owner");
+		assertTrue(state.routesNearAny(follower, paid, paid.up(), 6).stream().anyMatch(
+				r -> r.owner().equals(owner) && r.actionType().equals("COMPLETED")
+						&& r.committedCells().equals(List.of(paid)) && r.expiresAt() == 100L),
+				"real paid support must keep exact, unrenewed completed corridor while owner builds next tier");
+		state.removeRoute(owner);
+		assertTrue(state.routesNearAny(follower, paid, paid.up(), 6).stream().anyMatch(
+				r -> r.owner().equals(owner) && r.actionType().equals("COMPLETED")),
+				"release of next active task must not remove previously completed physical route");
+		state.cleanup(99L);
+		assertTrue(state.routesNearAny(follower, paid, paid.up(), 6).stream().anyMatch(
+				r -> r.owner().equals(owner) && r.actionType().equals("COMPLETED")),
+				"original fixed lease must be live on its last valid tick");
+		state.cleanup(100L);
+		assertTrue(state.routesNearAny(follower, paid, paid.up(), 6).isEmpty(),
+				"fixed expiry must drop all indexes rather than create a permanent hold");
+	}
+
+	@Test
 	void liveClaimIsolatedPerchEntryGuardKeepsSupportedExitsAndOtherPlayersFree() {
 		UUID builder = new UUID(0L, 831L);
 		UUID follower = new UUID(0L, 832L);
