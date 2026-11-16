@@ -35,6 +35,17 @@ final class CrossedTerrainCoordinatorIndexTest {
 				World.OVERWORLD, group, owner, objective, player, next, next.up(),
 				"PILLAR_UP", 6.0D, List.of(next), List.of(), 150L, state.nextRouteSequence()));
 		assertEquals("PILLAR_UP", state.route(owner).actionType(), "real next action remains current owner");
+		var prior = state.routesNearAny(follower, paid, paid.up(), 6).stream()
+				.filter(r -> r.owner().equals(owner) && r.actionType().equals("COMPLETED"))
+				.findFirst().orElseThrow();
+		assertEquals(0.5D, prior.corridorRadius(),
+				"historical paid cell is exact, not a continued broad six-block active monopoly");
+		assertFalse(CrossedTerrainCoordinator.routesShareCorridor(prior,
+				paid.add(3, 0, 0), paid.add(3, 0, 1), 48.0D),
+				"other actors may independently build three blocks away from old paid supports");
+		assertTrue(CrossedTerrainCoordinator.routesShareCorridor(prior,
+				paid, paid.up(), 48.0D),
+				"the exact physically paid cell retains collision/claim protection");
 		assertTrue(state.routesNearAny(follower, paid, paid.up(), 6).stream().anyMatch(
 				r -> r.owner().equals(owner) && r.actionType().equals("COMPLETED")
 						&& r.committedCells().equals(List.of(paid)) && r.expiresAt() == 100L),

@@ -1697,7 +1697,7 @@ public final class CrossedTerrainCoordinator {
 	 */
 	private static double conflictCorridorRadius(RouteLease route, double candidateRadius) {
 		return route.actionType().equals(COMPLETED_ACTION)
-				? MIN_ROUTE_CORRIDOR_RADIUS
+				? Math.min(MIN_ROUTE_CORRIDOR_RADIUS, route.corridorRadius())
 				: Math.max(route.corridorRadius(), candidateRadius);
 	}
 
@@ -2241,11 +2241,19 @@ public final class CrossedTerrainCoordinator {
 		/** Physically paid completed route is a separate fixed-expiry coordination
 		 * lane, never a second active mutation or a renewed owner's claim. */
 		private void archiveCompletedHandoff(RouteLease completed) {
+			// After the executor has advanced, protect its *actual* already-paid
+			// cells without continuing to monopolize a six-block construction area.
+			// An active completed route still uses the original six-block radius.
+			RouteLease footprint = new RouteLease(completed.dimension(), completed.group(),
+					completed.owner(), completed.objective(), completed.objectiveToken(),
+					completed.actionBlock(), completed.standCell(), COMPLETED_ACTION,
+					0.5D, completed.corridorCells(), completed.committedCells(),
+					completed.expiresAt(), completed.sequence());
 			ArrayList<RouteLease> history = this.completedHandoffsByOwner.computeIfAbsent(
 					completed.owner(), ignored -> new ArrayList<>());
-			history.add(completed);
-			this.routesByGroup.computeIfAbsent(completed.group(), ignored -> new RouteGroupIndex()).add(completed);
-			this.allRoutes.add(completed.owner(), completed.corridorCells());
+			history.add(footprint);
+			this.routesByGroup.computeIfAbsent(footprint.group(), ignored -> new RouteGroupIndex()).add(footprint);
+			this.allRoutes.add(footprint.owner(), footprint.corridorCells());
 			this.routeGeneration++;
 			while (history.size() > MAX_COMPLETED_HANDOFFS_PER_OWNER) {
 				this.removeHistoricalRouteFromIndexes(history.remove(0));
