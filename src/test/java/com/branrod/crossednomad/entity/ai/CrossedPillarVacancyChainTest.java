@@ -65,6 +65,15 @@ final class CrossedPillarVacancyChainTest {
                 deadline + 1L, deadline, false), "a changed objective is not poisoned");
         assertTrue(CrossedTerrainActionExecutor.shouldRetireExpiredPillarObstruction(
                 deadline + 1L, deadline, true));
+        assertTrue(CrossedTerrainActionExecutor.shouldAllowExpiredPillarObstructionThroughValidity(
+                true, true, deadline + 1L, deadline, true),
+                "only a current CENTERING PILLAR_UP may pass generic expiry for retirement");
+        assertFalse(CrossedTerrainActionExecutor.shouldAllowExpiredPillarObstructionThroughValidity(
+                false, true, deadline + 1L, deadline, true), "other actions keep generic expiry");
+        assertFalse(CrossedTerrainActionExecutor.shouldAllowExpiredPillarObstructionThroughValidity(
+                true, false, deadline + 1L, deadline, true), "other pillar phases keep generic expiry");
+        assertFalse(CrossedTerrainActionExecutor.shouldAllowExpiredPillarObstructionThroughValidity(
+                true, true, deadline + 1L, deadline, false), "changed objectives keep generic expiry");
         assertTrue(CrossedTerrainActionExecutor.ActionInvalidation.NO_PROGRESS.learnsAction(),
                 "retiring the exact blocked action must prevent immediate same-action renewal");
     }

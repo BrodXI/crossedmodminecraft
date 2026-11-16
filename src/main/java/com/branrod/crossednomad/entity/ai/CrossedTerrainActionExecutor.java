@@ -284,11 +284,18 @@ final class CrossedTerrainActionExecutor {
 	boolean isValid(long now) {
 		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) { return false; }
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
+		// The fixed obstruction deadline must reach tickPillar's exact-action retirement
+		// branch; generic plan/action expiry must not silently clear it first.
+		boolean expiredPillarObstruction = shouldAllowExpiredPillarObstructionThroughValidity(
+				action.type() == ActionType.PILLAR_UP,
+				this.pillarPhase == PillarPhase.CENTERING,
+				now, this.pillarObstructionDeadline, hasCurrentObjective());
 		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
-				&& now <= this.planExpiresAt
-				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
+				&& (now <= this.planExpiresAt || expiredPillarObstruction)
+				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt || expiredPillarObstruction)
 				&& (this.pillarPhase != PillarPhase.CENTERING
-						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
+						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline
+						|| expiredPillarObstruction)
 				&& isLoaded(action.sourcePos()) && isLoaded(action.standPos())
 				&& isLoaded(action.blockPos())
 				&& (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
@@ -1770,6 +1777,14 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 
+		if (this.pillarPhase == PillarPhase.CENTERING
+			&& shouldRetireExpiredPillarObstruction(
+				now, this.pillarObstructionDeadline, hasCurrentObjective())) {
+			traceP43Pillar("obstruction-deadline-retire", now);
+			invalidatePlan(ActionInvalidation.NO_PROGRESS, now);
+			return;
+		}
+
 		boolean initializing = this.initializedActionIndex != this.actionIndex;
 		if (initializing
 				&& (Math.abs(this.mob.getY() - base.getY()) > 0.65D
@@ -1843,17 +1858,6 @@ final class CrossedTerrainActionExecutor {
 				steerToPillarCenter(base);
 
 				if (!this.mob.isOnGround() || squaredHorizontalDistanceToCenter(base) > PILLAR_CENTER_DISTANCE_SQUARED) {
-					return;
-				}
-
-				if (this.pillarObstructionDeadline > 0L && now > this.pillarObstructionDeadline) {
-					if (shouldRetireExpiredPillarObstruction(
-							now, this.pillarObstructionDeadline, hasCurrentObjective())) {
-						traceP43Pillar("obstruction-deadline-retire", now);
-						invalidatePlan(ActionInvalidation.NO_PROGRESS, now);
-					} else {
-						yieldPlanForContention(now);
-					}
 					return;
 				}
 				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
@@ -1996,6 +2000,13 @@ final class CrossedTerrainActionExecutor {
 	static boolean shouldRetireExpiredPillarObstruction(
 			long now, long deadline, boolean objectiveCurrent) {
 		return objectiveCurrent && deadline > 0L && now > deadline;
+	}
+
+	static boolean shouldAllowExpiredPillarObstructionThroughValidity(
+			boolean pillarUpAction, boolean centering, long now, long deadline,
+			boolean objectiveCurrent) {
+		return pillarUpAction && centering
+				&& shouldRetireExpiredPillarObstruction(now, deadline, objectiveCurrent);
 	}
 
 	private boolean hasCurrentObjective() {
