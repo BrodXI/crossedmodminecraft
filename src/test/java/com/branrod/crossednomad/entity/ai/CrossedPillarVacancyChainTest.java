@@ -15,7 +15,7 @@ import net.minecraft.util.math.Vec3d;
 
 final class CrossedPillarVacancyChainTest {
     @Test
-    void onlyThreeConsecutiveIdenticalBoundedNoSafeSearchesRetireTheExactPillarAction() {
+    void noSafeSearchesOnlyTrackTheExactObstructionAndNeverShortenThePillarWait() {
         BlockPos base = new BlockPos(12, -58, 34);
         UUID blocker = new UUID(0L, 101L);
         UUID replacementBlocker = new UUID(0L, 102L);
@@ -23,22 +23,22 @@ final class CrossedPillarVacancyChainTest {
         var first = CrossedPillarVacancyChain.observeNoSafeSearch(
                 null, base, 7L, Set.of(blocker), 100L);
         assertEquals(1, first.searches());
-        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(first, 100L));
 
         var second = CrossedPillarVacancyChain.observeNoSafeSearch(
                 first, base, 7L, Set.of(blocker), 110L);
         assertEquals(2, second.searches());
-        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(second, 110L));
 
         var third = CrossedPillarVacancyChain.observeNoSafeSearch(
                 second, base, 7L, Set.of(blocker), 120L);
         assertEquals(3, third.searches());
-        assertTrue(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(third, 120L));
+        assertEquals(100L, third.firstAt());
+        assertEquals(120L, third.lastAt());
+        assertEquals(90L, CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS,
+                "three no-safe searches are diagnostic and cannot shorten the fixed wait");
 
         var changedBlocker = CrossedPillarVacancyChain.observeNoSafeSearch(
                 third, base, 7L, Set.of(replacementBlocker), 130L);
         assertEquals(1, changedBlocker.searches(), "a different real blocker starts a new witness");
-        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(changedBlocker, 130L));
 
         var changedClaim = CrossedPillarVacancyChain.observeNoSafeSearch(
                 third, base, 8L, Set.of(blocker), 130L);
@@ -51,9 +51,22 @@ final class CrossedPillarVacancyChainTest {
         var staleGap = CrossedPillarVacancyChain.observeNoSafeSearch(
                 third, base, 7L, Set.of(blocker), 150L);
         assertEquals(1, staleGap.searches(), "a gap beyond two retry intervals breaks consecutiveness");
-        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(staleGap, 150L));
-        assertFalse(CrossedPillarVacancyChain.isUnresolvableNoSafeSearch(third, 119L),
-                "clock rollback cannot retire a construction action");
+    }
+
+    @Test
+    void expiredPillarObstructionLearnsOnlyAfterTheFixedDeadlineForTheCurrentObjective() {
+        long startedAt = 500L;
+        long deadline = startedAt + CrossedPillarVacancyChain.PILLAR_OBSTRUCTION_WAIT_TICKS;
+        assertFalse(CrossedTerrainActionExecutor.shouldRetireExpiredPillarObstruction(
+                deadline - 1L, deadline, true));
+        assertFalse(CrossedTerrainActionExecutor.shouldRetireExpiredPillarObstruction(
+                deadline, deadline, true), "the full 90-tick window is inclusive");
+        assertFalse(CrossedTerrainActionExecutor.shouldRetireExpiredPillarObstruction(
+                deadline + 1L, deadline, false), "a changed objective is not poisoned");
+        assertTrue(CrossedTerrainActionExecutor.shouldRetireExpiredPillarObstruction(
+                deadline + 1L, deadline, true));
+        assertTrue(CrossedTerrainActionExecutor.ActionInvalidation.NO_PROGRESS.learnsAction(),
+                "retiring the exact blocked action must prevent immediate same-action renewal");
     }
 
     @Test

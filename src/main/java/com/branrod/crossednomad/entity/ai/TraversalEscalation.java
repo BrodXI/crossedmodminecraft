@@ -46,6 +46,10 @@ public final class TraversalEscalation {
 		this.confirmed = false;
 	}
 
+	public boolean hasFreshFailureEvidence() {
+		return this.firstFailure >= 0L;
+	}
+
 	public boolean isConfirmed() {
 		return this.confirmed;
 	}

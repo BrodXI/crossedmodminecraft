@@ -13,6 +13,8 @@ class TraversalEscalationTest {
 		state.observeProgress(100, false, false);
 		assertFalse(state.isConfirmed());
 		state.recordFreshProbe(100, TraversalEscalation.Probe.UNKNOWN);
+		assertTrue(state.hasFreshFailureEvidence(),
+				"UNKNOWN preserves the earlier real failure without confirming it");
 		assertFalse(state.isConfirmed());
 	}
 
@@ -33,6 +35,7 @@ class TraversalEscalationTest {
 		state.recordFreshProbe(10, TraversalEscalation.Probe.FAILED);
 		assertTrue(state.isConfirmed());
 		state.recordFreshProbe(11, TraversalEscalation.Probe.USABLE);
+		assertFalse(state.hasFreshFailureEvidence(), "a genuinely usable route clears prior failure evidence");
 		assertFalse(state.isConfirmed());
 		state.recordFreshProbe(12, TraversalEscalation.Probe.FAILED);
 		assertFalse(state.isConfirmed());

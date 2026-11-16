@@ -1210,12 +1210,24 @@ public final class CrossedTraversalGoal extends Goal {
 							&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 									this.mob, next.position(), next.token(),
 									remainingNaturalRouteCells(fresh));
+					// Keep the partial path usable for movement, but record UNKNOWN for
+					// escalation so same-height paid-perch shuffles preserve real failures.
+					boolean paidPerchHorizontalPartial = usefulPartial && !complete && !liveComplete
+							&& !this.arrived && this.pendingAction == null
+							&& groundedPaidPerchShuffleWithoutHeight(liveComplete)
+							&& fresh != null && fresh.getEnd() != null
+							&& shouldPreservePaidPerchFailureForPartial(
+									this.retainedPillarStand, this.mob.getBlockPos(), next.position(),
+									fresh.getEnd().getBlockPos(), highestRemainingPathNodeY(fresh),
+									this.mob.isOnGround(), this.escalation.hasFreshFailureEvidence(),
+									liveComplete, usefulPartial, complete);
 					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
 				if (continuationPartial) {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
-					this.escalation.recordFreshProbe(now, this.lastProbe);
+					this.escalation.recordFreshProbe(now, paidPerchHorizontalPartial
+						? TraversalEscalation.Probe.UNKNOWN : this.lastProbe);
 					clearConstructionContinuation();
 				}
 				if (complete) {
@@ -4497,7 +4509,7 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !(this.mob.getWorld() instanceof ServerWorld world)
 				|| !shouldIgnorePaidPerchHorizontalShuffle(this.retainedPillarStand,
 						this.mob.getBlockPos(), player.getBlockPos(), this.mob.isOnGround(),
-						this.lastProbe == TraversalEscalation.Probe.FAILED, liveComplete)
+						this.escalation.hasFreshFailureEvidence(), liveComplete)
 				|| !world.isChunkLoaded(new ChunkPos(this.retainedPillarStand.down()).toLong())) {
 			return false;
 		}
@@ -4510,6 +4522,17 @@ public final class CrossedTraversalGoal extends Goal {
 				&& previousFreshProbeFailed && !liveComplete && paidStand.equals(actor)
 				&& target.getY() >= actor.getY() + 3
 				&& horizontalDistanceSquared(actor, target) <= 100.0D;
+	}
+
+	static boolean shouldPreservePaidPerchFailureForPartial(
+			BlockPos paidStand, BlockPos actor, BlockPos target, BlockPos terminal,
+			int highestRemainingNodeY, boolean grounded, boolean previousFreshProbeFailed,
+			boolean liveComplete, boolean usefulPartial, boolean complete) {
+		return actor != null && terminal != null && usefulPartial && !complete
+				&& terminal.getY() == actor.getY()
+				&& highestRemainingNodeY <= actor.getY()
+				&& shouldIgnorePaidPerchHorizontalShuffle(
+						paidStand, actor, target, grounded, previousFreshProbeFailed, liveComplete);
 	}
 
 	static boolean isConstructionContinuation(Path path, BlockPos continuationStand) {

@@ -435,6 +435,11 @@ final class CrossedTraversalGoalTest {
 				"within the same grounded paid cell, sub-block centering cannot gain six blocks of height");
 		TraversalEscalation realProbeHistory = new TraversalEscalation();
 		realProbeHistory.recordFreshProbe(100L, TraversalEscalation.Probe.FAILED);
+		realProbeHistory.recordFreshProbe(105L, TraversalEscalation.Probe.UNKNOWN);
+		assertTrue(realProbeHistory.hasFreshFailureEvidence(),
+				"a same-height partial preserves, but does not fabricate, prior failure evidence");
+		assertFalse(realProbeHistory.isConfirmed(),
+				"a non-advancing partial cannot confirm escalation by itself");
 		realProbeHistory.observeProgress(107L, false, false);
 		realProbeHistory.recordFreshProbe(112L, TraversalEscalation.Probe.FAILED);
 		assertTrue(realProbeHistory.isConfirmed(),
@@ -472,6 +477,40 @@ final class CrossedTraversalGoalTest {
 				"actual independently meaningful progress must still retire prior escalation evidence");
 	}
 
+	@Test
+	void sameHeightPaidPerchPartialPreservesFailureEvidenceButRealAscentDoesNot() {
+		BlockPos paidStand = new BlockPos(17, 69, 3);
+		BlockPos movingPlayer = new BlockPos(20, 75, 7);
+		BlockPos sameHeightTerminal = paidStand.east();
+
+		assertTrue(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 69,
+				true, true, false, true, false));
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal.up(), 70,
+				true, true, false, true, false), "a real upward node is meaningful progress");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 70,
+				true, true, false, true, false), "a higher remaining node is real ascent");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 69,
+				false, true, false, true, false), "airborne actors cannot retain grounded evidence");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 69,
+				true, false, false, true, false), "no prior failure evidence means nothing to preserve");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 69,
+				true, true, true, true, false), "complete natural routes keep precedence");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 69,
+				true, true, false, false, false), "non-useful paths do not qualify");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand, movingPlayer, sameHeightTerminal, 69,
+				true, true, false, true, true), "complete paths do not qualify");
+		assertFalse(CrossedTraversalGoal.shouldPreservePaidPerchFailureForPartial(
+				paidStand, paidStand.up(), movingPlayer, sameHeightTerminal, 69,
+				true, true, false, true, false), "the actor must remain on the exact paid stand");
+	}
 	@Test
 	void ownedUpperSpurRejectsOnlyDownFirstSuffixWithoutHigherRemainingNode() {
 		BlockPos gained = new BlockPos(-300, 66, -292);
