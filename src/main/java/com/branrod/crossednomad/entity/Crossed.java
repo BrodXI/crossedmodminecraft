@@ -677,12 +677,14 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	 * and super.move remain the sole physical descent mechanism. */
 	private void reconcileNamedGroundContactAfterSupportLoss(MovementType movementType) {
 		if (movementType != MovementType.SELF || this.getArchetype() != CrossedArchetype.NAMED_CREW
-				|| !this.isOnGround() || !this.getNavigation().isIdle()
-				|| this.isInFluid() || this.hasVehicle() || this.isTerrainModificationRouteActive()
+				|| !this.isOnGround() || this.isInFluid() || this.hasVehicle()
+				|| this.isTerrainModificationRouteActive()
 				|| !(this.getTarget() instanceof PlayerEntity target)
 				|| !this.isValidLiveTarget(target)
 				|| !(this.getWorld() instanceof ServerWorld world)) { return; }
-		if (!CrossedGroundContactGeometry.hasFullFootprintSupport(this.getBoundingBox(),
+		// A retired path may leave MoveControl active; only actual collision
+		// under the measured feet can justify the grounded flag.
+		if (!CrossedGroundContactGeometry.hasActualFootCollision(this.getBoundingBox(),
 					probe -> world.getBlockCollisions(this, probe).iterator().hasNext())) {
 			this.setOnGround(false);
 		}
@@ -693,16 +695,18 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	 * certified jumps, climbs, exact edits and falling keep physics authority. */
 	@Override
 	public void move(MovementType movementType, Vec3d movement) {
-		reconcileNamedGroundContactAfterSupportLoss(movementType);
 		if (movementType == MovementType.SELF
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
 				&& control.mustBrakeUncertifiedPhysicalStep(movement)) {
 			Vec3d velocity = this.getVelocity();
 			this.setVelocity(0.0D, velocity.y, 0.0D);
 			super.move(movementType, new Vec3d(0.0D, movement.y, 0.0D));
-			return;
+		} else {
+			super.move(movementType, movement);
 		}
-		super.move(movementType, movement);
+		// Reconcile *after* vanilla's collision resolution, which can otherwise
+		// restore a stale onGround flag when an old route loses its support.
+		reconcileNamedGroundContactAfterSupportLoss(movementType);
 	}
 
 	@Override
@@ -1244,6 +1248,12 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	public void setTarget(LivingEntity target) {
 		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
 		LivingEntity previous = super.getTarget();
+		if (previous instanceof PlayerEntity oldPlayer && valid instanceof PlayerEntity newPlayer
+				&& !oldPlayer.getUuid().equals(newPlayer.getUuid())) {
+			// Old completed *metadata* cannot reserve a new player's route; the
+			// purchased physical blocks remain untouched in the world.
+			CrossedTerrainCoordinator.releasePriorTargetRoutes(this, oldPlayer.getUuid());
+		}
 		if (previous != valid) { this.traversalTargetRevision++; }
 		// Stamp player identity at the same transition that changes the live target. If A's
 		// remembered coordinate has not yet been refreshed for B, advancing the generation

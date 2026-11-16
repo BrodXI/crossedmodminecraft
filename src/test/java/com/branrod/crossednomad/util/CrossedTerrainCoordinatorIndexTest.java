@@ -20,6 +20,39 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
+	void changedActualPlayerIdentityReleasesOnlyOldExactRouteAndHandoffs() {
+		var state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID(), otherOwner = UUID.randomUUID();
+		UUID oldPlayer = UUID.randomUUID(), newPlayer = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.CREW, UUID.randomUUID());
+		BlockPos paid = new BlockPos(4, 4, 5), pending = paid.east();
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, paid.up(5), oldPlayer, paid, paid.up(),
+				"COMPLETED", 1.0D, List.of(paid), List.of(paid), 100L, state.nextRouteSequence()));
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, pending.up(5), oldPlayer, pending, pending.up(),
+				"PLACE_STEP", 5.0D, List.of(pending), List.of(), 140L, state.nextRouteSequence()));
+		state.putClaim(new CrossedTerrainCoordinator.TerrainClaim(
+				World.OVERWORLD, pending, pending.up(), pending.up(5), oldPlayer,
+				"PLACE_STEP", group, owner, 140L, state.nextClaimSequence()));
+		BlockPos other = paid.add(20, 0, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, otherOwner, other.up(5), newPlayer, other, other.up(),
+				"COMPLETED", 1.0D, List.of(other), List.of(other), 100L, state.nextRouteSequence()));
+		assertTrue(state.routesNearAny(UUID.randomUUID(), paid, paid.up(), 6).stream()
+				.anyMatch(r -> r.owner().equals(owner) && r.actionType().equals("COMPLETED")));
+		state.removeOwnerRoutesForTarget(owner, oldPlayer);
+		assertTrue(state.routesNearAny(UUID.randomUUID(), paid, paid.up(), 6).stream()
+				.noneMatch(r -> r.owner().equals(owner)),
+				"all old-player route history and active claims must release on identity change");
+		assertNull(state.claim(owner));
+		assertNull(state.route(owner));
+		assertNotNull(state.route(otherOwner), "another actor's physical corridor remains intact");
+		state.removeOwnerRoutesForTarget(otherOwner, oldPlayer);
+		assertNotNull(state.route(otherOwner), "unrelated player token never affects the new target");
+	}
+	@Test
 	void paidCorridorSurvivesNextActiveActionAndOwnReleaseUntilOriginalExpiry() {
 		var state = new CrossedTerrainCoordinator.DimensionState();
 		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), player = UUID.randomUUID();

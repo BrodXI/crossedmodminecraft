@@ -7,21 +7,24 @@ import org.junit.jupiter.api.Test;
 
 final class CrossedPursuitSafetyPolicyTest {
 	@Test
-	void lostSupportRequiresCollisionUnderAllFourMeasuredFootprintCorners() {
+	void sourceSupportLossReconcilesActualFootCollisionEvenWithResidualPathMotion() {
 		var body = new net.minecraft.util.math.Box(0.65D, 12.0D, 0.25D,
 				1.25D, 13.8D, 0.85D);
 		var partialSupport = new net.minecraft.util.math.Box(0.0D, 11.0D, 0.0D,
 				1.0D, 12.0D, 1.0D);
 		var fullSupport = new net.minecraft.util.math.Box(0.0D, 11.0D, 0.0D,
 				2.0D, 12.0D, 1.0D);
-		assertFalse(CrossedGroundContactGeometry.hasFullFootprintSupport(body,
+		var slice = CrossedGroundContactGeometry.footSlice(body);
+		assertTrue(slice.maxY < body.minY && slice.minY < body.minY,
+				"only measured below-foot contact counts");
+		assertTrue(CrossedGroundContactGeometry.hasActualFootCollision(body,
 				probe -> probe.intersects(partialSupport)),
-				"a support touching only the left edge is not a safe full-footprint grounded arrival");
-		assertTrue(CrossedGroundContactGeometry.hasFullFootprintSupport(body,
+				"a real edge contact still permits vanilla-grounded motion");
+		assertTrue(CrossedGroundContactGeometry.hasActualFootCollision(body,
 				probe -> probe.intersects(fullSupport)),
-				"genuine fully supported collision remains grounded");
-		assertFalse(CrossedGroundContactGeometry.hasFullFootprintSupport(body,
-				probe -> false), "removed source support cannot be replaced by an invented floor");
+				"fully supported movement remains unchanged");
+		assertFalse(CrossedGroundContactGeometry.hasActualFootCollision(body,
+				probe -> false), "vanished paid support must not leave a fake grounded floor");
 	}
 
 	@Test

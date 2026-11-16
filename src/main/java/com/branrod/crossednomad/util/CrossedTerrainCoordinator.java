@@ -1016,6 +1016,20 @@ public final class CrossedTerrainCoordinator {
 		}
 	}
 
+	/** A real change from player A to player B invalidates A's old exact
+	 * coordination metadata, including previously paid fixed-expiry handoffs.
+	 * The placed world blocks are never undone. Same-player drift is unaffected. */
+	public static synchronized void releasePriorTargetRoutes(Crossed mob, UUID previousPlayer) {
+		if (mob == null || previousPlayer == null || !(mob.getWorld() instanceof ServerWorld world)) {
+			return;
+		}
+		ServerState state = SERVER_STATES.get(world.getServer());
+		if (state == null) { return; }
+		for (DimensionState dimension : state.dimensions.values()) {
+			dimension.removeOwnerRoutesForTarget(mob.getUuid(), previousPlayer);
+		}
+	}
+
 	/** Releases in-progress work without shortening a completed corridor lease. */
 	public static synchronized void releaseActiveRoute(Crossed mob) {
 		if (mob == null) {
@@ -2297,6 +2311,30 @@ public final class CrossedTerrainCoordinator {
 			this.allRoutes.remove(route.owner(), route.corridorCells());
 			this.routeGeneration++;
 			this.ownershipProofsByOwner.remove(owner);
+		}
+
+		/** Bounded exact owner+player cleanup on a genuine target UUID change.
+		 * Do not renew, transfer or drop routes belonging to another player. */
+		void removeOwnerRoutesForTarget(UUID owner, UUID previousPlayer) {
+			TerrainClaim claim = this.claim(owner);
+			if (claim != null && previousPlayer.equals(claim.objectiveToken())) {
+				this.removeClaim(owner);
+			}
+			RouteLease route = this.route(owner);
+			if (route != null && previousPlayer.equals(route.objectiveToken())) {
+				this.removeRoute(owner);
+			}
+			ArrayList<RouteLease> history = this.completedHandoffsByOwner.get(owner);
+			if (history == null) { return; }
+			Iterator<RouteLease> entries = history.iterator();
+			while (entries.hasNext()) {
+				RouteLease completed = entries.next();
+				if (previousPlayer.equals(completed.objectiveToken())) {
+					entries.remove();
+					this.removeHistoricalRouteFromIndexes(completed);
+				}
+			}
+			if (history.isEmpty()) { this.completedHandoffsByOwner.remove(owner); }
 		}
 
 		private void addOwnerRoutes(ArrayList<RouteLease> routes, UUID candidate) {
