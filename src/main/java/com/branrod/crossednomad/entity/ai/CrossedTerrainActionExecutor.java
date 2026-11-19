@@ -8,7 +8,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
@@ -1969,28 +1968,6 @@ final class CrossedTerrainActionExecutor {
 
 	private void beginPillarObstruction(long now) {
 		if (this.pillarObstructionDeadline == 0L) {
-            // Test-only passive witness. The safety veto, claim, owner and
-            // movement code are unchanged. Log exactly the first *real*
-            // occupancy conflict of this action; never poll/log every tick.
-            if (this.mob.getCommandTags().contains("crossed_nomad.p43_blocker_trace")
-                    && this.plan != null && this.actionIndex >= 0
-                    && this.actionIndex < this.plan.actions().size()) {
-                BlockPos actionBase = this.plan.actions().get(this.actionIndex).blockPos();
-                var interfering = this.mob.getWorld().getOtherEntities(this.mob, new Box(actionBase),
-                        entity -> entity.isAlive()).stream().limit(6).map(entity -> {
-                    if (entity instanceof Crossed peer) {
-                        return "crossed#" + peer.getId() + ":sameTarget="
-                                + (peer.getTarget() == this.mob.getTarget())
-                                + ":position=" + peer.getPos()
-                                + ":pathState=" + peer.getTraversalGoal().getDebugStateKey();
-                    }
-                    return entity.getType().toString() + "#" + entity.getId()
-                            + ":position=" + entity.getPos();
-                }).toList();
-                CrossedNomad.LOGGER.info("[P43PillarOwnerBlocked] tick={} owner={} base={} phase={} claim={} occupants={}",
-                        now, this.mob.getUuid(), actionBase, this.pillarPhase,
-                        this.claimedActionIndex, interfering);
-            }
 			this.pillarObstructionDeadline = now + ACTION_CLAIM_WAIT_TICKS;
 			this.actionExpiresAt = Math.max(this.actionExpiresAt, this.pillarObstructionDeadline);
 			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
