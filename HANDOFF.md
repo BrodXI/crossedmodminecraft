@@ -1,5 +1,35 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-11-19 - STRICT W11 CROWD GREEN (SHARED WALK-UP STAIR); 64x480 STILL 0 UPPER; NOT DEPLOYED
+
+Research branch `research/p43-w11-blocker-identities-20261114`, candidate
+`9b4b2b6483fb8a07625708f61b94dbaf08dea59c` (main change `52f89ca`; `df30e6a` reverts the
+two passive diagnostic commits back to the exact `811745f` tree). Full evidence:
+`docs/P43_W11_SHARED_CROWD_STAIR_2026-11-19.md`. Known-safe production source is still
+`e5cb6b7`; nothing was merged, installed or deployed.
+
+- Root causes traced at `811745f`: idle followers inside claimed pillar/step columns had
+  no single-cell exit; a ground-level shared stair was always rejected (lateral rule +
+  Named bodies only visible to vanilla `canPlace`), producing +2 entries; in-place pillars
+  and headroom placements sealed shared stairs; claimed steps were cancelled by runner drift.
+- Fix: bounded certified multi-step crowd clearance walked by each follower's own
+  MoveControl; claimed PLACE_STEP waits for clearable crew; crowd-demand-only planner
+  rules for a fresh walkable ground stair and root-only seal/headroom vetoes; bounded
+  drift/approach retention and paid-ascent hold. 4/32 caps, MOVE owner and all commit
+  checks unchanged; no test assertion changed.
+- Strict W11 (20 original Named): self-hosted 3/3 focused (runs 44454992254 on `52f89ca`,
+  44458848208 on `4607301`); full required **525/525** (run 44455002899 on `52f89ca`,
+  44458851459 on `4607301`); local `9b4b2b6` JUnit 676/676 and GameTests 525/525. Local
+  diagnostic copy: 1/16 instances >=5 at `811745f` vs 15/16 and 8/8 with the final rules,
+  typically 10-20 upper arrivals on one shared 1-wide cobble stair.
+- Original 64x480: still **0 upper / 0 near10 / 0 near6** in every qualified run (baseline
+  and candidate). Local matched n=3: TPS 17.10 -> 15.67, mean MSPT 57.1 -> 62.7, P99
+  158.5 -> 209.6, alloc 13.6 -> 22.2 MB/tick (bimodal, mostly costlier vanilla path
+  searches). Runner baseline `df30e6a` qualified (run 44458872141, 19.87 TPS); runner
+  candidate stress run 44458868171 was unqualified by the RCON identity-mask cadence check.
+- Next: solve 64-scene lower-floor shadowing and per-step planner starvation (see doc);
+  do not deploy until the 64x480 benchmark shows genuine upper/near arrivals.
+
 ## 2026-11-10 20:27 EST - GITHUB INTEGRATION 503 GREEN; GROUP PURSUIT STILL BLOCKED
 
 Canonical private GitHub repository `BrodXI/crossedmodminecraft`, staging
