@@ -2097,7 +2097,9 @@ final class CrossedTerrainPlanner {
 
 			BlockPos placementPos = stand.down();
 
-			if (terrain.sealsSharedStairHeadroom(placementPos)) {
+			// The actor's own immediate support must not fill a paid stair
+			// stand's head cell; deeper virtual nodes keep the ordinary search.
+			if (current.feet().equals(searchStart) && terrain.sealsSharedStairHeadroom(placementPos)) {
 				return false;
 			}
 			if (placementPos.getX() == objective.getX() && placementPos.getZ() == objective.getZ()) {
