@@ -2378,7 +2378,10 @@ final class CrossedTerrainPlanner {
 				|| terrain.occupied(stand)
 				|| terrain.blockOccupied(placementPos)
 				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)
-				|| terrain.sealsSharedStairStep(placementPos)) {
+				// Only the actor's own immediate pillar on a real paid step can seal
+				// the shared stair it stands on. Deeper virtual nodes keep the
+				// ordinary search shape and bounded cost.
+				|| current.feet().equals(searchStart) && terrain.sealsSharedStairStep(placementPos)) {
 			return false;
 		}
 
