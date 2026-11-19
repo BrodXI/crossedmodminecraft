@@ -117,10 +117,16 @@ state, and **not resolved**.
 
 In the 64 scene the runner sprints east on a 7-high, 122-block plateau while the crowd
 runs along the open lower floor beside it, with the runner 20-55 blocks ahead.
-Partial vanilla paths stay "useful", few actors escalate, and every stair attempt is
-starved by 4/tick planner contention (ticket age up to ~100 ticks per step). A widened
-elevated-partial stall window (8 -> 48 blocks) did not help (still 0 upper). Next
-candidates: per-step stair continuation that does not need a new planner admission
-(cheap O(steps) recertification of the already proven stair), or explicit priority for
-a builder standing on its own paid stair within the unchanged 4/tick budget; both need
-fairness regression coverage first.
+Partial vanilla paths stay "useful" and few actors escalate. Two hypotheses were tested
+and **rejected** as the main limiter (diagnostic builds only, never committed):
+
+- widening the elevated-partial stall window from 8 to 48 blocks: still 0 upper
+  (feet 82 first at tick 423);
+- doubling planner capacity to 8/tick: still 0 upper (feet 81 first at tick 398), even
+  though ticket ages reach ~100 ticks at 4/tick.
+
+The consistent symptom is a ~250-tick stall after the first paid step (feet 79 by tick
+~90, feet 80 only at tick 320-470). Next step: trace those first-step builders in the
+real 64 fixture (tagged debug actors) to find the first wrong transition of the second
+step, before any further design change. Do not deploy until this benchmark shows
+genuine upper/near arrivals.

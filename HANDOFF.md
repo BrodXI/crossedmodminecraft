@@ -27,8 +27,9 @@ two passive diagnostic commits back to the exact `811745f` tree). Full evidence:
   158.5 -> 209.6, alloc 13.6 -> 22.2 MB/tick (bimodal, mostly costlier vanilla path
   searches). Runner baseline `df30e6a` qualified (run 44458872141, 19.87 TPS); runner
   candidate stress run 44458868171 was unqualified by the RCON identity-mask cadence check.
-- Next: solve 64-scene lower-floor shadowing and per-step planner starvation (see doc);
-  do not deploy until the 64x480 benchmark shows genuine upper/near arrivals.
+- Next: trace the ~250-tick stall after the first paid step in the 64 scene (widening the
+  stall window to 48 blocks and doubling planner capacity were both tested and did not
+  help); do not deploy until the 64x480 benchmark shows genuine upper/near arrivals.
 
 ## 2026-11-10 20:27 EST - GITHUB INTEGRATION 503 GREEN; GROUP PURSUIT STILL BLOCKED
 
