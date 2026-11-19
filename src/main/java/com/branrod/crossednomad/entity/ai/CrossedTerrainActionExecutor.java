@@ -98,6 +98,8 @@ final class CrossedTerrainActionExecutor {
 	private long lastMoveProgressAt;
 	private long lastLocalMoveAssistAt = Long.MIN_VALUE;
 	private long dynamicObstacleWaitExpiresAt;
+	/** Bounded wait for idle same-target bodies to vacate a claimed PLACE_STEP cell. */
+	private long placementClearanceExpiresAt;
 	private long buildBudgetWaitExpiresAt;
 	private int actionTicks;
 	private int requiredActionTicks;
@@ -242,6 +244,68 @@ final class CrossedTerrainActionExecutor {
 	/** Drift may retain a pillar only after its exact executor has begun the action. */
 	boolean isActiveExactPillar() {
 		return isActiveInitializedConstructionAction(ActionType.PILLAR_UP);
+	}
+
+	/**
+	 * A claimed rising step whose cell is blocked only by another body waits a
+	 * bounded window (holding position) so that idle followers can physically
+	 * vacate it. The ordinary full placement check still runs afterwards.
+	 */
+	private boolean waitForStepPlacementClearance(TerrainAction action, BlockState placement, long now) {
+		if (action.type() != ActionType.PLACE_STEP || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| this.claimedActionIndex != this.actionIndex
+				|| !CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+						this.mob.getWorld(), action.blockPos(), placement, this.mob)
+				|| !onlyClearableCrewOccupy(new Box(action.blockPos()))) {
+			this.placementClearanceExpiresAt = 0L;
+			return false;
+		}
+		if (this.mob.getBoundingBox().intersects(new Box(action.blockPos()))) {
+			return false;
+		}
+		if (this.placementClearanceExpiresAt <= 0L) {
+			this.placementClearanceExpiresAt = now + ACTION_CLAIM_WAIT_TICKS;
+			this.planExpiresAt = planExpiryForClaimWait(this.planExpiresAt, this.placementClearanceExpiresAt);
+		} else if (now > this.placementClearanceExpiresAt) {
+			yieldPlanForContention(now);
+			return true;
+		}
+		holdPositionForTerrainWait();
+		return true;
+	}
+
+	/**
+	 * True only when some body intersects the cell and every such body is an
+	 * idle, grounded, same-target Named that the clearance lease can move. Any
+	 * other entity keeps the ordinary placement-policy outcome.
+	 */
+	private boolean onlyClearableCrewOccupy(Box cell) {
+		var bodies = this.mob.getWorld().getOtherEntities(this.mob, cell,
+				entity -> !entity.isRemoved() && entity.intersectionChecked);
+		if (bodies.isEmpty() || this.mob.getTarget() == null) {
+			return false;
+		}
+		for (var body : bodies) {
+			if (!(body instanceof Crossed other) || other.getArchetype() != CrossedArchetype.NAMED_CREW
+					|| !other.isAlive() || other.isAiDisabled() || other.getTarget() != this.mob.getTarget()
+					|| !other.isOnGround() || other.hasVehicle() || other.isInFluid()
+					|| other.getTraversalGoal().hasPendingConstruction()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Exact claimed PLACE_STEP source waiting for its support cell to be vacated. */
+	boolean isClaimedStepAwaitingClearance(long now) {
+		if (this.mode != Mode.CONSTRUCTION || this.plan == null
+				|| this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()
+				|| this.claimedActionIndex != this.actionIndex
+				|| this.initializedActionIndex == this.actionIndex
+				|| this.placementClearanceExpiresAt <= 0L || now > this.placementClearanceExpiresAt) {
+			return false;
+		}
+		return this.plan.actions().get(this.actionIndex).type() == ActionType.PLACE_STEP;
 	}
 
 	/** A started lateral step has the same exact claim and commit checks as a pillar. */
@@ -1667,6 +1731,9 @@ final class CrossedTerrainActionExecutor {
 				invalidatePlan(ActionInvalidation.TEMPORARY_STAND_INVALID, now);
 				return;
 			}
+			if (waitForStepPlacementClearance(action, placement, now)) {
+				return;
+			}
 			if (!CrossedWorldModificationPolicy.canPlace(world, action.blockPos(), placement, this.mob)) {
 				invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 				return;
@@ -2812,6 +2879,7 @@ final class CrossedTerrainActionExecutor {
 		this.nextClaimRefreshAt = 0L;
 		this.pillarPhase = PillarPhase.CENTERING;
 		this.pillarObstructionDeadline = 0L;
+		this.placementClearanceExpiresAt = 0L;
 		this.openDropPhase = OpenDropPhase.CENTERING;
 		this.openDropDescentObserved = false;
 		this.committedFallDimension = null;

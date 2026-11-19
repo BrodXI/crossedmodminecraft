@@ -1022,7 +1022,7 @@ final class CrossedTerrainPlanner {
 					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
 			BlockPos wall = start.offset(face);
 			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
-			for (Direction side : HORIZONTAL_DIRECTIONS) {
+			for (Direction side : sidesByLateralProgress(dx, dz)) {
 				// A paid, physically supported side staircase may safely overrun the
 				// player's lateral cell by at most two blocks, then return across
 				// the real upper crown. The complete prefix/upper route is certified
@@ -1034,9 +1034,29 @@ final class CrossedTerrainPlanner {
 				// demand (or a real existing cobble stair) and a *complete*
 				// upper approach; it never authorizes a partial placement.
 				long minimumProgress = minimumSharedStairProgress(steps);
+				boolean crowdGroundStair = false;
+				// A ground-level stair is the only shape every crowd member can
+				// later walk with vanilla navigation. When the moving runner is
+				// laterally level with the crowd, a pillar fallback would leave a
+				// two-high, unshareable entry. Live co-pursuit demand may therefore
+				// accept any non-negative lateral progress for a fresh stair from
+				// natural ground; the complete crown route is still proven below.
+				if (sideProgress >= 0 && sideProgress < minimumProgress && requiredSide == null
+						&& side.getAxis() != face.getAxis()
+						&& isNaturalGroundStairStart(terrain, start)) {
+					if (reusableCrowdDemand == null) {
+						reusableCrowdDemand = terrain instanceof WorldTerrainView worldView
+								&& hasNearbyNamedCoPursuer(worldView);
+					}
+					if (reusableCrowdDemand) {
+						minimumProgress = 0L;
+						crowdGroundStair = true;
+					}
+				}
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
 						|| sideProgress < minimumProgress
-						|| sideProgress <= 0 && (!(terrain instanceof WorldTerrainView worldView)
+						|| sideProgress <= 0 && !crowdGroundStair
+								&& (!(terrain instanceof WorldTerrainView worldView)
 								|| !terrain.cell(start.down()).loaded()
 								|| !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE))) { continue; }
 				if (sideProgress < steps) {
@@ -1120,6 +1140,36 @@ final class CrossedTerrainPlanner {
 			}
 		}
 		return Optional.empty();
+	}
+
+	/** Lateral stair directions, the one advancing furthest toward the runner first. */
+	static Direction[] sidesByLateralProgress(long dx, long dz) {
+		Direction[] sides = HORIZONTAL_DIRECTIONS.clone();
+		java.util.Arrays.sort(sides, Comparator.comparingLong(
+				(Direction side) -> -((long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz)));
+		return sides;
+	}
+
+	/** A cardinal neighbour is two stacked real cobblestone supports with open headroom. */
+	static boolean besideTwoHighPaidColumn(WorldTerrainView terrain, BlockPos start) {
+		for (Direction direction : HORIZONTAL_DIRECTIONS) {
+			BlockPos column = start.offset(direction);
+			if (terrain.cell(column).loaded() && terrain.cell(column.up(3)).loaded()
+					&& terrain.world.getBlockState(column).isOf(Blocks.COBBLESTONE)
+					&& terrain.world.getBlockState(column.up()).isOf(Blocks.COBBLESTONE)
+					&& isClearLoadedCell(terrain.cell(column.up(2)))
+					&& isClearLoadedCell(terrain.cell(column.up(3)))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Natural (non-cobblestone) full support: a fresh stair, not a continuation. */
+	private static boolean isNaturalGroundStairStart(TerrainView terrain, BlockPos start) {
+		return terrain instanceof WorldTerrainView worldView
+				&& terrain.cell(start.down()).loaded() && terrain.cell(start.down()).solid()
+				&& !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
 	}
 
 	static long minimumSharedStairProgress(int steps) {
@@ -1321,6 +1371,13 @@ final class CrossedTerrainPlanner {
 		if (requiredFace != null || requiredSide != null) { return Optional.empty(); }
 		staircase = findAdjacentFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
 		if (staircase.isPresent()) { return staircase; }
+		if (besideTwoHighPaidColumn(terrain, start)) {
+			// A real two-high paid cobblestone column beside this stand is the
+			// entry of an existing ascent. A fresh full-height tower here would
+			// duplicate it; leave the cheaper single-support reuse to the exact
+			// general planner, which still certifies the complete route.
+			return Optional.empty();
+		}
 		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
 				blocked, work);
 	}
@@ -2049,8 +2106,10 @@ final class CrossedTerrainPlanner {
 			if (!canPlace
 					|| placements >= capabilities.maxPlacements()
 					|| (!floor.buildable() && !(firstFrontWallStairStep
-							&& terrain.centeredFirstStairBuildable(current.feet(), stand.down())))
+							&& terrain.centeredFirstStairBuildable(current.feet(), stand.down()))
+							&& !(moveKind == MoveKind.UP && terrain.crowdClearableStep(stand.down())))
 					|| terrain.blockOccupied(stand.down())
+							&& !(moveKind == MoveKind.UP && terrain.crowdClearableStep(stand.down()))
 					// A lower ledge is reachable one block below the current edge. Deeper
 					// placements would let the search place blocks several metres away and
 					// then teleport the route down onto them.
@@ -2060,6 +2119,9 @@ final class CrossedTerrainPlanner {
 
 			BlockPos placementPos = stand.down();
 
+			if (terrain.sealsSharedStairHeadroom(placementPos)) {
+				return false;
+			}
 			if (placementPos.getX() == objective.getX() && placementPos.getZ() == objective.getZ()) {
 				return false;
 			}
@@ -2337,7 +2399,8 @@ final class CrossedTerrainPlanner {
 				|| headCell.hazardous()
 				|| terrain.occupied(stand)
 				|| terrain.blockOccupied(placementPos)
-				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)) {
+				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)
+				|| terrain.sealsSharedStairStep(placementPos)) {
 			return false;
 		}
 
@@ -5130,6 +5193,24 @@ final class CrossedTerrainPlanner {
 		}
 
 		/**
+		 * The rising support cell is blocked only by idle same-target Named bodies
+		 * that the claimed executor will have physically cleared before placement.
+		 */
+		default boolean crowdClearableStep(BlockPos support) {
+			return false;
+		}
+
+		/** A shared crowd stair step must not be sealed by stacking a pillar on it. */
+		default boolean sealsSharedStairStep(BlockPos pillarBase) {
+			return false;
+		}
+
+		/** A new support must not fill the head cell of a stand on a paid stair step. */
+		default boolean sealsSharedStairHeadroom(BlockPos support) {
+			return false;
+		}
+
+		/**
 		 * Validates a mob-sized body against real collision geometry at a stable
 		 * standing height. Synthetic test views and virtual edits use the discrete
 		 * cell model; world-backed views override this for slabs, stairs, snow,
@@ -6621,6 +6702,81 @@ final class CrossedTerrainPlanner {
 					&& this.world.doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(new Box(support)))
 					&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
 							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob);
+		}
+
+		private Boolean crowdDemand;
+
+		private boolean crowdDemand() {
+			if (this.crowdDemand == null) {
+				this.crowdDemand = hasNearbyNamedCoPursuer(this);
+			}
+			return this.crowdDemand;
+		}
+
+		@Override
+		public boolean sealsSharedStairStep(BlockPos pillarBase) {
+			BlockPos below = pillarBase.down();
+			if (!isLoaded(below) || !this.world.getBlockState(below).isOf(Blocks.COBBLESTONE)
+					|| !crowdDemand()) {
+				return false;
+			}
+			// The base is the stand of a paid step. If a neighbouring stand one
+			// block lower can walk up onto it, a stacked support would turn that
+			// shared +1 rise into an unwalkable +2 for every follower.
+			for (Direction direction : HORIZONTAL_DIRECTIONS) {
+				BlockPos lowerFeet = below.offset(direction);
+				BlockPos lowerFloor = lowerFeet.down();
+				if (!isLoaded(lowerFeet) || !isLoaded(lowerFloor) || !isLoaded(lowerFeet.up(2))) { continue; }
+				Cell floor = cell(lowerFloor), feet = cell(lowerFeet), head = cell(lowerFeet.up()),
+						clearance = cell(lowerFeet.up(2));
+				if (floor.solid() && !floor.hazardous() && feet.passable() && !feet.hazardous()
+						&& head.passable() && !head.hazardous() && clearance.passable() && !clearance.hazardous()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		@Override
+		public boolean sealsSharedStairHeadroom(BlockPos support) {
+			BlockPos feet = support.down();
+			BlockPos step = feet.down();
+			return isLoaded(step) && isLoaded(feet)
+					&& this.world.getBlockState(step).isOf(Blocks.COBBLESTONE)
+					&& cell(feet).passable() && !cell(feet).hazardous()
+					&& crowdDemand();
+		}
+
+		@Override
+		public boolean crowdClearableStep(BlockPos support) {
+			if (!isLoaded(support) || this.targetSnapshot == null || !crowdDemand()
+					|| !CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob)) {
+				return false;
+			}
+			Box block = new Box(support);
+			if (this.mob.getBoundingBox().intersects(block)) {
+				return false;
+			}
+			// The same bodies vanilla World#canPlace rejects: every live
+			// intersection-checked entity, not only hard collidable vehicles.
+			java.util.List<net.minecraft.entity.Entity> bodies = this.world.getOtherEntities(this.mob, block,
+					entity -> !entity.isRemoved() && entity.intersectionChecked);
+			if (bodies.isEmpty()) {
+				return false;
+			}
+			for (net.minecraft.entity.Entity body : bodies) {
+				// Clearance is performed by the occupant's own live AI; a body that
+				// cannot move itself is a real obstruction, never a cleared cell.
+				if (!(body instanceof NamedCrewCrossedEntity other) || !other.isAlive() || other.isAiDisabled()
+						|| other.getTarget() != this.targetSnapshot || !other.isOnGround()
+						|| other.hasVehicle() || other.isInFluid()
+						|| other.getTraversalGoal().hasPendingConstruction()
+						|| other.getBlockY() < support.getY() - 1 || other.getBlockY() > support.getY()) {
+					return false;
+				}
+			}
+			return true;
 		}
 
 		private Cell classify(BlockPos pos) {

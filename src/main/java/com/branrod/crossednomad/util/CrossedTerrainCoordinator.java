@@ -91,6 +91,56 @@ public final class CrossedTerrainCoordinator {
 		return null;
 	}
 
+	private static final int CLEARANCE_DESTINATION_TTL_TICKS = 20;
+	private static final int MAX_CLEARANCE_DESTINATIONS = 256;
+
+	/** One follower's short-lived empty endpoint; prevents two evacuees choosing it. */
+	public static synchronized void reserveClearanceDestination(Crossed follower, BlockPos cell, long now) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return; }
+		DimensionState state = serverState(world).dimension(world.getRegistryKey());
+		if (state.clearanceDestinations.size() >= MAX_CLEARANCE_DESTINATIONS) {
+			state.clearanceDestinations.values().removeIf(reservation -> reservation.expiresAt() < now);
+			if (state.clearanceDestinations.size() >= MAX_CLEARANCE_DESTINATIONS) { return; }
+		}
+		state.clearanceDestinations.put(cell.asLong(),
+				new ClearanceDestination(follower.getUuid(), now + CLEARANCE_DESTINATION_TTL_TICKS));
+	}
+
+	public static synchronized boolean isClearanceDestinationReservedByOther(Crossed follower, BlockPos cell, long now) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return false; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		ClearanceDestination reservation = state == null ? null : state.clearanceDestinations.get(cell.asLong());
+		return reservation != null && reservation.expiresAt() >= now && !reservation.owner().equals(follower.getUuid());
+	}
+
+	/** Whether a body box would overlap any currently claimed PILLAR_UP base/stand column. */
+	public static synchronized boolean intersectsLiveClaimColumn(ServerWorld world, Box body) {
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		BlockPos.Mutable cell = new BlockPos.Mutable();
+		for (int x = MathHelper.floor(body.minX); x <= MathHelper.floor(body.maxX); x++) {
+			for (int z = MathHelper.floor(body.minZ); z <= MathHelper.floor(body.maxZ); z++) {
+				for (int y = MathHelper.floor(body.minY) - 1; y <= MathHelper.floor(body.maxY); y++) {
+					cell.set(x, y, z);
+					for (UUID owner : state.claimsByActionCell.ownersAt(cell)) {
+						TerrainClaim claim = state.claim(owner);
+						if (claim != null && ("PILLAR_UP".equals(claim.actionType())
+								|| "PLACE_STEP".equals(claim.actionType()))
+								&& claim.expiresAt() > world.getTime()
+								&& body.intersects(new Box(claim.actionBlock()).stretch(0.0D, 1.0D, 0.0D))) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	record ClearanceDestination(UUID owner, long expiresAt) {}
+
 	public static synchronized boolean isLivePillarClearance(Crossed follower, PillarClearance clearance) {
 		if (clearance == null || !(follower.getWorld() instanceof ServerWorld world)) { return false; }
 		ServerState server = SERVER_STATES.get(world.getServer());
@@ -101,7 +151,8 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	private static boolean livePillarClearance(Crossed follower, ServerWorld world, TerrainClaim claim) {
-		if (!"PILLAR_UP".equals(claim.actionType()) || claim.expiresAt() <= world.getTime()
+		if (!("PILLAR_UP".equals(claim.actionType()) || "PLACE_STEP".equals(claim.actionType()))
+				|| claim.expiresAt() <= world.getTime()
 				|| claim.owner().equals(follower.getUuid())
 				|| follower.getTarget() == null || !follower.isValidLiveTarget(follower.getTarget())
 				|| !follower.getTarget().getUuid().equals(claim.objectiveToken())
@@ -374,7 +425,21 @@ public final class CrossedTerrainCoordinator {
 				mob.getBlockPos(),
 				objective,
 				objectiveToken,
-				remainingNaturalPath);
+				remainingNaturalPath,
+				route -> isToppedOutCompletedRoute(world, route));
+	}
+
+	/**
+	 * A completed stage is a handoff lease only while its owner can still extend
+	 * it. Once that owner physically stands, grounded, at the objective's level,
+	 * no further construction by it is pending; followers must not keep waiting
+	 * idle on that finished lease instead of using or repairing the real terrain.
+	 */
+	static boolean isToppedOutCompletedRoute(ServerWorld world, RouteLease route) {
+		return route.actionType().equals(COMPLETED_ACTION)
+				&& world.getEntity(route.owner()) instanceof Crossed owner
+				&& owner.isAlive() && owner.isOnGround()
+				&& owner.getBlockY() >= route.objective().getY() - 1;
 	}
 
 	/** Bounded server-side route state for diagnostics and regression failures. */
@@ -440,6 +505,18 @@ public final class CrossedTerrainCoordinator {
 			BlockPos objective,
 			UUID objectiveToken,
 			List<BlockPos> remainingNaturalPath) {
+		return shouldYieldToSharedRoute(dimensionState, owner, actorPos, objective, objectiveToken,
+				remainingNaturalPath, route -> false);
+	}
+
+	static boolean shouldYieldToSharedRoute(
+			DimensionState dimensionState,
+			UUID owner,
+			BlockPos actorPos,
+			BlockPos objective,
+			UUID objectiveToken,
+			List<BlockPos> remainingNaturalPath,
+			java.util.function.Predicate<RouteLease> finished) {
 		Objects.requireNonNull(dimensionState, "dimensionState");
 		Objects.requireNonNull(owner, "owner");
 		Objects.requireNonNull(actorPos, "actorPos");
@@ -452,7 +529,8 @@ public final class CrossedTerrainCoordinator {
 		for (RouteLease route : dimensionState.routesNearAny(
 				owner, actorPos, objective, MAX_ROUTE_CORRIDOR_RADIUS)) {
 			if (route.owner().equals(owner)
-					|| !routesShareObjective(route, objective, objectiveToken)) {
+					|| !routesShareObjective(route, objective, objectiveToken)
+					|| finished.test(route)) {
 				continue;
 			}
 			if (remainingNaturalPath == null
@@ -1919,6 +1997,7 @@ public final class CrossedTerrainCoordinator {
 		private final Map<GroupIdentity, RouteGroupIndex> routesByGroup = new HashMap<>();
 		private final RouteOwnerIndex allRoutes = new RouteOwnerIndex();
 		private final Map<UUID, OwnershipProof> ownershipProofsByOwner = new HashMap<>();
+		private final Map<Long, ClearanceDestination> clearanceDestinations = new HashMap<>();
 		private long claimSequence;
 		private long routeSequence;
 		private long routeGeneration;
