@@ -1150,21 +1150,6 @@ final class CrossedTerrainPlanner {
 		return sides;
 	}
 
-	/** A cardinal neighbour is two stacked real cobblestone supports with open headroom. */
-	static boolean besideTwoHighPaidColumn(WorldTerrainView terrain, BlockPos start) {
-		for (Direction direction : HORIZONTAL_DIRECTIONS) {
-			BlockPos column = start.offset(direction);
-			if (terrain.cell(column).loaded() && terrain.cell(column.up(3)).loaded()
-					&& terrain.world.getBlockState(column).isOf(Blocks.COBBLESTONE)
-					&& terrain.world.getBlockState(column.up()).isOf(Blocks.COBBLESTONE)
-					&& isClearLoadedCell(terrain.cell(column.up(2)))
-					&& isClearLoadedCell(terrain.cell(column.up(3)))) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	/** Natural (non-cobblestone) full support: a fresh stair, not a continuation. */
 	private static boolean isNaturalGroundStairStart(TerrainView terrain, BlockPos start) {
 		return terrain instanceof WorldTerrainView worldView
@@ -1371,13 +1356,6 @@ final class CrossedTerrainPlanner {
 		if (requiredFace != null || requiredSide != null) { return Optional.empty(); }
 		staircase = findAdjacentFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
 		if (staircase.isPresent()) { return staircase; }
-		if (besideTwoHighPaidColumn(terrain, start)) {
-			// A real two-high paid cobblestone column beside this stand is the
-			// entry of an existing ascent. A fresh full-height tower here would
-			// duplicate it; leave the cheaper single-support reuse to the exact
-			// general planner, which still certifies the complete route.
-			return Optional.empty();
-		}
 		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
 				blocked, work);
 	}
