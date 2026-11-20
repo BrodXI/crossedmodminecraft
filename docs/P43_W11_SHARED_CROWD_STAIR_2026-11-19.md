@@ -97,8 +97,18 @@ Local container (4 CPU, same host, alternating; n=3 each; observer included):
 | mean / peak heap | 696 / 963 MB | 716 / 1028 MB |
 | GC count / ms | 24.7 / 304 | 33.7 / 390 |
 
-Runner baseline `df30e6a` (run 44458872141): TPS 19.87, MSPT 47.8 / P95 97.0 / P99
-168.6, 15.4 MB/tick. Runner candidate stress run 44458868171 (`4607301`) was
+Self-hosted runner, one qualified sample each (same isolated Docker host):
+
+| metric | `df30e6a` run 44458872141 | `9b4b2b6` run 44766023565 |
+| --- | --- | --- |
+| upper / near10 / near6 | 0 / 0 / 0 | 0 / 0 / 0 |
+| TPS | 19.87 | 20.02 |
+| mean / median / P95 / P99 MSPT | 47.8 / 38.5 / 97.0 / 168.6 | 41.7 / 34.5 / 89.1 / 109.2 |
+| server-thread alloc/tick | 15.4 MB | 14.9 MB |
+| mean / peak heap | 697 / 983 MB | 626 / 838 MB |
+| planner / probe peak | 4 / 32 | 4 / 32 |
+
+n=1 per arm on the runner; no performance gain is claimed from it. Runner candidate stress run 44458868171 (`4607301`) was
 **unqualified**: the observer's ">=10 RCON identity masks" check failed with no identity
 mismatch at 19.98 TPS (480 fast ticks leave too little wall time for 10 scans). The
 same observer failure also happened once locally (`pair-cand-2`).
@@ -124,6 +134,14 @@ and **rejected** as the main limiter (diagnostic builds only, never committed):
   (feet 82 first at tick 423);
 - doubling planner capacity to 8/tick: still 0 upper (feet 81 first at tick 398), even
   though ticket ages reach ~100 ticks at 4/tick.
+
+A later event trace (diagnostic build) showed the 64 crowd reaching the west face at
+~60 ticks, first stair steps sitting in `PLACE_STEP/CLAIMED` for 14-40 ticks because
+their support cells are inside a dense 64-body blob, then being cancelled by runner
+drift without placing. Widening step retention to 48 blocks and the clearance search
+to 5 steps / 60 nodes did not help (0 upper): local clearance cannot free cells deep
+inside the blob. A crowd-level change is needed (stair starts at the crowd edge, or
+spreading followers along the face).
 
 The consistent symptom is a ~250-tick stall after the first paid step (feet 79 by tick
 ~90, feet 80 only at tick 320-470). Next step: trace those first-step builders in the

@@ -25,8 +25,9 @@ two passive diagnostic commits back to the exact `811745f` tree). Full evidence:
 - Original 64x480: still **0 upper / 0 near10 / 0 near6** in every qualified run (baseline
   and candidate). Local matched n=3: TPS 17.10 -> 15.67, mean MSPT 57.1 -> 62.7, P99
   158.5 -> 209.6, alloc 13.6 -> 22.2 MB/tick (bimodal, mostly costlier vanilla path
-  searches). Runner baseline `df30e6a` qualified (run 44458872141, 19.87 TPS); runner
-  candidate stress run 44458868171 was unqualified by the RCON identity-mask cadence check.
+  searches). Runner, qualified n=1 each: baseline `df30e6a` run 44458872141 TPS 19.87 /
+  MSPT 47.8 / P99 168.6; candidate `9b4b2b6` run 44766023565 TPS 20.02 / MSPT 41.7 / P99
+  109.2 (earlier candidate attempts were unqualified by the RCON identity-mask cadence check).
 - Next: trace the ~250-tick stall after the first paid step in the 64 scene (widening the
   stall window to 48 blocks and doubling planner capacity were both tested and did not
   help); do not deploy until the 64x480 benchmark shows genuine upper/near arrivals.
