@@ -33,6 +33,13 @@ FAIR = AI / "CrossedFairPlannerBudget.java"
 MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
 NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
 TICKS = 480
+# Minimum development pursuit evidence, independent of fixture and release qualification.
+# Five original actors must each spend ten measured ticks grounded on the upper
+# deck within ten blocks; at least one must also get within six blocks there.
+MIN_INTERCEPT_ACTORS = 5
+MIN_INTERCEPT_TICKS = 10
+MIN_CLOSE_ACTORS = 1
+PURSUIT_METRICS = ("near6", "near10", "upper_ground", "upper_ground_near6", "upper_ground_near10")
 RECORDING = "CrossedW11"
 JVM_PID_RECEIPT = "w11-jvm.pid"
 
@@ -276,9 +283,15 @@ def summarize(runtime, fixture_dir):
     grounded = sum(r["player_ground"] == "true" for r in t)
     check(all(29<=x<=110 and 83.5<=y<=86 and abs(z-.5)<=3 for x,y,z in players), "Runner left deck")
     check(travel>=48 and grounded>=math.ceil(.60*TICKS) and sum(v for v in dx if v>0)>=12 and sum(-v for v in dx if v<0)>=12 and int(t[-1]["runner_reversals"])>=1, "Insufficient actual runner motion")
-    near6=near10=upper6=upper=0
-    per_actor=[{"slot":i,"uuid":r["uuid"],"near6_ticks":0,"near10_ticks":0,"first_near6_tick":None,"first_near10_tick":None} for i,r in enumerate(ids)]
-    per_tick=[{"tick":int(r["tick"]),"near6":0,"near10":0,"upper_ground":0,"upper_ground_near6":0} for r in t]
+    totals = dict.fromkeys(PURSUIT_METRICS, 0)
+    per_actor = [
+        {"slot": i, "uuid": r["uuid"],
+         **{f"{metric}_ticks": 0 for metric in PURSUIT_METRICS},
+         **{f"first_{metric}_tick": None for metric in PURSUIT_METRICS},
+         **{f"first_{metric}_world_tick": None for metric in PURSUIT_METRICS}}
+        for i, r in enumerate(ids)
+    ]
+    per_tick = [{"tick": int(r["tick"]), **dict.fromkeys(PURSUIT_METRICS, 0)} for r in t]
     for j,r in enumerate(actors):
         f,i=divmod(j,64)
         check(int(r["slot"])==i and int(r["tick"])==ix[f], "Missing/misordered actor frame")
@@ -286,19 +299,36 @@ def summarize(runtime, fixture_dir):
         check(math.isfinite(d) and abs(math.dist((x,y,z),xyz(ticks[f],"player_"))-d)<1e-6 and y>=75, "Invalid actor distance/fall")
         if f>=TICKS: continue
         up=r["ground"]=="true" and y>=83.9 and 18<=x<=140 and -15<=z<=15
-        upper+=up; upper6+=up and d<=6
-        per_tick[f]["upper_ground"]+=up
-        per_tick[f]["upper_ground_near6"]+=up and d<=6
-        for radius in (6,10):
-            if d<=radius:
-                per_tick[f][f"near{radius}"]+=1
-                a=per_actor[i]; a[f"near{radius}_ticks"]+=1
-                if a[f"first_near{radius}_tick"] is None: a[f"first_near{radius}_tick"]=f
-        near6+=d<=6; near10+=d<=10
+        observations = (d <= 6, d <= 10, up, up and d <= 6, up and d <= 10)
+        for metric, observed in zip(PURSUIT_METRICS, observations):
+            if not observed:
+                continue
+            totals[metric] += 1
+            per_tick[f][metric] += 1
+            actor = per_actor[i]
+            actor[f"{metric}_ticks"] += 1
+            if actor[f"first_{metric}_tick"] is None:
+                actor[f"first_{metric}_tick"] = f
+                actor[f"first_{metric}_world_tick"] = ix[f]
+    distinct = {
+        f"actors_ever_{metric}": sum(a[f"{metric}_ticks"] > 0 for a in per_actor)
+        for metric in PURSUIT_METRICS
+    }
+    sustained = sum(a["upper_ground_near10_ticks"] >= MIN_INTERCEPT_TICKS for a in per_actor)
+    close = distinct["actors_ever_upper_ground_near6"]
+    pursuit_acceptance = {
+        "accepted": sustained >= MIN_INTERCEPT_ACTORS and close >= MIN_CLOSE_ACTORS,
+        "scope": "minimum original W11 pursuit evidence; not release readiness or repeatability",
+        "minimum_distinct_upper_ground_near10_actors": MIN_INTERCEPT_ACTORS,
+        "minimum_upper_ground_near10_ticks_per_actor": MIN_INTERCEPT_TICKS,
+        "minimum_distinct_upper_ground_near6_actors": MIN_CLOSE_ACTORS,
+        "distinct_actors_meeting_near10_tick_minimum": sustained,
+        "distinct_upper_ground_near6_actors": close,
+    }
     work=[int(r["work_ns"])/1e6 for r in t]; heap=[int(r["heap_used"]) for r in t]; alloc=[int(r["server_thread_alloc_bytes"]) for r in t]
     elapsed=int(t[-1]["elapsed_ns"])/1e9
     check(elapsed>0 and all(v>0 for v in work) and min(heap)>=0 and min(alloc)>=0, "Unavailable timing/heap/allocation measurements")
-    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
+    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":totals["near6"],"near10_pairs":totals["near10"],"near6_fraction":totals["near6"]/(64*TICKS),"near10_fraction":totals["near10"]/(64*TICKS),"upper_ground_pairs":totals["upper_ground"],"upper_ground_near6_pairs":totals["upper_ground_near6"],"upper_ground_near10_pairs":totals["upper_ground_near10"],**distinct,"pursuit_acceptance":pursuit_acceptance,"first_tick_scope":"zero-based measured frame; world_tick is absolute server tick; null means never observed","per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
 
 
 def run(*, fixture_source=None, fixture_stage=stage_fixture, observer_patches=patches,
