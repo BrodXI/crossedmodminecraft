@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import net.minecraft.util.math.BlockPos;
 
 import org.junit.jupiter.api.Test;
 
@@ -23,6 +24,43 @@ final class CrossedFairPlannerBudgetTest {
 
     private static boolean request(CrossedFairPlannerBudget budget, int id, long tick) {
         return budget.acquire(actor(id), tick, "same-chase", READY);
+    }
+
+    @Test
+    void realDeniedTerrainDemandGetsOneOpportunityWithoutOptionalGrantEatingItsTicket() {
+        CrossedFairPlannerBudget budget = new CrossedFairPlannerBudget(1);
+        CrossedTerrainAdmissionPreference preference = new CrossedTerrainAdmissionPreference(20);
+        BlockPos stand = new BlockPos(17, 77, 2);
+        Object authority = "same-live-chase";
+        assertTrue(budget.acquire(actor(0), 0, authority, READY, "V3", null, null));
+        assertFalse(budget.acquire(actor(1), 0, authority, READY, "TERRAIN", null, null));
+        preference.noteDenied(authority, stand, 0);
+        // The normal early optional call would consume the only real slot and
+        // erase the actor-wide ticket; one eligible terrain retry gets it instead.
+        assertTrue(preference.consume(authority, stand, 10));
+        assertTrue(budget.acquire(actor(1), 10, authority, READY, "TERRAIN", null, null));
+        assertEquals(1, budget.used());
+        assertFalse(preference.consume(authority, stand, 10));
+        assertFalse(budget.acquire(actor(1), 10, authority, READY, "V3", null, null));
+    }
+
+    @Test
+    void terrainPreferenceExpiresAndCannotTransferAcrossSourceOrAuthority() {
+        CrossedTerrainAdmissionPreference preference = new CrossedTerrainAdmissionPreference(20);
+        BlockPos stand = new BlockPos(17, 77, 2);
+        assertFalse(preference.consume("same", stand, 0));
+        preference.noteDenied("same", stand, 10);
+        assertFalse(preference.consume("different-target", stand, 11));
+        preference.noteDenied("same", stand, 10);
+        assertFalse(preference.consume("same", stand.east(), 11));
+        preference.noteDenied("same", stand, 10);
+        assertFalse(preference.consume("same", stand, 31));
+        preference.noteDenied("same", stand, 10);
+        preference.clear();
+        assertFalse(preference.consume("same", stand, 11));
+        preference.noteDenied("same", stand, 10);
+        assertTrue(preference.consume("same", stand, 30));
+        assertFalse(preference.consume("same", stand, 30));
     }
 
     @Test

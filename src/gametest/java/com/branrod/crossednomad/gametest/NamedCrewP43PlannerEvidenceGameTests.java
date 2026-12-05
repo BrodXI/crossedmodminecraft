@@ -91,9 +91,14 @@ public final class NamedCrewP43PlannerEvidenceGameTests implements FabricGameTes
             List<P43RealRequestFairnessWitness.TraceEvent> realRequests = new ArrayList<>();
             for (int i = 0; i < actors.size(); i++) {
                 NamedCrewCrossedEntity mob = actors.get(i);
-                c.assertTrue(mob.isAlive() && mob.getTarget() == player
-                                && mob.isValidLiveTarget(player) && !embedded(c, mob),
-                        "P43_INFRA_INVALID: unexpected actor death/identity/collision " + i);
+                boolean alive = mob.isAlive(), targetMatches = mob.getTarget() == player;
+                boolean validTarget = mob.isValidLiveTarget(player), intersects = embedded(c, mob);
+                c.assertTrue(alive && targetMatches && validTarget && !intersects,
+                        "P43_INFRA_INVALID: unexpected actor death/identity/collision " + i
+                                + " alive=" + alive + " targetMatches=" + targetMatches
+                                + " validTarget=" + validTarget + " embedded=" + intersects
+                                + " pos=" + mob.getPos() + " velocity=" + mob.getVelocity()
+                                + " state=" + mob.getTraversalGoal().getDebugStateKey());
                 if (mob.getPos().distanceTo(origins.get(i)) >= 1.0D) physicallyMoving++;
                 for (Event event : drainActualEvents(mob.getTraversalGoal())) {
                     c.assertTrue(event.actorId() == mob.getId(),

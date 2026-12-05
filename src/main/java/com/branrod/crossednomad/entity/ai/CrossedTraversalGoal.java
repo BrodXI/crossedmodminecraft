@@ -219,6 +219,8 @@ public final class CrossedTraversalGoal extends Goal {
 			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed,
 			boolean needsSourceRecertification) {}
 	private FrontWallStairWitness frontWallStair;
+	private final CrossedTerrainAdmissionPreference terrainAdmissionPreference =
+			new CrossedTerrainAdmissionPreference(2L * PROBE_INTERVAL);
 	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
@@ -1089,7 +1091,15 @@ public final class CrossedTraversalGoal extends Goal {
 				// Phase 2: a certified Crossed-owned multimodal route may win over a safe
 				// vanilla detour, or provide a complete alternative to an incomplete one.
 				// Budget exhaustion means UNKNOWN, never evidence for block mutation.
-				V3Selection v3Selection = tryStartV3Route(world, next,
+				// A real denied terrain request at this same grounded source gets one
+				// opportunity to use the shared budget before another optional V3 search.
+				// Complete/live/useful natural routes retain their normal precedence.
+				boolean deferV3ForTerrain = !complete && !liveComplete && !usefulPartial
+						&& !this.arrived && preferDeniedTerrainAdmission(world, next, now);
+				if (deferV3ForTerrain && this.p43GameTestTelemetryEnabled) {
+					CrossedNomad.LOGGER.info("P43_TERRAIN_ADMISSION_PREFERENCE tick={} actor={}", now, this.mob.getId());
+				}
+				V3Selection v3Selection = deferV3ForTerrain ? V3Selection.DEFERRED : tryStartV3Route(world, next,
 						// The old complete path has failed to move this actor for 32 ticks.
 						// Let a separately certified alternative compete without its stale ETA.
 						recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
@@ -7510,6 +7520,18 @@ public final class CrossedTraversalGoal extends Goal {
 						? "none" : this.pendingBreachObjective.token());
 	}
 
+	private boolean preferDeniedTerrainAdmission(ServerWorld world, TraversalObjective next, long now) {
+		return this.pendingAction == null && this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next.kind() == TraversalObjective.Kind.PURSUIT && next.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.escalation.isConfirmed() && now >= this.nextTerrainPlanAt
+				&& PressureSettings.isTerrainTraversalEnabled()
+				&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				&& (allowsConstruction(next) || allowsBreaching(next))
+				&& this.terrainAdmissionPreference.consume(PlannerAuthority.of(next), this.mob.getBlockPos(), now);
+	}
+
 	private synchronized boolean tryAcquirePlannerSlot(ServerWorld world, PlannerSite site) {
 		// Diagnostic-only side channel. All six real scheduler call sites are
 		// visible, so a V3/CLIMB/PARKOUR grant clears an actor's test-side
@@ -7540,6 +7562,11 @@ public final class CrossedTraversalGoal extends Goal {
 					.computeIfAbsent(server, unused -> new CrossedFairPlannerBudget(MAX_PLANS_PER_SERVER_TICK))
 					.acquire(key, serverTick, authority, eligibility,
 							site.name(), traceContext, traceSink);
+		}
+		if (site == PlannerSite.TERRAIN || site == PlannerSite.FRONT_WALL) {
+			if (admitted) this.terrainAdmissionPreference.clear();
+			else if (this.pendingAction == null) this.terrainAdmissionPreference.noteDenied(
+					authority, this.mob.getBlockPos(), world.getTime());
 		}
 		p43GameTestAfterFairAdmission(world, observedSite, eventKey, admitted);
 		return admitted;
@@ -7584,6 +7611,23 @@ public final class CrossedTraversalGoal extends Goal {
 					? CrossedFairPlannerBudget.Readiness.READY
 					: CrossedFairPlannerBudget.Readiness.DORMANT;
 		}
+		// A reserved alternate stair source is a real FRONT_WALL caller even
+		// though pendingAction is set. Its tick resets nextProbeAt on arrival.
+		// Forecast only the arrived, unexpired source; actual mutation permission,
+		// lease refresh and the fresh failed probe still belong to the real caller.
+		if (site == PlannerSite.FRONT_WALL && this.pendingAction != null) {
+			FrontWallStairWitness w = this.frontWallStair;
+			if (w != null && w.needsSourceRecertification() && w.action().equals(this.pendingAction)
+					&& !service().isActive() && this.plannedRouteReserved && now <= this.taskExpiresAt
+					&& now <= w.expiresAt() && sameRetainedPillarObjective(w.objective(), this.objective)
+					&& PressureSettings.isTerrainTraversalEnabled()
+					&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)) {
+				return now >= this.probeDeniedUntil && atPendingActionSource()
+						&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+						? CrossedFairPlannerBudget.Readiness.READY : CrossedFairPlannerBudget.Readiness.DORMANT;
+			}
+			return CrossedFairPlannerBudget.Readiness.DORMANT;
+		}
 		if (now < this.nextProbeAt || now < this.probeDeniedUntil
 				|| this.pendingAction != null || this.parkourReplay.isActive()
 				|| this.movementKit.isActive()) {
@@ -7608,6 +7652,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void revokePlannerTicket() {
+		this.terrainAdmissionPreference.clear();
 		if (this.p43GameTestDeniedKey != null
 				&& this.mob.getWorld() instanceof ServerWorld p43World) {
 			p43GameTestEvent(p43World, "WITHDRAWN", "GOAL_STOP",

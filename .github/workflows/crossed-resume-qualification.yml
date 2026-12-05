@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - cloud/nomad-resume-20261204
+      - cloud/nomad-terrain-admission-20261205
     paths:
       - 'src/**'
       - 'tools/cloud64/**'
