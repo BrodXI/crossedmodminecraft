@@ -1,0 +1,96 @@
+name: Crossed resume physical qualification
+
+on:
+  push:
+    branches:
+      - cloud/nomad-resume-20261204
+    paths:
+      - 'src/**'
+      - 'tools/cloud64/**'
+      - 'build.gradle'
+      - 'gradle.properties'
+      - '.github/workflows/crossed-resume-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crossed-resume-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  physical-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact source and required test registration
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "SOURCE_EXACT_SHA=$(git rev-parse HEAD)"
+          python3 tools/verify_cloud_test_registration.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Complete required JUnit, physical GameTests and remapped artifact
+        run: |
+          chmod +x gradlew
+          ./gradlew test runGameTest remapJar --no-daemon --console=plain --stacktrace
+      - name: Retain physical regression and development artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-resume-physical-${{ github.run_number }}
+          path: |
+            build/libs/*.jar
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/logs/**
+            build/ci-physical/**
+          if-no-files-found: warn
+          retention-days: 7
+  w11-original-physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CROSSED64_CANDIDATE: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact committed source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "SOURCE_EXACT_SHA=$(git rev-parse HEAD)"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify original locked assets and synthetic contracts
+        run: |
+          python3 tools/cloud64/run_w11.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+      - name: Measure physical pursuit and require a minimal grounded interception witness
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_w11.py --require-upper-near10-actors 1 --require-upper-near6-actors 1
+      - name: Retain all valid or failed measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-resume-w11-${{ github.run_number }}
+          path: |
+            build/cloud64/**
+            run/logs/latest.log
+            run/debug/**
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
