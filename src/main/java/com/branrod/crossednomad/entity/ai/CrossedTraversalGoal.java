@@ -2309,6 +2309,11 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd, long now) {
+		return certifyFrontWallPreference(world, next, detourEnd, now, null, null);
+	}
+
+	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd,
+			long now, Direction requiredFace, Direction requiredSide) {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| next.kind() != TraversalObjective.Kind.PURSUIT
 				|| !(next.target() instanceof PlayerEntity player)
@@ -2340,7 +2345,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		if (!face) { return null; }
-		return admitFrontWallCertification(world, next, detourEnd, now, null, null).plan();
+		return admitFrontWallCertification(world, next, detourEnd, now, requiredFace, requiredSide).plan();
 	}
 
 	private record FrontWallCertification(boolean admitted, TerrainPlan plan) {}
@@ -2445,7 +2450,9 @@ public final class CrossedTraversalGoal extends Goal {
 				|| next.position().getY() <= w.action().standPos().getY() + 1) { return null; }
 		// Called only from the fresh player-probe branch after complete/V3 routes
 		// have won their normal precedence checks. No extra planner admission.
-		TerrainPlan plan = certifyFrontWallPreference(world, next, w.detourEnd(), now);
+		// Reprove the paid staircase itself, rather than selecting a new shape
+		// that may now rank first as the player moves across the crown.
+		TerrainPlan plan = certifyFrontWallPreference(world, next, w.detourEnd(), now, w.face(), w.side());
 		Direction side = stairSide(plan);
 		return side == w.side() && stairFace(plan, side) == w.face()
 				&& plan.start().equals(w.action().standPos()) ? plan : null;
