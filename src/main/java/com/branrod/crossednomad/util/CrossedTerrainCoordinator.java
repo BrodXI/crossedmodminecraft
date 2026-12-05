@@ -94,24 +94,25 @@ public final class CrossedTerrainCoordinator {
 	private static final int CLEARANCE_DESTINATION_TTL_TICKS = 20;
 	private static final int MAX_CLEARANCE_DESTINATIONS = 256;
 
-	/** One follower's short-lived empty endpoint; prevents two evacuees choosing it. */
-	public static synchronized void reserveClearanceDestination(Crossed follower, BlockPos cell, long now) {
-		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return; }
+	/** Admit one exclusive, short-lived endpoint per follower before it starts moving. */
+	public static synchronized boolean reserveClearanceDestination(Crossed follower, BlockPos cell, long now) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return false; }
 		DimensionState state = serverState(world).dimension(world.getRegistryKey());
-		if (state.clearanceDestinations.size() >= MAX_CLEARANCE_DESTINATIONS) {
-			state.clearanceDestinations.values().removeIf(reservation -> reservation.expiresAt() < now);
-			if (state.clearanceDestinations.size() >= MAX_CLEARANCE_DESTINATIONS) { return; }
-		}
-		state.clearanceDestinations.put(cell.asLong(),
-				new ClearanceDestination(follower.getUuid(), now + CLEARANCE_DESTINATION_TTL_TICKS));
+		return state.clearanceDestinations.reserve(follower.getUuid(), cell.asLong(), now);
+	}
+
+	public static synchronized void releaseClearanceDestination(Crossed follower) {
+		if (!(follower.getWorld() instanceof ServerWorld world)) { return; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state != null) { state.clearanceDestinations.release(follower.getUuid()); }
 	}
 
 	public static synchronized boolean isClearanceDestinationReservedByOther(Crossed follower, BlockPos cell, long now) {
 		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return false; }
 		ServerState server = SERVER_STATES.get(world.getServer());
 		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
-		ClearanceDestination reservation = state == null ? null : state.clearanceDestinations.get(cell.asLong());
-		return reservation != null && reservation.expiresAt() >= now && !reservation.owner().equals(follower.getUuid());
+		return state != null && state.clearanceDestinations.reservedByOther(follower.getUuid(), cell.asLong(), now);
 	}
 
 	/** Whether a body box would overlap any currently claimed PILLAR_UP base/stand column. */
@@ -140,6 +141,45 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	record ClearanceDestination(UUID owner, long expiresAt) {}
+
+	/** Guarded by the coordinator lock. Both indexes describe the same live or expiring lease. */
+	static final class ClearanceReservations {
+		private final Map<Long, ClearanceDestination> byCell = new HashMap<>();
+		private final Map<UUID, Long> byOwner = new HashMap<>();
+
+		boolean reservedByOther(UUID owner, long cell, long now) {
+			ClearanceDestination reservation = this.byCell.get(cell);
+			return reservation != null && reservation.expiresAt() >= now
+					&& !reservation.owner().equals(owner);
+		}
+
+		boolean reserve(UUID owner, long cell, long now) {
+			if (reservedByOther(owner, cell, now)) { return false; }
+			ClearanceDestination previous = this.byCell.get(cell);
+			if (previous != null && !previous.owner().equals(owner)) {
+				// An expired foreign lease cannot keep either index alive.
+				release(previous.owner());
+			}
+			Long oldCell = this.byOwner.get(owner);
+			if (oldCell == null && this.byCell.size() >= MAX_CLEARANCE_DESTINATIONS) {
+				this.byCell.entrySet().removeIf(entry -> {
+					if (entry.getValue().expiresAt() >= now) { return false; }
+					this.byOwner.remove(entry.getValue().owner(), entry.getKey());
+					return true;
+				});
+				if (this.byCell.size() >= MAX_CLEARANCE_DESTINATIONS) { return false; }
+			}
+			if (oldCell != null && oldCell.longValue() != cell) { release(owner); }
+			this.byCell.put(cell, new ClearanceDestination(owner, now + CLEARANCE_DESTINATION_TTL_TICKS));
+			this.byOwner.put(owner, cell);
+			return true;
+		}
+
+		void release(UUID owner) {
+			Long cell = this.byOwner.remove(owner);
+			if (cell != null) { this.byCell.remove(cell); }
+		}
+	}
 
 	public static synchronized boolean isLivePillarClearance(Crossed follower, PillarClearance clearance) {
 		if (clearance == null || !(follower.getWorld() instanceof ServerWorld world)) { return false; }
@@ -1997,7 +2037,7 @@ public final class CrossedTerrainCoordinator {
 		private final Map<GroupIdentity, RouteGroupIndex> routesByGroup = new HashMap<>();
 		private final RouteOwnerIndex allRoutes = new RouteOwnerIndex();
 		private final Map<UUID, OwnershipProof> ownershipProofsByOwner = new HashMap<>();
-		private final Map<Long, ClearanceDestination> clearanceDestinations = new HashMap<>();
+		private final ClearanceReservations clearanceDestinations = new ClearanceReservations();
 		private long claimSequence;
 		private long routeSequence;
 		private long routeGeneration;

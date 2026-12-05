@@ -22,7 +22,7 @@ import net.minecraft.util.math.Direction;
 final class CrossedPillarClearanceSearch {
 	/** Cardinal steps; three keeps the walk short and inside the local crowd. */
 	static final int MAX_STEPS = 3;
-	/** Hard work bound per invocation, independent of crowd size. */
+	/** Hard bound on expensive swept-step proofs per invocation, independent of crowd size. */
 	static final int MAX_VISITED = 25;
 
 	interface Grid {
@@ -62,7 +62,8 @@ final class CrossedPillarClearanceSearch {
 		seen.add(start.toImmutable());
 		Node best = null;
 		int visited = 0;
-		while (!queue.isEmpty() && visited < MAX_VISITED) {
+		// Still evaluate endpoints already certified before the proof budget ran out.
+		while (!queue.isEmpty()) {
 			Node node = queue.poll();
 			if (best != null && node.depth > best.depth) {
 				break;
@@ -76,10 +77,11 @@ final class CrossedPillarClearanceSearch {
 				}
 				continue;
 			}
-			if (node.depth >= MAX_STEPS) {
+			if (node.depth >= MAX_STEPS || visited >= MAX_VISITED) {
 				continue;
 			}
 			for (Direction direction : order) {
+				if (visited >= MAX_VISITED) { break; }
 				BlockPos next = node.cell.offset(direction);
 				if (seen.contains(next) || grid.isClaimedColumn(next)) {
 					continue;

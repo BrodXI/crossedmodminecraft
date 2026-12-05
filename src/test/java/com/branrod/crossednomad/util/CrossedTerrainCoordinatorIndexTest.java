@@ -20,6 +20,43 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
+	void clearanceDestinationIsExclusiveRenewableAndReleasedOnlyByOwner() {
+		var reservations = new CrossedTerrainCoordinator.ClearanceReservations();
+		UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+		long exit = new BlockPos(2, 77, 1).asLong();
+		long alternate = new BlockPos(3, 77, 1).asLong();
+		assertTrue(reservations.reserve(first, exit, 100));
+		assertTrue(reservations.reservedByOther(second, exit, 101));
+		assertFalse(reservations.reserve(second, exit, 101), "an empty stand cannot be assigned twice");
+		assertTrue(reservations.reserve(first, exit, 110), "the owner can renew before arriving");
+		assertFalse(reservations.reserve(second, exit, 130), "expiry boundary is inclusive");
+		assertTrue(reservations.reserve(second, exit, 131), "expired lease can be reassigned");
+		reservations.release(first);
+		assertTrue(reservations.reservedByOther(first, exit, 131), "old owner cannot release the new lease");
+		assertTrue(reservations.reserve(second, alternate, 132), "one follower may switch endpoints");
+		assertFalse(reservations.reservedByOther(first, exit, 132), "old endpoint is immediately available");
+		assertTrue(reservations.reservedByOther(first, alternate, 132));
+		reservations.release(second);
+		assertTrue(reservations.reserve(first, alternate, 132));
+	}
+
+	@Test
+	void clearanceCapacityAllowsRenewalAndRetargetingWithoutGrowingTheIndex() {
+		var reservations = new CrossedTerrainCoordinator.ClearanceReservations();
+		for (int i = 0; i < 256; i++) {
+			assertTrue(reservations.reserve(new UUID(0L, i + 1L), i, 100));
+		}
+		UUID first = new UUID(0L, 1L), extra = new UUID(0L, 257L);
+		assertFalse(reservations.reserve(extra, 1000L, 110));
+		assertTrue(reservations.reserve(first, 0L, 110), "renewal must not consume a new slot");
+		assertTrue(reservations.reserve(first, 999L, 110), "switching does not consume a new slot");
+		assertFalse(reservations.reservedByOther(extra, 0L, 110));
+		assertFalse(reservations.reserve(extra, 1000L, 110));
+		assertTrue(reservations.reserve(extra, 1000L, 121), "expired entries release capacity");
+		assertTrue(reservations.reservedByOther(extra, 999L, 121), "unexpired lease survives pruning");
+	}
+
+	@Test
 	void onlyActualWorldMutationsElectAGroupRouteOwner() {
 		for (String action : List.of(
 				"OPEN",

@@ -27,6 +27,13 @@ import java.util.UUID;
 public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    /** The original four-Named physical clearance fixture also belongs to the focused W11 gate. */
+    @GameTest(templateName = ARENA, batchId = "w11_live_pillar_four_named_body_vacancy",
+            tickLimit = 300, required = true)
+    public void namedOriginalThreeBystandersPhysicallyClearClaimedPillar(TestContext c) {
+        new CrossedTraversalGameTests().namedSupportedFirstPillarClearsOriginalCrowd(c);
+    }
+
     @GameTest(templateName = ARENA, batchId = "w11_lower_ring_paid_ascent", tickLimit = 730, required = true)
     public void namedRecoverFromSpentLowerRingWithPaidSupportedUpperPursuit(TestContext c) {
         // The test template is large enough for the existing P43 30-block arena.

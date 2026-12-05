@@ -19,6 +19,7 @@ class CrossedPillarClearanceSearchTest {
 		final Set<BlockPos> bodies = new HashSet<>();
 		final BlockPos claimed;
 		int endpointQueries;
+		int stepQueries;
 
 		FakeGrid(BlockPos claimed) {
 			this.claimed = claimed;
@@ -26,6 +27,7 @@ class CrossedPillarClearanceSearchTest {
 
 		@Override
 		public boolean canStep(BlockPos from, BlockPos to) {
+			this.stepQueries++;
 			return from.getY() == to.getY() && !this.walls.contains(to);
 		}
 
@@ -104,8 +106,30 @@ class CrossedPillarClearanceSearchTest {
 			}
 		}
 		CrossedPillarClearanceSearch.find(grid, base, 0, null);
-		assertTrue(grid.endpointQueries <= CrossedPillarClearanceSearch.MAX_VISITED + 1,
-				"per-call work is capped regardless of how many bodies surround the actor");
+		assertTrue(grid.endpointQueries <= CrossedPillarClearanceSearch.MAX_VISITED,
+				"per-call endpoint checks are capped regardless of crowd size");
+		assertTrue(grid.stepQueries <= CrossedPillarClearanceSearch.MAX_VISITED,
+				"the expensive swept-step checks must not exceed the declared cap");
+	}
+
+	@Test
+	void certifiedExitAtProofBudgetBoundaryIsStillConsidered() {
+		BlockPos base = new BlockPos(0, 2, 0);
+		BlockPos exit = base.add(-2, 0, 1);
+		FakeGrid grid = new FakeGrid(base);
+		grid.walls.add(base.add(-3, 0, 0));
+		grid.walls.add(base.add(-2, 0, -1));
+		for (int x = -3; x <= 3; x++) {
+			for (int z = -3; z <= 3; z++) {
+				BlockPos cell = base.add(x, 0, z);
+				if (!cell.equals(base) && !cell.equals(exit)) { grid.bodies.add(cell); }
+			}
+		}
+		var route = CrossedPillarClearanceSearch.find(grid, base, 0, null);
+		assertNotNull(route, "spending the proof budget cannot discard an already certified queued exit");
+		assertEquals(exit, route.destination());
+		assertEquals(3, route.steps());
+		assertEquals(CrossedPillarClearanceSearch.MAX_VISITED, grid.stepQueries);
 	}
 
 	@Test

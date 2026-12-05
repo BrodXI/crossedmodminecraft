@@ -3552,6 +3552,9 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void clearPillarClearance() {
+		if (this.pillarClearance != null) {
+			CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+		}
 		this.pillarClearance = null;
 		this.pillarClearanceDestination = null;
 		this.pillarClearanceRouteEnd = null;
@@ -3579,7 +3582,14 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.pillarClearance == null) { return false; }
 			this.pillarClearanceUntil = now + 45L;
 		}
-		if (now >= this.pillarClearanceUntil) { return false; }
+		if (now >= this.pillarClearanceUntil) {
+			if (this.pillarClearanceDestination != null || this.pillarClearanceRouteEnd != null) {
+				CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+				this.pillarClearanceDestination = null;
+				this.pillarClearanceRouteEnd = null;
+			}
+			return false;
+		}
 		BlockPos base = this.pillarClearance.base();
 		if (this.pillarClearanceDestination == null
 				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
@@ -3602,7 +3612,6 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.mob.getBlockPos().equals(this.pillarClearanceRouteEnd)
 				&& !this.mob.getBoundingBox().intersects(new Box(base).stretch(0.0D, 1.0D, 0.0D).expand(0.10D))) {
 			// Already standing on the reserved empty endpoint: hold it for the lease.
-			CrossedTerrainCoordinator.reserveClearanceDestination(this.mob, this.pillarClearanceRouteEnd, now);
 			waypoint = this.pillarClearanceRouteEnd;
 		} else if (waypoint == null) {
 			// Every adjacent exit is a wall or another body. Walk a short certified
@@ -3611,14 +3620,23 @@ public final class CrossedTraversalGoal extends Goal {
 					new ClearanceGrid(world, base, now), this.mob.getBlockPos(),
 					Math.floorMod(this.mob.getUuid().hashCode(), 4), this.pillarClearanceRouteEnd);
 			if (route == null) {
+				CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
 				this.pillarClearanceRouteEnd = null;
 				return false;
 			}
 			this.pillarClearanceRouteEnd = route.destination();
-			CrossedTerrainCoordinator.reserveClearanceDestination(this.mob, route.destination(), now);
 			waypoint = route.firstStep();
 		} else {
 			this.pillarClearanceRouteEnd = null;
+		}
+		// Direct and multi-step exits must reserve the same exclusive resource.
+		// Otherwise two followers can select the same empty stand before either arrives.
+		BlockPos endpoint = this.pillarClearanceRouteEnd != null ? this.pillarClearanceRouteEnd : waypoint;
+		if (!CrossedTerrainCoordinator.reserveClearanceDestination(this.mob, endpoint, now)) {
+			CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+			this.pillarClearanceDestination = null;
+			this.pillarClearanceRouteEnd = null;
+			return false;
 		}
 		stopOwnedPath();
 		this.objective = next;
@@ -3705,7 +3723,9 @@ public final class CrossedTraversalGoal extends Goal {
 		Box body = this.mob.getBoundingBox().contract(0.001D);
 		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
 				center.z - this.mob.getZ());
-		if (end.intersects(new Box(base).expand(0.02D))) { return false; }
+		if (end.intersects(new Box(base).expand(0.02D))
+				|| CrossedTerrainCoordinator.isClearanceDestinationReservedByOther(this.mob, destination, world.getTime())
+				|| CrossedTerrainCoordinator.intersectsLiveClaimColumn(world, end)) { return false; }
 		Box swept = body.union(end);
 		// Conservative full-footprint support and empty swept body, including
 		// the starting footprint. No diagonal void shortcuts or unloaded reads.
