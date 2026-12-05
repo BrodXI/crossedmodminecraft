@@ -345,6 +345,168 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             if(tick>=70)c.throwGameTestException("no live source recertification rejection: "+state);
         });
     }
+    /**
+     * Focus the actual completed-stair recertification call on a live paid
+     * landing. A three-rise wall leaves one missing rise after the first
+     * support, so reversing the runner can make the opposite side win while
+     * the original side still has a complete crown proof. The fixture checks
+     * both competing proofs before asserting the production selector.
+     */
+    @GameTest(templateName = ARENA, batchId = "p43_paid_stair_pinned_recertification",
+            tickLimit = 180, required = true)
+    public void namedRecertifiesPaidStairInsteadOfCompetingReversedSide(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 6; x <= 30; x++) for (int z = 5; z <= 13; z++)
+            for (int y = 2; y <= 4; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5, 5, 8.05)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(5, 2, 6), player);
+        UUID identity = builder.getUuid();
+        int material = builder.getBuildBlocksAvailable();
+        BlockPos first = c.getAbsolutePos(new BlockPos(5, 2, 7));
+        BlockPos retained = c.getAbsolutePos(new BlockPos(5, 3, 8));
+        BlockPos reversed = c.getAbsolutePos(new BlockPos(5, 3, 6));
+        BlockPos targetAfter = c.getAbsolutePos(new BlockPos(20, 5, 6));
+        Vec3d[] previous = {builder.getPos()};
+        Vec3d[] lastPlayer = {player.getPos()};
+        double[] travel = {0.0D};
+
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            var goal = builder.getTraversalGoal();
+            c.assertTrue(builder.isAlive() && builder.getUuid().equals(identity)
+                    && builder.getTarget() == player && player.isAlive(),
+                    "original live actor and target must remain intact");
+            c.assertTrue(builder.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "nonphysical builder displacement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(builder,
+                    builder.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "builder cannot intersect terrain");
+            previous[0] = builder.getPos();
+
+            // The original first step must be chosen and paid by ordinary AI.
+            // Only then move the same player across the retained side.
+            if (c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE)
+                    && !player.getBlockPos().equals(targetAfter)) {
+                player.move(MovementType.SELF, new Vec3d(0, -.08D, -.55D));
+                travel[0] += player.getPos().distanceTo(lastPlayer[0]);
+                lastPlayer[0] = player.getPos();
+            }
+            c.assertTrue(player.isOnGround(), "runner must remain on the solid crown");
+            c.assertTrue(c.getWorld().getBlockState(retained).isAir()
+                    && c.getWorld().getBlockState(reversed).isAir(),
+                    "fixture must inspect recertification before either second support is placed");
+
+            Object witness = readStairFixtureField(goal, "frontWallStair");
+            if (witness != null && Boolean.TRUE.equals(callStairFixtureMethod(witness, "completed"))
+                    && builder.isOnGround() && builder.getBlockPos().equals(first.up())
+                    && player.getBlockPos().equals(targetAfter)) {
+                c.assertTrue(travel[0] >= 1.0D && builder.getBuildBlocksAvailable() == material - 1
+                        && c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE),
+                        "real first support payment and physical runner drift are required");
+                var original = (com.branrod.crossednomad.entity.ai.TraversalObjective)
+                        callStairFixtureMethod(witness, "objective");
+                var face = (net.minecraft.util.math.Direction) callStairFixtureMethod(witness, "face");
+                var side = (net.minecraft.util.math.Direction) callStairFixtureMethod(witness, "side");
+                var detour = (BlockPos) callStairFixtureMethod(witness, "detourEnd");
+                c.assertTrue(face == net.minecraft.util.math.Direction.EAST
+                        && side == net.minecraft.util.math.Direction.SOUTH,
+                        "fixture must retain the original southward paid certificate");
+                var next = new com.branrod.crossednomad.entity.ai.TraversalObjective(
+                        original.kind(), original.token(), original.dimension(), player.getBlockPos(),
+                        player, original.speed(), original.arrivalDistanceSquared(),
+                        original.destructiveEntryAllowed(), original.advisoryActionPos());
+
+                // Read-only geometric controls. Do not submit these plans to the
+                // scheduler or executor; the actual recertification below uses
+                // its original admission and failure ledger.
+                Object free = inspectStairFixtureCertificate(builder, next, detour, null, null);
+                Object pinned = inspectStairFixtureCertificate(builder, next, detour, face, side);
+                c.assertTrue(reversed.equals(firstStairFixtureMutation(free)),
+                        "fixture invalid: ordinary selection must prefer the reversed side");
+                c.assertTrue(retained.equals(firstStairFixtureMutation(pinned)),
+                        "fixture invalid: retained side must still pass live full crown proof");
+                CrossedNomad.LOGGER.info("P43_PINNED_STAIR_COMPETING_PROOFS tick={} paid={} unpinned={} pinned={}",
+                        tick, first, reversed, retained);
+
+                // Test-source reflection invokes the actual selector without
+                // injecting a witness, changing terrain, or executing a plan.
+                Object selected = callStairFixtureMethod(goal, "recertifyFrontWallStair",
+                        new Class<?>[]{net.minecraft.server.world.ServerWorld.class,
+                                com.branrod.crossednomad.entity.ai.TraversalObjective.class, long.class},
+                        c.getWorld(), next, c.getWorld().getTime());
+                c.assertTrue(retained.equals(firstStairFixtureMutation(selected)),
+                        "P43_PINNED_STAIR_RED: actual recertification discarded a still-valid paid side");
+                c.assertTrue(builder.getBuildBlocksAvailable() == material - 1
+                        && c.getWorld().getBlockState(retained).isAir(),
+                        "recertification alone must not pay or mutate");
+                builder.discard();
+                player.discard();
+                c.complete();
+            }
+            if (tick >= 155) c.throwGameTestException("fixture never reached grounded paid witness with reversed runner: "
+                    + builder.getPos() + " player=" + player.getPos() + " " + goal.getDebugStateKey());
+        });
+    }
+
+    private static Object readStairFixtureField(Object owner, String name) {
+        try {
+            var field = owner.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(owner);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Cannot inspect actual stair witness", exception);
+        }
+    }
+
+    private static Object callStairFixtureMethod(Object owner, String name) {
+        return callStairFixtureMethod(owner, name, new Class<?>[0]);
+    }
+
+    private static Object callStairFixtureMethod(Object owner, String name,
+            Class<?>[] types, Object... arguments) {
+        try {
+            var method = owner.getClass().getDeclaredMethod(name, types);
+            method.setAccessible(true);
+            return method.invoke(owner, arguments);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Cannot inspect actual stair proof: " + name, exception);
+        }
+    }
+
+    private static Object inspectStairFixtureCertificate(NamedCrewCrossedEntity builder,
+            com.branrod.crossednomad.entity.ai.TraversalObjective next, BlockPos detour,
+            net.minecraft.util.math.Direction face, net.minecraft.util.math.Direction side) {
+        try {
+            var planner = Class.forName("com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner");
+            var method = planner.getDeclaredMethod("certifyFrontWallTopOut",
+                    com.branrod.crossednomad.entity.Crossed.class, BlockPos.class, BlockPos.class,
+                    java.util.Set.class, double.class, net.minecraft.util.math.Direction.class,
+                    net.minecraft.util.math.Direction.class);
+            method.setAccessible(true);
+            return ((java.util.Optional<?>) method.invoke(null, builder, next.position(), detour,
+                    java.util.Set.of(), next.arrivalDistanceSquared(), face, side)).orElse(null);
+        } catch (ReflectiveOperationException exception) {
+            throw new IllegalStateException("Cannot inspect independent live stair certificate", exception);
+        }
+    }
+
+    private static BlockPos firstStairFixtureMutation(Object plan) {
+        if (plan == null) return null;
+        for (Object action : (List<?>) callStairFixtureMethod(plan, "actions")) {
+            if ("PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(action, "type"))))
+                return (BlockPos) callStairFixtureMethod(action, "blockPos");
+        }
+        return null;
+    }
+
     private static boolean onDeck(NamedCrewCrossedEntity mob,int y,int x){return mob.isOnGround()&&mob.getBlockPos().getY()>=y&&mob.getBlockPos().getX()>=x;}
     private static void emptyMaterial(NamedCrewCrossedEntity mob){while(mob.consumeBuildBlock()){} }
     private static NamedCrewCrossedEntity spawn(TestContext c,BlockPos p,PlayerEntity player){

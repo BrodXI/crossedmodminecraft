@@ -283,7 +283,8 @@ def summarize(runtime, fixture_dir):
                 "upper_ground_near6_ticks":0,"upper_ground_near10_ticks":0,
                 "first_upper_ground_near6_tick":None,"first_upper_ground_near10_tick":None,
                 "first_observed_distance":None,"closest_distance":None,
-                "last_observed_distance":None,"max_grounded_y":None} for i,r in enumerate(ids)]
+                "last_observed_distance":None,"max_grounded_y":None,
+                "first_wall_band_tick":None,"first_grounded_rise_ticks":[None]*7} for i,r in enumerate(ids)]
     per_tick=[{"tick":int(r["tick"]),"near6":0,"near10":0,"upper_ground":0,
                "upper_ground_near6":0,"upper_ground_near10":0} for r in t]
     for j,r in enumerate(actors):
@@ -301,6 +302,13 @@ def summarize(runtime, fixture_dir):
         a["closest_distance"]=d if a["closest_distance"] is None else min(a["closest_distance"],d)
         if r["ground"]=="true":
             a["max_grounded_y"]=y if a["max_grounded_y"] is None else max(a["max_grounded_y"],y)
+            # Original wall begins at x=18, base feet y=77, deck feet y=84.
+            # This is a positional witness, not proof of a particular stair or plan.
+            if x>=16 and -15<=z<=15:
+                if a["first_wall_band_tick"] is None: a["first_wall_band_tick"]=f
+                for rise in range(1,8):
+                    if y>=77+rise-.1 and a["first_grounded_rise_ticks"][rise-1] is None:
+                        a["first_grounded_rise_ticks"][rise-1]=f
         if up:
             a["upper_ground_ticks"]+=1
             if a["first_upper_ground_tick"] is None: a["first_upper_ground_tick"]=f
@@ -318,7 +326,13 @@ def summarize(runtime, fixture_dir):
     work=[int(r["work_ns"])/1e6 for r in t]; heap=[int(r["heap_used"]) for r in t]; alloc=[int(r["server_thread_alloc_bytes"]) for r in t]
     elapsed=int(t[-1]["elapsed_ns"])/1e9
     check(elapsed>0 and all(v>0 for v in work) and min(heap)>=0 and min(alloc)>=0, "Unavailable timing/heap/allocation measurements")
-    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"upper_ground_near10_pairs":upper10,"actors_ever_near6":sum(a["near6_ticks"]>0 for a in per_actor),"actors_ever_near10":sum(a["near10_ticks"]>0 for a in per_actor),"actors_reached_upper_ground":sum(a["upper_ground_ticks"]>0 for a in per_actor),"actors_reached_upper_ground_near6":sum(a["upper_ground_near6_ticks"]>0 for a in per_actor),"actors_reached_upper_ground_near10":sum(a["upper_ground_near10_ticks"]>0 for a in per_actor),"last_120_near10_fraction":sum(r["near10"] for r in per_tick[-120:])/(64*120),"requesting_actors_without_planner_admission":sum(int(r["requests"])>0 and int(r["admitted"])==0 for r in ids),"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
+    ascent={"wall_band_distinct_actors":sum(a["first_wall_band_tick"] is not None for a in per_actor),
+            "grounded_rise_distinct_actors":[sum(a["first_grounded_rise_ticks"][r] is not None for a in per_actor) for r in range(7)],
+            "first_grounded_rise_frames":[min((a["first_grounded_rise_ticks"][r] for a in per_actor if a["first_grounded_rise_ticks"][r] is not None),default=None) for r in range(7)],
+            "never_admitted_slots":[int(r["slot"]) for r in ids if int(r["requests"])>0 and int(r["admitted"])==0],
+            "closest_actor_distance":min(a["closest_distance"] for a in per_actor),
+            "scope":"Distinct original actors, first 480 frames; grounded heights in x>=16, -15<=z<=15; positional evidence only."}
+    return {"fixture_qualified":True,"pursuit_success_claim":False,"ascent_diagnostics":ascent,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"upper_ground_near10_pairs":upper10,"actors_ever_near6":sum(a["near6_ticks"]>0 for a in per_actor),"actors_ever_near10":sum(a["near10_ticks"]>0 for a in per_actor),"actors_reached_upper_ground":sum(a["upper_ground_ticks"]>0 for a in per_actor),"actors_reached_upper_ground_near6":sum(a["upper_ground_near6_ticks"]>0 for a in per_actor),"actors_reached_upper_ground_near10":sum(a["upper_ground_near10_ticks"]>0 for a in per_actor),"last_120_near10_fraction":sum(r["near10"] for r in per_tick[-120:])/(64*120),"requesting_actors_without_planner_admission":sum(int(r["requests"])>0 and int(r["admitted"])==0 for r in ids),"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
 
 
 def pursuit_gate(metrics, minimum_upper_near10, minimum_upper_near6, minimum_near10_fraction=None):
