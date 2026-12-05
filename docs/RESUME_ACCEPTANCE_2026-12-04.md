@@ -1,0 +1,44 @@
+# December 4 resumption: acceptance ledger and candidate boundary
+
+This is a development branch, not a release. Exact baseline: `9b4b2b6483fb8a07625708f61b94dbaf08dea59c`, 139 commits ahead of default `cloud/full-port-20261109` at `b3880e8`, zero behind. The older experimental physical vacancy candidate `4edbd93` diverges from this baseline at `811745f`; its test and implementation branches must be compared, not merged wholesale. The working base incorporates the November 19 shared stair/clearance improvements.
+
+## Evidence carried forward
+
+| Acceptance item | Exact recorded evidence | Status |
+| --- | --- | --- |
+| JUnit and required Fabric tests | [Nov 19 full workflow](https://github.com/BrodXI/crossedmodminecraft/actions/runs/44461909774): all 525 required GameTests passed on baseline | Historical pass; new source must rerun |
+| W11 focused three | [Nov 19 focused run](https://github.com/BrodXI/crossedmodminecraft/actions/runs/44461906730), exact baseline, 3/3 | Historical pass; restore fourth focused fixture already present in full suite |
+| W11 strict 20 | At least five distinct originals on grounded seven-high deck, at least five real paid supports, moving Survival runner by tick 780 | Must repeat, no reliable 100% claim |
+| W11 64 x 480 | [Nov 20](https://github.com/BrodXI/crossedmodminecraft/actions/runs/44766023565): 0/30,720 within ten, 0/30,720 within six, 0 upper-ground observations; 132.836-block runner path | Behavioral failure despite qualified fixture |
+| W11 performance | Same run: 20.022 TPS, 41.686 mean / 89.104 P95 / 109.199 P99 ms; planner max 4, probe max 32; mean heap 625.82 MB, peak 838.18 MB | Single observation; matched repeatability still required |
+| Flat64 | Historical integrated 62.68% near10 full-window, all 64 caught; goal >=80% full-window near10 | Current candidate unverified |
+| Water64 and terrace64 | Historical open bank 25.602% near10, 31/64 exits; historical terrace 0/30,720 near10/upper | Current candidate unverified |
+| Natural ground/water/canopy/cliff | Historical individual passes are not current candidate/horde qualification | Exact repeated moving-player acceptance outstanding |
+| Navigation V3 phases 1A–4C | Historical deployed work documented in `CROSSED_NAVIGATION_V3_NEW_CHAT_HANDOFF.md` | Preserve; require no regressions |
+| Navigation V3 phase 5 | Caching, bounded planner/probe scheduling, replan efficiency, group reliability, load comparisons, live gameplay | Open |
+| Release | No GitHub release; historical installed binary not verified in this GitHub-only session | Closed |
+
+These are independent measurements, not percentages of project completion. Missing evidence is unknown, not 0%; a valid benchmark is not a successful chase. The earlier 100% individual acceptance metrics are retained as historical evidence only.
+
+## First resumption changes
+
+* The direct and multi-step clearance choices share one exclusive bounded reservation per follower. A foreign unexpired reservation cannot be stolen; renewal, switching, expiry and release preserve index consistency. The movement owner, collision proof, target/claim gate and time budgets remain unchanged. A directly chosen destination now checks other live claim columns.
+* The bounded clearance search still examines queued certified exits after the step-proof budget is spent, never exceeds that budget, and preserves the shortest certified BFS depth. Synthetic boundary regression covers an already-certified three-step exit the old loop discarded.
+* The original four-Named physical clearance witness is re-registered for the focused W11 suite without replacing its existing full-suite registration.
+* W11 diagnostics now retain distinct original actor upper-deck, grounded near10/near6, first interception frame, distance and height evidence, late-window proximity, and requesting actors with zero planner admissions. The immutable fixture, telemetry assets and 480-tick window remain unchanged. The optional explicit gate requires declared positive distinct-actor thresholds and a clean receipt; a valid measurement or passing unit test cannot imply release acceptance. Old paired receipts can recompute new metrics from validated raw rows.
+
+For a minimal behavioral witness (not release acceptance), analyze a complete evidence directory with:
+```sh
+python3 tools/cloud64/run_w11.py --analyze-only /path/to/artifact --require-upper-near10-actors 1 --require-upper-near6-actors 1
+```
+For stronger target acceptance, explicitly set the desired distinct-actor counts and optional full-window near10 fraction. Do not reinterpret 100% completion as 100% proximity over a window beginning with actors far from the runner. Keep fixture qualification, actual pursuit, matched performance and promotion separate.
+
+## Next qualification sequence
+
+1. Confirm every original W11 physical fixture on one source SHA: lower-ring 3/3, strict20 >=5/20 with paid supports and moving player, blocked descending negative, and original four-Named clearance. Repeat to detect flakiness.
+2. Full exact-source JUnit and unfiltered Fabric suite. Independently audit required registrations, safety, original30 trajectory/proximity and build/remap.
+3. Run immutable W11 64x480 and require positive upper-deck near6/near10 physical pursuit before evaluating further. Compare repeated matched candidates, not incomparable host runs; preserve identity, movement, support, permission, cap, shutdown, and resource evidence.
+4. Reproduce and fix any remaining stair continuation, congestion, shore exit and mixed terrain wrong transitions with physical RED/green tests. Validate original flat, water, bounded terrace and natural dark/mountain/birch scenarios on exact source, including real moving runners.
+5. Reconcile phase 5 performance, live multiplayer and encounter progression acceptance (including old-save compatibility, long soaks and combat/audio/raid playtests). Review intended diff and prepare remapped development JAR. No automatic promotion or installed-binary claim until required criteria pass.
+
+Validation of the new changes is pending. No completion percentage was increased by this source commit.

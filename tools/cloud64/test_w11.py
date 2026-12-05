@@ -18,7 +18,7 @@ def write_csv(path, fields, rows):
         writer.writerows(rows)
 
 
-def make_evidence(root):
+def make_evidence(root, lower_near_actor=False):
     fixture = root / "fixture"
     fixture.mkdir()
     ticks, actors, identities = [], [], []
@@ -38,6 +38,7 @@ def make_evidence(root):
             ticket_max_age=2, ticket_admit_max_age=3))
         for i in range(64):
             p=(x+(3 if i==0 else 8 if i==1 else -15),84,.5)
+            if lower_near_actor and i==1: p=(x+1,77,.5)
             actors.append(dict(tick=tick,slot=i,x=p[0],y=p[1],z=p[2],ground="true",dist=math.dist(p,(x,84,.5))))
     for name, rows in zip(w11.NAMES, (ticks,actors,identities)):
         write_csv(root/name, list(rows[0]), rows)
@@ -142,9 +143,37 @@ class W11ContractTests(unittest.TestCase):
             self.assertFalse(result["pursuit_success_claim"])
             self.assertEqual(result["per_actor"][0]["near6_ticks"],480)
             self.assertEqual(result["per_actor"][1]["near6_ticks"],0)
+            self.assertEqual(result["actors_reached_upper_ground"],64)
+            self.assertEqual(result["actors_reached_upper_ground_near10"],2)
+            self.assertEqual(result["actors_reached_upper_ground_near6"],1)
+            self.assertEqual(result["upper_ground_near10_pairs"],960)
+            self.assertEqual(result["per_actor"][0]["first_upper_ground_near6_tick"],0)
+            self.assertIsNone(result["per_actor"][1]["first_upper_ground_near6_tick"])
+            self.assertEqual(result["per_actor"][0]["max_grounded_y"],84)
+            self.assertAlmostEqual(result["last_120_near10_fraction"],2/64)
             (root/w11.NAMES[-1]).unlink()
             with self.assertRaisesRegex(RuntimeError,"Missing atomic"):
                 w11.closed(root)
+
+    def test_pursuit_gate_counts_distinct_grounded_interceptions_not_repeated_samples(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); fixture=make_evidence(root,lower_near_actor=True)
+            result=w11.summarize(root,fixture)
+            self.assertEqual(result["near10_pairs"],960)
+            self.assertEqual(result["actors_ever_near10"],2)
+            self.assertEqual(result["actors_reached_upper_ground_near10"],1)
+            self.assertEqual(result["actors_reached_upper_ground_near6"],1)
+            self.assertEqual(result["upper_ground_near10_pairs"],480)
+            self.assertIsNone(result["per_actor"][1]["first_upper_ground_near10_tick"])
+            self.assertFalse(w11.pursuit_gate(result,1,1)["pursuit_gate_passed"],"no clean shutdown receipt")
+            result["shutdown_qualified"]=True
+            self.assertTrue(w11.pursuit_gate(result,1,1)["pursuit_gate_passed"])
+            self.assertFalse(w11.pursuit_gate(result,2,1)["pursuit_gate_passed"])
+            self.assertFalse(w11.pursuit_gate(result,1,2)["pursuit_gate_passed"])
+            self.assertFalse(w11.pursuit_gate(result,1,1,.8)["pursuit_gate_passed"])
+            self.assertFalse(result["pursuit_success_claim"],"diagnostic execution never claims release")
+            with self.assertRaisesRegex(RuntimeError,"1..64"):
+                w11.pursuit_gate(result,0,1)
 
     def test_changed_csv_is_not_accepted_after_close(self):
         with tempfile.TemporaryDirectory() as d:

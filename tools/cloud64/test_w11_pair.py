@@ -96,6 +96,8 @@ class W11PairTests(unittest.TestCase):
             self.assertEqual(result["order"], "BA")
             self.assertEqual(result["candidate_minus_control"]["near10_pairs"], 0)
             self.assertEqual(result["control"]["metrics"]["near10_pairs"], 960)
+            self.assertEqual(result["control"]["metrics"]["actors_reached_upper_ground_near10"], 2)
+            self.assertEqual(result["candidate_minus_control"]["actors_reached_upper_ground_near6"], 0)
 
     def test_measured_only_arm_never_qualifies_pair(self):
         with tempfile.TemporaryDirectory() as d:

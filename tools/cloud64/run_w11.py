@@ -276,9 +276,16 @@ def summarize(runtime, fixture_dir):
     grounded = sum(r["player_ground"] == "true" for r in t)
     check(all(29<=x<=110 and 83.5<=y<=86 and abs(z-.5)<=3 for x,y,z in players), "Runner left deck")
     check(travel>=48 and grounded>=math.ceil(.60*TICKS) and sum(v for v in dx if v>0)>=12 and sum(-v for v in dx if v<0)>=12 and int(t[-1]["runner_reversals"])>=1, "Insufficient actual runner motion")
-    near6=near10=upper6=upper=0
-    per_actor=[{"slot":i,"uuid":r["uuid"],"near6_ticks":0,"near10_ticks":0,"first_near6_tick":None,"first_near10_tick":None} for i,r in enumerate(ids)]
-    per_tick=[{"tick":int(r["tick"]),"near6":0,"near10":0,"upper_ground":0,"upper_ground_near6":0} for r in t]
+    near6=near10=upper6=upper10=upper=0
+    per_actor=[{"slot":i,"uuid":r["uuid"],"near6_ticks":0,"near10_ticks":0,
+                "first_near6_tick":None,"first_near10_tick":None,
+                "upper_ground_ticks":0,"first_upper_ground_tick":None,
+                "upper_ground_near6_ticks":0,"upper_ground_near10_ticks":0,
+                "first_upper_ground_near6_tick":None,"first_upper_ground_near10_tick":None,
+                "first_observed_distance":None,"closest_distance":None,
+                "last_observed_distance":None,"max_grounded_y":None} for i,r in enumerate(ids)]
+    per_tick=[{"tick":int(r["tick"]),"near6":0,"near10":0,"upper_ground":0,
+               "upper_ground_near6":0,"upper_ground_near10":0} for r in t]
     for j,r in enumerate(actors):
         f,i=divmod(j,64)
         check(int(r["slot"])==i and int(r["tick"])==ix[f], "Missing/misordered actor frame")
@@ -286,19 +293,53 @@ def summarize(runtime, fixture_dir):
         check(math.isfinite(d) and abs(math.dist((x,y,z),xyz(ticks[f],"player_"))-d)<1e-6 and y>=75, "Invalid actor distance/fall")
         if f>=TICKS: continue
         up=r["ground"]=="true" and y>=83.9 and 18<=x<=140 and -15<=z<=15
-        upper+=up; upper6+=up and d<=6
+        upper+=up; upper6+=up and d<=6; upper10+=up and d<=10
         per_tick[f]["upper_ground"]+=up
-        per_tick[f]["upper_ground_near6"]+=up and d<=6
+        a=per_actor[i]
+        if f==0: a["first_observed_distance"]=d
+        a["last_observed_distance"]=d
+        a["closest_distance"]=d if a["closest_distance"] is None else min(a["closest_distance"],d)
+        if r["ground"]=="true":
+            a["max_grounded_y"]=y if a["max_grounded_y"] is None else max(a["max_grounded_y"],y)
+        if up:
+            a["upper_ground_ticks"]+=1
+            if a["first_upper_ground_tick"] is None: a["first_upper_ground_tick"]=f
         for radius in (6,10):
             if d<=radius:
                 per_tick[f][f"near{radius}"]+=1
-                a=per_actor[i]; a[f"near{radius}_ticks"]+=1
+                a[f"near{radius}_ticks"]+=1
                 if a[f"first_near{radius}_tick"] is None: a[f"first_near{radius}_tick"]=f
+                if up:
+                    per_tick[f][f"upper_ground_near{radius}"]+=1
+                    a[f"upper_ground_near{radius}_ticks"]+=1
+                    key=f"first_upper_ground_near{radius}_tick"
+                    if a[key] is None: a[key]=f
         near6+=d<=6; near10+=d<=10
     work=[int(r["work_ns"])/1e6 for r in t]; heap=[int(r["heap_used"]) for r in t]; alloc=[int(r["server_thread_alloc_bytes"]) for r in t]
     elapsed=int(t[-1]["elapsed_ns"])/1e9
     check(elapsed>0 and all(v>0 for v in work) and min(heap)>=0 and min(alloc)>=0, "Unavailable timing/heap/allocation measurements")
-    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
+    return {"fixture_qualified":True,"pursuit_success_claim":False,"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"upper_ground_pairs":upper,"upper_ground_near6_pairs":upper6,"upper_ground_near10_pairs":upper10,"actors_ever_near6":sum(a["near6_ticks"]>0 for a in per_actor),"actors_ever_near10":sum(a["near10_ticks"]>0 for a in per_actor),"actors_reached_upper_ground":sum(a["upper_ground_ticks"]>0 for a in per_actor),"actors_reached_upper_ground_near6":sum(a["upper_ground_near6_ticks"]>0 for a in per_actor),"actors_reached_upper_ground_near10":sum(a["upper_ground_near10_ticks"]>0 for a in per_actor),"last_120_near10_fraction":sum(r["near10"] for r in per_tick[-120:])/(64*120),"requesting_actors_without_planner_admission":sum(int(r["requests"])>0 and int(r["admitted"])==0 for r in ids),"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
+
+
+def pursuit_gate(metrics, minimum_upper_near10, minimum_upper_near6, minimum_near10_fraction=None):
+    """Explicit behavioral acceptance, separate from fixture integrity and performance."""
+    check(type(minimum_upper_near10) is int and 1<=minimum_upper_near10<=64,
+          "Upper near10 actor minimum must be 1..64")
+    check(type(minimum_upper_near6) is int and 1<=minimum_upper_near6<=64,
+          "Upper near6 actor minimum must be 1..64")
+    check(minimum_near10_fraction is None or 0<minimum_near10_fraction<=1,
+          "Optional near10 fraction must be greater than zero and at most one")
+    observed={"upper_near10_actors":metrics["actors_reached_upper_ground_near10"],
+              "upper_near6_actors":metrics["actors_reached_upper_ground_near6"],
+              "near10_fraction":metrics["near10_fraction"]}
+    required={"upper_near10_actors":minimum_upper_near10,
+              "upper_near6_actors":minimum_upper_near6,
+              "near10_fraction":minimum_near10_fraction}
+    evidence_qualified=metrics.get("fixture_qualified") is True and metrics.get("shutdown_qualified") is True
+    passed=evidence_qualified and all(observed[k]>=v for k,v in required.items() if v is not None)
+    return {"pursuit_gate_passed":passed,"evidence_qualified":evidence_qualified,
+            "required":required,"observed":observed,
+            "scope":"Configured W11 behavioral thresholds only; not full release acceptance."}
 
 
 def run(*, fixture_source=None, fixture_stage=stage_fixture, observer_patches=patches,
@@ -361,6 +402,14 @@ def run(*, fixture_source=None, fixture_stage=stage_fixture, observer_patches=pa
             (EVIDENCE/"w11-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
             check(metrics["fixture_qualified"], "Physical fixture unqualified; measured raw evidence retained")
             print("W11_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
+            if "actors_reached_upper_ground_near10" in metrics:
+                print("W11_PURSUIT_OBSERVED",json.dumps({
+                    "upper_actors":metrics["actors_reached_upper_ground"],
+                    "upper_near10_actors":metrics["actors_reached_upper_ground_near10"],
+                    "upper_near6_actors":metrics["actors_reached_upper_ground_near6"],
+                    "near10_fraction":metrics["near10_fraction"],
+                    "pursuit_success_claim":False}),flush=True)
+            return metrics
         finally:
             if proc and proc.poll() is None:
                 os.killpg(proc.pid,signal.SIGTERM)
@@ -374,7 +423,20 @@ def run(*, fixture_source=None, fixture_stage=stage_fixture, observer_patches=pa
 
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser(); p.add_argument("--verify-only",action="store_true"); p.add_argument("--analyze-only",type=Path,help="Read downloaded cloud artifact directory without launching Minecraft"); a=p.parse_args()
+    p=argparse.ArgumentParser()
+    modes=p.add_mutually_exclusive_group()
+    modes.add_argument("--verify-only",action="store_true")
+    modes.add_argument("--analyze-only",type=Path,help="Read downloaded cloud artifact directory without launching Minecraft")
+    p.add_argument("--require-upper-near10-actors",type=int)
+    p.add_argument("--require-upper-near6-actors",type=int)
+    p.add_argument("--require-near10-fraction",type=float)
+    a=p.parse_args()
+    strict=any(v is not None for v in (a.require_upper_near10_actors,a.require_upper_near6_actors,a.require_near10_fraction))
+    if strict and (a.verify_only or a.require_upper_near10_actors is None or a.require_upper_near6_actors is None):
+        p.error("Pursuit acceptance requires both distinct upper-actor thresholds and a measured run")
+    if strict and (not 1<=a.require_upper_near10_actors<=64 or not 1<=a.require_upper_near6_actors<=64
+                   or a.require_near10_fraction is not None and not 0<a.require_near10_fraction<=1):
+        p.error("Actor thresholds must be 1..64; optional fraction must be in (0,1]")
     if a.verify_only:
         _,sites=patches(); print("W11_ASSETS_AND_SITES_OK",json.dumps(sites),cloud.git_sha())
     elif a.analyze_only:
@@ -382,5 +444,18 @@ if __name__=="__main__":
         verdict=json.loads((root/"w11-verdict.json").read_text(encoding="utf8"))
         check(all(cloud.sha((root/n).read_bytes())==verdict["raw_sha256"][n] for n in NAMES),"Downloaded raw evidence hash mismatch")
         result=summarize(root,root/"fixture")
+        if strict:
+            measured=json.loads((root/"w11-measured-verdict.json").read_text(encoding="utf8"))
+            check(measured.get("shutdown_qualified") is False and verdict==dict(measured,shutdown_qualified=True),
+                  "Final verdict differs from measured receipt")
+            check(cloud.sha((root/"server.jfr").read_bytes())==verdict["jfr_sha256"],"Downloaded JFR hash mismatch")
+            result["shutdown_qualified"]=verdict["shutdown_qualified"]
         print(json.dumps(result,indent=2))
-    else: run()
+    else:
+        result=run()
+    if strict:
+        acceptance=pursuit_gate(result,a.require_upper_near10_actors,a.require_upper_near6_actors,a.require_near10_fraction)
+        if not a.analyze_only:
+            (EVIDENCE/"w11-pursuit-acceptance.json").write_text(json.dumps(acceptance,indent=2)+"\n",encoding="utf8")
+        print("W11_PURSUIT_GATE",json.dumps(acceptance),flush=True)
+        check(acceptance["pursuit_gate_passed"],"W11 pursuit thresholds not met; physical evidence retained")

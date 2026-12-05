@@ -17,6 +17,12 @@ METRICS = (
     "mean_jvm_cpu_load_fraction", "mean_machine_cpu_load_fraction",
 )
 WATER_SCENARIOS = {"water64": water64, "water64_open_bank_v2": water64_v2}
+W11_PURSUIT_METRICS = (
+    "upper_ground_near10_pairs", "upper_ground_near6_pairs", "actors_ever_near10",
+    "actors_ever_near6", "actors_reached_upper_ground", "actors_reached_upper_ground_near10",
+    "actors_reached_upper_ground_near6", "last_120_near10_fraction",
+    "requesting_actors_without_planner_admission",
+)
 
 
 def scenario_contract(scenario):
@@ -61,6 +67,14 @@ def read_arm(root, expected_sha, scenario="w11"):
     for key in keys:
         if key in actual:
             w11.check(actual[key] == measured[key], "Recomputed arm metric differs: " + key)
+    pursuit_metrics = {}
+    if scenario == "w11":
+        # Recompute new distinct-actor metrics from immutable raw evidence even for
+        # historical receipts; verify a recorded value whenever one is present.
+        for key in W11_PURSUIT_METRICS:
+            pursuit_metrics[key] = actual[key]
+            if key in measured:
+                w11.check(actual[key] == measured[key], "Recomputed pursuit metric differs: " + key)
     final = root / verdict_name
     qualified = False
     if final.is_file():
@@ -69,7 +83,7 @@ def read_arm(root, expected_sha, scenario="w11"):
         qualified = actual["fixture_qualified"] and (root / "arm-exit-code.txt").read_text().strip() == "0"
     return {"sha": expected_sha, "source_tree": receipt["unmodified_source"]["active_source_tree_sha256"],
             "fixture_sha": receipt["actual_fixture_sha256"], "qualified": qualified,
-            "metrics": {key: measured[key] for key in keys},
+            "metrics": {**{key: measured[key] for key in keys}, **pursuit_metrics},
             **({"phases": actual["phases"]} if scenario in WATER_SCENARIOS else {})}
 
 
@@ -81,7 +95,7 @@ def compare(root, control_sha, candidate_sha, order, scenario="w11"):
     w11.check(a["source_tree"] != b["source_tree"], "Production source trees are identical")
     qualified = a["qualified"] and b["qualified"]
     result = {"scenario": scenario, "order": order, "pair_qualified": qualified, "control": a, "candidate": b,
-              "interpretation": "One same-host pair, not proof of repeatability or promotion."}
+              "interpretation": "Pair qualification means comparable physical evidence, not successful pursuit. One pair is not proof of repeatability or promotion."}
     if qualified:
         result["candidate_minus_control"] = {key: b["metrics"][key] - a["metrics"][key] for key in a["metrics"]}
         if scenario in WATER_SCENARIOS:
