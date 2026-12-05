@@ -48,6 +48,26 @@ final class CrossedTerrainPlannerTest {
 	}
 
 	@Test
+	void mixedFrontWallStairRecognizesOnlyRealPaidMovesAndMonotonicPlacement() {
+		BlockPos start = new BlockPos(5, 2, 6);
+		BlockPos first = start.south().up(), second = first.south().up(), crown = second.east().up();
+		TerrainAction reuse = new TerrainAction(ActionType.MOVE, first, start, first, BreakTier.NONE);
+		TerrainAction place = new TerrainAction(ActionType.PLACE_STEP, second.down(), first, second, BreakTier.NONE);
+		TerrainAction climb = new TerrainAction(ActionType.MOVE, second, first, second, BreakTier.NONE);
+		TerrainAction exit = new TerrainAction(ActionType.MOVE, crown, second, crown, BreakTier.NONE);
+		assertTrue(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(reuse), true));
+		assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(reuse), false));
+		assertTrue(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(place, climb), false));
+		assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(place), true));
+		TerrainPlan mixed = new TerrainPlan(start, crown, crown, List.of(reuse, place, climb, exit), 1, 1, 1, 0, false);
+		assertEquals(Direction.SOUTH, CrossedTraversalGoal.stairSide(mixed));
+		TerrainPlan disconnected = new TerrainPlan(start, crown, crown, List.of(place, reuse, climb, exit), 1, 1, 1, 0, false);
+		assertEquals(null, CrossedTraversalGoal.stairSide(disconnected));
+		TerrainPlan noMutation = new TerrainPlan(start, crown, crown, List.of(reuse, climb, exit), 1, 1, 0, 0, false);
+		assertEquals(null, CrossedTraversalGoal.stairSide(noMutation));
+	}
+
+	@Test
 	void immutableOverlayFastPathsPreserveMembershipAndSource() throws Exception {
 		var add = CrossedTerrainPlanner.class.getDeclaredMethod("copyAndAdd", Set.class, long.class);
 		add.setAccessible(true);

@@ -1088,8 +1088,11 @@ final class CrossedTerrainPlanner {
 					// crown before this closure, but followers would be trapped by
 					// their former landing's newly solid head cell. Only real loaded
 					// cobblestone two below the proposed support is relevant.
+					boolean realPaidStep = terrain instanceof WorldTerrainView paidView
+							&& terrain.cell(next.down()).loaded()
+							&& paidView.world.getBlockState(next.down()).isOf(Blocks.COBBLESTONE);
 					BlockPos formerSupport = next.down(3);
-					if (terrain instanceof WorldTerrainView worldView
+					if (!realPaidStep && terrain instanceof WorldTerrainView worldView
 							&& terrain.cell(formerSupport).loaded()
 							&& isClearLoadedCell(terrain.cell(next.down(2)))
 							&& worldView.world.getBlockState(formerSupport).isOf(Blocks.COBBLESTONE)) {
@@ -1103,11 +1106,13 @@ final class CrossedTerrainPlanner {
 					if (!work.tryConsume() || !addTransition(terrain, queue, labels, top, next, MoveKind.UP,
 							objective, start, stair, forbidden, generated, Integer.MIN_VALUE, i == 0)) { valid = false; break; }
 					top = queue.poll();
-					if (top == null || top.incomingActions().size() != 2
-							|| top.incomingActions().getFirst().type() != ActionType.PLACE_STEP
-							|| top.incomingActions().getLast().type() != ActionType.MOVE) { valid = false; break; }
+					// addTransition has proved the body, support and movement geometry.
+					// A MOVE-only segment is valid here only for real loaded cobble.
+					if (top == null || !isCertifiedFrontWallStairStep(top.incomingActions(), realPaidStep)) {
+						valid = false; break;
+					}
 				}
-				if (!valid || top == null) { continue; }
+				if (!valid || top == null || top.placements() == 0) { continue; }
 				BlockPos entry = top.feet().offset(face).up();
 				if (!work.tryConsume() || !solidWallCell(terrain.cell(entry.down()))
 						|| !addTransition(terrain, queue, labels, top, entry, MoveKind.UP,
@@ -1140,6 +1145,13 @@ final class CrossedTerrainPlanner {
 			}
 		}
 		return Optional.empty();
+	}
+
+	/** Only a newly paid rise or a MOVE over real existing cobble can certify a stair step. */
+	static boolean isCertifiedFrontWallStairStep(List<TerrainAction> actions, boolean realPaidStep) {
+		return actions != null && (actions.size() == 2
+				&& actions.getFirst().type() == ActionType.PLACE_STEP && actions.getLast().type() == ActionType.MOVE
+				|| realPaidStep && actions.size() == 1 && actions.getFirst().type() == ActionType.MOVE);
 	}
 
 	/** Lateral stair directions, the one advancing furthest toward the runner first. */

@@ -153,7 +153,7 @@ class W11ContractTests(unittest.TestCase):
             self.assertEqual(result["ascent_diagnostics"]["grounded_rise_distinct_actors"],[64]*7)
             self.assertEqual(result["ascent_diagnostics"]["first_grounded_rise_frames"],[0]*7)
             self.assertEqual(result["ascent_diagnostics"]["never_admitted_slots"],[])
-            self.assertEqual(result["ascent_diagnostics"]["closest_actor_distance"],3)
+            self.assertAlmostEqual(result["ascent_diagnostics"]["closest_actor_distance"],3,places=9)
             self.assertAlmostEqual(result["last_120_near10_fraction"],2/64)
             (root/w11.NAMES[-1]).unlink()
             with self.assertRaisesRegex(RuntimeError,"Missing atomic"):

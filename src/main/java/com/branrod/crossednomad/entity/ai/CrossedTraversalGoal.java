@@ -1115,10 +1115,11 @@ public final class CrossedTraversalGoal extends Goal {
 						&& this.frontWallWitnessObjective.position().getSquaredDistance(next.position()) <= 49.0D) {
 					detourEnd = this.frontWallWitnessEnd;
 				}
-				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
-						&& detourEnd != null
-						&& !isConstructionContinuation(fresh, this.constructionContinuationStand)) {
-					frontWallPlan = certifyFrontWallPreference(world, next, detourEnd, now);
+				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null) {
+					BlockPos competingDetour = isConstructionContinuation(fresh, this.constructionContinuationStand)
+							? null : detourEnd;
+					frontWallPlan = selectFrontWallPreference(world, next, competingDetour, now,
+							!usefulPartial && this.lastFreshProbeAt == now);
 					if (frontWallPlan != null && usefulPartial) {
 						// The incomplete lower route cannot reach the live player, while this
 						// current stand has a complete certified upper approach. Only the
@@ -1162,12 +1163,6 @@ public final class CrossedTraversalGoal extends Goal {
 					}
 				}
 				if (frontWallPlan == null) {
-						// The ordinary witness names the pre-mutation stand. A paid
-						// step with a real landing can prove the remaining ascent anew.
-						if (!complete && !liveComplete && !usefulPartial && !this.arrived
-								&& this.pendingAction == null && this.lastFreshProbeAt == now) {
-							frontWallPlan = recertifyFrontWallStair(world, next, now);
-						}
 					this.frontWallWitnessStand = null;
 					this.frontWallWitnessObjective = null;
 					this.frontWallWitnessEnd = null;
@@ -2308,6 +2303,19 @@ public final class CrossedTraversalGoal extends Goal {
 						&& other.getTarget() == player).isEmpty();
 	}
 
+	/** Prefer a live paid stair before spending a slot on a competing terrain shape. */
+	private TerrainPlan selectFrontWallPreference(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, boolean preferPaid) {
+		TerrainPlan paid = preferPaid ? recertifyFrontWallStair(world, next, now) : null;
+		if (paid != null) {
+			this.frontWallWitnessStand = null;
+			this.frontWallWitnessObjective = null;
+			this.frontWallWitnessEnd = null;
+			return paid;
+		}
+		return detourEnd == null ? null : certifyFrontWallPreference(world, next, detourEnd, now);
+	}
+
 	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd, long now) {
 		return certifyFrontWallPreference(world, next, detourEnd, now, null, null);
 	}
@@ -2391,39 +2399,39 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/** Derive only the monotonic stair shape from the freshly certified prefix. */
-	private static Direction stairSide(TerrainPlan plan) {
+	static Direction stairSide(TerrainPlan plan) {
 		if (plan == null || plan.actions().size() < 3) { return null; }
+		int lastIndex = plan.actions().size() - 1;
 		int offset = 0;
 		BlockPos start = plan.start();
 		TerrainAction approach = plan.actions().getFirst();
-		if (approach.type() == ActionType.MOVE) {
+		if (approach.type() == ActionType.MOVE && approach.standPos().getY() == start.getY()) {
 			if (!approach.sourcePos().equals(start) || !approach.blockPos().equals(approach.standPos())
-					|| approach.standPos().getY() != start.getY()
 					|| Math.abs(approach.standPos().getX() - start.getX())
 						+ Math.abs(approach.standPos().getZ() - start.getZ()) != 1) { return null; }
 			start = approach.standPos();
 			offset = 1;
 		}
-		if (plan.actions().size() - offset < 3 || (plan.actions().size() - offset) % 2 != 1) { return null; }
-		TerrainAction first = plan.actions().get(offset);
 		for (Direction side : Direction.Type.HORIZONTAL) {
-			if (first.type() != ActionType.PLACE_STEP
-					|| !first.sourcePos().equals(start)
-					|| !first.standPos().equals(start.offset(side).up())
-					|| offset == 1 && !start.offset(side).equals(plan.start())) { continue; }
+			if (offset == 1 && !start.offset(side).equals(plan.start())) { continue; }
 			BlockPos cursor = start;
-			boolean valid = true;
-			for (int i = offset; i < plan.actions().size() - 1; i += 2) {
-				TerrainAction place = plan.actions().get(i), move = plan.actions().get(i + 1);
+			boolean valid = true, hasPlacement = false;
+			for (int i = offset; i < lastIndex;) {
 				BlockPos stand = cursor.offset(side).up();
-				if (place.type() != ActionType.PLACE_STEP || move.type() != ActionType.MOVE
-						|| !place.sourcePos().equals(cursor) || !place.blockPos().equals(stand.down())
-						|| !place.standPos().equals(stand) || !move.sourcePos().equals(cursor)
-						|| !move.standPos().equals(stand)) { valid = false; break; }
+				TerrainAction action = plan.actions().get(i++);
+				if (action.type() == ActionType.PLACE_STEP) {
+					if (!action.sourcePos().equals(cursor) || !action.blockPos().equals(stand.down())
+							|| !action.standPos().equals(stand) || i >= lastIndex) { valid = false; break; }
+					hasPlacement = true;
+					action = plan.actions().get(i++);
+				}
+				// MOVE-only rises have already been certified on real loaded cobble.
+				if (action.type() != ActionType.MOVE || !action.sourcePos().equals(cursor)
+						|| !action.standPos().equals(stand)) { valid = false; break; }
 				cursor = stand;
 			}
 			TerrainAction last = plan.actions().getLast();
-			if (valid && last.type() == ActionType.MOVE && last.sourcePos().equals(cursor)) {
+			if (valid && hasPlacement && last.type() == ActionType.MOVE && last.sourcePos().equals(cursor)) {
 				for (Direction face : Direction.Type.HORIZONTAL) {
 					if (face.getAxis() != side.getAxis() && last.standPos().equals(cursor.offset(face).up())
 							&& last.standPos().getY() == plan.objective().getY()) { return side; }

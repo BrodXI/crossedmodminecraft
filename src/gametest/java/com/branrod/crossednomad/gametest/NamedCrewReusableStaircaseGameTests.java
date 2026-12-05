@@ -438,10 +438,11 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
 
                 // Test-source reflection invokes the actual selector without
                 // injecting a witness, changing terrain, or executing a plan.
-                Object selected = callStairFixtureMethod(goal, "recertifyFrontWallStair",
+                Object selected = callStairFixtureMethod(goal, "selectFrontWallPreference",
                         new Class<?>[]{net.minecraft.server.world.ServerWorld.class,
-                                com.branrod.crossednomad.entity.ai.TraversalObjective.class, long.class},
-                        c.getWorld(), next, c.getWorld().getTime());
+                                com.branrod.crossednomad.entity.ai.TraversalObjective.class, BlockPos.class,
+                                long.class, boolean.class},
+                        c.getWorld(), next, detour, c.getWorld().getTime(), true);
                 c.assertTrue(retained.equals(firstStairFixtureMutation(selected)),
                         "P43_PINNED_STAIR_RED: actual recertification discarded a still-valid paid side");
                 c.assertTrue(builder.getBuildBlocksAvailable() == material - 1
@@ -454,6 +455,49 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             if (tick >= 155) c.throwGameTestException("fixture never reached grounded paid witness with reversed runner: "
                     + builder.getPos() + " player=" + player.getPos() + " " + goal.getDebugStateKey());
         });
+    }
+
+    /** A real loaded shared rise must count as MOVE without payment. */
+    @GameTest(templateName = ARENA, batchId = "p43_mixed_shared_stair_certificate",
+            tickLimit = 40, required = true)
+    public void namedCertifiesExistingSharedRiseAndRemainingPaidStep(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 6; x <= 30; x++) for (int z = 5; z <= 13; z++)
+            for (int y = 2; y <= 4; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(5, 2, 7), Blocks.COBBLESTONE);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5, 5, 10.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(5, 2, 6), player);
+        var next = new com.branrod.crossednomad.entity.ai.TraversalObjective(
+                com.branrod.crossednomad.entity.ai.TraversalObjective.Kind.PURSUIT,
+                player.getUuid(), c.getWorld().getRegistryKey(), player.getBlockPos(), player,
+                1.0D, 2.0D, false);
+        BlockPos existing = c.getAbsolutePos(new BlockPos(5, 2, 7));
+        BlockPos missing = c.getAbsolutePos(new BlockPos(5, 3, 8));
+        BlockPos detour = c.getAbsolutePos(new BlockPos(20, 2, 3));
+        int material = builder.getBuildBlocksAvailable();
+        Object plan = inspectStairFixtureCertificate(builder, next, detour,
+                net.minecraft.util.math.Direction.EAST, net.minecraft.util.math.Direction.SOUTH);
+        c.assertTrue(missing.equals(firstStairFixtureMutation(plan)),
+                "mixed certificate must reuse existing rise before the next mutation");
+        List<?> actions = (List<?>) callStairFixtureMethod(plan, "actions");
+        c.assertTrue("MOVE".equals(String.valueOf(callStairFixtureMethod(actions.getFirst(), "type")))
+                && existing.up().equals(callStairFixtureMethod(actions.getFirst(), "standPos")),
+                "first segment must be a real supported move, not attempted placement");
+        c.assertTrue(builder.getBuildBlocksAvailable() == material
+                && c.getWorld().getBlockState(existing).isOf(Blocks.COBBLESTONE)
+                && c.getWorld().getBlockState(missing).isAir(),
+                "read-only certificate cannot pay or mutate");
+        CrossedNomad.LOGGER.info("P43_MIXED_STAIR_CERTIFICATE_PASS existing={} missing={}", existing, missing);
+        builder.discard();
+        player.discard();
+        c.complete();
     }
 
     private static Object readStairFixtureField(Object owner, String name) {
