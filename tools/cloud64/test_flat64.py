@@ -53,8 +53,27 @@ def make_evidence(root, runner_z=7.0):
 
 class Flat64ContractTests(unittest.TestCase):
     def test_exact_assets_and_all_goal_sites(self):
-        _, sites=w11.patches()
-        self.assertEqual(sites, {"planner_callsites":7,"probe_callsites":3})
+        # The original seven admission sites remain mandatory. The completed
+        # staircase proof adds exactly one FRONT_WALL admission; its optional
+        # coordinate search is paid in the existing atomic probeCost.
+        import re
+        source=w11.GOAL.read_text(encoding="utf8")
+        paths, sites=w11.patches()
+        staged=paths[w11.GOAL]
+        expected=["V3","CLIMB","WATER","FRONT_WALL","TERRAIN","TERRAIN_BREAK","PARKOUR"]
+        if "private boolean tryCompletedStairApproach(" in source:
+            expected.insert(6,"FRONT_WALL")
+            self.assertEqual(source.count("+ (completedStairCandidate != null ? 1 : 0)"),1)
+        plan=r"tryAcquirePlannerSlot\(world,\s*PlannerSite\.([A-Z0-9_]+)\)"
+        probe=r"acquireProbe\(world,\s*now,\s*([A-Za-z0-9_]+|\d+),\s*(?:invalidated|false)\)"
+        self.assertEqual(re.findall(plan,source),expected)
+        self.assertEqual(re.findall(probe,source),["probeCost","1","1"])
+        self.assertEqual(sites,{"planner_callsites":len(expected),"probe_callsites":3})
+        self.assertEqual(staged.count("W11PerfTelemetry.plan(this.mob,"),len(expected))
+        self.assertEqual(staged.count("W11PerfTelemetry.probe(this.mob,"),3)
+        for name in expected:
+            self.assertIn("tryAcquirePlannerSlot(world, PlannerSite."+name+"))",staged)
+        self.assertIn("W11PerfTelemetry.probe(this.mob, probeCost, acquireProbe(world, now, probeCost, invalidated))",staged)
 
     def test_closed_ack_and_all_actor_metric_denominator(self):
         with tempfile.TemporaryDirectory() as d:
