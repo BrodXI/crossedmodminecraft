@@ -1843,6 +1843,158 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /**
+     * Prospective reduced near-canopy transition witness. The historical dark
+     * run used a complete native two-node route onto a real newly paid step
+     * at horizontal range <= 10, then jumped while turning and landed below it.
+     * A local reaching route is not a claim of a full player/canopy route.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_close_canopy_paid_step_heading",
+            tickLimit = 450, required = true)
+    public void namedCloseCanopyPaidStepUsesPhysicalOwnedUpwardTransition(TestContext c) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareOakCanopy(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(14.5, 9, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        var actor = spawn(c, new BlockPos(8, 2, 7), player);
+        actor.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        actor.addCommandTag("crossed_nomad.terrain_debug");
+        UUID actorId = actor.getUuid(), playerId = player.getUuid();
+        var goal = actor.getTraversalGoal();
+        var nav = actor.getNavigation();
+        var req = (com.branrod.crossednomad.util.CrossedNavigationRequest) nav;
+        BlockPos[] source = {null}, support = {null}, stand = {null};
+        int[] selected = {-1}, paid = {-1}, issued = {-1}, jumped = {-1};
+        int[] materialBefore = {-1}, ownedFrames = {0};
+        Path[] owned = {null};
+        long[] revision = {-1L};
+        Vec3d[] previous = {actor.getPos(), player.getPos()};
+        float[] previousYaw = {actor.getYaw()};
+        boolean[] previousGround = {actor.isOnGround()}, wrongHeading = {false};
+        double[] travel = {0}, apex = {Double.NEGATIVE_INFINITY};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            player.move(MovementType.SELF, new Vec3d(tick % 64 < 32 ? .065D : -.065D, -.08D, 0));
+            double step = player.getPos().distanceTo(previous[1]);
+            travel[0] += step;
+            c.assertTrue(actor.isAlive() && actor.getUuid().equals(actorId)
+                            && player.isAlive() && player.getUuid().equals(playerId)
+                            && actor.getTarget() == player && actor.isValidLiveTarget(player)
+                            && player.isOnGround() && step >= .05D && step <= .07D
+                            && actor.getPos().distanceTo(previous[0]) <= 1.15D
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, actor)
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, player),
+                    "INVALID_CLOSE_CANOPY_STEP physical actor or moving target continuity " + tick);
+            previous[1] = player.getPos();
+            if (selected[0] < 0 && goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                Object action = NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "pendingAction");
+                if (action != null) {
+                    BlockPos s = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action, "sourcePos");
+                    BlockPos b = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action, "blockPos");
+                    BlockPos d = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action, "standPos");
+                    double dx = d.getX() - player.getBlockX(), dz = d.getZ() - player.getBlockZ();
+                    if (d.equals(b.up()) && d.getY() == s.getY() + 1
+                            && Math.abs(d.getX() - s.getX()) + Math.abs(d.getZ() - s.getZ()) == 1
+                            && dx * dx + dz * dz <= 100.0D && player.getBlockY() >= d.getY() + 2
+                            && c.getWorld().getBlockState(b).isAir()) {
+                        source[0] = s; support[0] = b; stand[0] = d;
+                        selected[0] = tick; materialBefore[0] = actor.getBuildBlocksAvailable();
+                        CrossedNomad.LOGGER.info("CLOSE_CANOPY_STEP_SELECTED tick={} source={} support={} stand={} target={} material={}",
+                                tick, s, b, d, player.getBlockPos(), materialBefore[0]);
+                    }
+                }
+            }
+            if (selected[0] >= 0 && paid[0] < 0
+                    && c.getWorld().getBlockState(support[0]).isOf(Blocks.COBBLESTONE)) {
+                c.assertTrue(actor.getBuildBlocksAvailable() == materialBefore[0] - 1,
+                        "INVALID_CLOSE_CANOPY_STEP no exact paid debit");
+                paid[0] = tick;
+                CrossedNomad.LOGGER.info("CLOSE_CANOPY_STEP_PAID tick={} support={} material={}",
+                        tick, support[0], actor.getBuildBlocksAvailable());
+            }
+            Path live = nav.getCurrentPath();
+            if (paid[0] >= 0 && issued[0] < 0 && actor.isOnGround()
+                    && actor.getBlockPos().equals(source[0]) && live != null
+                    && live.reachesTarget() && !live.isFinished() && live.getEnd() != null
+                    && stand[0].equals(live.getTarget()) && stand[0].equals(live.getEnd().getBlockPos())
+                    && live.getLength() >= 2 && live.getLength() <= 4
+                    && live == NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "ownedPath")
+                    && req.crossedNomad$getRequestRevision() == (Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "ownedRequest")
+                    && Boolean.TRUE.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "followingConstructionContinuation"))
+                    && stand[0].equals(NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "constructionContinuationStand"))
+                    && source[0].equals(NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "constructionContinuationSource"))
+                    && NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "pendingAction") == null
+                    && !goal.hasTerrainAccessPrivilege()
+                    && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, actor)
+                    && CrossedNavigationHelper.isEntireTerrainSafePath(actor, live, actor.getMaximumPlannedDrop())) {
+                double dx = stand[0].getX() - player.getBlockX(), dz = stand[0].getZ() - player.getBlockZ();
+                if (dx * dx + dz * dz <= 100.0D && player.getBlockY() >= stand[0].getY() + 2) {
+                    issued[0] = tick; owned[0] = live; revision[0] = req.crossedNomad$getRequestRevision();
+                    CrossedNomad.LOGGER.info("CLOSE_CANOPY_STEP_WITNESS tick={} source={} stand={} target={} request={} nodes={} actor={} yaw={} material={}",
+                            tick, source[0], stand[0], player.getBlockPos(), revision[0], live.getLength(),
+                            actor.getPos(), actor.getYaw(), actor.getBuildBlocksAvailable());
+                }
+            }
+            if (issued[0] >= 0) {
+                boolean exactOwner = live == owned[0] && req.crossedNomad$getRequestRevision() == revision[0];
+                double dx = stand[0].getX() - player.getBlockX(), dz = stand[0].getZ() - player.getBlockZ();
+                boolean nearSameTarget = dx * dx + dz * dz <= 100.0D && player.getBlockY() >= stand[0].getY() + 2;
+                c.assertTrue(c.getWorld().getBlockState(support[0]).isOf(Blocks.COBBLESTONE)
+                                && actor.getBuildBlocksAvailable() == materialBefore[0] - 1,
+                        "INVALID_CLOSE_CANOPY_STEP paid support or exact debit changed");
+                if (exactOwner && nearSameTarget) ownedFrames[0]++;
+                if (jumped[0] < 0 && previousGround[0] && !actor.isOnGround()
+                        && actor.getY() > previous[0].y + .2D && exactOwner && nearSameTarget) {
+                    jumped[0] = tick;
+                    Vec3d aim = Vec3d.ofBottomCenter(stand[0]).subtract(previous[0]);
+                    double planar = Math.hypot(aim.x, aim.z);
+                    double projection = (actor.getVelocity().x * aim.x + actor.getVelocity().z * aim.z)
+                            / Math.max(.001D, planar);
+                    float desired = (float)(Math.toDegrees(Math.atan2(aim.z, aim.x)) - 90.0D);
+                    float heading = Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(desired - previousYaw[0]));
+                    wrongHeading[0] = heading > 90.0F && projection <= .02D;
+                    CrossedNomad.LOGGER.info("CLOSE_CANOPY_STEP_TAKEOFF tick={} request={} heading={} projection={} wrong={} pos={} velocity={} aim={}",
+                            tick, revision[0], heading, projection, wrongHeading[0], actor.getPos(), actor.getVelocity(), aim);
+                }
+                if (jumped[0] >= 0) {
+                    apex[0] = Math.max(apex[0], actor.getY());
+                    if (actor.isOnGround() && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, actor)) {
+                        boolean landed = actor.getBlockPos().equals(stand[0]) && actor.getY() >= stand[0].getY() - .05D;
+                        if (landed) {
+                            CrossedNomad.LOGGER.info("CLOSE_CANOPY_STEP_LOCAL_PASS tick={} issued={} jump={} request={} wrongHeading={} ownedFrames={} apex={} stand={} travel={}",
+                                    tick, issued[0], jumped[0], revision[0], wrongHeading[0], ownedFrames[0], apex[0], stand[0], travel[0]);
+                            c.assertTrue(travel[0] >= .5D, "INVALID_CLOSE_CANOPY_STEP runner motion absent");
+                            actor.discard(); player.discard(); c.complete(); return;
+                        }
+                        if (exactOwner && nearSameTarget && wrongHeading[0]
+                                && apex[0] >= stand[0].getY() - .05D
+                                && actor.getY() < stand[0].getY() - .5D && ownedFrames[0] >= 3
+                                && travel[0] >= .5D) {
+                            c.throwGameTestException("CLOSE_CANOPY_STEP_HEADING_RED exact owned safe upward route "
+                                    + revision[0] + " jumped=" + jumped[0] + " lowerLand=" + tick
+                                    + " apex=" + apex[0] + " paidStand=" + stand[0] + " actor=" + actor.getPos());
+                        }
+                        c.throwGameTestException("INVALID_CLOSE_CANOPY_STEP lower landing without complete causal witness"
+                                + " owner=" + exactOwner + " near=" + nearSameTarget + " wrong=" + wrongHeading[0]
+                                + " apex=" + apex[0] + " actor=" + actor.getPos());
+                    }
+                }
+            }
+            if (tick % 20 == 0) CrossedNomad.LOGGER.info(
+                    "CLOSE_CANOPY_STEP_TRACE tick={} selected={} paid={} issued={} jumped={} ownedFrames={} actor={} target={} state={}",
+                    tick, selected[0], paid[0], issued[0], jumped[0], ownedFrames[0],
+                    actor.getPos(), player.getPos(), goal.getDebugStateKey());
+            previous[0] = actor.getPos();
+            previousGround[0] = actor.isOnGround();
+            previousYaw[0] = actor.getYaw();
+            if (tick >= 400) c.throwGameTestException("INVALID_CLOSE_CANOPY_STEP no qualified local transition"
+                    + " selected=" + selected[0] + " paid=" + paid[0] + " issued=" + issued[0]
+                    + " jumped=" + jumped[0] + " ownedFrames=" + ownedFrames[0]);
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
