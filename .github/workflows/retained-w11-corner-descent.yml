@@ -1,0 +1,67 @@
+name: Retained W11 second-rise departure audit
+on:
+  push:
+    branches: [diag/nomad-w11-corner-descent-retained-worker6-20261210]
+    paths: ['.github/workflows/retained-w11-corner-descent.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact retained historical decision trace
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16352873392 --jq '.workflow_run.head_sha + " " + .digest' > "$RUNNER_TEMP/w11-receipt"
+          grep -Fx '7e51d31591a6b3e537be37c81dd3d9cfb18876b9 sha256:5fd8d6f907d11c1cf95844b4397df2608b617561366560666e2520004e86c25e' "$RUNNER_TEMP/w11-receipt"
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16352873392/zip > "$RUNNER_TEMP/w11.zip"
+          echo "5fd8d6f907d11c1cf95844b4397df2608b617561366560666e2520004e86c25e  $RUNNER_TEMP/w11.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/w11.zip" -d "$RUNNER_TEMP/w11"
+      - name: Reconcile historical grounded second-rise losses only
+        run: |
+          set -euo pipefail
+          python3 -u - "$RUNNER_TEMP/w11" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "tools/cloud64")
+          from audit_w11_admission_transitions import parse, emit, state_summary
+          states, events, identities = parse(Path(sys.argv[1]))
+          selected = []
+          for slot in range(64):
+              if slot == 45:
+                  continue
+              frames = [states[f,slot] for f in range(480)]
+              def upper(s):
+                  return s["grounded"] and s["xyz"][0] >= 16 and -15 <= s["xyz"][2] <= 15 and s["xyz"][1] >= 78.9
+              first = next((f for f,s in enumerate(frames) if upper(s)),None)
+              if first is None:
+                  continue
+              selected.append(slot)
+              losses = []
+              last_high = None
+              for f,s in enumerate(frames):
+                  if upper(s):
+                      last_high = f
+                  if last_high is not None and s["grounded"] and s["xyz"][1] <= 78.1:
+                      losses.append((last_high,f))
+                      last_high = None
+              paid_changes = [(f,frames[f-1]["material"],s["material"],s["stair"],s["action"])
+                              for f,s in enumerate(frames) if f and s["material"] != frames[f-1]["material"]]
+              witness_frames = [f for f,s in enumerate(frames) if s.get("stair") not in ("none",None,"null")]
+              emit("CORNER_RETAINED_ACTOR", dict(slot=slot, uuid=identities[slot]["uuid"],first_second_rise=first,
+                    grounded_losses=losses, material_transitions=paid_changes, stair_metadata_frames=witness_frames,
+                    first=state_summary(frames[first]),end=state_summary(frames[-1])))
+              for high,low in losses:
+                  for f in range(max(0,high-5),min(480,low+4)):
+                      emit("CORNER_RETAINED_FRAME",dict(slot=slot,frame=f,high=high,low=low,
+                           state=state_summary(frames[f]),events=events[f,slot]))
+          emit("CORNER_RETAINED_CENSUS",dict(selected=selected, excluded_slot45=True,
+                scope="historical action/state receipts only; no original W11 repeat or current causal attribution"))
+          PY
