@@ -346,6 +346,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private Crossed crowdYieldBlocker;
 	private LivingEntity crowdObservedTarget;
 	private Vec3d crowdProgressPosition;
+	private Path crowdYieldPath;
 	private long crowdYieldRequest = Long.MIN_VALUE;
 	private long crowdYieldMoveRevision = Long.MIN_VALUE;
 	private long crowdYieldUntil;
@@ -7370,14 +7371,16 @@ public final class CrossedTraversalGoal extends Goal {
 		long revision = request.crossedNomad$getRequestRevision();
 		Path live = this.mob.getNavigation().getCurrentPath();
 		if (this.crowdYieldUntil > 0L && (revision != this.crowdYieldRequest
+				|| live != this.crowdYieldPath || live != null && !live.isFinished()
 				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
 						&& control.movementCommandRevision() != this.crowdYieldMoveRevision)) {
 			return false;
 		}
-		// A revision alone cannot prove ownership of a substituted path. Only
-		// the exact issued object or the mixin's witnessed native replacement
-		// of that object at the same revision belongs to this Goal.
-		if (live != null && (this.ownedPath == null || revision != this.ownedRequest
+		// Only an unfinished path exercises MOVE authority. Vanilla can retain
+		// an inert finished Path even after a request has ended; it is not ours
+		// to claim or stop. For an active Path require the exact issued object
+		// or the mixin's witnessed same-revision native replacement.
+		if (live != null && !live.isFinished() && (this.ownedPath == null || revision != this.ownedRequest
 				|| live != this.ownedPath && !request.crossedNomad$isNativeRecalculationOf(
 						this.ownedPath, live, this.ownedRequest))) {
 			return false;
@@ -7420,8 +7423,8 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.crowdYieldUntil > 0L) {
 			if (target == this.crowdYieldTarget && now < this.crowdYieldUntil
 					&& isLiveCrowdBlocker(this.crowdYieldBlocker, target)) {
-				// The exact navigation request was stopped on lease acquisition. Do
-				// not repeatedly stop navigation or supersede a newer MOVE owner.
+				// Acquisition stopped only an active owned command. A retained
+				// inert Path stays untouched; never stop a newer MOVE owner.
 				this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
 				resetEscalationEvidence();
 				return true;
@@ -7454,7 +7457,12 @@ public final class CrossedTraversalGoal extends Goal {
 			this.crowdYieldUntil = now + CROWD_PASSAGE_YIELD_TICKS;
 			this.nextCrowdPassageAttemptAt = now + CROWD_PASSAGE_COOLDOWN_TICKS;
 			this.crowdStalledTicks = 0;
+			// The eligibility check proved active path ownership, or observed
+			// an idle controller and a null/finished Path. In the latter case
+			// drop only stale Goal metadata, without issuing navigation.stop().
+			if (live == null || live.isFinished()) { this.ownedPath = null; }
 			stopOwnedPath();
+			this.crowdYieldPath = this.mob.getNavigation().getCurrentPath();
 			this.crowdYieldRequest = ((CrossedNavigationRequest) this.mob.getNavigation()).crossedNomad$getRequestRevision();
 			this.crowdYieldMoveRevision = this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
 					? control.movementCommandRevision() : Long.MIN_VALUE;
@@ -7484,6 +7492,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private void clearCrowdPassageYield() {
 		this.crowdYieldTarget = null;
 		this.crowdYieldBlocker = null;
+		this.crowdYieldPath = null;
 		this.crowdYieldRequest = Long.MIN_VALUE;
 		this.crowdYieldMoveRevision = Long.MIN_VALUE;
 		this.crowdYieldUntil = 0L;
