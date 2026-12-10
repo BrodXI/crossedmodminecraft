@@ -347,6 +347,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private LivingEntity crowdObservedTarget;
 	private Vec3d crowdProgressPosition;
 	private long crowdYieldRequest = Long.MIN_VALUE;
+	private long crowdYieldMoveRevision = Long.MIN_VALUE;
 	private long crowdYieldUntil;
 	private long nextCrowdPassageAttemptAt;
 	private int crowdStalledTicks;
@@ -7368,10 +7369,27 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		long revision = request.crossedNomad$getRequestRevision();
 		Path live = this.mob.getNavigation().getCurrentPath();
-		if (this.crowdYieldUntil > 0L && revision != this.crowdYieldRequest
-				|| live != null && !live.isFinished()
-						&& (this.ownedPath == null || revision != this.ownedRequest)) {
+		if (this.crowdYieldUntil > 0L && (revision != this.crowdYieldRequest
+				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+						&& control.movementCommandRevision() != this.crowdYieldMoveRevision)) {
 			return false;
+		}
+		// A revision alone cannot prove ownership of a substituted path. Only
+		// the exact issued object or the mixin's witnessed native replacement
+		// of that object at the same revision belongs to this Goal.
+		if (live != null && (this.ownedPath == null || revision != this.ownedRequest
+				|| live != this.ownedPath && !request.crossedNomad$isNativeRecalculationOf(
+						this.ownedPath, live, this.ownedRequest))) {
+			return false;
+		}
+		// A pathless command can be issued directly through MoveControl; it
+		// must not inherit a navigation-based lease. The Named command epoch
+		// above also detects such commands after vanilla consumes their intent.
+		if (live == null || live.isFinished()) {
+			if (this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+					? control.hasPendingMovementIntent() : this.mob.getMoveControl().isMoving()) {
+				return false;
+			}
 		}
 		return this.mob.isInConstrictedPassageToward(target);
 	}
@@ -7379,6 +7397,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean isLiveCrowdBlocker(Crossed other, LivingEntity target) {
 		return other != null && other != this.mob && other.isAlive() && !other.isRemoved()
 				&& other.getWorld() == this.mob.getWorld() && other.getTarget() == target
+				&& this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D).intersects(other.getBoundingBox())
 				&& other.squaredDistanceTo(this.mob) <= CROWD_BLOCKER_RADIUS_SQUARED
 				&& other.isInConstrictedPassageToward(target)
 				&& isPassageBlockerAhead(this.mob, other, target)
@@ -7437,6 +7456,8 @@ public final class CrossedTraversalGoal extends Goal {
 			this.crowdStalledTicks = 0;
 			stopOwnedPath();
 			this.crowdYieldRequest = ((CrossedNavigationRequest) this.mob.getNavigation()).crossedNomad$getRequestRevision();
+			this.crowdYieldMoveRevision = this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+					? control.movementCommandRevision() : Long.MIN_VALUE;
 			resetEscalationEvidence();
 			return true;
 		}
@@ -7464,6 +7485,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.crowdYieldTarget = null;
 		this.crowdYieldBlocker = null;
 		this.crowdYieldRequest = Long.MIN_VALUE;
+		this.crowdYieldMoveRevision = Long.MIN_VALUE;
 		this.crowdYieldUntil = 0L;
 		this.crowdStalledTicks = 0;
 		this.crowdProgressPosition = null;
