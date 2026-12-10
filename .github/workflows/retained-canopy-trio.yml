@@ -1,0 +1,112 @@
+name: Retained integrated natural canopy trio audit
+on:
+  push:
+    branches: [diag/nomad-retained-canopy-trio-20261210]
+    paths: ['.github/workflows/retained-canopy-trio.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dac0a355e1128323507b886e3915e614bbe4b547
+          persist-credentials: false
+      - name: Verify all three immutable archives and analyze failed physical fixtures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 -u - <<'PY'
+          import collections, hashlib, json, math, re, statistics, subprocess, zipfile, io
+          from pathlib import Path, PurePosixPath
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          commit='dac0a355e1128323507b886e3915e614bbe4b547'
+          cases=json.loads('[["mountain",48670272441,16465694363,"fe02db7a0b893ad7055c89c49d4ab9c6ca3acaa85fd17418dbfda305b7e780cd","5",424242,50,false,"a65aa3e967a05b1e996da429232de091236ed70fe943bb5c4ff1cb792dccf1e0",[261.5,90,-216.5],68,11,13.44],["birch",48670281884,16465669459,"b95dae49ca000f2ed46c698f700e3aaeebafdbd906984379d820c545e3c7ac45","2",7451921,45,true,"763b1305c53c24c7cd79c8f5e86200b1fe14c3ef608773464106138050765e6a",[-341.5,64,-349.5],228,87,49.07],["dark",48670277329,16465969164,"e2de3ee53198cf20a4f5e0c87602b402932755dd84f0eb60957d891b7f4af48a","3",-90855147,50,false,"0d8bdbdffca69ce687a7e458fa9a6e3945e9ac9d2b1848e1dc91563b85ac194f",[-290.5,64,-301.5],1006,272,15.75]]')
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==commit
+          tree=hashlib.sha256()
+          paths=[p for p in sorted(Path('src').rglob('*')) if p.is_file() and not p.is_symlink()]
+          for p in paths: tree.update(p.as_posix().encode()+b'\0'+hashlib.sha256(p.read_bytes()).digest())
+          def emit(tag,case,obj): print(tag,case,json.dumps(obj,sort_keys=True),flush=True)
+          def spans(flags):
+              start=None
+              for i,b in enumerate(list(flags)+[False]):
+                  if b and start is None:start=i
+                  if not b and start is not None:
+                      yield start,i-1
+                      start=None
+          for case,run,aid,digest,label,seed,seconds,gap,routehash,spawn,ticks,count,travel in cases:
+              base=f'repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}'
+              meta=json.loads(subprocess.check_output(['gh','api',base]))
+              assert meta['id']==aid and meta['workflow_run']['id']==run and meta['workflow_run']['head_sha']==commit and not meta['expired']
+              raw=subprocess.check_output(['gh','api',base+'/zip'])
+              assert sha(raw)==digest and meta['digest']=='sha256:'+digest
+              z=zipfile.ZipFile(io.BytesIO(raw));assert z.testzip() is None
+              emit('ARCHIVE',case,dict(id=aid,run=run,digest=digest,members=z.namelist()))
+              def read(name):
+                  hits=[n for n in z.namelist() if PurePosixPath(n).name==name]
+                  assert len(hits)==1,(case,name,hits)
+                  b=z.read(hits[0]);emit('MEMBER_HASH',case,dict(path=hits[0],sha256=sha(b),bytes=len(b)));return b
+              lock=json.loads(read('natural-source-lock.json'))
+              v=json.loads(read('natural-verdict.json'));record=json.loads(read('natural-result.json'));ids=json.loads(read('natural-identity.json'))
+              logs=read('natural-server.log').decode(errors='replace').splitlines()
+              fixture=read('natural-fixture.log').decode(errors='replace').splitlines()
+              assert all(v[k]==x for k,x in lock.items())
+              assert lock['commit']==commit and lock['active_candidate_name'] is None and lock['case']==case and lock['seed']==seed
+              assert tree.hexdigest()==lock['active_source_tree_sha256'] and len(paths)==lock['active_source_files']
+              for name,h in lock['helper_hashes'].items():assert sha((Path('tools/cloud64/natural')/name).read_bytes())==h,name
+              assert sha(Path('tools/cloud64/run_natural.py').read_bytes())==lock['driver_sha256']
+              assert sha(Path('tools/cloud64/natural/observe.py').read_bytes())==lock['identity_observer_sha256']
+              assert record['label']==label and record['seed']==seed and record['world']==lock['world']
+              route=record['route'];t=record['trial'];samples=t['samples']
+              assert sha(json.dumps([(p['x'],p['z'],p['feet_y'],tuple(p['trunk'])) for p in route]).encode())==routehash==lock['route_sha256']
+              assert t['mob_spawn']['center']==spawn==lock['spawn'] and record['mob_spawn_valid'] and t['mob_spawn']['live_valid'] and record['preflight']
+              assert ids['closed'] and ids['survival'] and ids['mob_checks']>=len(samples) and ids['player_checks']>=len(samples)
+              for kind in ('mob','player'): assert re.fullmatch(r'-?\d+(,-?\d+){3}',ids[kind+'_uuid'])
+              assert ids['mob_uuid']!=ids['player_uuid']
+              assert len(samples)==t['sample_count']==count and t['ticks']==ticks and t['player_travel_blocks']==travel
+              assert all(s['runner'] is not None and s['mob'] is not None for s in samples)
+              assert all(a['t']<b['t'] for a,b in zip(samples,samples[1:]))
+              ds=[math.dist(s['runner'],s['mob']) for s in samples]
+              assert all(abs(s['nearest']-d)<=.00501 for s,d in zip(samples,ds))
+              eligible=[i for i,s in enumerate(samples) if s['on_leaf']]
+              near6=sum(ds[i]<=6 for i in eligible);near10=sum(ds[i]<=10 for i in eligible)
+              assert (near6,near10,len(eligible),sum(d<=10 for d in ds))==(v['near6'],v['near10'],v['eligible_samples'],v['near10_all_samples'])
+              # The driver accumulates the terminal failing observation before appending a
+              # sample in several failure branches. Retained path is a lower bound, not
+              # an assumption that the missing terminal position matches the last sample.
+              steps=[math.dist(a['runner'],b['runner']) for a,b in zip(samples,samples[1:])]
+              msteps=[math.dist(a['mob'],b['mob']) for a,b in zip(samples,samples[1:])]
+              landings=t['landings'];trans=t['transitions']
+              unique=len({tuple(e['trunk'][:2]) for e in landings})
+              assert unique==t['verified_distinct_trunks'] and len(trans)==t['verified_trunk_transitions']
+              assert len(t['gap_crossing_events'])==t['verified_unsupported_air_gap_crossings']
+              grounded_leaf=sum(s['on_leaf'] and s['grounded'] for s in samples)
+              gates=dict(seed_world=True,original_geometry=True,live_geometry=True,physical_route=t['classification']=='valid_canopy_trial' and t['player_route_valid'] and travel>=20 and len(trans)>=2 and unique>=(2 if gap else 3) and t['leaf_occupancy_fraction']>=.5,duration_ticks=t['actual_seconds']>=seconds-2 and ticks>0,complete_positions=True,identity=True,near6_recomputed=len(eligible)>0 and len(eligible)==t['mob_samples_while_player_on_leaves'] and near6==t['mob_near_6_while_player_on_leaves_samples'],original_gap=not gap or len(t['gap_crossing_events'])>=1)
+              assert gates==v['gates'] and not v['fixture_qualified'] and not all(gates.values())
+              emit('VERIFIED_INVALID',case,dict(tree=tree.hexdigest(),identity=ids,gates=gates,seed=seed,routehash=routehash,ticks=ticks,seconds=t['actual_seconds'],expected_seconds=seconds,samples=count,eligible=len(eligible),grounded_leaf=grounded_leaf,near6=near6,near10=near10,whole_near10=sum(d<=10 for d in ds),runner_retained_path=sum(steps),runner_recorded=travel,runner_terminal_unretained_delta=travel-sum(steps),mob_retained_path=sum(x for x in msteps if x<5),mob_recorded=t['mob_travel_blocks'],max_runner_sample_step=max(steps,default=0),min_gap=min(ds),timebase='sampled sequential RCON positions; no exact sample tick alignment'))
+              emit('FIXTURE_FIELDS',case,{k:x for k,x in t.items() if k not in ('samples','actions','landings','transitions')})
+              emit('ROUTE',case,route);emit('PREFLIGHT',case,record['preflight'])
+              for k in ('actions','landings','transitions'):emit('PHASE_'+k.upper(),case,t[k])
+              path=route+list(reversed(route[:-1]))
+              for i,s in enumerate(samples):
+                  goal=path[s['waypoint']%len(path)]
+                  p=s['runner'];a=samples[max(0,i-1)]
+                  emit('SAMPLE',case,dict(i=i,t=s['t'],runner=p,mob=s['mob'],dist=round(ds[i],4),leaf=s['on_leaf'],ground=s['grounded'],owner=s['owner'],waypoint=s['waypoint'],goal=goal,remaining=round(math.dist(p[::2],[goal['x']+.5,goal['z']+.5]),4),height_deficit=round(goal['feet_y']-p[1],4),runner_step=round(math.dist(a['runner'],p),4),mob_step=round(math.dist(a['mob'],s['mob']),4)))
+              for kind,flags in [('off_leaf',[not s['on_leaf'] for s in samples]),('grounded_off_leaf',[s['grounded'] and not s['on_leaf'] for s in samples]),('close_actor',[d<=2 for d in ds]),('runner_below_route',[s['runner'][1]<min(p['feet_y'] for p in route)-2.5 for s in samples])]:
+                  emit('SPANS',case,dict(kind=kind,spans=[dict(first=a,last=b,t0=samples[a]['t'],t1=samples[b]['t'],runner0=samples[a]['runner'],runner1=samples[b]['runner'],min_distance=min(ds[a:b+1]),max_distance=max(ds[a:b+1])) for a,b in spans(flags)]))
+              for line in fixture: 
+                  if any(k in line for k in ('CANOPY','MOB_SPAWN','GROUND_PURSUIT','GAP','WORLD','BUILD','WARN','ERROR','FAIL')):emit('FIXTURE_LOG',case,line)
+              debug=[x for x in logs if '[GroundPursuitDebug]' in x]
+              other=[x for x in logs if re.search(r'TraversalCancel|TerrainDebug|terrain_debug|attack|damage|died|slain|knockback|fell|teleport|WARN|ERROR',x,re.I) and x not in debug]
+              def event(x):
+                  m=re.search(r'event=(\S+)',x);return m.group(1) if m else '?'
+              emit('DEBUG_COUNTS',case,dict(collections.Counter(event(x) for x in debug)))
+              for x in debug:emit('DEBUG_LINE',case,x)
+              for x in other:emit('OTHER_LOG',case,x)
+              emit('SERVER_END',case,logs[-12:])
+          emit('AUDIT_COMPLETE','trio',dict(cases=len(cases),physical_replays=0))
+          PY
