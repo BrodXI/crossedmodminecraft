@@ -798,6 +798,37 @@ final class CrossedTraversalGoalTest {
 				"ordinary slab-to-block height remains a reachable grounded step");
 	}
 
+
+	@Test
+	void certifiedCrowdStairRetainsItsOriginalLateralProjectionDuringForwardRunnerMotion() {
+		BlockPos source = new BlockPos(17, 77, -1);
+		BlockPos aligned = new BlockPos(91, 84, 0);
+		var south = net.minecraft.util.math.Direction.SOUTH;
+		assertTrue(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				aligned, aligned.east(2), south, 7),
+				"forward movement must not rerank an already certified aligned shared staircase");
+		assertTrue(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				aligned, aligned.east(8), south, 7));
+		assertFalse(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				aligned, aligned.north(), south, 7),
+				"preserving an original projection must not permit a worse lateral course");
+		BlockPos fullyAligned = source.up(7).east(20).south(6);
+		assertFalse(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				fullyAligned, fullyAligned.north(), south, 7));
+	}
+
+	@Test
+	void rollingCrownObservationRequiresAdjacentSameHeightTargetCells() {
+		BlockPos origin = new BlockPos(91, 84, 0);
+		assertTrue(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin));
+		assertTrue(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.east()));
+		assertTrue(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.east().south()));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.east(2)));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.up()));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.down()));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(null, origin));
+	}
+
 	private static boolean overlapsUnitCell(double x, double z, double halfWidth, int cellX, int cellZ) {
 		return x + halfWidth > cellX && x - halfWidth < cellX + 1.0D
 				&& z + halfWidth > cellZ && z - halfWidth < cellZ + 1.0D;
