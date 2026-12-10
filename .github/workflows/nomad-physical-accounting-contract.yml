@@ -13,11 +13,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify integrated and original acquisition sites without simulation
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin 1fc9422ed8a728f9e664d9d169e04f0ffc56e770
+          git cat-file -e 1fc9422ed8a728f9e664d9d169e04f0ffc56e770^{commit}
           git diff --exit-code a18ecb174cae53bf19102474d43f96d270a78a18 HEAD -- src tools/cloud64
           git diff --exit-code 1fc9422ed8a728f9e664d9d169e04f0ffc56e770 a18ecb174cae53bf19102474d43f96d270a78a18 -- tools/cloud64/run_w11.py tools/cloud64/run_flat64.py tools/cloud64/w11 tools/cloud64/flat64
           echo 'Integrated terrace/crowd accounting'
