@@ -95,7 +95,8 @@ public final class NativeLandNodeCacheHit implements Opcodes {
         prefix.add(new TypeInsnNode(CHECKCAST, names.nodeType()));
         prefix.add(new InsnNode(ARETURN));
         prefix.add(fallback);
-        prefix.add(new FrameNode(F_SAME1, 0, null, 1, new Object[]{"java/lang/Object"}));
+        prefix.add(new FrameNode(F_NEW, 4, new Object[]{names.owner(), INTEGER, INTEGER, INTEGER},
+                1, new Object[]{"java/lang/Object"}));
         prefix.add(new InsnNode(POP));
         method.instructions.insert(prefix);
         method.maxStack = Math.max(method.maxStack, 4);
