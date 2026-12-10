@@ -69,8 +69,8 @@ jobs:
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED staircase only; not a full suite'
           elif [ "${{ inputs.w11_focus }}" = true ]; then
-            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewW11LowerRingRecoveryGameTests"]; p.write_text(json.dumps(d))'
-            echo 'FOCUSED W11 lower-ring physical regression only; not a full suite'
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.RangedV2IntegrationGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED original RangedV2 integration only; not a full suite'
           elif [ "${{ inputs.crown_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.entity.ai.NamedCrewSupportedCrownCertificateGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED supported wall crown only; not a full suite'
