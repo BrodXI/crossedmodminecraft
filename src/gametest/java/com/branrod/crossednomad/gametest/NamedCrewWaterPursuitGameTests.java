@@ -450,6 +450,326 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         });
     }
 
+    /**
+     * Physical dry-bank settling regression using the independently observed exit.
+     * Coordinate translation: original x46/47/48/49/50 -> local x10/11/12/13/14,
+     * original water top block y76 -> local y5. The final four/three/two/one
+     * source-water depths and full-block shore remain unchanged. No forced actor
+     * commands, obstacle injections, alternate routes or production timeouts.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_water_exit_heading", tickLimit = 600, required = true)
+    public void namedOwnedDryExitConsumesChangedHeading(TestContext c) {
+        // The test server chooses a random world spawn millions of blocks away.
+        // Pin this diagnostic alone to the historical original lip coordinates.
+        // No global server settings or original tests are changed.
+        var world = c.getWorld();
+        BlockPos origin = new BlockPos(36, 71, -7);
+        Vec3d originVector = new Vec3d(origin.getX(), origin.getY(), origin.getZ());
+        c.assertTrue(c.getAbsolute(Vec3d.ZERO).squaredDistanceTo(originVector) > 128.0 * 128.0,
+                "DRY_SETTLE_INVALID fixed diagnostic region overlaps test structures");
+        java.util.List<net.minecraft.util.math.ChunkPos> addedChunks = new java.util.ArrayList<>();
+        Runnable releaseChunks = () -> {
+            for (var chunk : addedChunks) {
+                world.setChunkForced(chunk.x, chunk.z, false);
+            }
+        };
+        try {
+            for (int cx = 2; cx <= 4; cx++) {
+                for (int cz = -1; cz <= 0; cz++) {
+                    var chunk = new net.minecraft.util.math.ChunkPos(cx, cz);
+                    if (!world.getForcedChunks().contains(chunk.toLong())) {
+                        world.setChunkForced(cx, cz, true);
+                        addedChunks.add(chunk);
+                    }
+                    world.getChunk(cx, cz);
+                }
+            }
+            // Recreate the original local arena's air volume in the fixed region.
+            for (int x = 0; x < 32; x++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int y = 0; y < 16; y++) {
+                        world.setBlockState(origin.add(x,y,z), Blocks.AIR.getDefaultState(), 3);
+                    }
+                }
+            }
+            com.branrod.crossednomad.CrossedNomad.LOGGER.info("DRY_SETTLE_FIXED_SITE origin={} chunks={}",origin,addedChunks);
+        // Broad local cross-section of the original open bank, with side containment
+        // well away from the central pursuit. No artificial narrow corridor.
+        for (int x = 1; x <= 30; x++) {
+            for (int z = 1; z <= 14; z++) {
+                world.setBlockState(origin.add(x, 1, z), Blocks.STONE.getDefaultState(), 3);
+                int bottom = x <= 10 ? 2 : x == 11 ? 3 : x == 12 ? 4 : x == 13 ? 5 : 6;
+                for (int y = 2; y <= 5; y++) {
+                    boolean wall = x == 1 || z == 1 || z == 14;
+                    world.setBlockState(origin.add(x, y, z), (wall || y < bottom ? Blocks.STONE : Blocks.WATER).getDefaultState(), 3);
+                }
+            }
+        }
+        for (int x = 10; x <= 14; x++) {
+            int bottom = x - 8;
+            c.assertTrue(world.getBlockState(origin.add(x, bottom - 1, 7)).isOf(Blocks.STONE),
+                    "original ramp floor witness x=" + x);
+            for (int y = bottom; y <= 5; y++) {
+                c.assertTrue(world.getBlockState(origin.add(x, y, 7)).isOf(Blocks.WATER),
+                        "original source water witness x=" + x + " y=" + y);
+            }
+            c.assertTrue(world.getBlockState(origin.add(x, 6, 7)).isAir(), "clear air above original ramp");
+        }
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(originVector.add(10.5, 4.25, 7.5), 0, 0);
+        runner.setInvulnerable(true);
+        NamedCrewCrossedEntity named = new NamedCrewCrossedEntity(ModEntities.NAMED_CREW_CROSSED, world);
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.refreshPositionAndAngles(originVector.add(4.5, 4.25, 7.5), -90, 0);
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(runner);
+        if (!world.spawnEntity(named)) {
+            named.discard(); runner.discard();
+            c.assertTrue(false, "DRY_SETTLE_INVALID could not spawn actual actor");
+        }
+        CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()}, previousRunner = {runner.getPos()};
+        Vec3d[] priorVelocity = {named.getVelocity()};
+        // Predeclared independent setup and physical clocks. Loaded blocks alone
+        // are NOT evidence that a far-away entity is actually ticking.
+        final int readinessDeadline = 360, physicalDeadline = 200;
+        Vec3d initialRunnerPosition = runner.getPos();
+        int[] setupTicks = {0}, previousAge = {named.age}, readyStreak = {0};
+        long[] previousWorldTick = {world.getTime()};
+        boolean[] ready = {false};
+        int[] elapsed = {0}, qualifiedAt = {-1}, stuck = {0}, maxStuck = {0}, crossingTicks = {0};
+        boolean[] actualSwim = {false}, runnerLeft = {false}, previousQualified = {false}, witnessedBank = {false};
+        Object[] qualifiedPlan = {null};
+        float[] priorYaw = {named.getYaw()};
+        String[] priorState = {""};
+        long[] priorInvalidationAt = {-1};
+        boolean[] wrongHeadingInvalidated = {false};
+        BlockPos[] qualifiedStand = {null};
+        double[] runnerTravel = {0}, qualifiedRunnerTravel = {0};
+        c.runAtEveryTick(() -> {
+            try {
+                int ageDelta = named.age - previousAge[0];
+                long worldDelta = world.getTime() - previousWorldTick[0];
+                previousAge[0] = named.age;
+                previousWorldTick[0] = world.getTime();
+                boolean loadedActor = world.getEntity(named.getUuid()) == named
+                        && world.isChunkLoaded(new net.minecraft.util.math.ChunkPos(named.getBlockPos()).toLong());
+                boolean sameTarget = named.getTarget() == runner && named.isAlive() && runner.isAlive()
+                        && !runner.isCreative() && !runner.isSpectator();
+                var readyObjective = named.getTraversalGoal().getObjective();
+                boolean livePursuit = readyObjective != null && readyObjective.target() == runner
+                        && GameTestEntityAccess.runningMoveGoals(named).contains(named.getTraversalGoal());
+                if (!ready[0]) {
+                    int setup = ++setupTicks[0];
+                    double actorStep = named.getPos().distanceTo(previous[0]);
+                    verifyMotion(c, named, previous, budget);
+                    c.assertTrue(sameTarget && runner.getPos().squaredDistanceTo(initialRunnerPosition) < 1e-10,
+                            "DRY_SETTLE_INVALID runner/target changed before readiness");
+                    boolean actualTick = loadedActor && ageDelta == 1 && worldDelta == 1
+                            && livePursuit && named.isTouchingWater() && control.isSwimPursuitActive()
+                            && actorStep > .005;
+                    readyStreak[0] = actualTick ? readyStreak[0] + 1 : 0;
+                    if (setup == 1 || setup % 20 == 0 || ageDelta != 0 || readyStreak[0] > 0) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_SETTLE_READINESS setup={} world={} age={} ageDelta={} worldDelta={} loadedEntity={} livePursuit={} wet={} swim={} actorStep={} streak={} actor={} runner={}",
+                                setup,world.getTime(),named.age,ageDelta,worldDelta,loadedActor,livePursuit,
+                                named.isTouchingWater(),control.isSwimPursuitActive(),actorStep,readyStreak[0],
+                                named.getPos(),runner.getPos());
+                    }
+                    if (readyStreak[0] >= 2) {
+                        ready[0] = true;
+                        actualSwim[0] = true;
+                        priorVelocity[0] = named.getVelocity();
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_SETTLE_READY setup={} world={} age={} actor={} runner={} physicalDeadline={}",
+                                setup,world.getTime(),named.age,named.getPos(),runner.getPos(),physicalDeadline);
+                        // First actual runner movement occurs on the next callback.
+                        return;
+                    }
+                    c.assertTrue(setup < readinessDeadline,
+                            "DRY_SETTLE_INVALID setup never established actual entity ticks and autonomous swim");
+                    return;
+                }
+                c.assertTrue(loadedActor && ageDelta == 1 && worldDelta == 1 && sameTarget,
+                        "DRY_SETTLE_INVALID actual entity ticking or target identity lost after readiness");
+                int t = ++elapsed[0];
+                Vec3d r = runner.getPos().subtract(originVector);
+                Vec3d n = named.getPos().subtract(originVector);
+                // Identical collision-limited runner movement after actual readiness.
+                double dx = r.x < 14.5 ? .23 : r.x < 29.25 ? .32 : -.22;
+                double dy = r.x < 14.5 && r.y < 6.05 ? .14 : r.x >= 14.5 ? -.08 : 0;
+                runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
+                double runnerStep = runner.getPos().distanceTo(previousRunner[0]);
+                runnerTravel[0] += runnerStep;
+                previousRunner[0] = runner.getPos();
+                c.assertTrue(runnerStep <= 1.1, "runner must move physically");
+                Vec3d prior = previous[0].subtract(originVector);
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive() && runner.isAlive(),
+                        "same live Survival target");
+                boolean wet = named.isTouchingWater();
+                boolean swim = control.isSwimPursuitActive();
+                actualSwim[0] |= wet && swim;
+                runnerLeft[0] |= r.x >= 14.5 && r.y >= 5.95 && runner.isOnGround()
+                        && !c.getWorld().getFluidState(runner.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+
+                var goal = named.getTraversalGoal();
+                Object executor = shallowLipRead(shallowLipRead(goal, "waterExit"), "executor");
+                Object plan = shallowLipRead(executor, "plan");
+                int index = (Integer) shallowLipRead(executor, "actionIndex");
+                boolean active = goal.isWaterExitActive();
+                String state = String.valueOf(shallowLipRead(control, "state"));
+                float yaw = named.getYaw();
+                double aimX = control.getTargetX(), aimY = control.getTargetY(), aimZ = control.getTargetZ();
+                Vec3d p = named.getPos();
+                double dxAim = aimX-p.x, dzAim = aimZ-p.z;
+                double aimDistance = Math.hypot(dxAim,dzAim);
+                float wantedYaw = (float)(Math.toDegrees(Math.atan2(dzAim,dxAim))-90.0);
+                float headingError = Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(wantedYaw-yaw));
+                float yawStep = Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(yaw-priorYaw[0]));
+                double forward = aimDistance > .001 ? ((n.x-prior.x)*dxAim+(n.z-prior.z)*dzAim)/aimDistance : 0;
+                double lateral = aimDistance > .001 ? Math.abs((n.x-prior.x)*dzAim-(n.z-prior.z)*dxAim)/aimDistance : 0;
+                boolean qualified = false, claim = false, sweep = false, transition = false, corridor = false;
+                boolean exactAim = false, initialized = false;
+                BlockPos stand = null;
+                double standY = Double.NaN;
+                if (active && plan != null) {
+                    var actions = (java.util.List<?>) shallowLipCall(plan,"actions",new Class<?>[0]);
+                    if (index == actions.size()-1) {
+                        Object action = actions.get(index);
+                        stand = (BlockPos) shallowLipCall(action,"standPos",new Class<?>[0]);
+                        BlockPos source = (BlockPos) shallowLipCall(action,"sourcePos",new Class<?>[0]);
+                        standY = (Double) shallowLipCall(executor,"getStandY",new Class<?>[]{BlockPos.class},stand);
+                        exactAim = aimX == stand.getX()+.5 && aimY == standY && aimZ == stand.getZ()+.5;
+                        initialized = (Integer) shallowLipRead(executor,"initializedActionIndex") == index;
+                        claim = (Integer) shallowLipRead(executor,"claimedActionIndex") == index
+                                && (Boolean) shallowLipCall(executor,"isValid",new Class<?>[]{long.class},world.getTime());
+                        boolean dryStand = (Boolean) shallowLipCall(executor,"isLiveStandStaticallySafe",
+                                new Class<?>[]{BlockPos.class},stand);
+                        if (dryStand && standY > source.getY() && !wet && !swim && !named.isOnGround()
+                                && p.y >= standY+.015 && p.y <= standY+.85 && exactAim) {
+                            sweep = (Boolean) shallowLipCall(executor,"isLiveActualWaterSteeringSweepSafe",
+                                    new Class<?>[]{double.class,double.class,double.class},aimX,aimY,aimZ);
+                            transition = (Boolean) shallowLipCall(executor,"isLiveWaterTransitionSafe",
+                                    new Class<?>[]{BlockPos.class,BlockPos.class,boolean.class},source,stand,true);
+                            corridor = p.x >= Math.min(source.getX()+.5,aimX)-.45
+                                    && p.x <= Math.max(source.getX()+.5,aimX)+.45
+                                    && p.z >= Math.min(source.getZ()+.5,aimZ)-.45
+                                    && p.z <= Math.max(source.getZ()+.5,aimZ)+.45;
+                            qualified = initialized && claim && sweep && transition && corridor
+                                    && actualSwim[0] && runnerLeft[0] && livePursuit && !named.horizontalCollision
+                                    && named.getNavigation().isIdle();
+                            if (qualified) {
+                                crossingTicks[0]++;
+                                if (qualifiedAt[0] < 0) {
+                                    qualifiedAt[0] = t;
+                                    qualifiedRunnerTravel[0] = runnerTravel[0];
+                                }
+                            }
+                        }
+                    }
+                }
+                // A fresh owner-issued aim exists, but vanilla airborne JUMPING
+                // retains the previous heading despite another moveTo request.
+                boolean wrong = qualified && previousQualified[0] && plan == qualifiedPlan[0]
+                        && stand.equals(qualifiedStand[0]) && state.equals("JUMPING")
+                        && priorState[0].equals("JUMPING") && headingError >= 60 && yawStep < .01
+                        && lateral >= .01 && forward <= .01;
+                if (wrong) {
+                    maxStuck[0] = Math.max(maxStuck[0],++stuck[0]);
+                } else { stuck[0] = 0; }
+                long invalidAt = (Long) shallowLipRead(executor,"lastInvalidationAt");
+                Object invalid = shallowLipRead(executor,"lastInvalidation");
+                if (invalidAt > priorInvalidationAt[0] && maxStuck[0] >= 5
+                        && "TRANSIENT_WORLD_STATE".equals(String.valueOf(invalid))) {
+                    wrongHeadingInvalidated[0] = true;
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "WATER_HEADING_INVALIDATED t={} world={} maxStuck={} invalid={} invalidAt={}",
+                            t,world.getTime(),maxStuck[0],invalid,invalidAt);
+                }
+                if (qualified) { qualifiedPlan[0] = plan; qualifiedStand[0] = stand; }
+                previousQualified[0] = qualified;
+                priorState[0] = state;
+                priorYaw[0] = yaw;
+                priorInvalidationAt[0] = invalidAt;
+                if (t % 10 == 0 || qualified || (runnerLeft[0] && n.x >= 13)) {
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "WATER_HEADING_TRACE t={} world={} age={} actor={} runner={} wet={} swim={} ground={} collisionH={} velocity={} yaw={} wanted={} error={} yawStep={} state={} aim=({},{},{}) stand={} standY={} initialized={} claim={} sweep={} transition={} corridor={} exactAim={} qualified={} forward={} lateral={} wrong={} streak={} maxStreak={} owner={} invalid={}",
+                            t,world.getTime(),named.age,n,r,wet,swim,named.isOnGround(),named.horizontalCollision,
+                            named.getVelocity(),yaw,wantedYaw,headingError,yawStep,state,aimX,aimY,aimZ,stand,standY,
+                            initialized,claim,sweep,transition,corridor,exactAim,qualified,forward,lateral,wrong,stuck[0],maxStuck[0],
+                            goal.getDebugSummary(),invalid);
+                }
+                // Real whole footprint contact, not just becoming dry above water.
+                var body = named.getBoundingBox();
+                boolean fullBank = !wet && named.isOnGround() && n.x >= 14.3;
+                if (fullBank) {
+                    for (int x=(int)Math.floor(body.minX+1e-6);x<=(int)Math.floor(body.maxX-1e-6);x++) {
+                        for (int z=(int)Math.floor(body.minZ+1e-6);z<=(int)Math.floor(body.maxZ-1e-6);z++) {
+                            BlockPos floor = new BlockPos(x,(int)Math.floor(p.y-.001),z);
+                            fullBank &= world.getBlockState(floor).isOf(Blocks.STONE)
+                                    && world.getFluidState(floor).isEmpty();
+                        }
+                    }
+                }
+                if (fullBank && runnerLeft[0] && actualSwim[0]) {
+                    c.assertTrue(qualifiedAt[0]>=0 && crossingTicks[0]>=2 && runnerTravel[0]>=10
+                                    && runnerTravel[0]-qualifiedRunnerTravel[0]>=.1,
+                            "WATER_HEADING_INVALID missing real owned crossing or moving target");
+                    witnessedBank[0] = true;
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "WATER_HEADING_LANDED t={} actor={} crossingTicks={} maxStuck={} invalidated={}",
+                            t,n,crossingTicks[0],maxStuck[0],wrongHeadingInvalidated[0]);
+                    c.assertTrue(maxStuck[0]<5 && !wrongHeadingInvalidated[0],
+                            "WATER_HEADING_RED sustained stale JUMPING heading and wrong movement even before eventual contact");
+                    named.discard(); runner.discard(); releaseChunks.run(); c.complete();
+                }
+                if (t == physicalDeadline) {
+                    c.assertTrue(maxStuck[0]>=5 && wrongHeadingInvalidated[0] && !witnessedBank[0],
+                            "WATER_HEADING_INVALID missing qualified sustained controller/heading stall; max="+maxStuck[0]);
+                    c.assertTrue(false, "WATER_HEADING_RED repeated stale JUMPING heading on certified owned dry exit; max="
+                            +maxStuck[0]+" crossingTicks="+crossingTicks[0]+" no grounded bank contact");
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); releaseChunks.run(); throw failure;
+            }
+        });
+        } catch (RuntimeException | Error setupFailure) {
+            releaseChunks.run();
+            throw setupFailure;
+        }
+    }
+
+    private static Object shallowLipCall(Object instance, String name, Class<?>[] parameters, Object... arguments) {
+        try {
+            var m = instance.getClass().getDeclaredMethod(name, parameters);
+            m.setAccessible(true);
+            return m.invoke(instance, arguments);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Missing dry-settling diagnostic: " + name, e);
+        }
+    }
+
+    /** Read-only diagnostics of actual production ownership; no field writes. */
+    private static Object shallowLipRead(Object instance, String field) {
+        // MoveControl.state is inherited, unlike the executor's own diagnostics.
+        for (Class<?> type=instance.getClass();type!=null;type=type.getSuperclass()) {
+            try {
+                var f=type.getDeclaredField(field);
+                f.setAccessible(true);
+                return f.get(instance);
+            } catch (NoSuchFieldException absent) {
+                // Read-only search up the actual controller's class hierarchy.
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("Missing heading diagnostic: "+field,e);
+            }
+        }
+        throw new AssertionError("Missing heading diagnostic: "+field);
+    }
+
     private static PlayerEntity runner(TestContext c, Vec3d position) {
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(position), 0, 0);
