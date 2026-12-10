@@ -74,7 +74,7 @@ jobs:
       - name: Read-only immutable fixture lock preflight
         run: |
           if [ "${{ inputs.scenario }}" = w11 ]; then
-            python3 tools/cloud64/run_w11.py --verify-only
+            python3 tools/cloud64/run_w11_lifecycle_dac0.py --verify-only
             python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
           elif [ "${{ inputs.scenario }}" = terrace64 ]; then
             python3 tools/cloud64/run_terrace64.py --verify-only
@@ -101,7 +101,7 @@ jobs:
         run: |
           chmod +x gradlew
           if [ "${{ inputs.scenario }}" = w11 ]; then
-            python3 -u tools/cloud64/run_w11.py
+            python3 -u tools/cloud64/run_w11_lifecycle_dac0.py
           elif [ "${{ inputs.scenario }}" = terrace64 ]; then
             python3 -u tools/cloud64/run_terrace64.py
           elif [ "${{ inputs.scenario }}" = terrace64-bounded ]; then
@@ -121,7 +121,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crossed-64-${{ inputs.scenario }}-${{ github.run_number }}
+          name: crossed-64-diagnostic-${{ inputs.scenario }}-${{ github.run_number }}
           path: |
             build/cloud64/**
             run/logs/latest.log
