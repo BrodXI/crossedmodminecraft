@@ -500,6 +500,152 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         c.complete();
     }
 
+    /** Occupied support clearance is real executor waiting, not artificial
+     * placement windup. All original lower bodies have their normal AI. */
+    @GameTest(templateName = ARENA, batchId = "w11_reserved_step_clearance_crowd_gate",
+            tickLimit = 220, required = true)
+    public void namedClaimedOccupiedStepClearsCrowdWithoutYieldingItsWork(TestContext c) {
+        for(int x=1;x<=30;x++)for(int z=1;z<=14;z++){
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for(int y=2;y<=10;y++)c.setBlockState(new BlockPos(x,y,z),Blocks.AIR);
+        }
+        for(int x=6;x<=30;x++)for(int z=6;z<=13;z++)for(int y=2;y<=8;y++)
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(5,2,6),Blocks.COBBLESTONE);
+        // A real lower corridor opens to the south; no artificial containment
+        // timer or scripted movement. The upper stair remains unmodified.
+        for(int z=7;z<=10;z++)for(int y=2;y<=3;y++)
+            c.setBlockState(new BlockPos(4,y,z),Blocks.BEDROCK);
+        for(BlockPos p:List.of(new BlockPos(5,2,5),new BlockPos(7,2,5),new BlockPos(6,2,4)))
+            for(int y=0;y<3;y++)c.setBlockState(p.up(y),Blocks.BEDROCK);
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(28.5,9,10.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity owner=spawn(c,new BlockPos(5,3,6),player);
+        owner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.69,3,6.31)),0,0);
+        owner.setOnGround(true);owner.addCommandTag("crossed_nomad.terrain_debug");
+        var goal=owner.getTraversalGoal();
+        Object executor=readStairFixtureField(readStairFixtureField(goal,"construction"),"executor");
+        UUID ownerId=owner.getUuid(),playerId=player.getUuid();
+        BlockPos source=c.getAbsolutePos(new BlockPos(5,3,6));
+        BlockPos support=c.getAbsolutePos(new BlockPos(5,3,7)),stand=support.up();
+        var supportBox=new net.minecraft.util.math.Box(support);
+        int material=owner.getBuildBlocksAvailable();
+        // Initial ordinary co-pursuers crowd the real lower approach before
+        // the owner's autonomous certificate; each can move itself.
+        List<NamedCrewCrossedEntity> occupants=new java.util.ArrayList<>();
+        for(double z:new double[]{7.24,7.54,7.82,8.4,9.1,9.8}){
+            var other=spawn(c,new BlockPos(5,2,(int)z),player);
+            other.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5,2,z)),0,0);
+            other.setOnGround(true);emptyMaterial(other);occupants.add(other);
+        }
+        var ahead=spawn(c,new BlockPos(6,2,5),player);
+        ahead.refreshPositionAndAngles(c.getAbsolute(new Vec3d(6.35,2,5.55)),0,0);
+        ahead.setOnGround(true);emptyMaterial(ahead);
+        List<NamedCrewCrossedEntity> followers=new java.util.ArrayList<>(occupants);followers.add(ahead);
+        var ids=followers.stream().map(NamedCrewCrossedEntity::getUuid).toList();
+        Vec3d[] prior=followers.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
+        Vec3d[] prev={owner.getPos(),player.getPos()};
+        double[] travel={0};
+        Object[] original={null};
+        long[] planAt={Long.MIN_VALUE},clearanceSequence={Long.MIN_VALUE};
+        int[] reserved={-1},waitFrames={0},freshWait={0},paidAt={-1},firstClearance={-1};
+        boolean[] naturalClearance={false};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();long now=c.getWorld().getTime();
+            c.assertTrue(owner.isAlive()&&owner.getUuid().equals(ownerId)&&owner.getTarget()==player
+                    &&player.isAlive()&&player.getUuid().equals(playerId)&&player.isOnGround()
+                    &&owner.getPos().distanceTo(prev[0])<=1.15
+                    &&!c.getWorld().getBlockCollisions(owner,owner.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "STEP_CLEARANCE_FIXTURE_INVALID original owner/runner physics");
+            prev[0]=owner.getPos();
+            for(int i=0;i<followers.size();i++){
+                var other=followers.get(i);
+                c.assertTrue(other.isAlive()&&other.getUuid().equals(ids.get(i))&&other.getTarget()==player
+                        &&!other.isAiDisabled()&&other.getPos().distanceTo(prior[i])<=1.15
+                        &&!c.getWorld().getBlockCollisions(other,other.getBoundingBox().contract(.015)).iterator().hasNext(),
+                        "STEP_CLEARANCE_FIXTURE_INVALID original lower actor physics "+i);
+                prior[i]=other.getPos();
+            }
+            Object pending=readStairFixtureField(goal,"pendingAction");
+            boolean lease=Boolean.TRUE.equals(readStairFixtureField(goal,"plannedRouteReserved"));
+            boolean paid=c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE);
+            var overlapping=occupants.stream().filter(a->a.getBoundingBox().intersects(supportBox)).toList();
+            if(reserved[0]<0&&pending!=null&&lease&&!paid&&owner.isOnGround()
+                    &&owner.getBlockPos().equals(source)&&readStairFixtureField(goal,"frontWallStair")!=null
+                    &&"PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(pending,"type")))
+                    &&source.equals(callStairFixtureMethod(pending,"sourcePos"))
+                    &&support.equals(callStairFixtureMethod(pending,"blockPos"))
+                    &&stand.equals(callStairFixtureMethod(pending,"standPos"))){
+                c.assertTrue(owner.getBuildBlocksAvailable()==material&&!overlapping.isEmpty(),
+                        "STEP_CLEARANCE_FIXTURE_INVALID exact reservation lacks real unpaid occupied support");
+                reserved[0]=tick;original[0]=pending;planAt[0]=(Long)readStairFixtureField(goal,"pendingActionPlannedAt");
+                CrossedNomad.LOGGER.info("STEP_CLEARANCE_RESERVED tick={} action={} occupants={} owner={}",tick,pending,overlapping.size(),owner.getPos());
+            }
+            if(reserved[0]>=0){
+                boolean same=lease&&original[0].equals(pending)&&planAt[0]==(Long)readStairFixtureField(goal,"pendingActionPlannedAt");
+                long yield=(Long)readStairFixtureField(goal,"crowdYieldUntil");
+                long lastFresh=(Long)readStairFixtureField(goal,"lastFreshProbeAt");
+                int claimed=(Integer)readStairFixtureField(executor,"claimedActionIndex");
+                int initialized=(Integer)readStairFixtureField(executor,"initializedActionIndex");
+                long clearanceUntil=(Long)readStairFixtureField(executor,"placementClearanceExpiresAt");
+                Vec3d toPlayer=player.getPos().subtract(owner.getPos()),toAhead=ahead.getPos().subtract(owner.getPos());
+                boolean blocker=ahead.isOnGround()&&ahead.getY()<owner.getY()-.5
+                        &&!ahead.isTerrainModificationActive()&&!ahead.getTraversalGoal().hasPendingConstruction()
+                        &&owner.squaredDistanceTo(ahead)<=2.25D
+                        &&ahead.squaredDistanceTo(player)+.01<owner.squaredDistanceTo(player)
+                        &&toPlayer.x*toAhead.x+toPlayer.z*toAhead.z>=0
+                        &&owner.isInConstrictedPassageToward(player)&&ahead.isInConstrictedPassageToward(player)
+                        &&!ahead.getBoundingBox().intersects(supportBox)
+                        &&!ahead.getBoundingBox().intersects(new net.minecraft.util.math.Box(stand).stretch(0,1,0));
+                boolean realClearance=false;
+                for(var body:overlapping){
+                    var clear=com.branrod.crossednomad.util.CrossedTerrainCoordinator.findPillarClearance(body);
+                    if(clear!=null&&ownerId.equals(clear.owner())&&support.equals(clear.base())){
+                        if(clearanceSequence[0]==Long.MIN_VALUE)clearanceSequence[0]=clear.sequence();
+                        realClearance|=clearanceSequence[0]==clear.sequence();
+                    }
+                }
+                boolean waiting=same&&!paid&&owner.isOnGround()&&owner.getBlockPos().equals(source)
+                        &&claimed>=0&&initialized!=claimed&&clearanceUntil>=now&&realClearance
+                        &&!overlapping.isEmpty()&&overlapping.stream().allMatch(a->a.isOnGround()&&!a.getTraversalGoal().hasPendingConstruction());
+                if(waiting&&blocker){
+                    if(firstClearance[0]<0)firstClearance[0]=tick;
+                    waitFrames[0]++;
+                    if(lastFresh==now&&"FAILED".equals(String.valueOf(readStairFixtureField(goal,"lastProbe"))))freshWait[0]++;
+                    if(yield>now&&lastFresh<now&&waitFrames[0]>=9&&freshWait[0]>=8){
+                        CrossedNomad.LOGGER.info("STEP_CLEARANCE_QUALIFIED_RED tick={} wait={} fresh={} claim={} clearanceUntil={} yield={} lastFresh={} now={} occupants={}",
+                                tick,waitFrames[0],freshWait[0],claimed,clearanceUntil,yield,lastFresh,now,overlapping.size());
+                        c.throwGameTestException("STEP_CLEARANCE_RED actual claimed occupied-support clearance lost fresh authorization to ordinary ahead follower");
+                    }
+                }
+                if(firstClearance[0]>=0&&overlapping.isEmpty())naturalClearance[0]=true;
+                if(tick%5==0||yield>now||paid)CrossedNomad.LOGGER.info("STEP_CLEARANCE_TRACE tick={} same={} blocker={} waiting={} realClaim={} occupied={} wait={} fresh={} claim={} init={} yield={} lastFresh={} now={} paid={} owner={} ahead={} state={}",
+                        tick,same,blocker,waiting,realClearance,overlapping.size(),waitFrames[0],freshWait[0],claimed,initialized,yield,lastFresh,now,paid,owner.getPos(),ahead.getPos(),goal.getDebugStateKey());
+                if(paid&&paidAt[0]<0){
+                    c.assertTrue(naturalClearance[0]&&waitFrames[0]>=9&&freshWait[0]>=8
+                            &&overlapping.isEmpty()&&owner.getBuildBlocksAvailable()==material-1
+                            &&lastFresh==now&&"FAILED".equals(String.valueOf(readStairFixtureField(goal,"lastProbe"))),
+                            "STEP_CLEARANCE_FIXTURE_INVALID no sustained actual clearance wait or exact fresh paid placement");
+                    paidAt[0]=tick;
+                }
+                if(paidAt[0]>=0&&owner.isOnGround()&&owner.getBlockPos().equals(stand)){
+                    c.assertTrue(travel[0]>=.25&&owner.getBuildBlocksAvailable()==material-1,
+                            "STEP_CLEARANCE_FIXTURE_INVALID physical landing/runner/debit");
+                    CrossedNomad.LOGGER.info("STEP_CLEARANCE_PASS tick={} reserved={} firstWait={} paid={} wait={} fresh={}",
+                            tick,reserved[0],firstClearance[0],paidAt[0],waitFrames[0],freshWait[0]);
+                    owner.discard();followers.forEach(NamedCrewCrossedEntity::discard);player.discard();c.complete();return;
+                }
+            }
+            player.move(MovementType.SELF,new Vec3d(tick%20<10?.025:-.025,-.08,0));
+            travel[0]+=player.getPos().distanceTo(prev[1]);prev[1]=player.getPos();
+            if(tick%10==0&&reserved[0]<0)CrossedNomad.LOGGER.info("STEP_CLEARANCE_SEARCH tick={} occupants={} owner={} state={}",tick,overlapping.size(),owner.getPos(),goal.getDebugStateKey());
+            if(tick>=190)c.throwGameTestException("STEP_CLEARANCE_FIXTURE_INVALID no qualified actual clearance outcome reserved="+reserved[0]
+                    +" wait="+waitFrames[0]+" fresh="+freshWait[0]+" paid="+paidAt[0]+" "+goal.getDebugStateKey());
+        });
+    }
+
     private static Object readStairFixtureField(Object owner, String name) {
         try {
             var field = owner.getClass().getDeclaredField(name);
