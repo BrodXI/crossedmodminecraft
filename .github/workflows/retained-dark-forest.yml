@@ -1,0 +1,120 @@
+name: Retained dark forest trajectory audit
+on:
+  push:
+    branches: [diag/nomad-retained-dark-20261210]
+    paths: ['.github/workflows/retained-dark-forest.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e56b3e15c313c55fa2d34a42dc00a4bab35d88dc
+          persist-credentials: false
+      - name: Verify original archive and read retained trajectories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16354714103 > artifact.json
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16354714103/zip > retained.zip
+          python3 -u - <<'PY'
+          import collections, hashlib, json, math, pathlib, re, statistics, subprocess, zipfile
+          from pathlib import Path
+          sha=lambda b: hashlib.sha256(b).hexdigest()
+          commit='e56b3e15c313c55fa2d34a42dc00a4bab35d88dc'
+          digest='1e3d9ab995742885557eda178e923ecbfcdc50937e901ff26315585d6cca1d20'
+          meta=json.loads(Path('artifact.json').read_text())
+          assert meta['id']==16354714103 and meta['name']=='crossed-64-natural-dark-190' and not meta['expired']
+          assert meta['workflow_run']['id']==48449288688 and meta['workflow_run']['head_sha']==commit
+          assert meta['digest']=='sha256:'+digest and sha(Path('retained.zip').read_bytes())==digest
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==commit
+          z=zipfile.ZipFile('retained.zip')
+          assert z.testzip() is None
+          def emit(label,obj): print(label,json.dumps(obj,sort_keys=True),flush=True)
+          def read(name):
+              hits=[n for n in z.namelist() if pathlib.PurePosixPath(n).name==name]
+              assert len(hits)==1,(name,hits)
+              b=z.read(hits[0]); emit('MEMBER_HASH',{'name':hits[0],'sha256':sha(b),'bytes':len(b)}); return b
+          emit('ARCHIVE',{'sha256':digest,'artifact':meta['id'],'run':meta['workflow_run']['id'],'commit':commit,'members':z.namelist()})
+          lock=json.loads(read('natural-source-lock.json'))
+          verdict=json.loads(read('natural-verdict.json'))
+          record=json.loads(read('natural-result.json'))
+          ids=json.loads(read('natural-identity.json'))
+          logs=read('natural-server.log').decode(errors='replace').splitlines()
+          fixture=read('natural-fixture.log').decode(errors='replace').splitlines()
+          for k,v in lock.items(): assert verdict[k]==v,k
+          assert lock['commit']==commit and lock['active_candidate_name'] is None and lock['case']=='dark' and lock['seed']==-90855147
+          tree=hashlib.sha256(); paths=[p for p in sorted(Path('src').rglob('*')) if p.is_file() and not p.is_symlink()]
+          for p in paths: tree.update(p.as_posix().encode()+b'\0'+hashlib.sha256(p.read_bytes()).digest())
+          assert tree.hexdigest()==lock['active_source_tree_sha256']=='574130dbb7990b795411de964285690818f2b0295bb213c3591613baf8287b39' and len(paths)==lock['active_source_files']==275
+          for name,h in lock['helper_hashes'].items(): assert sha((Path('tools/cloud64/natural')/name).read_bytes())==h,name
+          assert sha(Path('tools/cloud64/run_natural.py').read_bytes())==lock['driver_sha256']
+          assert sha(Path('tools/cloud64/natural/observe.py').read_bytes())==lock['identity_observer_sha256']
+          assert verdict['fixture_qualified'] and all(verdict['gates'].values())
+          t=record['trial']; samples=t['samples']; route=record['route']
+          assert record['label']=='3' and record['seed']==lock['seed'] and record['world']==lock['world']
+          assert sha(json.dumps([(p['x'],p['z'],p['feet_y'],tuple(p['trunk'])) for p in route]).encode())==lock['route_sha256']=='0d8bdbdffca69ce687a7e458fa9a6e3945e9ac9d2b1848e1dc91563b85ac194f'
+          assert t['mob_spawn']['center']==lock['spawn']==[-290.5,64.0,-301.5]
+          assert record['mob_spawn_valid'] and t['mob_spawn']['live_valid'] and record['preflight']
+          assert t['classification']=='valid_canopy_trial' and t['player_route_valid'] and t['verified_distinct_trunks']>=3 and t['verified_trunk_transitions']>=2 and t['leaf_occupancy_fraction']>=.5
+          assert ids['closed'] and ids['survival'] and ids['mob_checks']>=len(samples) and ids['player_checks']>=len(samples)
+          for kind in ('mob','player'): assert re.fullmatch(r'-?\d+(,-?\d+){3}',ids[kind+'_uuid'])
+          assert ids['mob_uuid']!=ids['player_uuid'] and t['ticks']==1002 and t['actual_seconds']>=48
+          assert len(samples)==t['sample_count']==283 and all(s['runner'] and s['mob'] for s in samples)
+          assert all(a['t']<b['t'] for a,b in zip(samples,samples[1:]))
+          ds=[math.dist(s['runner'],s['mob']) for s in samples]
+          eligible=[i for i,s in enumerate(samples) if s['on_leaf']]
+          assert all(abs(s['nearest']-d)<=.00501 for s,d in zip(samples,ds))
+          assert (sum(ds[i]<=6 for i in eligible),sum(ds[i]<=10 for i in eligible),len(eligible),sum(d<=10 for d in ds))==(5,216,234,265)
+          emit('QUALIFIED',{'source':tree.hexdigest(),'files':len(paths),'identity':ids,'ticks':t['ticks'],'seconds':t['actual_seconds'],'samples':len(samples),'eligible':len(eligible),'near6':5,'near10':216,'whole_near10':265,'first_t':samples[0]['t'],'last_t':samples[-1]['t'],'timebase':'monotonic sampled RCON positions; no per-sample server tick or simultaneous actor snapshot'})
+          emit('FIXTURE_FIELDS',{k:v for k,v in t.items() if k not in ('samples','actions','landings','transitions')})
+          emit('ROUTE',route)
+          for k in ('actions','landings','transitions'): emit('PHASE_'+k.upper(),t.get(k))
+          def compact(i):
+              s=samples[i]; a=samples[i-1] if i else s
+              return dict(i=i,t=s['t'],runner=s['runner'],mob=s['mob'],dist=round(ds[i],3),dy=round(s['runner'][1]-s['mob'][1],3),horiz=round(math.dist(s['runner'][::2],s['mob'][::2]),3),leaf=s['on_leaf'],ground=s['grounded'],owner=s['owner'],waypoint=s['waypoint'],runner_step=round(math.dist(a['runner'],s['runner']),3),mob_step=round(math.dist(a['mob'],s['mob']),3))
+          def spans(predicate):
+              groups=[]; start=None
+              for i in range(len(samples)+1):
+                  yes=i<len(samples) and predicate(i)
+                  if yes and start is None: start=i
+                  if not yes and start is not None:
+                      groups.append((start,i-1)); start=None
+              return groups
+          def window(a,b):
+              return {'first':compact(a),'last':compact(b),'max_gap':round(max(ds[a:b+1]),3),'runner_path':round(sum(math.dist(samples[i-1]['runner'],samples[i]['runner']) for i in range(a+1,b+1)),3),'mob_path':round(sum(math.dist(samples[i-1]['mob'],samples[i]['mob']) for i in range(a+1,b+1)),3)}
+          for th in (6,10):
+              emit('DISTANCE_SPANS',{'threshold':th,'outside':[window(a,b) for a,b in spans(lambda i:ds[i]>th)],'inside':[window(a,b) for a,b in spans(lambda i:ds[i]<=th) if b-a>=2]})
+          emit('LEAF_PHASES',[window(a,b) for a,b in spans(lambda i:samples[i]['on_leaf'] and samples[i]['grounded'])])
+          emit('INITIAL_SAMPLES',[compact(i) for i in range(min(45,len(samples)))])
+          emit('MAX_GAP_CONTEXT',[compact(i) for i in range(max(0,ds.index(max(ds))-5),min(len(samples),ds.index(max(ds))+6))])
+          emit('PROGRESS_WINDOWS',[window(i,min(i+15,len(samples)-1)) for i in range(0,len(samples)-1,15)])
+          emit('FIXTURE_LOG',[x for x in fixture if any(k in x for k in ('CANOPY','MOB_SPAWN','GROUND_PURSUIT','GAP','WORLD','BUILD'))][:100])
+          debug=[x for x in logs if '[GroundPursuitDebug]' in x]
+          def event(x):
+              m=re.search(r'event=(\S+)',x); return m.group(1) if m else '?'
+          emit('DEBUG_COUNTS',dict(collections.Counter(event(x) for x in debug)))
+          emit('DEBUG_STARTS',[x for x in debug if event(x)=='START'][:12])
+          for name in sorted(set(map(event,debug))):
+              xs=[x for x in debug if event(x)==name]
+              emit('DEBUG_EVENT',{'event':name,'count':len(xs),'first':xs[:5],'last':xs[-2:]})
+          emit('DEBUG_EARLY',debug[:90])
+          # Position matches are a bounded association, not exact time synchronization.
+          vec=re.compile(r'(?:actorPos|actor|pos)=\(([-+0-9.eE]+),\s*([-+0-9.eE]+),\s*([-+0-9.eE]+)\)')
+          tm=re.compile(r'tick=(\d+)')
+          parsed=[]
+          for x in debug:
+              m=vec.search(x); n=tm.search(x)
+              if m and n: parsed.append((int(n.group(1)),tuple(map(float,m.groups())),x))
+          for a,b in spans(lambda i:ds[i]>10):
+              if b-a<4: continue
+              for i in (max(0,a-1),a,min(a+3,b),b):
+                  close=sorted(parsed,key=lambda p:math.dist(p[1],samples[i]['mob']))[:3]
+                  emit('GAP_CONTEXT',{'sample':compact(i),'nearest_debug_by_position':[{'distance':round(math.dist(p[1],samples[i]['mob']),3),'tick':p[0],'line':p[2]} for p in close]})
+          emit('SERVER_END',logs[-12:])
+          PY
