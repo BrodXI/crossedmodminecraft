@@ -563,6 +563,270 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         });
     }
 
+    /** Exercise ordinary Goal ticks after the same low-lateral paid landing.
+     * The preceding focused certificate witness isolates the planner; this
+     * test also requires the real executor to pay and land twice more. */
+    @GameTest(templateName = ARENA, batchId = "p43_paid_stair_seven_rise_autonomous",
+            tickLimit = 280, required = true)
+    public void namedContinuesSevenRiseSharedStairThroughThirdPaidLanding(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 12; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 6; x <= 30; x++) for (int z = 6; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5, 9, 9.05)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(5, 2, 6), player);
+        NamedCrewCrossedEntity follower = spawn(c, new BlockPos(3, 2, 6), player);
+        // Keep real co-pursuit demand without confounding the proof with a
+        // second moving body. Only the original builder can pay for supports.
+        follower.setAiDisabled(true);
+        emptyMaterial(follower);
+        UUID builderId = builder.getUuid(), followerId = follower.getUuid();
+        int material = builder.getBuildBlocksAvailable();
+        BlockPos targetAfter = c.getAbsolutePos(new BlockPos(20, 9, 8));
+        BlockPos[] supports = new BlockPos[6];
+        for (int i = 0; i < supports.length; i++)
+            supports[i] = c.getAbsolutePos(new BlockPos(5, 2 + i, 7 + i));
+        int[] placementAt = {-1, -1, -1, -1, -1, -1};
+        int[] landedAt = {-1, -1, -1, -1, -1, -1};
+        Vec3d[] previous = {builder.getPos(), player.getPos()};
+        double[] travel = {0.0D};
+        boolean[] moved = {false};
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            var goal = builder.getTraversalGoal();
+            c.assertTrue(builder.isAlive() && builder.getUuid().equals(builderId)
+                    && follower.isAlive() && follower.getUuid().equals(followerId)
+                    && builder.getTarget() == player && follower.getTarget() == player
+                    && player.isAlive(), "original actor and target identities changed");
+            c.assertTrue(builder.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "nonphysical builder displacement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(builder,
+                    builder.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "builder intersects terrain");
+            previous[0] = builder.getPos();
+
+            if (c.getWorld().getBlockState(supports[0]).isOf(Blocks.COBBLESTONE)) {
+                if (!moved[0]) {
+                    player.move(MovementType.SELF, new Vec3d(0, -.08D, -.55D));
+                    c.assertTrue(player.getBlockPos().equals(targetAfter)
+                            && player.getPos().distanceTo(previous[1]) >= .5D
+                            && player.getPos().distanceTo(previous[1]) <= .6D,
+                            "fixture requires the real bounded lateral runner drift");
+                    moved[0] = true;
+                } else {
+                    // Continue physical runner movement within the same crown
+                    // cell to isolate lateral continuation from other Goal
+                    // target-cell invalidation and admission policies.
+                    double x = player.getX() - Vec3d.ofBottomCenter(targetAfter).x;
+                    double motion = tick % 12 < 6 ? .035D : -.035D;
+                    if (Math.abs(x + motion) > .35D) motion = -motion;
+                    player.move(MovementType.SELF, new Vec3d(motion, -.08D, 0));
+                    c.assertTrue(player.getBlockPos().equals(targetAfter),
+                            "runner left the low-lateral crown cell");
+                }
+            }
+            travel[0] += player.getPos().distanceTo(previous[1]);
+            previous[1] = player.getPos();
+            c.assertTrue(player.isOnGround(), "runner left the solid crown");
+            int prefix = 0;
+            for (int i = 0; i < supports.length; i++) {
+                if (!c.getWorld().getBlockState(supports[i]).isOf(Blocks.COBBLESTONE)) continue;
+                c.assertTrue(prefix == i, "support skipped its predecessor");
+                prefix++;
+                if (placementAt[i] < 0) {
+                    placementAt[i] = tick;
+                    c.assertTrue(i == 0 || landedAt[i - 1] >= 0,
+                            "next support committed before previous physical touchdown");
+                    CrossedNomad.LOGGER.info(
+                            "P43_STAIR_AUTONOMOUS_PAY tick={} rise={} actor={} material={}",
+                            tick, i + 1, builder.getPos(), builder.getBuildBlocksAvailable());
+                }
+                if (landedAt[i] < 0 && builder.isOnGround()
+                        && builder.getBlockPos().equals(supports[i].up())) {
+                    landedAt[i] = tick;
+                    CrossedNomad.LOGGER.info(
+                            "P43_STAIR_AUTONOMOUS_LAND tick={} rise={} actor={}",
+                            tick, i + 1, builder.getPos());
+                }
+            }
+            c.assertTrue(builder.getBuildBlocksAvailable() == material - prefix
+                    && follower.getBuildBlocksAvailable() == 0,
+                    "only ordered staircase supports may consume material");
+            if (tick % 5 == 0) CrossedNomad.LOGGER.info(
+                    "P43_STAIR_AUTONOMOUS_TRACE tick={} actor={} runner={} prefix={} state={}",
+                    tick, builder.getPos(), player.getPos(), prefix, goal.getDebugStateKey());
+            if (landedAt[2] >= 0) {
+                c.assertTrue(moved[0] && travel[0] >= .5D && prefix == 3,
+                        "three actual paid supports and moving runner required");
+                CrossedNomad.LOGGER.info(
+                        "P43_STAIR_AUTONOMOUS_PASS placements={},{},{} landings={},{},{} travel={}",
+                        placementAt[0], placementAt[1], placementAt[2],
+                        landedAt[0], landedAt[1], landedAt[2], travel[0]);
+                builder.discard();
+                follower.discard();
+                player.discard();
+                c.complete();
+            }
+            if (tick >= 240) c.throwGameTestException(
+                    "P43_STAIR_AUTONOMOUS_RED: prefix=" + prefix + " actor="
+                    + builder.getPos() + " runner=" + player.getPos() + " " + goal.getDebugStateKey());
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_shared_stair_continuous_runner",
+            tickLimit = 140, required = true)
+    public void namedRetainsAlignedSharedStairDuringContinuousForwardRunnerDrift(TestContext c) {
+        exerciseAlignedSharedStairDrift(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_shared_stair_abrupt_relocation",
+            tickLimit = 140, required = true)
+    public void namedRejectsStaleAlignedSharedStairAfterAbruptRunnerRelocation(TestContext c) {
+        exerciseAlignedSharedStairDrift(c, true);
+    }
+
+    private static void exerciseAlignedSharedStairDrift(TestContext c, boolean abrupt) {
+        for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 12; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 6; x <= 30; x++) for (int z = 6; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(18.98, 9, 6.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(5, 2, 6), player);
+        builder.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5, 2, 6.85)), -90, 0);
+        builder.setOnGround(true);
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        NamedCrewCrossedEntity follower = spawn(c, new BlockPos(3, 2, 6), player);
+        follower.setAiDisabled(true);
+        emptyMaterial(follower);
+        UUID builderId = builder.getUuid(), followerId = follower.getUuid(), playerId = player.getUuid();
+        BlockPos source = c.getAbsolutePos(new BlockPos(5, 2, 6));
+        BlockPos first = c.getAbsolutePos(new BlockPos(5, 2, 7));
+        int material = builder.getBuildBlocksAvailable();
+        c.assertTrue(builder.getBoundingBox().intersects(new net.minecraft.util.math.Box(first)),
+                "offcenter source must require genuine centering before payment");
+        int[] reservedAt = {-1};
+        long[] plannedAt = {Long.MIN_VALUE};
+        Object[] action = {null};
+        BlockPos[] originalTarget = {null};
+        Vec3d[] previous = {builder.getPos(), player.getPos()};
+        double[] travel = {0};
+        boolean[] crossedGenericDriftWhileUnpaid = {false};
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            var goal = builder.getTraversalGoal();
+            String state = goal.getDebugStateKey();
+            c.assertTrue(builder.isAlive() && builder.getUuid().equals(builderId)
+                    && follower.isAlive() && follower.getUuid().equals(followerId)
+                    && player.isAlive() && player.getUuid().equals(playerId)
+                    && builder.getTarget() == player && follower.getTarget() == player,
+                    "original actor and target identities changed");
+            c.assertTrue(builder.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "nonphysical builder displacement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(builder,
+                    builder.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "builder intersects terrain");
+            previous[0] = builder.getPos();
+            c.assertTrue(player.isOnGround(), "runner left solid crown");
+            boolean built = c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE);
+            Object witness = readStairFixtureField(goal, "frontWallStair");
+            Object pending = readStairFixtureField(goal, "pendingAction");
+            long currentPlannedAt = (Long) readStairFixtureField(goal, "pendingActionPlannedAt");
+            boolean leased = Boolean.TRUE.equals(readStairFixtureField(goal, "plannedRouteReserved"));
+
+            if (reservedAt[0] < 0 && witness != null && !built && leased
+                    && pending != null && first.equals(callStairFixtureMethod(pending, "blockPos"))
+                    && "PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(pending, "type")))) {
+                c.assertTrue(builder.isOnGround() && builder.getBlockPos().equals(source)
+                        && builder.getBuildBlocksAvailable() == material
+                        && callStairFixtureMethod(witness, "action").equals(pending),
+                        "fixture requires real unpaid exact source reservation");
+                c.assertTrue(net.minecraft.util.math.Direction.EAST.equals(callStairFixtureMethod(witness, "face"))
+                        && net.minecraft.util.math.Direction.SOUTH.equals(callStairFixtureMethod(witness, "side"))
+                        && player.getBlockZ() == source.getZ()
+                        && player.getBlockX() - source.getX() > 12,
+                        "fixture requires distant laterally aligned shared stair");
+                reservedAt[0] = tick;
+                plannedAt[0] = currentPlannedAt;
+                action[0] = pending;
+                originalTarget[0] = player.getBlockPos().toImmutable();
+                CrossedNomad.LOGGER.info("P43_STAIR_DRIFT_RESERVED abrupt={} tick={} actor={} runner={} state={}",
+                        abrupt, tick, builder.getPos(), player.getPos(), state);
+                if (abrupt) {
+                    // Deliberately discontinuous target movement only; the
+                    // actor is never repositioned. Same crown and same UUID.
+                    player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(29.5, 9, 6.5)), 0, 0);
+                    player.setOnGround(true);
+                    c.assertTrue(player.getBlockPos().getSquaredDistance(originalTarget[0]) > 49,
+                            "negative control must exceed original drift bound");
+                    return;
+                }
+            }
+            if (reservedAt[0] >= 0 && abrupt && tick > reservedAt[0]) {
+                c.assertTrue(!built && builder.getBuildBlocksAvailable() == material,
+                        "P43_STAIR_DRIFT_ABRUPT_RED: stale unpaid action mutated after relocation");
+                c.assertTrue(!leased || currentPlannedAt != plannedAt[0] || !action[0].equals(pending),
+                        "P43_STAIR_DRIFT_ABRUPT_RED: old reservation survived discontinuous relocation");
+                CrossedNomad.LOGGER.info("P43_STAIR_DRIFT_ABRUPT_PASS tick={} state={}", tick, state);
+                builder.discard(); follower.discard(); player.discard(); c.complete();
+                return;
+            }
+            if (reservedAt[0] >= 0) {
+                double drift = player.getBlockPos().getSquaredDistance(originalTarget[0]);
+                if (!built) {
+                    c.assertTrue(builder.getBuildBlocksAvailable() == material,
+                            "unexpected off-stair debit");
+                    if (drift >= 4) crossedGenericDriftWhileUnpaid[0] = true;
+                    c.assertTrue(leased && currentPlannedAt == plannedAt[0]
+                            && action[0].equals(pending) && witness != null,
+                            "P43_STAIR_DRIFT_PENDING_RED: original unpaid staircase reservation lost: "
+                            + "tick=" + tick + " driftSquared=" + drift + " actor=" + builder.getPos()
+                            + " runner=" + player.getPos() + " " + state);
+                }
+                if (built && builder.isOnGround() && builder.getBlockPos().equals(first.up())) {
+                    c.assertTrue(crossedGenericDriftWhileUnpaid[0],
+                            "P43_STAIR_DRIFT_FIXTURE_INVALID: paid before crossing generic drift");
+                    c.assertTrue(builder.getBuildBlocksAvailable() == material - 1,
+                            "one support must consume exactly one material");
+                    if (drift > 49) {
+                        c.assertTrue(witness != null && Boolean.TRUE.equals(callStairFixtureMethod(witness, "completed")),
+                                "P43_STAIR_DRIFT_COMPLETED_RED: completed paid witness lost on continuous crown");
+                        CrossedNomad.LOGGER.info("P43_STAIR_DRIFT_PASS tick={} driftSquared={} travel={} state={}",
+                                tick, drift, travel[0], state);
+                        builder.discard(); follower.discard(); player.discard(); c.complete();
+                        return;
+                    }
+                }
+                if (tick - reservedAt[0] < 29) {
+                    player.move(MovementType.SELF, new Vec3d(.36, -.08, 0));
+                    double step = player.getPos().distanceTo(previous[1]);
+                    c.assertTrue(step >= .28D && step <= .36D + 1.0E-6
+                            && player.getBlockY() == originalTarget[0].getY()
+                            && player.getBlockZ() == originalTarget[0].getZ(),
+                            "runner must physically move forward at fixed height and lateral alignment");
+                    travel[0] += step;
+                    previous[1] = player.getPos();
+                }
+                CrossedNomad.LOGGER.info("P43_STAIR_DRIFT_TRACE tick={} driftSquared={} built={} actor={} runner={} state={}",
+                        tick, drift, built, builder.getPos(), player.getPos(), state);
+            }
+            if (tick >= 100) c.throwGameTestException(
+                    "P43_STAIR_DRIFT_FIXTURE_INVALID: no qualified grounded paid continuation: " + state);
+        });
+    }
+
     /** A real loaded shared rise must count as MOVE without payment. */
     @GameTest(templateName = ARENA, batchId = "p43_mixed_shared_stair_certificate",
             tickLimit = 40, required = true)
