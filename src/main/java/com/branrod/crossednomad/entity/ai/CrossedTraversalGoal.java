@@ -3221,7 +3221,6 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !player.getBlockPos().equals(next.position())
 				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
 				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
-				|| !overheadBreachDestinationCompatible(planned.position(), next.position(), this.pendingAction)
 				|| !this.mob.getBlockPos().equals(this.pendingAction.sourcePos())
 				|| !this.breach.atSource(this.pendingAction)
 				|| !this.breach.isValid(this.mob.getWorld().getTime())) {
@@ -3229,6 +3228,9 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (locallyRelevantOverheadBreachDestination(planned.position(), next.position(), this.pendingAction)) {
 			return true;
+		}
+		if (!overheadBreachDestinationCompatible(planned.position(), next.position(), this.pendingAction)) {
+			return canRetainSupportedZeroVectorOverhead(planned, next);
 		}
 		// A medium block needs 118-140 base break ticks; the W11 runner crosses
 		// the original four-cell allowance in ~18 ticks. Extend only the live
@@ -3244,6 +3246,67 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.mob.getWorld() instanceof ServerWorld world
 				&& CrossedNavigationHelper.isValidGroundPos(world, previous.position())
 				&& CrossedNavigationHelper.isValidGroundPos(world, next.position());
+	}
+
+	/**
+	 * Only a local arrival at the source column can have a zero horizontal
+	 * vector without being a reversal. Do not change the immutable planned
+	 * target or permit a new action from this exception. In particular, a
+	 * ceiling that is the player's floor must never qualify.
+	 */
+	private boolean canRetainSupportedZeroVectorOverhead(TraversalObjective planned, TraversalObjective next) {
+		TerrainAction action = this.pendingAction;
+		if (!isZeroVectorOverheadDestination(planned, next, action)
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(planned, next)
+				|| !planned.destructiveEntryAllowed() || !next.destructiveEntryAllowed()
+				|| !sameRetainedPillarObjective(planned, this.objective)
+				|| this.objective.position().getSquaredDistance(next.position()) > 1.0D
+				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !this.mob.getBlockPos().equals(action.sourcePos()) || !this.breach.atSource(action)
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !this.breach.isValid(world.getTime())
+				|| !player.isOnGround() || player.isInFluid() || player.hasVehicle()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !CrossedNavigationHelper.isValidGroundPos(world, this.objective.position())
+				|| !CrossedNavigationHelper.isValidGroundPos(world, next.position())
+				|| !overlapsOriginalTerminalSupport(world, action.sourcePos())) {
+			return false;
+		}
+		BlockPos support = next.position().down();
+		// A separate, non-falling full support above the break, not the
+		// proposed break cell itself or gravity-dependent replacement.
+		if (support.getY() <= action.blockPos().getY()
+				|| !world.isChunkLoaded(new ChunkPos(support).toLong())) { return false; }
+		BlockState floor = world.getBlockState(support);
+		if (!floor.isFullCube(world, support) || !floor.getFluidState().isEmpty()
+				|| floor.getBlock() instanceof net.minecraft.block.FallingBlock
+				|| CrossedTerrainGeometry.isHazardous(floor)
+				|| Math.abs(player.getY() - next.position().getY()) > 0.05D
+				|| world.getBlockCollisions(player, player.getBoundingBox().contract(0.01D)).iterator().hasNext()
+				|| world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)).iterator().hasNext()) {
+			return false;
+		}
+		return floor.getCollisionShape(world, support).getBoundingBoxes().stream()
+				.anyMatch(box -> hasFootprintOverlapWithSupport(player.getBoundingBox(), support, box));
+	}
+
+	private static boolean isZeroVectorOverheadDestination(TraversalObjective planned,
+			TraversalObjective next, TerrainAction action) {
+		if (planned == null || next == null || action == null || action.type() != ActionType.BREAK
+				|| action.sourcePos() == null || !action.sourcePos().up(2).equals(action.blockPos())
+				|| !action.sourcePos().up().equals(action.standPos())
+				|| planned.position().getY() != next.position().getY()
+				|| next.position().getY() <= action.blockPos().getY() + 1
+				|| planned.position().getSquaredDistance(next.position()) > 16.0D) { return false; }
+		BlockPos source = action.sourcePos();
+		// The immutable original vector must be nonzero. A negative or
+		// perpendicular nonzero vector still follows the original rejection.
+		return next.position().getX() == source.getX() && next.position().getZ() == source.getZ()
+				&& (planned.position().getX() != source.getX() || planned.position().getZ() != source.getZ());
 	}
 
 	static boolean locallyRelevantOverheadBreachDestination(BlockPos planned, BlockPos current,
@@ -3617,6 +3680,13 @@ public final class CrossedTraversalGoal extends Goal {
 		// The existing budget-wait service supplies its own bounded expiry extension.
 		if (!service().isActive() && now > this.taskExpiresAt) { return false; }
 		if (this.construction.isLanding() || this.breach.isSettling() || this.opening.isCommittedFall()) { return true; }
+		// The exceptional source-column retention must not outlive its
+		// independent support or collision witness, even without target drift.
+		if (this.breach.activeBreakWindupTicks() > 0
+				&& isZeroVectorOverheadDestination(this.pendingBreachObjective, this.objective, this.pendingAction)
+				&& !canRetainSupportedZeroVectorOverhead(this.pendingBreachObjective, this.objective)) {
+			return false;
+		}
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
 		// (or immediately on source arrival). Active windups still validate every tick.
