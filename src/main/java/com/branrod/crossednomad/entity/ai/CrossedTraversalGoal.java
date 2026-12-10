@@ -213,7 +213,7 @@ public final class CrossedTraversalGoal extends Goal {
 	// Recenter only a real, overlapping support witnessed by a rejected fresh
 	// native route. This is a local reversible MOVE, never a path or mutation permit.
 	private record SupportedTreadCenter(TraversalObjective objective, BlockPos stand,
-			long request, long deadline) {}
+			long request, long deadline, Direction apronFace, BlockPos apronDetour) {}
 	private SupportedTreadCenter supportedTreadCenter;
 	private long nextSupportedTreadCenterAt;
 	private long nextProbeAt;
@@ -538,6 +538,18 @@ public final class CrossedTraversalGoal extends Goal {
 		p43GameTestEvent(world, "RESULT", site, p43GameTestKey(site), snapshot,
 				actualMutation ? "ACTION" : "NO_ACTION",
 				result == null ? -1L : result.expandedNodes(), elapsedNanos);
+		// Diagnostic-only receipt of the actual selected mutation, not another planner call.
+		if ("FRONT_WALL".equals(site) && result != null) {
+			TerrainAction action = firstMutation(result);
+			if (action != null) {
+				Map<String, Object> receipt = new HashMap<>(this.p43GameTestEvents.getLast());
+				receipt.put("firstType", action.type().name());
+				receipt.put("firstSource", action.sourcePos().toShortString());
+				receipt.put("firstBlock", action.blockPos().toShortString());
+				receipt.put("firstStand", reservationStand(action).toShortString());
+				this.p43GameTestEvents.set(this.p43GameTestEvents.size() - 1, Map.copyOf(receipt));
+			}
+		}
 	}
 
 	@Override
@@ -1474,7 +1486,21 @@ public final class CrossedTraversalGoal extends Goal {
 					}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-							this.mob, next.position(), next.token())) {
+							this.mob, next.position(), next.token())
+					&& !independentCertifiedFrontWallAction(frontWallPlan, next, now)) {
+				// Annotate the same actual admitted result; never add an admission or search.
+				if (this.p43GameTestTelemetryEnabled && frontWallPlan != null) {
+					for (int i = this.p43GameTestEvents.size() - 1; i >= 0; i--) {
+						Map<String, Object> event = this.p43GameTestEvents.get(i);
+						if ("RESULT".equals(event.get("type")) && "FRONT_WALL".equals(event.get("site"))
+								&& Long.valueOf(world.getServer().getOverworld().getTime()).equals(event.get("serverTick"))) {
+							Map<String, Object> receipt = new HashMap<>(event);
+							receipt.put("sharedRouteYield", true);
+							this.p43GameTestEvents.set(i, Map.copyOf(receipt));
+							break;
+						}
+					}
+				}
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
@@ -2796,6 +2822,26 @@ public final class CrossedTraversalGoal extends Goal {
 					&& action.sourcePos().equals(plan.start().offset(face).up()));
 		this.frontWallStairObservedTarget = this.objective.position();
 		this.frontWallStairObservedAt = now;
+	}
+
+	/** Only a fresh, confirmed, physically local front-wall stair proof may
+	 * replace a source-based broad yield with the exact action conflict test.
+	 * The original planTerrain path still owns atomic reservation and execution. */
+	private boolean independentCertifiedFrontWallAction(TerrainPlan plan, TraversalObjective next, long now) {
+		if (plan == null || this.pendingAction != null || this.lastFreshProbeAt != now
+				|| !this.escalation.isConfirmed() || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !plan.objective().equals(next.position()) || !this.mob.isOnGround()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !plan.start().equals(this.mob.getBlockPos()) || stairSide(plan) == null) { return false; }
+		TerrainAction action = firstMutation(plan);
+		return action != null && action.type() == ActionType.PLACE_STEP
+				&& plan.start().equals(action.sourcePos())
+				&& CrossedTerrainCoordinator.independentCertifiedStairStep(this.mob, action.sourcePos(),
+						action.blockPos(), action.standPos(), next.position(), next.token());
 	}
 
 	private void planTerrain(ServerWorld world, long now) {
@@ -5523,8 +5569,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean tryStartSupportedTreadCenter(ServerWorld world, TraversalObjective next,
 			Path fresh, long now) {
 		if (now < this.nextSupportedTreadCenterAt || this.lastFreshProbeAt != now
-				|| fresh == null || !fresh.reachesTarget() || fresh.getLength() < 2
-				|| fresh.getCurrentNodeIndex() != 0 || fresh.getNode(0).type != PathNodeType.BLOCKED
+				|| fresh == null || fresh.getLength() < 2 || fresh.isFinished()
+				|| fresh.getCurrentNodeIndex() != 0
 				|| this.mob.getNavigation().getCurrentPath() != null
 				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
 				|| this.ownedPath != null && request.crossedNomad$getRequestRevision() != this.ownedRequest) {
@@ -5536,18 +5582,69 @@ public final class CrossedTraversalGoal extends Goal {
 				|| Math.abs(stand.getX() - feet.getX()) + Math.abs(stand.getZ() - feet.getZ()) != 1
 				|| !world.isChunkLoaded(new ChunkPos(feet).toLong())
 				|| !world.getBlockState(feet.down()).isAir()
-				|| !supportedTreadCenterEligible(next) || !certifySupportedTreadCenter(world, stand)) {
+				|| !supportedTreadCenterEligible(next)) {
 			return false;
+		}
+		Direction apronFace = null;
+		BlockPos apronDetour = null;
+		if (fresh.reachesTarget()) {
+			// Preserve the existing rejected complete paid-tread contract.
+			if (fresh.getNode(0).type != PathNodeType.BLOCKED
+					|| !certifySupportedTreadCenter(world, stand, false)) { return false; }
+		} else {
+			// A natural one-rise apron landing can be physically supported while
+			// its floored center still occupies the unsupported neighbouring cell.
+			// The admitted lower partial starts on the real apron, but the wall
+			// planner correctly refuses to build from that unsupported cell.
+			// Settle on this exact support before another ordinary fresh probe;
+			// no synthetic route, extra search, or mutation authorization.
+			if (fresh.getEnd() == null || this.mob.getBuildBlocksAvailable() == 0
+					|| !this.mob.canPillarToReach() || !this.mob.canBuildToReach()
+					|| !PressureSettings.isTerrainTraversalEnabled()
+					|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+					|| highestRemainingPathNodeY(fresh) >= next.position().getY()
+					|| fresh.getEnd().y >= stand.getY()) { return false; }
+			for (Direction face : Direction.Type.HORIZONTAL) {
+				if (feet.offset(face).equals(stand)) { apronFace = face; break; }
+			}
+			apronDetour = fresh.getEnd().getBlockPos().toImmutable();
+			if (!naturalApronCenterGeometry(world, stand, apronFace, apronDetour, next.position())
+					|| !certifySupportedTreadCenter(world, stand, true) || !isSafe(fresh)) { return false; }
 		}
 		stopOwnedPath();
 		this.supportedTreadCenter = new SupportedTreadCenter(next, stand.toImmutable(),
-				request.crossedNomad$getRequestRevision(), now + 16L);
+				request.crossedNomad$getRequestRevision(), now + 16L, apronFace, apronDetour);
 		this.nextSupportedTreadCenterAt = now + 40L;
 		// The admitted search remains counted but is not a mutation authorization.
 		this.lastProbe = TraversalEscalation.Probe.UNKNOWN;
 		resetEscalationEvidence();
 		clearBlockedProbeCadence();
+		if (apronFace != null && groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info("[GroundPursuitDebug] event=NATURAL_APRON_CENTER tick={} mob={} actor={} feet={} stand={} face={} detour={} request={}",
+					now, this.mob.getId(), this.mob.getPos(), feet, stand, apronFace, apronDetour,
+					request.crossedNomad$getRequestRevision());
+		}
 		return tickSupportedTreadCenter(next, now);
+	}
+
+	/** Actual one-rise natural apron, adjacent two-high real wall, and admitted
+	 * lower detour crossing its plane. Recheck while issuing the bounded center. */
+	private boolean naturalApronCenterGeometry(ServerWorld world, BlockPos stand,
+			Direction face, BlockPos detour, BlockPos target) {
+		if (face == null || detour == null || target == null || target.getY() - stand.getY() < 3
+				|| target.getY() - stand.getY() > PressureSettings.getTerrainVerticalPlanRange()
+				|| !CrossedTerrainPlanner.crossesFrontWallPlane(stand, target, face)
+				|| !CrossedTerrainPlanner.crossesFrontWallPlane(stand, detour, face)) { return false; }
+		BlockPos wall = stand.offset(face);
+		BlockPos lower = stand.offset(face.getOpposite()).down(2);
+		for (BlockPos pos : List.of(stand, wall, lower)) {
+			if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) { return false; }
+		}
+		return world.getBlockState(lower).isFullCube(world, lower)
+				&& world.getBlockState(lower.up()).isAir()
+				&& world.getBlockState(stand.down(2)).isFullCube(world, stand.down(2))
+				&& world.getBlockState(wall).isSolidBlock(world, wall)
+				&& world.getBlockState(wall.up()).isSolidBlock(world, wall.up());
 	}
 
 	private boolean supportedTreadCenterEligible(TraversalObjective next) {
@@ -5565,13 +5662,13 @@ public final class CrossedTraversalGoal extends Goal {
 				&& !this.ownedRangedReposition;
 	}
 
-	private boolean certifySupportedTreadCenter(ServerWorld world, BlockPos stand) {
+	private boolean certifySupportedTreadCenter(ServerWorld world, BlockPos stand, boolean naturalApron) {
 		Vec3d center = Vec3d.ofBottomCenter(stand);
 		Box footprint = this.mob.getBoundingBox();
 		if (Math.abs(this.mob.getY() - center.y) > 0.05D
 				|| this.mob.getPos().squaredDistanceTo(center) > 1.0D
 				|| !world.isChunkLoaded(new ChunkPos(stand).toLong())
-				|| !world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				|| world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE) == naturalApron
 				|| !world.getBlockState(stand.down()).isFullCube(world, stand.down())
 				|| !isSafeParkourStand(world, stand) || !overlapsOriginalTerminalSupport(world, stand)) {
 			return false;
@@ -5616,7 +5713,9 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !sameRetainedPillarObjective(center.objective(), next)
 				|| center.objective().position().getSquaredDistance(next.position()) > 4.0D
 				|| !(this.mob.getWorld() instanceof ServerWorld world)
-				|| !certifySupportedTreadCenter(world, center.stand())) {
+				|| !certifySupportedTreadCenter(world, center.stand(), center.apronFace() != null)
+				|| center.apronFace() != null && !naturalApronCenterGeometry(world, center.stand(),
+						center.apronFace(), center.apronDetour(), next.position())) {
 			clearSupportedTreadCenter();
 			return false;
 		}
