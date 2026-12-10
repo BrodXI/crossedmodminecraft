@@ -59,7 +59,7 @@ GOAL = r'''
 
 EXECUTOR = r'''
     String w11LifecycleState() {
-        return "plan=" + (this.plan == null ? "none" : System.identityHashCode(this.plan) + ":" + this.plan.actions())
+        return "plan=" + (this.plan == null ? "none" : W11PerfTelemetry.planId(this.plan) + ":" + this.plan.actions())
             + "|generation=" + this.actionStateGeneration + "|index=" + this.actionIndex
             + "|initialized=" + this.initializedActionIndex + "|claimed=" + this.claimedActionIndex
             + "|ticks=" + this.actionTicks + "/" + this.requiredActionTicks
@@ -81,6 +81,13 @@ OBSERVER = r'''
     private static BufferedWriter lifecycleWriter;
     private static final com.google.gson.Gson LIFECYCLE_JSON = new com.google.gson.Gson();
     private static long lifecycleOrder;
+    // A diagnostic ID is unique for the actual object, not a hash collision.
+    private static final java.util.IdentityHashMap<Object,Long> PLAN_IDS=new java.util.IdentityHashMap<>();
+    private static long nextPlanId;
+    static long planId(Object plan) {
+        return plan==null ? 0L : PLAN_IDS.computeIfAbsent(plan,key->++nextPlanId);
+    }
+
     private static final net.minecraft.util.math.BlockPos[] PAID_STAND = new net.minecraft.util.math.BlockPos[N];
     private static final long[] PAID_ORDER = new long[N];
 
@@ -95,7 +102,7 @@ OBSERVER = r'''
         if (i == null) return;
         Map<String,Object> row = new HashMap<>();
         row.put("order",++lifecycleOrder); row.put("frame",f); row.put("slot",i);
-        row.put("actorUuid",named.getUuidAsString()); row.put("actorId",named.getId());
+        row.put("actorUuid",named.getUuid().toString()); row.put("actorId",named.getId());
         row.put("worldTick",named.getWorld().getTime()); row.put("kind",kind);
         row.put("position",java.util.List.of(named.getX(),named.getY(),named.getZ()));
         row.put("grounded",named.isOnGround()); row.put("detail",detail);
@@ -113,7 +120,7 @@ OBSERVER = r'''
         if (!active || frames >= MATCHED_TICKS || !(actor instanceof NamedCrewCrossedEntity named)) return;
         Integer i = UUID_SLOTS.get(named.getUuid());
         if (i == null) return;
-        lifecycle(actor,"PAID_COMMIT","action="+action+"|payer="+payer.getUuidAsString()
+        lifecycle(actor,"PAID_COMMIT","action="+action+"|payer="+payer.getUuid().toString()
                 +"|payerAfter="+payerAfter+"|committedDebit=1");
         if (action.standPos().getY() > action.sourcePos().getY()) {
             if (PAID_STAND[i]!=null)
@@ -133,8 +140,9 @@ OBSERVER = r'''
         if (stand!=null && named.isOnGround() && Math.abs(named.getY()-stand.getY())<0.05D
                 && named.getBoundingBox().maxX>stand.getX() && named.getBoundingBox().minX<stand.getX()+1
                 && named.getBoundingBox().maxZ>stand.getZ() && named.getBoundingBox().minZ<stand.getZ()+1
-                && named.getWorld().isChunkLoaded(new net.minecraft.util.math.ChunkPos(stand).toLong())
-                && named.getWorld().getBlockState(stand.down()).isOf(net.minecraft.block.Blocks.COBBLESTONE)) {
+                && named.getWorld() instanceof ServerWorld world
+                && world.isChunkLoaded(new net.minecraft.util.math.ChunkPos(stand).toLong())
+                && world.getBlockState(stand.down()).isOf(net.minecraft.block.Blocks.COBBLESTONE)) {
             lifecycleAt(f,named,"PAID_GROUNDED_CONTACT","paidOrder="+PAID_ORDER[i]+"|stand="+stand
                     +"|floored="+named.getBlockPos()+"|"+goal.w11LifecycleState());
             PAID_STAND[i]=null;
@@ -154,16 +162,19 @@ def patches():
     g=once(g,"\tpublic boolean isEscalationConfirmed()",GOAL+"\n\tpublic boolean isEscalationConfirmed()")
     g=once(g,'\t\t// Diagnostic-only receipt of the actual selected mutation, not another planner call.',
         '''        if (result != null) W11PerfTelemetry.lifecycle(this.mob,"CERTIFICATE",
-                "site="+site+"|plan="+System.identityHashCode(result)+"|start="+result.start()
+                "site="+site+"|plan="+W11PerfTelemetry.planId(result)+"|start="+result.start()
                 +"|objective="+result.objective()+"|actions="+result.actions()+"|nodes="+result.expandedNodes());
 \t\t// Diagnostic-only receipt of the actual selected mutation, not another planner call.''')
     g=once(g,'\t\t\t\t\tthis.taskTerrain.clear();\n\t\t\t\t\tdeferTerrainContentionRetry(now);',
-        '''                    W11PerfTelemetry.lifecycle(this.mob,"RESERVATION_DENIED","plan="+System.identityHashCode(plan)+"|action="+action);
+        '''                    W11PerfTelemetry.lifecycle(this.mob,"RESERVATION_DENIED","plan="+W11PerfTelemetry.planId(plan)+"|action="+action);
 \t\t\t\t\tthis.taskTerrain.clear();
 \t\t\t\t\tdeferTerrainContentionRetry(now);''')
     g=once(g,"\t\t\t\tthis.pendingActionPlannedAt = now;",
         '''\t\t\t\tthis.pendingActionPlannedAt = now;
-                W11PerfTelemetry.lifecycle(this.mob,"RESERVED","plan="+System.identityHashCode(plan)+"|action="+action);''')
+                W11PerfTelemetry.lifecycle(this.mob,"RESERVED","plan="+W11PerfTelemetry.planId(plan)+"|action="+action);''')
+    g=once(g,"\t\t\t\t\tthis.probeDeniedUntil = probeRetryAt(now, this.mob.getId());",
+        '''\t\t\t\t\tthis.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
+                    W11PerfTelemetry.lifecycle(this.mob,"PROBE_UNAVAILABLE","retryAt="+this.probeDeniedUntil);''')
     g=once(g,"\t\t\tthis.lastFreshProbeAt = now;",
         '''\t\t\tthis.lastFreshProbeAt = now;
             W11PerfTelemetry.lifecycle(this.mob,"FRESH_PROBE","path="+(fresh==null?"none":
@@ -178,7 +189,7 @@ def patches():
     paths[w.GOAL]=g
     service=w.AI/"CrossedConstructionService.java"
     paths[service]=once(service.read_text(encoding="utf8"),
-        "    "+ "public String debug() { return this.executor.debug(); }" if False else "\tpublic String debug() { return this.executor.debug(); }",
+            "\tpublic String debug() { return this.executor.debug(); }",
         "\tString w11LifecycleState() { return this.executor.w11LifecycleState(); }\n\tpublic String debug() { return this.executor.debug(); }")
     executor=w.AI/"CrossedTerrainActionExecutor.java"
     e=executor.read_text(encoding="utf8")
@@ -193,6 +204,9 @@ def patches():
         '''        boolean denied=this.permit == null || !this.permit.getAsBoolean();
         w11Exec("MUTATION_PERMIT","denied="+denied);
         return denied;''')
+    e=once(e,"\t\t\t\t// A completed/converging corridor can revoke a lease between scheduled",
+        '''                w11Exec("CLAIM_LOST","action="+action);
+\t\t\t\t// A completed/converging corridor can revoke a lease between scheduled''')
     e=once(e,"\t\t\tthis.claimWaitExpiresAt = 0L;\n\t\t\treturn true;",
         '''\t\t\tthis.claimWaitExpiresAt = 0L;
             w11Exec("CLAIM_ACQUIRED","action="+action+"|stand="+reservationStand);
