@@ -752,6 +752,83 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         c.complete();
     }
 
+    /** A genuine two-rise remnant, analogous to a stalled W11 wall actor.
+     * The already-built supports are initial terrain, not counted as new work.
+     * No direct planner/executor calls or injected route/claim/witness. */
+    @GameTest(templateName = ARENA, batchId = "w11_second_rise_autonomous_continuation",
+            tickLimit = 520, required = true)
+    public void namedContinuesFromRealSecondRiseTowardDistantMovingRunner(TestContext c) {
+        for (int x=1;x<=30;x++) for(int z=1;z<=13;z++) {
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for(int y=2;y<=10;y++) c.setBlockState(new BlockPos(x,y,z),Blocks.AIR);
+        }
+        for(int x=8;x<=30;x++)for(int z=2;z<=12;z++)for(int y=2;y<=8;y++)
+            c.setBlockState(new BlockPos(x,y,z),Blocks.STONE);
+        BlockPos first=new BlockPos(7,2,4), second=new BlockPos(7,3,5);
+        c.setBlockState(first,Blocks.COBBLESTONE);c.setBlockState(second,Blocks.COBBLESTONE);
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(24.5,9,9.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,second.up(),player);
+        NamedCrewCrossedEntity follower=spawn(c,new BlockPos(6,2,4),player);
+        NamedCrewCrossedEntity secondFollower=spawn(c,new BlockPos(6,2,6),player);
+        List<NamedCrewCrossedEntity> actors=List.of(builder,follower,secondFollower);
+        var ids=actors.stream().map(NamedCrewCrossedEntity::getUuid).toList();
+        Vec3d[] previous=actors.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
+        int[] initialMaterials=actors.stream().mapToInt(NamedCrewCrossedEntity::getBuildBlocksAvailable).toArray();
+        int[] reached={-1,-1,-1};int[] firstRise={-1,-1,-1,-1,-1};
+        double[] travel={0};Vec3d[] lastPlayer={player.getPos()};
+        final int thirdY=c.getAbsolutePos(second.up(2)).getY(),upperY=c.getAbsolutePos(new BlockPos(8,9,9)).getY();
+        c.assertTrue(NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,builder)
+                && builder.isOnGround() && builder.getBlockPos().equals(c.getAbsolutePos(second.up())),
+                "INVALID_SECOND_RISE no real starting support");
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            player.move(MovementType.SELF,new Vec3d(tick%64<32?0.13:-0.13,-0.08,0));
+            travel[0]+=player.getPos().distanceTo(lastPlayer[0]);lastPlayer[0]=player.getPos();
+            c.assertTrue(player.isOnGround()&&player.isAlive(),"runner lost physical deck");
+            for(int i=0;i<actors.size();i++){
+                var mob=actors.get(i);
+                c.assertTrue(mob.isAlive()&&mob.getUuid().equals(ids.get(i))&&mob.getTarget()==player,
+                        "second-rise actor identity or target changed");
+                c.assertTrue(mob.getPos().distanceTo(previous[i])<=1.15
+                        &&!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
+                        "second-rise nonphysical displacement or collision "+i+" tick="+tick);
+                previous[i]=mob.getPos();
+                var local=c.getRelative(mob.getPos());
+                boolean supported=mob.isOnGround()&&NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob);
+                if(supported&&i==0) for(int k=0;k<firstRise.length;k++)
+                    if(firstRise[k]<0&&mob.getY()>=thirdY+k-.1){
+                        firstRise[k]=tick;
+                        CrossedNomad.LOGGER.info("SECOND_RISE_ADVANCE tick={} height={} pos={} goal={}",tick,k+3,local,mob.getTraversalGoal().getDebugStateKey());
+                    }
+                if(supported&&mob.getY()>=upperY-.1&&local.x>=8&&local.x<=30&&local.z>=2&&local.z<=13
+                        &&mob.squaredDistanceTo(player)<=100&&reached[i]<0) reached[i]=tick;
+            }
+            if(tick%40==0) CrossedNomad.LOGGER.info("SECOND_RISE_TRACE tick={} builder={} runner={} path={} goal={}",tick,
+                    c.getRelative(builder.getPos()),c.getRelative(player.getPos()),builder.getNavigation().getCurrentPath(),
+                    builder.getTraversalGoal().getDebugStateKey());
+            if(reached[0]>=0){
+                int spent=0;for(int i=0;i<actors.size();i++)spent+=initialMaterials[i]-actors.get(i).getBuildBlocksAvailable();
+                int newSupports=0;
+                for(int x=1;x<=30;x++)for(int z=1;z<=13;z++)for(int y=2;y<=8;y++){
+                    BlockPos pos=new BlockPos(x,y,z);
+                    if(!pos.equals(first)&&!pos.equals(second)&&c.getWorld().getBlockState(c.getAbsolutePos(pos)).isOf(Blocks.COBBLESTONE))
+                        newSupports++;
+                }
+                c.assertTrue(spent>=1&&newSupports>=1&&firstRise[0]>=0&&travel[0]>=3,
+                        "second-rise arrival requires real new paid support and moving runner");
+                CrossedNomad.LOGGER.info("SECOND_RISE_PASS tick={} reached={} rises={} spent={} supports={}",tick,
+                        java.util.Arrays.toString(reached),java.util.Arrays.toString(firstRise),spent,newSupports);
+                actors.forEach(NamedCrewCrossedEntity::discard);player.discard();c.complete();
+            }else if(tick>=480){
+                c.throwGameTestException("SECOND_RISE_RED original builder stalled; rises="+java.util.Arrays.toString(firstRise)
+                        +" reached="+java.util.Arrays.toString(reached)+" pos="+c.getRelative(builder.getPos())
+                        +" goal="+builder.getTraversalGoal().getDebugStateKey()+" supports="+lowerCobble(c));
+            }
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
