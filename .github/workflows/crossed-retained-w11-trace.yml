@@ -1,0 +1,30 @@
+name: Crossed retained W11 trace analysis
+on:
+  push:
+    branches: [diag/nomad-w11-transition-20261209]
+    paths: ['tools/cloud64/analyze_retained_w11_trace.py', '.github/workflows/crossed-retained-w11-trace.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: 48443972582
+          github-token: ${{ github.token }}
+          name: crossed-w11-decision-trace
+          path: retained-trace
+      - name: Verify original receipts and analyze all 64 actor timelines
+        run: python3 -u tools/cloud64/analyze_retained_w11_trace.py retained-trace 7e51d31591a6b3e537be37c81dd3d9cfb18876b9
