@@ -544,6 +544,136 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "w11_tread_cancel_lost_support",
+            tickLimit = 100, required = true)
+    public void namedTreadCenterCancelsWhenRealSupportIsLost(TestContext c) {
+        runTreadCancellation(c, "support");
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_tread_cancel_obstruction",
+            tickLimit = 100, required = true)
+    public void namedTreadCenterCancelsWhenSweptBodyIsObstructed(TestContext c) {
+        runTreadCancellation(c, "obstruction");
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_tread_cancel_foreign_move",
+            tickLimit = 100, required = true)
+    public void namedTreadCenterDoesNotOverrideForeignMoveOwner(TestContext c) {
+        runTreadCancellation(c, "owner");
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_tread_cancel_pursuit",
+            tickLimit = 100, required = true)
+    public void namedTreadCenterCancelsWhenLivePursuitChanges(TestContext c) {
+        runTreadCancellation(c, "target");
+    }
+
+    /** Observe the real short-lived command, never inject a route or center witness. */
+    private static boolean treadCenterActive(NamedCrewCrossedEntity mob) {
+        try {
+            var f=mob.getTraversalGoal().getClass().getDeclaredField("supportedTreadCenter");
+            f.setAccessible(true);
+            return f.get(mob.getTraversalGoal())!=null;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Missing tread center observation",e);
+        }
+    }
+
+    private void runTreadCancellation(TestContext c,String reason) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        BlockPos tread=c.getAbsolutePos(new BlockPos(12,3,6));
+        for(int dx=-6;dx<=8;dx++)for(int dz=2;dz<=6;dz++)for(int dy=-1;dy<=5;dy++)
+            c.getWorld().setBlockState(tread.add(dx,dy,dz),Blocks.STONE.getDefaultState());
+        for(int[] cell:new int[][]{{0,-2,1},{0,-1,0},{-1,0,0},{-1,1,1},
+                {0,2,1},{1,3,1},{2,4,1},{3,5,1}})
+            c.getWorld().setBlockState(tread.add(cell[0],cell[1],cell[2]),Blocks.COBBLESTONE.getDefaultState());
+        PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(Vec3d.ofBottomCenter(tread.add(3,6,3)),0,0);
+        runner.setInvulnerable(true);runner.setOnGround(true);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(12,3,6),runner);
+        mob.refreshPositionAndAngles(new Vec3d(tread.getX()+0.626833033,
+                tread.getY(),tread.getZ()+1.2614868748),180,0);
+        var original=mob.getUuid();
+        Path initial=com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob,runner,1);
+        c.assertTrue(initial!=null&&initial.reachesTarget()&&initial.getLength()>1
+                &&initial.getNode(0).getBlockPos().equals(tread)&&initial.getNode(0).type==PathNodeType.BLOCKED
+                &&!CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(mob,initial,mob.getMaximumPlannedDrop())
+                &&NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                "INVALID_TREAD_NEGATIVE initial real rejected route missing "+reason);
+        int[] interrupted={-1};
+        Vec3d[] foreignAim={null};
+        var foreign=new net.minecraft.entity.ai.goal.Goal(){
+            {setControls(java.util.EnumSet.of(Control.MOVE));}
+            @Override public boolean canStart(){return interrupted[0]>=0;}
+            @Override public boolean shouldContinue(){return true;}
+            @Override public boolean shouldRunEveryTick(){return true;}
+            @Override public void start(){
+                mob.getNavigation().stop();
+                foreignAim[0]=mob.getPos();
+            }
+            @Override public void tick(){
+                if(foreignAim[0]!=null)
+                    mob.getMoveControl().moveTo(foreignAim[0].x,foreignAim[0].y,foreignAim[0].z,0.0D);
+            }
+        };
+        PlayerEntity replacement=reason.equals("target")?c.createMockPlayer(GameMode.SURVIVAL):null;
+        if(replacement!=null){
+            replacement.refreshPositionAndAngles(Vec3d.ofBottomCenter(tread.add(5,6,3)),0,0);
+            replacement.setInvulnerable(true);replacement.setOnGround(true);
+        }
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            runner.move(MovementType.SELF,new Vec3d(tick%40<20?0.03:-0.03,-0.08,0));
+            c.assertTrue(mob.isAlive()&&mob.getUuid().equals(original)
+                    &&!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
+                    "INVALID_TREAD_NEGATIVE actor identity or collision "+reason+" tick="+tick);
+            if(interrupted[0]<0){
+                if(!treadCenterActive(mob)){
+                    if(tick>=65)c.throwGameTestException("INVALID_TREAD_NEGATIVE no real active centering "+reason);
+                    return;
+                }
+                c.assertTrue(mob.isOnGround()&&!mob.getBlockPos().equals(tread)
+                        &&NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                        "INVALID_TREAD_NEGATIVE not at supported edge "+reason);
+                interrupted[0]=tick;
+                switch(reason){
+                    case "support" -> c.getWorld().setBlockState(tread.down(),Blocks.AIR.getDefaultState());
+                    case "obstruction" -> {
+                        c.getWorld().setBlockState(tread,Blocks.OAK_FENCE.getDefaultState());
+                        c.assertTrue(!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
+                                "INVALID_TREAD_NEGATIVE obstruction intersects initial body");
+                    }
+                    case "owner" -> GameTestEntityAccess.addGoal(mob,0,foreign);
+                    case "target" -> mob.setTarget(replacement);
+                    default -> throw new IllegalArgumentException(reason);
+                }
+                CrossedNomad.LOGGER.info("TREAD_NEGATIVE_ARMED reason={} tick={} pos={}",reason,tick,mob.getPos());
+                return;
+            }
+            if(tick<interrupted[0]+4)return;
+            c.assertTrue(!treadCenterActive(mob),"TREAD_NEGATIVE_RED stale centering "+reason);
+            var move=(com.branrod.crossednomad.mixin.MoveControlAccessor)mob.getMoveControl();
+            Vec3d center=Vec3d.ofBottomCenter(tread);
+            c.assertTrue(move.crossedNomad$getSpeed()==0.0D
+                    ||move.crossedNomad$getTargetX()!=center.x||move.crossedNomad$getTargetY()!=center.y
+                    ||move.crossedNomad$getTargetZ()!=center.z,
+                    "TREAD_NEGATIVE_RED stale powered tread command "+reason);
+            if(reason.equals("owner")){
+                c.assertTrue(foreignAim[0]!=null&&GameTestEntityAccess.runningMoveGoals(mob).equals(List.of(foreign))
+                        &&move.crossedNomad$getTargetX()==foreignAim[0].x
+                        &&move.crossedNomad$getTargetZ()==foreignAim[0].z,
+                        "TREAD_NEGATIVE_RED foreign MOVE owner displaced");
+            }
+            if(reason.equals("target"))c.assertTrue(mob.getTarget()==replacement,
+                    "TREAD_NEGATIVE_RED old pursuit restored");
+            c.assertTrue(mob.getTraversalGoal().getConstructionStarts()==0
+                    &&mob.getTraversalGoal().getBreachStarts()==0,
+                    "TREAD_NEGATIVE_RED centering created mutation authority "+reason);
+            CrossedNomad.LOGGER.info("TREAD_NEGATIVE_PASS reason={} interrupted={} tick={} pos={}",reason,interrupted[0],tick,mob.getPos());
+            mob.discard();runner.discard();if(replacement!=null)replacement.discard();c.complete();
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
