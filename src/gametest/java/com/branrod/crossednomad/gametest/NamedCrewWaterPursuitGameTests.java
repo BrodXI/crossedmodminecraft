@@ -459,30 +459,76 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
      */
     @GameTest(templateName = ARENA, batchId = "named_water_dry_bank_settling", tickLimit = 220, required = true)
     public void namedDryBankSettlesAfterFullFootprintClearsLip(TestContext c) {
+        // The test server chooses a random world spawn millions of blocks away.
+        // Pin this diagnostic alone to the historical original lip coordinates.
+        // No global server settings or original tests are changed.
+        var world = c.getWorld();
+        BlockPos origin = new BlockPos(36, 71, -7);
+        Vec3d originVector = new Vec3d(origin.getX(), origin.getY(), origin.getZ());
+        c.assertTrue(c.getAbsolute(new BlockPos(0, 0, 0)).getSquaredDistance(origin) > 128.0 * 128.0,
+                "DRY_SETTLE_INVALID fixed diagnostic region overlaps test structures");
+        java.util.List<net.minecraft.util.math.ChunkPos> addedChunks = new java.util.ArrayList<>();
+        Runnable releaseChunks = () -> {
+            for (var chunk : addedChunks) {
+                world.setChunkForced(chunk.x, chunk.z, false);
+            }
+        };
+        try {
+            for (int cx = 2; cx <= 4; cx++) {
+                for (int cz = -1; cz <= 0; cz++) {
+                    var chunk = new net.minecraft.util.math.ChunkPos(cx, cz);
+                    if (!world.getForcedChunks().contains(chunk.toLong())) {
+                        world.setChunkForced(cx, cz, true);
+                        addedChunks.add(chunk);
+                    }
+                    world.getChunk(cx, cz);
+                }
+            }
+            // Recreate the original local arena's air volume in the fixed region.
+            for (int x = 0; x < 32; x++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int y = 0; y < 16; y++) {
+                        world.setBlockState(origin.add(x,y,z), Blocks.AIR.getDefaultState(), 3);
+                    }
+                }
+            }
+            com.branrod.crossednomad.CrossedNomad.LOGGER.info("DRY_SETTLE_FIXED_SITE origin={} chunks={}",origin,addedChunks);
         // Broad local cross-section of the original open bank, with side containment
         // well away from the central pursuit. No artificial narrow corridor.
         for (int x = 1; x <= 30; x++) {
             for (int z = 1; z <= 14; z++) {
-                c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+                world.setBlockState(origin.add(x, 1, z), Blocks.STONE.getDefaultState(), 3);
                 int bottom = x <= 10 ? 2 : x == 11 ? 3 : x == 12 ? 4 : x == 13 ? 5 : 6;
                 for (int y = 2; y <= 5; y++) {
                     boolean wall = x == 1 || z == 1 || z == 14;
-                    c.setBlockState(new BlockPos(x, y, z), wall || y < bottom ? Blocks.STONE : Blocks.WATER);
+                    world.setBlockState(origin.add(x, y, z), (wall || y < bottom ? Blocks.STONE : Blocks.WATER).getDefaultState(), 3);
                 }
             }
         }
         for (int x = 10; x <= 14; x++) {
             int bottom = x - 8;
-            c.assertTrue(c.getBlockState(new BlockPos(x, bottom - 1, 7)).isOf(Blocks.STONE),
+            c.assertTrue(world.getBlockState(origin.add(x, bottom - 1, 7)).isOf(Blocks.STONE),
                     "original ramp floor witness x=" + x);
             for (int y = bottom; y <= 5; y++) {
-                c.assertTrue(c.getBlockState(new BlockPos(x, y, 7)).isOf(Blocks.WATER),
+                c.assertTrue(world.getBlockState(origin.add(x, y, 7)).isOf(Blocks.WATER),
                         "original source water witness x=" + x + " y=" + y);
             }
-            c.assertTrue(c.getBlockState(new BlockPos(x, 6, 7)).isAir(), "clear air above original ramp");
+            c.assertTrue(world.getBlockState(origin.add(x, 6, 7)).isAir(), "clear air above original ramp");
         }
-        PlayerEntity runner = runner(c, new Vec3d(10.5, 4.25, 7.5));
-        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(4.5, 4.25, 7.5));
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(originVector.add(10.5, 4.25, 7.5), 0, 0);
+        runner.setInvulnerable(true);
+        NamedCrewCrossedEntity named = new NamedCrewCrossedEntity(ModEntities.NAMED_CREW_CROSSED, world);
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.refreshPositionAndAngles(originVector.add(4.5, 4.25, 7.5), -90, 0);
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(runner);
+        if (!world.spawnEntity(named)) {
+            named.discard(); runner.discard();
+            c.assertTrue(false, "DRY_SETTLE_INVALID could not spawn actual actor");
+        }
         CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
         int budget = named.getBuildBlocksAvailable();
         Vec3d[] previous = {named.getPos()}, previousRunner = {runner.getPos()};
@@ -495,8 +541,8 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         c.runAtEveryTick(() -> {
             try {
                 int t = ++elapsed[0];
-                Vec3d r = c.getRelative(runner.getPos());
-                Vec3d n = c.getRelative(named.getPos());
+                Vec3d r = runner.getPos().subtract(originVector);
+                Vec3d n = named.getPos().subtract(originVector);
                 // Genuine collision-limited runner displacement, same established
                 // Survival mock-player method as the existing water fixtures.
                 // Begin swimming pursuit before the target crosses the shallow ramp.
@@ -511,7 +557,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 runnerTravel[0] += runnerStep;
                 previousRunner[0] = runner.getPos();
                 c.assertTrue(runnerStep <= 1.1, "runner must move physically");
-                Vec3d prior = c.getRelative(previous[0]);
+                Vec3d prior = previous[0].subtract(originVector);
                 verifyMotion(c, named, previous, budget);
                 c.assertTrue(named.getTarget() == runner && named.isAlive() && runner.isAlive(),
                         "same live Survival target");
@@ -538,7 +584,6 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                         BlockPos source = (BlockPos) shallowLipCall(action, "sourcePos", new Class<?>[0]);
                         standY = (Double) shallowLipCall(executor, "getStandY",
                                 new Class<?>[]{BlockPos.class}, stand);
-                        var world = c.getWorld();
                         Vec3d p = named.getPos();
                         horizontal = Math.hypot(p.x - (stand.getX() + .5), p.z - (stand.getZ() + .5));
                         boolean dryStand = (Boolean) shallowLipCall(executor, "isLiveStandStaticallySafe",
@@ -597,9 +642,9 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 priorVelocity[0] = named.getVelocity();
                 if (t % 10 == 0 || qualifiedAt[0] >= 0 || (runnerLeft[0] && n.x >= 13)) {
                     com.branrod.crossednomad.CrossedNomad.LOGGER.info(
-                            "DRY_SETTLE_TRACE t={} world={} actor={} runner={} wet={} swim={} ground={} collisionH={} collisionV={} velocity={} horizontal={} standY={} claim={} sweep={} fullSupport={} descentClear={} qualified={} renewedLift={} liftCount={} owner={} invalid={} invalidAt={}",
+                            "DRY_SETTLE_TRACE t={} world={} actor={} runner={} wet={} swim={} ground={} collisionH={} collisionV={} velocity={} yaw={} aim=({},{},{}) horizontal={} standY={} claim={} sweep={} fullSupport={} descentClear={} qualified={} renewedLift={} liftCount={} owner={} invalid={} invalidAt={}",
                             t,c.getWorld().getTime(),n,r,wet,swim,named.isOnGround(),named.horizontalCollision,named.verticalCollision,
-                            named.getVelocity(),horizontal,standY,claim,sweep,fullSupport,descentClear,qualified,renewedLift,lifted[0],
+                            named.getVelocity(),named.getYaw(),control.getTargetX(),control.getTargetY(),control.getTargetZ(),horizontal,standY,claim,sweep,fullSupport,descentClear,qualified,renewedLift,lifted[0],
                             goal.getDebugSummary(),shallowLipRead(executor,"lastInvalidation"),shallowLipRead(executor,"lastInvalidationAt"));
                 }
                 if (runnerLeft[0] && actualSwim[0] && n.x >= 14.1 && named.isOnGround() && !wet) {
@@ -612,15 +657,19 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                             + " stand=" + qualifiedStand[0] + " actor=" + n;
                     com.branrod.crossednomad.CrossedNomad.LOGGER.info("DRY_SETTLE_LANDED {}",evidence);
                     c.assertTrue(lifted[0] <= 1, "DRY_SETTLE_RED renewed positive lift after full dry support: " + evidence);
-                    named.discard(); runner.discard(); c.complete();
+                    named.discard(); runner.discard(); releaseChunks.run(); c.complete();
                 }
                 if (t == 200) {
                     c.assertTrue(false, "DRY_SETTLE_INVALID no qualified grounded landing: " + qualifiedAt[0]);
                 }
             } catch (RuntimeException | Error failure) {
-                named.discard(); runner.discard(); throw failure;
+                named.discard(); runner.discard(); releaseChunks.run(); throw failure;
             }
         });
+        } catch (RuntimeException | Error setupFailure) {
+            releaseChunks.run();
+            throw setupFailure;
+        }
     }
 
     private static Object shallowLipCall(Object instance, String name, Class<?>[] parameters, Object... arguments) {
