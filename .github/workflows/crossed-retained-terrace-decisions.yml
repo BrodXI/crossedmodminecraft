@@ -1,0 +1,26 @@
+name: Crossed retained terrace obstruction audit
+on:
+  push:
+    branches: [diag/nomad-terrace-retained-audit-20261209]
+    paths: ['tools/cloud64/audit_retained_terrace_decisions.py', '.github/workflows/crossed-retained-terrace-decisions.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48456030194'
+          github-token: ${{ github.token }}
+          name: crossed-terrace-decision-trace
+          path: retained
+      - name: Verify exact retained geometry, actor trajectories and decisions
+        run: python3 -u tools/cloud64/audit_retained_terrace_decisions.py retained
