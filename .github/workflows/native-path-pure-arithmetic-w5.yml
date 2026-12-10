@@ -1,0 +1,58 @@
+name: Native path classification arithmetic audit
+on:
+  push:
+    branches: [diag/nomad-native-path-pure-arithmetic-20261210-w5]
+    paths: ['.github/workflows/native-path-pure-arithmetic-w5.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Disassemble exact pinned native path classifier, context, and immutable arithmetic
+        env:
+          NATIVE_CLASSPATH_FILE: ${{ runner.temp }}/native-classpath.txt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1e36c26131c765c26db819bb1b6b635fd57fb735
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/native-path-pure-arithmetic-w5.yml
+          cat > "$RUNNER_TEMP/native-classpath.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              rootProject.tasks.register("writeNativeBytecodeClasspath") {
+                  doLast {
+                      new File(System.getenv("NATIVE_CLASSPATH_FILE")).text = rootProject.sourceSets.main.compileClasspath.asPath
+                  }
+              }
+          }
+          GRADLE
+          chmod +x gradlew
+          ./gradlew -I "$RUNNER_TEMP/native-classpath.gradle" writeNativeBytecodeClasspath --no-daemon --console=plain
+          test -s "$NATIVE_CLASSPATH_FILE"
+          cp=$(cat "$NATIVE_CLASSPATH_FILE")
+          mkdir -p evidence
+          for class in PathNodeTypeCache PathContext PathNodeNavigator PathMinHeap PathNode PathNodeMaker; do
+            javap -classpath "$cp" -sysinfo -p -c -s -l "net.minecraft.entity.ai.pathing.$class" > "evidence/$class.javap.txt"
+          done
+          cat evidence/PathNodeTypeCache.javap.txt evidence/PathContext.javap.txt
+          grep -A 90 -E ' calculateDistances\(' evidence/PathNodeNavigator.javap.txt
+          grep -A 75 -E ' (setNodeWeight|shiftUp|shiftDown)\(' evidence/PathMinHeap.javap.txt
+          grep -A 55 -E ' (getDistance|hash|hashCode|equals|getManhattanDistance)\(' evidence/PathNode.javap.txt
+          sha256sum evidence/*.javap.txt
+          echo PINNED_NATIVE_PATH_ARITHMETIC_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-path-pure-arithmetic-w5
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
