@@ -211,10 +211,12 @@ def patches():
         ("holdPositionForTerrainWait();\n\t\tif (this.dynamicObstacleWaitExpiresAt <= 0L) {","obstacle_wait"),
     ]:
         hook='W11PerfTelemetry.phase(this.mob, "'+tag+'", this.actionTicks, this.requiredActionTicks);'
+        expected={"open_drop_centering":2,"obstacle_wait":3}.get(tag,1)
+        w11.check(src.count(anchor)==expected,"Unexpected phase instrumentation anchor: "+tag)
         if tag in ("claim_wait","obstacle_wait"):
-            src=w11.once(src,anchor,hook+"\n        "+anchor)
+            src=src.replace(anchor,hook+"\n        "+anchor)
         else:
-            src=w11.once(src,anchor,anchor+"\n        "+hook)
+            src=src.replace(anchor,anchor+"\n        "+hook)
     src=w11.once(src,"this.lastTerrainTickAt = now;","this.lastTerrainTickAt = now;\n        W11PerfTelemetry.phase(this.mob, \"service_tick_\"+this.mode.name(), this.actionTicks, this.requiredActionTicks);")
     w11.check(src.count("this.actionTicks++;")==5,"Unexpected exact windup increment sites")
     src=src.replace("this.actionTicks++;","W11PerfTelemetry.phase(this.mob, \"windup_advance\", this.actionTicks, this.requiredActionTicks);\n        this.actionTicks++;")
