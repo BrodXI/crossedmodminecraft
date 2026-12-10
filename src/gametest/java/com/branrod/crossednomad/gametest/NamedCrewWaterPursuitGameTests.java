@@ -491,7 +491,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         boolean[] actualSwim = {false}, runnerLeft = {false}, previousQualified = {false};
         Object[] qualifiedPlan = {null};
         BlockPos[] qualifiedStand = {null};
-        double[] runnerTravel = {0}, qualifiedRunnerX = {0};
+        double[] runnerTravel = {0}, qualifiedRunnerTravel = {0};
         c.runAtEveryTick(() -> {
             try {
                 int t = ++elapsed[0];
@@ -571,7 +571,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                                 qualifiedAt[0] = t;
                                 qualifiedPlan[0] = plan;
                                 qualifiedStand[0] = stand;
-                                qualifiedRunnerX[0] = r.x;
+                                qualifiedRunnerTravel[0] = runnerTravel[0];
                             }
                         }
                     }
@@ -604,7 +604,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 }
                 if (runnerLeft[0] && actualSwim[0] && n.x >= 14.1 && named.isOnGround() && !wet) {
                     c.assertTrue(qualifiedAt[0] >= 0 && runnerTravel[0] >= 10.0
-                            && c.getRelative(runner.getPos()).x - qualifiedRunnerX[0] >= .1,
+                            && runnerTravel[0] - qualifiedRunnerTravel[0] >= .1,
                             "DRY_SETTLE_INVALID no qualified owned dry-bank descent or moving runner");
                     String evidence = "qualifiedAt=" + qualifiedAt[0] + " groundedAt=" + t
                             + " renewedLift=" + lifted[0] + " consecutive=" + maxConsecutive[0]
