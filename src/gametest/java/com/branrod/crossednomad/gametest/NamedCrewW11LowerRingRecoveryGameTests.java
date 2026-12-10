@@ -796,6 +796,7 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 "fixture must establish zero material without a donor through the original deadline");
         builder.addCommandTag("crossed_nomad.ground_pursuit_debug");
         builder.addCommandTag("crossed_nomad.terrain_debug");
+        follower.addCommandTag("crossed_nomad.ground_pursuit_debug");
         UUID builderId = builder.getUuid(), followerId = follower.getUuid(), targetId = player.getUuid();
         int material = builder.getBuildBlocksAvailable();
         BlockPos entry = c.getAbsolutePos(new BlockPos(5, 3, 7));
@@ -925,6 +926,50 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         + " completeStairProof=" + proof + " goal=" + goal.getDebugStateKey();
                 CrossedNomad.LOGGER.info("W11_TERRACE_EARLY_PROBE {}", latest[0]);
             }
+            // Read-only sparse probes at fixed physical samples. The production
+            // Goal and its native navigation remain untouched; no route is
+            // installed, no block or permit is written, no recovery is changed.
+            if (tick == 2 || tick == 22 || tick == 80 || tick == 160 || tick == 180
+                    || tick == 200 || tick == 240 || tick == 320 || tick == 400 || tick == 500 || tick == 580) {
+                var followerGoal = follower.getTraversalGoal();
+                var objective = followerGoal.getObjective();
+                Path live = follower.getNavigation().getCurrentPath();
+                Path targetPath = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(follower, player, 1);
+                Path approach = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(follower, entry, 0);
+                BlockPos highest = paidCells.stream().max(java.util.Comparator.comparingInt(BlockPos::getY)).orElse(null);
+                BlockPos top = highest == null || highest.getY() + 2 != upperY ? null
+                        : new BlockPos(wallX, upperY, highest.getZ());
+                Path topPath = top == null ? null
+                        : com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(follower, top, 0);
+                var targetNodes = terracePathCells(targetPath);
+                String route = objective == null ? "none" : com.branrod.crossednomad.util.CrossedTerrainCoordinator
+                        .getSharedRouteDebugSummary(follower, objective.position(), objective.token());
+                boolean yield = objective != null && !targetNodes.isEmpty()
+                        && com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                            follower, objective.position(), objective.token(), targetNodes);
+                boolean ownsLive = false;
+                long ownedRevision = -1L, actualRevision = -1L;
+                try {
+                    var pathField = followerGoal.getClass().getDeclaredField("ownedPath");
+                    var revisionField = followerGoal.getClass().getDeclaredField("ownedRequest");
+                    pathField.setAccessible(true);
+                    revisionField.setAccessible(true);
+                    ownedRevision = revisionField.getLong(followerGoal);
+                    actualRevision = ((com.branrod.crossednomad.util.CrossedNavigationRequest) follower.getNavigation())
+                            .crossedNomad$getRequestRevision();
+                    ownsLive = live != null && pathField.get(followerGoal) == live && ownedRevision == actualRevision;
+                } catch (ReflectiveOperationException ex) {
+                    throw new IllegalStateException("Cannot observe exact follower route ownership", ex);
+                }
+                CrossedNomad.LOGGER.info(
+                        "W11_TERRACE_FOLLOWER tick={} actor={} runner={} paid={} top={} material={} goal={} route={} yield={} ownLive={} revisions={}/{} target={} entry={} topPath={} live={}",
+                        tick, follower.getPos(), player.getPos(), paid[0], top, follower.getBuildBlockBudgetDebugSummary(),
+                        followerGoal.getDebugStateKey(), route, yield, ownsLive, ownedRevision, actualRevision,
+                        terraceFollowerPathReceipt(follower, targetPath, paidCells),
+                        terraceFollowerPathReceipt(follower, approach, paidCells),
+                        terraceFollowerPathReceipt(follower, topPath, paidCells),
+                        terraceFollowerPathReceipt(follower, live, paidCells));
+            }
             if (tick % 20 == 0) CrossedNomad.LOGGER.info(
                     "W11_TERRACE_EARLY_TRACE tick={} builder={} follower={} runner={} apron={} paid={} landings={} upper={} state={}",
                     tick, builder.getPos(), follower.getPos(), player.getPos(), apronAt[0], paid[0],
@@ -953,6 +998,23 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                     + " runner=" + player.getPos() + " lastEarlyProbe=" + latest[0]
                     + " current=" + goal.getDebugStateKey());
         });
+    }
+
+    private static String terraceFollowerPathReceipt(NamedCrewCrossedEntity mob, Path path,
+            java.util.Set<BlockPos> paidCells) {
+        if (path == null) return "null";
+        var cells = terracePathCells(path);
+        int maxY = cells.stream().mapToInt(BlockPos::getY).max().orElse(Integer.MIN_VALUE);
+        long paidContacts = cells.stream().filter(p -> paidCells.contains(p.down())).count();
+        int drop = mob.getMaximumPlannedDrop();
+        return "reaches=" + path.reachesTarget() + ",finished=" + path.isFinished()
+                + ",len=" + path.getLength() + ",index=" + path.getCurrentNodeIndex()
+                + ",end=" + (path.getEnd() == null ? null : path.getEnd().getBlockPos())
+                + ",maxY=" + maxY + ",paidContacts=" + paidContacts
+                + ",ordinaryImmediate=" + CrossedNavigationHelper.isImmediateTerrainSafePath(mob, path, drop)
+                + ",ordinaryEntire=" + CrossedNavigationHelper.isEntireTerrainSafePath(mob, path, drop)
+                + ",namedEntire=" + CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(mob, path, drop)
+                + ",nodes=" + cells;
     }
 
     private static java.util.List<BlockPos> terracePathCells(Path path) {
