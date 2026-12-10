@@ -1,0 +1,41 @@
+name: Retained direction-index BA runtime and raw audit
+on:
+  push:
+    branches: [diag/nomad-direction-pair-ba-retained-20261210]
+    paths: ['.github/workflows/direction-pair-ba-retained.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify exact retained BA artifact; no new physical run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained evidence
+          id=16463887600
+          digest=59a11f8b0a9134ea6f1bdfaed9ecf07c022de8910573219192077b2da2492eb5
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > evidence/artifact.json
+          jq -e --arg digest "sha256:$digest" '.id==16463887600 and .workflow_run.id==48661295612 and .workflow_run.head_sha=="db7eaabc72369f46ec78d4e2cc9dac23b16f410d" and .digest==$digest and .name=="crossed-w11-pair-203" and .expired==false' evidence/artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/ba.zip"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/ba.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/ba.zip" -d retained
+          python3 -u tools/cloud64/audit_direction_ba_retained.py retained evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retained-direction-ba-runtime-and-stacks
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
