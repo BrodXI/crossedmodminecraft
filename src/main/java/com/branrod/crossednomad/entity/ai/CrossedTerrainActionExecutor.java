@@ -589,11 +589,20 @@ final class CrossedTerrainActionExecutor {
 				steeringZ,
 				30.0F,
 				30.0F);
-		this.mob.getMoveControl().moveTo(
-				steeringX,
-				steeringY,
-				steeringZ,
-				WATER_EXIT_SPEED);
+		if (dryShore && steeringPhase == WaterExitSteeringPhase.CROSS_AFTER_ASCENT
+				&& this.actionIndex == this.plan.actions().size() - 1
+				&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl dryExitControl) {
+			// The final dry landing, live sweep and exact claim have already been
+			// certified above. Let vanilla consume the changed horizontal bearing
+			// even if the preceding wet ascent left its controller in JUMPING.
+			dryExitControl.steerOwnedDryExitCrossing(steeringX, steeringY, steeringZ, WATER_EXIT_SPEED);
+		} else {
+			this.mob.getMoveControl().moveTo(
+					steeringX,
+					steeringY,
+					steeringZ,
+					WATER_EXIT_SPEED);
+		}
 		// Only the already-owned, same-height wet segment may reuse the
 		// Named's normal swim thrust. The dry landing and all vertical phases
 		// retain the exact original movement and claim/arrival contracts.
