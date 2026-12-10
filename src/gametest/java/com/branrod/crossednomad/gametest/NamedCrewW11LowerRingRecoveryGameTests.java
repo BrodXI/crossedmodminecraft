@@ -467,6 +467,73 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         }
     }
 
+    /**
+     * Reduced support-boundary witness from the actual lower-ring trace:
+     * the nominal feet cell is unsupported, but a small portion of the
+     * footprint still rests on the preceding paid tread. No injected paths,
+     * mutation leases, planner calls, or movement after the initial spawn.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_supported_tread_boundary_recovery",
+            tickLimit = 200, required = true)
+    public void namedReacquiresStairFromPhysicalSupportBoundary(TestContext c) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        for(int x=7;x<=11;x++){
+            int floor=4+x-7;
+            for(int y=2;y<=floor;y++)c.setBlockState(new BlockPos(x,y,3),Blocks.COBBLESTONE);
+        }
+        for(int x=12;x<=20;x++)for(int z=2;z<=5;z++)for(int y=2;y<=8;y++)
+            c.setBlockState(new BlockPos(x,y,z),Blocks.STONE);
+        PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(16.5,9,3.5)),0,0);
+        runner.setInvulnerable(true);
+        runner.setOnGround(true);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(7,5,3),runner);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(7.5,5,4.2614869)),180,0);
+        var original=mob.getUuid();
+        BlockPos tread=c.getAbsolutePos(new BlockPos(7,5,3));
+        c.assertTrue(mob.getBlockPos().equals(c.getAbsolutePos(new BlockPos(7,5,4)))
+                        && c.getWorld().getBlockState(mob.getBlockPos().down()).isAir()
+                        && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob)
+                        && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
+                "INVALID_TREAD_WITNESS initial physical overlap missing");
+        Path observed=com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob,runner,1);
+        c.assertTrue(observed!=null&&observed.reachesTarget()&&observed.getLength()>1
+                        && !CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(
+                                mob,observed,mob.getMaximumPlannedDrop()),
+                "INVALID_TREAD_WITNESS expected actual rejected reaching route");
+        CrossedNomad.LOGGER.info("TREAD_BOUNDARY_WITNESS actor={} support={} first={} type={} nodes={}",
+                mob.getPos(),tread,observed.getNode(0).getBlockPos(),observed.getNode(0).type,observed.getLength());
+        Vec3d[] last={mob.getPos(),runner.getPos()};
+        double[] travel={0};
+        int[] centered={-1};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            runner.move(MovementType.SELF,new Vec3d(tick%40<20?0.03:-0.03,-0.08,0));
+            travel[0]+=runner.getPos().distanceTo(last[1]);
+            c.assertTrue(mob.isAlive()&&mob.getUuid().equals(original)&&mob.getTarget()==runner
+                    &&runner.isAlive()&&runner.isOnGround()
+                    &&mob.getPos().distanceTo(last[0])<=1.15
+                    &&!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
+                    "INVALID_TREAD_PHYSICS tick="+tick);
+            last[0]=mob.getPos();last[1]=runner.getPos();
+            if(centered[0]<0&&mob.isOnGround()&&mob.getBlockPos().equals(tread)
+                    &&NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob))
+                centered[0]=tick;
+            if(tick%10==0)CrossedNomad.LOGGER.info("TREAD_BOUNDARY_TRACE tick={} pos={} grounded={} centerTick={} goal={}",
+                    tick,c.getRelative(mob.getPos()),mob.isOnGround(),centered[0],mob.getTraversalGoal().getDebugStateKey());
+            if(tick>=30&&mob.isOnGround()&&mob.getY()>=runner.getY()-0.05&&mob.distanceTo(runner)<=6.0){
+                c.assertTrue(centered[0]>=0&&travel[0]>=0.8
+                        &&mob.getTraversalGoal().getConstructionStarts()==0
+                        &&mob.getTraversalGoal().getBreachStarts()==0,
+                        "TREAD_BOUNDARY_INVALID_SUCCESS no natural tread continuation");
+                CrossedNomad.LOGGER.info("TREAD_BOUNDARY_PASS tick={} centerTick={} runnerTravel={}",tick,centered[0],travel[0]);
+                mob.discard();runner.discard();c.complete();return;
+            }
+            if(tick>=170)c.throwGameTestException("TREAD_BOUNDARY_RED centered="+centered[0]+" pos="
+                    +c.getRelative(mob.getPos())+" probes="+mob.getTraversalGoal().getFreshProbeCount());
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
