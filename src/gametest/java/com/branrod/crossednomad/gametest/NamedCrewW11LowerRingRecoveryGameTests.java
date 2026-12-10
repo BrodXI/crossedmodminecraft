@@ -197,6 +197,11 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         for (int z = 2; z <= 12; z++) actors.add(spawn(c, new BlockPos(7, 2, z), player));
         for (int z = 3; z <= 11; z++) actors.add(spawn(c, new BlockPos(6, 2, z), player));
         List<NamedCrewCrossedEntity> crew = List.copyOf(actors);
+        for(int slot=0;slot<crew.size();slot++){
+            crew.get(slot).addCommandTag("crossed_nomad.strict20_trace");
+            crew.get(slot).addCommandTag("crossed_nomad.terrain_debug");
+            CrossedNomad.LOGGER.info("STRICT20_ID slot={} uuid={}",slot,crew.get(slot).getUuid());
+        }
         var ids = crew.stream().map(NamedCrewCrossedEntity::getUuid).toList();
         Vec3d[] previous = crew.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
         int[] upper = new int[crew.size()];
@@ -229,6 +234,15 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                                 .iterator().hasNext(),
                         "crowded Named must not intersect solid geometry: " + i);
                 previous[i] = mob.getPos();
+                if(tick%10==0){
+                    Path route=mob.getNavigation().getCurrentPath();
+                    CrossedNomad.LOGGER.info("STRICT20_TRACE tick={} slot={} pos={} target={} grounded={} material={} path={} node={}/{} end={} reaches={} goal={}",
+                            tick,i,c.getRelative(mob.getPos()),c.getRelative(player.getPos()),mob.isOnGround(),
+                            mob.getBuildBlocksAvailable(),route==null?0:System.identityHashCode(route),
+                            route==null?-1:route.getCurrentNodeIndex(),route==null?-1:route.getLength(),
+                            route==null||route.getEnd()==null?"none":route.getEnd().getBlockPos().subtract(c.getAbsolutePos(BlockPos.ORIGIN)),
+                            route!=null&&route.reachesTarget(),mob.getTraversalGoal().getDebugStateKey());
+                }
                 if (upper[i] < 0 && mob.isOnGround() && mob.getBlockPos().getY() >= upperY
                         && mob.getBlockPos().getX() >= leftX
                         && mob.getBlockPos().getZ() >= minZ && mob.getBlockPos().getZ() <= maxZ) {

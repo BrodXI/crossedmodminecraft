@@ -824,6 +824,11 @@ public final class CrossedTraversalGoal extends Goal {
 							this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 						}
 				if (changed) { this.objectiveAnchor = next; }
+				if(this.pendingAction!=null&&this.mob.getCommandTags().contains("crossed_nomad.strict20_trace")){
+					CrossedNomad.LOGGER.info("STRICT20_DRIFT tick={} uuid={} pos={} next={} changed={} targetDrift={} rejoinDrift={} retainConstruction={} keepPartial={} action={} pendingObjective={} service={}",
+							now,this.mob.getUuid(),this.mob.getPos(),next.position(),changed,targetDrift,rejoinDrift,
+							retainConstruction,keepPartialWalk,this.pendingAction,this.pendingConstructionObjective,service().debug());
+				}
 				cancelTerrainTask("objective-changed-or-target-drift");
 					this.construction.resetFailures();
 					this.breach.resetFailures();
@@ -3461,15 +3466,15 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean terrainContextValid(long now) {
-		if (!PressureSettings.isTerrainTraversalEnabled()) { return false; }
+		if (!PressureSettings.isTerrainTraversalEnabled()) { return strictContextRejection(now,"disabled",null); }
 		if (this.breachEnclosure != null && (this.objective == null
 				|| !this.breachEnclosure.remainsRelevant(this.mob, this.objective.position()))) {
 			return false;
 		}
 		// Expiry and lease loss are observed even when the shared probe budget returns UNKNOWN.
-		if (service().isActive() && !service().isValid(now)) { return false; }
+		if (service().isActive() && !service().isValid(now)) { return strictContextRejection(now,"service-invalid",null); }
 		// The existing budget-wait service supplies its own bounded expiry extension.
-		if (!service().isActive() && now > this.taskExpiresAt) { return false; }
+		if (!service().isActive() && now > this.taskExpiresAt) { return strictContextRejection(now,"expired",null); }
 		if (this.construction.isLanding() || this.breach.isSettling() || this.opening.isCommittedFall()) { return true; }
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
@@ -3488,7 +3493,7 @@ public final class CrossedTraversalGoal extends Goal {
 					|| !this.mob.getWorld().getBlockState(entry.getKey()).equals(entry.getValue())
 						&& (this.pendingAction.type() != ActionType.BREAK
 								|| breachCriticalSnapshotCell(this.pendingAction, entry.getKey()))) {
-				return false;
+				return strictContextRejection(now,"snapshot-mismatch",entry);
 			}
 		}
 		if (this.pendingAction.type() == ActionType.BREAK
@@ -3497,6 +3502,18 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		return true;
+	}
+
+	private boolean strictContextRejection(long now,String why,Map.Entry<BlockPos,BlockState> entry) {
+		if(this.mob.getCommandTags().contains("crossed_nomad.strict20_trace")) {
+			BlockPos pos=entry==null?null:entry.getKey();
+			Object actual=pos!=null&&this.mob.getWorld() instanceof ServerWorld world
+					&&world.isChunkLoaded(new ChunkPos(pos).toLong())?world.getBlockState(pos):"unavailable";
+			CrossedNomad.LOGGER.info("STRICT20_CONTEXT tick={} actor={} uuid={} reason={} mismatch={} expected={} actual={} action={} taskExpires={} service={} goal={}",
+					now,this.mob.getPos(),this.mob.getUuid(),why,pos,entry==null?"none":entry.getValue(),actual,
+					this.pendingAction,this.taskExpiresAt,service().debug(),getDebugStateKey());
+		}
+		return false;
 	}
 
 	private void approachOrExecute(ServerWorld world, long now) {
