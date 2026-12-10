@@ -1,0 +1,62 @@
+name: Equipped adoption clean physical controls
+on:
+  push:
+    branches: [fix/nomad-equipped-clean-integration-worker6-20261210]
+    paths: ['.github/workflows/equipped-clean-integration-controls.yml']
+permissions:
+  contents: read
+jobs:
+  controls:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify exact production delta and original standard suite registration
+        run: |
+          set -euo pipefail
+          test "$(git diff --name-only 59c8c9912956e915bddd0ff7dff53ef4c043004d HEAD -- src/main)" = src/main/java/com/branrod/crossednomad/entity/ai/CrossedTraversalGoal.java
+          git diff --exit-code 92fd36e359f75dc5f4340490b0893c17ad669295 HEAD -- src/main
+          python3 tools/verify_cloud_test_registration.py
+      - name: Java 21 JUnit and remap
+        run: |
+          chmod +x gradlew
+          ./gradlew test remapJar --no-daemon --console=plain --stacktrace
+      - name: Existing independent conflicting construction complete player and foreign owner controls plus standard physical equipped regression
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,pathlib,re
+          p=pathlib.Path("src/gametest/resources/fabric.mod.json")
+          d=json.loads(p.read_text())
+          names=["NamedCrewEquippedStairAdoptionGameTests","NamedCrewReusableStaircaseGameTests","NamedCrewBuiltStepHeightRetentionGameTests","NamedCrewFreshProbeSafetyGameTests"]
+          selected=["com.branrod.crossednomad.gametest."+n for n in names]
+          assert all(n in d["entrypoints"]["fabric-gametest"] for n in selected)
+          d["entrypoints"]["fabric-gametest"]=selected
+          root=pathlib.Path("src/gametest/java/com/branrod/crossednomad/gametest")
+          counts={n:len(re.findall(r"(?m)^\s*@GameTest\b",(root/(n+".java")).read_text())) for n in names}
+          assert counts==dict(zip(names,[1,16,23,6])),counts
+          print("FOCUSED_EQUIPPED_CONTROLS",counts,"total",sum(counts.values()))
+          p.write_text(json.dumps(d))
+          PY
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace 2>&1 | tee /tmp/equipped-controls.log
+          grep -F 'EQUIPPED_STANDARD_ADOPT ' /tmp/equipped-controls.log
+          grep -F 'EQUIPPED_STANDARD_PASS ' /tmp/equipped-controls.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: equipped-clean-controls
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/ci-physical/**
+          if-no-files-found: warn
+          retention-days: 7
