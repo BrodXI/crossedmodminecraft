@@ -27,6 +27,18 @@ import java.util.UUID;
 public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    // Read-only diagnostic across both revisions; the control lacks cadence state.
+    private static Object ringTraceField(Object owner, String name) {
+        try {
+            var field = owner.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            Object value = field.get(owner);
+            return name.equals("cadenceProbeObjective") ? value != null : value;
+        } catch (ReflectiveOperationException e) {
+            return "absent";
+        }
+    }
+
     /** The original four-Named physical clearance fixture also belongs to the focused W11 gate. */
     @GameTest(templateName = ARENA, batchId = "w11_live_pillar_four_named_body_vacancy",
             tickLimit = 300, required = true)
@@ -91,6 +103,23 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 c.assertTrue(!c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015))
                                 .iterator().hasNext(), "Named intersects solid geometry: " + i);
                 previous[i] = mob.getPos();
+                // Diagnostic-only observation; the original fixture, actors and gates are untouched.
+                if (i == 2 || tick % 10 == 0) {
+                    Path tracePath = mob.getNavigation().getCurrentPath();
+                    CrossedNomad.LOGGER.info("W11_RING_TRACE tick={} actor={} pos={} runner={} grounded={} blocks={} pathId={} node={}/{} pathEnd={} reaches={} finished={} nextProbe={} cadenceArmed={} goal={}",
+                            tick, i, mob.getPos().subtract(Vec3d.of(c.getAbsolutePos(BlockPos.ORIGIN))),
+                            player.getPos().subtract(Vec3d.of(c.getAbsolutePos(BlockPos.ORIGIN))),
+                            mob.isOnGround(), mob.getBuildBlocksAvailable(),
+                            tracePath == null ? 0 : System.identityHashCode(tracePath),
+                            tracePath == null ? -1 : tracePath.getCurrentNodeIndex(),
+                            tracePath == null ? -1 : tracePath.getLength(),
+                            tracePath == null || tracePath.getEnd() == null ? "none" : tracePath.getEnd().getBlockPos().subtract(c.getAbsolutePos(BlockPos.ORIGIN)),
+                            tracePath != null && tracePath.reachesTarget(),
+                            tracePath == null || tracePath.isFinished(),
+                            ringTraceField(mob.getTraversalGoal(), "nextProbeAt"),
+                            ringTraceField(mob.getTraversalGoal(), "cadenceProbeObjective"),
+                            mob.getTraversalGoal().getDebugStateKey());
+                }
                 if (mob.getBlockPos().getY() == c.getAbsolutePos(new BlockPos(1, 2, 1)).getY()
                         && mob.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(8, 2, 1)).getX()
                         && mob.getBlockPos().getZ() <= c.getAbsolutePos(new BlockPos(8, 2, 3)).getZ()) {
