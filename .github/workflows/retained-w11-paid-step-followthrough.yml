@@ -1,0 +1,28 @@
+name: Retained W11 paid step followthrough
+on:
+  push:
+    branches: [diag/nomad-w11-paid-step-followthrough-20261210]
+    paths: ['tools/cloud64/audit_w11_paid_step_followthrough.py', '.github/workflows/retained-w11-paid-step-followthrough.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify retained archive and immutable source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16352873392 --jq '.workflow_run.head_sha + " " + .digest' > "$RUNNER_TEMP/w11-receipt"
+          grep -Fx '7e51d31591a6b3e537be37c81dd3d9cfb18876b9 sha256:5fd8d6f907d11c1cf95844b4397df2608b617561366560666e2520004e86c25e' "$RUNNER_TEMP/w11-receipt"
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16352873392/zip > "$RUNNER_TEMP/w11.zip"
+          echo "5fd8d6f907d11c1cf95844b4397df2608b617561366560666e2520004e86c25e  $RUNNER_TEMP/w11.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/w11.zip" -d "$RUNNER_TEMP/w11"
+      - name: Inspect recorded post-payment physical movement and planning
+        run: python3 -u tools/cloud64/audit_w11_paid_step_followthrough.py "$RUNNER_TEMP/w11"
