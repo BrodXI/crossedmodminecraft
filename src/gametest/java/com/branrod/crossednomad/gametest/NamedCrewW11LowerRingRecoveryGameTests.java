@@ -904,6 +904,256 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "w11_terrace_waypoint_support_loss",
+            tickLimit = 650, required = true)
+    public void namedCompletedStairWaypointRetiresOnPaidSupportLoss(TestContext c) {
+        runTerraceWaypointInterruption(c, "support");
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_terrace_waypoint_crown_loss",
+            tickLimit = 650, required = true)
+    public void namedCompletedStairWaypointRetiresOnCrownLoss(TestContext c) {
+        runTerraceWaypointInterruption(c, "crown");
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_terrace_waypoint_target_replaced",
+            tickLimit = 650, required = true)
+    public void namedCompletedStairWaypointRetiresOnReplacementTarget(TestContext c) {
+        runTerraceWaypointInterruption(c, "target");
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_terrace_waypoint_foreign_navigation",
+            tickLimit = 650, required = true)
+    public void namedCompletedStairWaypointPreservesForeignNavigation(TestContext c) {
+        runTerraceWaypointInterruption(c, "owner");
+    }
+
+    /** Observe private ownership receipts without setting fields or running a search. */
+    private static Object readTerraceReceipt(Object owner, String field) {
+        try {
+            var f = owner.getClass().getDeclaredField(field);
+            f.setAccessible(true);
+            return f.get(owner);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("INVALID_TERRACE_INTERRUPTION missing receipt " + field, e);
+        }
+    }
+
+    private void runTerraceWaypointInterruption(TestContext c, String reason) {
+        // The positive fixture is unchanged. Independently reproduce its
+        // geometry, original actors, moving runner, and real budget policy.
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 12; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int z = 4; z <= 13; z++) c.setBlockState(new BlockPos(5, 2, z), Blocks.STONE);
+        for (int x = 6; x <= 30; x++) for (int z = 4; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(18.5, 9, 7.5)), 0, 0);
+        runner.setInvulnerable(true);
+        runner.setOnGround(true);
+        var builder = spawn(c, new BlockPos(4, 2, 7), runner);
+        var follower = spawn(c, new BlockPos(2, 2, 3), runner);
+        UUID builderId = builder.getUuid(), followerId = follower.getUuid(), runnerId = runner.getUuid();
+        var config = com.branrod.crossednomad.config.ConfigManager.get().terrainTraversal;
+        int recovery = config.buildBudgetRecoveryTicks;
+        try {
+            config.buildBudgetRecoveryTicks = Math.max(recovery, 1200);
+            while (follower.consumeBuildBlock()) {}
+        } finally {
+            config.buildBudgetRecoveryTicks = recovery;
+        }
+        long due = follower.getNextBuildBlockRecoveryTick();
+        c.assertTrue(due > c.getWorld().getTime() + 650L && !follower.hasConstructionMaterial(),
+                "INVALID_TERRACE_INTERRUPTION zero-material setup " + reason);
+        int initialMaterial = builder.getBuildBlocksAvailable();
+        int upperY = c.getAbsolutePos(new BlockPos(6, 9, 7)).getY();
+        double minX = c.getAbsolute(new Vec3d(18.5, 9, 7.5)).x;
+        double maxX = c.getAbsolute(new Vec3d(29.25, 9, 7.5)).x;
+        var goal = follower.getTraversalGoal();
+        var request = (com.branrod.crossednomad.util.CrossedNavigationRequest) follower.getNavigation();
+        Vec3d[] previous = {builder.getPos(), follower.getPos(), runner.getPos()};
+        int[] direction = {1}, armedAt = {-1}, foreignAt = {-1}, spent = {0}, builderUpper = {-1};
+        long[] oldRequest = {-1}, foreignRevision = {-1};
+        Path[] oldPath = {null}, foreignPath = {null};
+        BlockPos[] removed = {null}, foreignDestination = {null};
+        PlayerEntity[] replacement = {null};
+        Vec3d[] foreignStart = {null};
+        var paid = new java.util.HashSet<BlockPos>();
+        var builderContacts = new java.util.HashSet<BlockPos>();
+        builder.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        follower.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        var foreign = new net.minecraft.entity.ai.goal.Goal() {
+            { setControls(java.util.EnumSet.of(Control.MOVE)); }
+            @Override public boolean canStart() { return armedAt[0] >= 0; }
+            @Override public boolean shouldContinue() { return true; }
+            @Override public boolean shouldRunEveryTick() { return true; }
+            @Override public void start() {
+                // A genuine competing scheduler MOVE goal, not an injected
+                // Path or owner field. Only this adversarial command searches.
+                foreignStart[0] = follower.getPos();
+                Vec3d aim = Vec3d.ofBottomCenter(foreignDestination[0]);
+                boolean started = follower.getNavigation().startMovingTo(aim.x, aim.y, aim.z, 1.0D);
+                foreignPath[0] = follower.getNavigation().getCurrentPath();
+                foreignRevision[0] = request.crossedNomad$getRequestRevision();
+                foreignAt[0] = (int)c.getTick();
+                c.assertTrue(started && foreignPath[0] != null && foreignPath[0].reachesTarget()
+                                && !foreignPath[0].isFinished() && foreignPath[0].getEnd() != null
+                                && foreignPath[0].getEnd().getBlockPos().equals(foreignDestination[0])
+                                && foreignRevision[0] != oldRequest[0] && foreignPath[0] != oldPath[0],
+                        "INVALID_TERRACE_INTERRUPTION no genuine foreign native request");
+                CrossedNomad.LOGGER.info("W11_TERRACE_INTERRUPT_FOREIGN tick={} oldRequest={} request={} destination={} nodes={}",
+                        foreignAt[0], oldRequest[0], foreignRevision[0], foreignDestination[0], foreignPath[0].getLength());
+            }
+        };
+
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            if (runner.getX() >= maxX) direction[0] = -1;
+            else if (runner.getX() <= minX) direction[0] = 1;
+            runner.move(MovementType.SELF, new Vec3d(.275D * direction[0], -.08D, 0));
+            double runnerStep = runner.getPos().distanceTo(previous[2]);
+            c.assertTrue(runner.isAlive() && runner.getUuid().equals(runnerId) && runner.isOnGround()
+                            && runnerStep >= .20D && runnerStep <= .276D,
+                    "INVALID_TERRACE_INTERRUPTION original runner stopped " + reason);
+            previous[2] = runner.getPos();
+            var actors = List.of(builder, follower);
+            for (int i = 0; i < actors.size(); i++) {
+                var actor = actors.get(i);
+                c.assertTrue(actor.isAlive() && actor.getUuid().equals(i == 0 ? builderId : followerId)
+                                && actor.getPos().distanceTo(previous[i]) <= 1.15D
+                                && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, actor),
+                        (armedAt[0] < 0 ? "INVALID" : "RED") + "_TERRACE_INTERRUPTION unsafe actor " + reason + " tick=" + tick);
+                previous[i] = actor.getPos();
+            }
+            c.assertTrue(follower.getBuildBlocksAvailable() == 0 && !follower.hasConstructionMaterial()
+                            && follower.getNextBuildBlockRecoveryTick() == due && c.getWorld().getTime() < due,
+                    "INVALID_TERRACE_INTERRUPTION material policy lost " + reason);
+            c.assertTrue(builder.getTarget() == runner && follower.getTarget() == (replacement[0] == null ? runner : replacement[0]),
+                    (armedAt[0] < 0 ? "INVALID" : "RED") + "_TERRACE_INTERRUPTION live target changed " + reason);
+            if (builder.isOnGround() && builder.getBlockY() >= upperY && builderUpper[0] < 0) builderUpper[0] = tick;
+            if (armedAt[0] < 0) {
+                int used = initialMaterial - builder.getBuildBlocksAvailable();
+                if (used != spent[0]) {
+                    paid.clear();
+                    for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) for (int y = 2; y <= 9; y++) {
+                        BlockPos cell = c.getAbsolutePos(new BlockPos(x, y, z));
+                        if (c.getWorld().getBlockState(cell).isOf(Blocks.COBBLESTONE)) paid.add(cell);
+                    }
+                    c.assertTrue(paid.size() == used, "INVALID_TERRACE_INTERRUPTION unpaid support " + reason);
+                    spent[0] = used;
+                }
+                if (builder.isOnGround() && paid.contains(builder.getBlockPos().down())
+                        && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, builder))
+                    builderContacts.add(builder.getBlockPos().down());
+                Object waypoint = readTerraceReceipt(goal, "completedStairApproach");
+                if (waypoint == null) {
+                    if (tick >= 600) c.throwGameTestException("INVALID_TERRACE_INTERRUPTION no autonomous waypoint " + reason);
+                    return;
+                }
+                var top = (com.branrod.crossednomad.util.CrossedTerrainCoordinator.CompletedStairTop)
+                        readTerraceReceipt(waypoint, "top");
+                Path path = (Path)readTerraceReceipt(waypoint, "path");
+                long revision = (Long)readTerraceReceipt(waypoint, "request");
+                // Do not remove a block under either actor. Wait for the
+                // actual builder to clear the crown, while the follower's
+                // independently certified unfinished route is still owned.
+                BlockPos loss = reason.equals("crown") ? top.stand().down() : top.support();
+                if (builder.getPos().squaredDistanceTo(Vec3d.ofCenter(loss)) < 4.0D
+                        || follower.getPos().squaredDistanceTo(Vec3d.ofCenter(loss)) < 16.0D) return;
+                c.assertTrue(builderUpper[0] >= 0 && spent[0] >= 2 && builderContacts.containsAll(paid)
+                                && paid.contains(top.support())
+                                && c.getWorld().getBlockState(top.support()).isOf(Blocks.COBBLESTONE)
+                                && follower.isOnGround() && goal.getObjective().target() == runner
+                                && readTerraceReceipt(readTerraceReceipt(waypoint, "objective"), "target") == runner
+                                && path != null && path == follower.getNavigation().getCurrentPath()
+                                && path == readTerraceReceipt(goal, "ownedPath")
+                                && revision == (Long)readTerraceReceipt(goal, "ownedRequest")
+                                && revision == request.crossedNomad$getRequestRevision()
+                                && path.reachesTarget() && !path.isFinished() && path.getEnd() != null
+                                && path.getEnd().getBlockPos().equals(top.stand())
+                                && path.getLength() > 2
+                                && path.getNode(path.getLength() - 2).getBlockPos().equals(top.support().up())
+                                && CrossedNavigationHelper.isEntireTerrainSafePath(follower, path, follower.getMaximumPlannedDrop())
+                                && readTerraceReceipt(goal, "pendingAction") == null
+                                && !(Boolean)readTerraceReceipt(goal, "plannedRouteReserved")
+                                && "USABLE".equals(String.valueOf(readTerraceReceipt(goal, "lastProbe")))
+                                && goal.getConstructionStarts() == 0 && goal.getBreachStarts() == 0,
+                        "INVALID_TERRACE_INTERRUPTION not a live owned paid-stair waypoint " + reason);
+                oldPath[0] = path; oldRequest[0] = revision; armedAt[0] = tick;
+                CrossedNomad.LOGGER.info("W11_TERRACE_INTERRUPT_WITNESS reason={} tick={} id={} target={} request={} paid={} support={} exit={} nodes={} actor={} builderUpper={}",
+                        reason, tick, followerId, runnerId, revision, spent[0], top.support(), top.stand(), path.getLength(), follower.getPos(), builderUpper[0]);
+                switch (reason) {
+                    case "support", "crown" -> {
+                        removed[0] = loss;
+                        c.assertTrue(c.getWorld().getBlockState(loss).isSolidBlock(c.getWorld(), loss),
+                                "INVALID_TERRACE_INTERRUPTION loss cell was not solid");
+                        c.getWorld().setBlockState(loss, Blocks.AIR.getDefaultState());
+                        c.assertTrue(c.getWorld().getBlockState(loss).isAir(),
+                                "INVALID_TERRACE_INTERRUPTION loss did not occur");
+                    }
+                    case "target" -> {
+                        replacement[0] = c.createMockPlayer(GameMode.SURVIVAL);
+                        replacement[0].refreshPositionAndAngles(c.getAbsolute(new Vec3d(10.5, 2, 2.5)), 0, 0);
+                        replacement[0].setInvulnerable(true);
+                        replacement[0].setOnGround(true);
+                        follower.setTarget(replacement[0]);
+                        c.assertTrue(follower.getTarget() == replacement[0] && replacement[0].isAlive()
+                                        && !replacement[0].getUuid().equals(runnerId),
+                                "INVALID_TERRACE_INTERRUPTION replacement not live");
+                    }
+                    case "owner" -> {
+                        BlockPos lower = c.getAbsolutePos(new BlockPos(1, 2, 2));
+                        int x = Math.min(lower.getX() + 28, follower.getBlockX() + 4);
+                        foreignDestination[0] = new BlockPos(x, lower.getY(), lower.getZ());
+                        GameTestEntityAccess.addGoal(follower, 0, foreign);
+                    }
+                    default -> throw new IllegalArgumentException(reason);
+                }
+                return;
+            }
+            if (replacement[0] != null) {
+                replacement[0].move(MovementType.SELF, new Vec3d(.10D, -.08D, 0));
+                c.assertTrue(replacement[0].isAlive() && replacement[0].isOnGround(),
+                        "INVALID_TERRACE_INTERRUPTION replacement lost support");
+            }
+            if (reason.equals("owner") && foreignAt[0] < 0) {
+                if (tick >= armedAt[0] + 6) c.throwGameTestException("INVALID_TERRACE_INTERRUPTION foreign goal never started");
+                return;
+            }
+            int interventionAt = reason.equals("owner") ? foreignAt[0] : armedAt[0];
+            if (tick < interventionAt + 4) return;
+            c.assertTrue(readTerraceReceipt(goal, "completedStairApproach") == null
+                            && follower.getNavigation().getCurrentPath() != oldPath[0],
+                    "RED_TERRACE_INTERRUPTION stale waypoint " + reason);
+            c.assertTrue(goal.getConstructionStarts() == 0 && goal.getBreachStarts() == 0
+                            && follower.getBuildBlocksAvailable() == 0
+                            && builder.getBuildBlocksAvailable() == initialMaterial - spent[0],
+                    "RED_TERRACE_INTERRUPTION mutation after interruption " + reason);
+            if (removed[0] != null) c.assertTrue(c.getWorld().getBlockState(removed[0]).isAir(),
+                    "RED_TERRACE_INTERRUPTION lost cell was rebuilt " + reason);
+            if (reason.equals("owner")) {
+                c.assertTrue(GameTestEntityAccess.runningMoveGoals(follower).equals(List.of(foreign))
+                                && follower.getNavigation().getCurrentPath() == foreignPath[0]
+                                && request.crossedNomad$getRequestRevision() == foreignRevision[0],
+                        "RED_TERRACE_INTERRUPTION foreign exact request displaced");
+            }
+            if (tick < interventionAt + 10) return;
+            if (reason.equals("owner")) c.assertTrue(follower.getPos().squaredDistanceTo(foreignStart[0]) > .04D,
+                    "INVALID_TERRACE_INTERRUPTION no physical foreign movement");
+            c.assertTrue(follower.isOnGround() && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, follower),
+                    "RED_TERRACE_INTERRUPTION follower did not remain supported " + reason);
+            CrossedNomad.LOGGER.info("W11_TERRACE_INTERRUPT_PASS reason={} armed={} tick={} oldRequest={} liveRequest={} actor={} material={}",
+                    reason, armedAt[0], tick, oldRequest[0], request.crossedNomad$getRequestRevision(),
+                    follower.getPos(), follower.getBuildBlocksAvailable());
+            builder.discard(); follower.discard(); runner.discard();
+            if (replacement[0] != null) replacement[0].discard();
+            c.complete();
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
