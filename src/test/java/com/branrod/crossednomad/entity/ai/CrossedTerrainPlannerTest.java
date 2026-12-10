@@ -2751,6 +2751,29 @@ final class CrossedTerrainPlannerTest {
 	}
 
 	@Test
+	void sameLevelTurningTunnelRequiresCompleteAuthorizedContinuation() {
+		GridTerrain terrain = new GridTerrain();
+		BlockPos start = pos(0, 1, 0);
+		BlockPos objective = pos(12, 1, 4);
+		terrain.flatArea(0, 6, 0, 0, 1);
+		terrain.flatArea(6, 6, 0, 4, 1);
+		terrain.flatArea(6, 12, 4, 4, 1);
+		for (int x = 1; x <= 5; x++) {
+			terrain.put(pos(x, 2, 0), WEAK);
+			terrain.put(pos(x, 3, 0), UNBREAKABLE);
+		}
+		Capabilities caps = breachOnly(16, 3, 512, 48);
+		TerrainPlan stage = requirePlan(terrain, start, objective, caps);
+		assertTrue(stage.breaks() > 0 && !stage.reachesGoal());
+		assertTrue(stage.actions().stream().filter(action -> action.type() == ActionType.BREAK)
+				.allMatch(action -> action.blockPos().getY() == 2 && action.blockPos().getZ() == 0),
+				"only necessary head clearance can authorize the local stage");
+		terrain.wall(pos(6, 1, 2), UNBREAKABLE);
+		assertTrue(CrossedTerrainPlanner.findPlan(terrain, start, objective, caps).isEmpty(),
+				"protected continuation must reject every upstream facade mutation");
+	}
+
+	@Test
 	void protectedBlockBeyondTheLocalTunnelStageRejectsAllFacadeDamage() {
 		GridTerrain terrain = new GridTerrain();
 		BlockPos start = pos(0, 1, 0);

@@ -3212,9 +3212,8 @@ final class CrossedTerrainPlanner {
 			return false;
 		}
 
-		// Axis-ordered routes are intentionally sufficient here. Construction has
-		// broader detour proofs; excavation should not open one facade and then
-		// justify it with an unrelated distant route around the structure.
+		// Try the cheapest axis-ordered proofs first. Excavation must not open
+		// one facade and justify it with an unrelated distant bypass.
 		long dx = (long) objective.getX() - node.feet().getX();
 		long dz = (long) objective.getZ() - node.feet().getZ();
 		if (exceedsManhattanHorizon(dx, dz, horizon)) {
@@ -3325,6 +3324,32 @@ final class CrossedTerrainPlanner {
 			}
 		}
 
+		// A same-level tunnel may have a genuine intermediate turn even when
+		// both axis-ordered continuations are blocked. Search only monotonic
+		// two-turn routes of the SAME Manhattan length, using the existing
+		// shared verification budget and exact excavation proof. No unrelated
+		// detours, additional mutations, or expanded planning horizons.
+		if (requiredRise == 0 && requiredDrop == 0 && node.feet().getY() == objective.getY()
+				&& dx != 0L && dz != 0L && verificationBudget.hasRemaining()) {
+			for (boolean splitX : new boolean[]{true, false}) {
+				long length = Math.abs(splitX ? dx : dz);
+				long other = Math.abs(splitX ? dz : dx);
+				Direction axis = splitX ? (dx > 0 ? Direction.EAST : Direction.WEST)
+						: (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+				Direction cross = splitX ? (dz > 0 ? Direction.SOUTH : Direction.NORTH)
+						: (dx > 0 ? Direction.EAST : Direction.WEST);
+				for (long split = 1; split < length && verificationBudget.hasRemaining(); split++) {
+					List<Direction> route = new ArrayList<>((int)(length + other));
+					appendSteps(route, axis, split, horizon);
+					appendSteps(route, cross, other, horizon);
+					appendSteps(route, axis, length - split, horizon);
+					if (probeExcavationContinuation(terrain, node, objective, capabilities, route,
+							0, false, forbiddenActions, verificationBudget)) {
+						return true;
+					}
+				}
+			}
+		}
 		return false;
 	}
 
