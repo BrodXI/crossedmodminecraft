@@ -1068,6 +1068,458 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         } catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
     }
 
+    /**
+     * Reduced physical terrace witness: the retained exterior component has a
+     * natural one-rise apron before a six-rise discontinuity to the crown.
+     * Start on the original lower ground, not on an injected paid perch.
+     * This separate arena does not modify the archived 64-actor terrace.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_terrace_early_supported_approach",
+            tickLimit = 650, required = true)
+    public void namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 12; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        // Continuous natural apron, one real rise from the lower exterior.
+        // Its crown-facing edge still needs six physical rises to the deck.
+        for (int z = 4; z <= 13; z++) c.setBlockState(new BlockPos(5, 2, z), Blocks.STONE);
+        for (int x = 6; x <= 30; x++) for (int z = 4; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(18.5, 9, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(4, 2, 7), player);
+        NamedCrewCrossedEntity follower = spawn(c, new BlockPos(2, 2, 3), player);
+        // Use the real renewable-budget policy to schedule exhaustion beyond
+        // the observation horizon, not AI disabling, per-tick drains, or field
+        // injection. Restore the config immediately: only the follower's
+        // legitimately scheduled recovery timestamp survives setup.
+        var terrainConfig = com.branrod.crossednomad.config.ConfigManager.get().terrainTraversal;
+        int originalRecoveryTicks = terrainConfig.buildBudgetRecoveryTicks;
+        try {
+            terrainConfig.buildBudgetRecoveryTicks = Math.max(originalRecoveryTicks, 1200);
+            while (follower.consumeBuildBlock()) {}
+        } finally {
+            terrainConfig.buildBudgetRecoveryTicks = originalRecoveryTicks;
+        }
+        long followerRecoveryDue = follower.getNextBuildBlockRecoveryTick();
+        c.assertTrue(follower.getBuildBlocksAvailable() == 0 && !follower.hasConstructionMaterial()
+                        && followerRecoveryDue > c.getWorld().getTime() + 650L,
+                "fixture must establish zero material without a donor through the original deadline");
+        builder.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        follower.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        UUID builderId = builder.getUuid(), followerId = follower.getUuid(), targetId = player.getUuid();
+        int material = builder.getBuildBlocksAvailable();
+        BlockPos entry = c.getAbsolutePos(new BlockPos(5, 3, 7));
+        int upperY = c.getAbsolutePos(new BlockPos(6, 9, 7)).getY();
+        int wallX = c.getAbsolutePos(new BlockPos(6, 9, 7)).getX();
+        int minZ = c.getAbsolutePos(new BlockPos(6, 9, 4)).getZ();
+        int maxZ = c.getAbsolutePos(new BlockPos(6, 9, 13)).getZ();
+        double minX = c.getAbsolute(new Vec3d(18.5, 9, 7.5)).x;
+        double maxX = c.getAbsolute(new Vec3d(29.25, 9, 7.5)).x;
+        Vec3d[] previous = {builder.getPos(), follower.getPos(), player.getPos()};
+        double[] travel = {0.0D};
+        int[] direction = {1}, apronAt = {-1}, firstPaidAt = {-1}, firstLandingAt = {-1};
+        int[] upper = {-1, -1}, paid = {0};
+        var paidCells = new java.util.HashSet<BlockPos>();
+        var landedCells = new java.util.HashSet<BlockPos>();
+        var followerLandings = new java.util.HashSet<BlockPos>();
+
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            if (player.getX() >= maxX) direction[0] = -1;
+            else if (player.getX() <= minX) direction[0] = 1;
+            // Match the early terrace runner's approximately .27 block/tick
+            // forward travel, continuously from the first AI tick.
+            player.move(MovementType.SELF, new Vec3d(.275D * direction[0], -.08D, 0));
+            double runnerStep = player.getPos().distanceTo(previous[2]);
+            c.assertTrue(player.isAlive() && player.getUuid().equals(targetId) && player.isOnGround()
+                            && runnerStep >= .20D && runnerStep <= .276D,
+                    "runner must remain the same physically moving supported Survival target");
+            travel[0] += runnerStep;
+            previous[2] = player.getPos();
+
+            var actors = List.of(builder, follower);
+            for (int i = 0; i < actors.size(); i++) {
+                var mob = actors.get(i);
+                c.assertTrue(mob.isAlive() && mob.getUuid().equals(i == 0 ? builderId : followerId)
+                                && mob.getTarget() == player, "original actor/target identity changed: " + i);
+                c.assertTrue(mob.getPos().distanceTo(previous[i]) <= 1.15D,
+                        "nonphysical actor displacement: " + i);
+                c.assertTrue(!c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(.015D))
+                                .iterator().hasNext(), "actor intersects terrain: " + i);
+                previous[i] = mob.getPos();
+                if (mob.isOnGround() && mob.getBlockY() >= upperY && mob.getBlockX() >= wallX
+                        && mob.getBlockZ() >= minZ && mob.getBlockZ() <= maxZ && upper[i] < 0) upper[i] = tick;
+            }
+            c.assertTrue(follower.getBuildBlocksAvailable() == 0 && !follower.hasConstructionMaterial()
+                            && follower.getNextBuildBlockRecoveryTick() == followerRecoveryDue
+                            && c.getWorld().getTime() < followerRecoveryDue,
+                    "original follower must remain legitimately material-empty, without a donor or due refill");
+
+            int spent = material - builder.getBuildBlocksAvailable();
+            if (spent != paid[0]) {
+                paidCells.clear();
+                for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) for (int y = 2; y <= 9; y++) {
+                    BlockPos cell = c.getAbsolutePos(new BlockPos(x, y, z));
+                    if (c.getWorld().getBlockState(cell).isOf(Blocks.COBBLESTONE)) paidCells.add(cell);
+                }
+                c.assertTrue(paidCells.size() == spent, "actual support count must match paid material");
+                paid[0] = spent;
+                if (spent > 0 && firstPaidAt[0] < 0) firstPaidAt[0] = tick;
+            }
+            // Count only actual grounded foot contact with live, paid cobble.
+            // No observer navigation searches, planner calls, or commands.
+            for (int i = 0; i < actors.size(); i++) {
+                var mob = actors.get(i);
+                BlockPos support = mob.getBlockPos().down();
+                if (mob.isOnGround() && paidCells.contains(support)
+                        && c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE)
+                        && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, mob)) {
+                    var contacts = i == 0 ? landedCells : followerLandings;
+                    if (contacts.add(support.toImmutable())) CrossedNomad.LOGGER.info(
+                            "W11_TERRACE_PAID_CONTACT tick={} actor={} id={} support={} material={}",
+                            tick, i, mob.getUuid(), support, mob.getBuildBlocksAvailable());
+                    if (i == 0 && firstLandingAt[0] < 0) firstLandingAt[0] = tick;
+                }
+            }
+            boolean onNaturalApron = builder.isOnGround() && builder.getBlockX() == entry.getX()
+                    && builder.getBlockY() == entry.getY() && builder.getBlockZ() >= minZ
+                    && builder.getBlockZ() <= maxZ && c.getWorld().getBlockState(builder.getBlockPos().down()).isOf(Blocks.STONE);
+            if (onNaturalApron && apronAt[0] < 0) apronAt[0] = tick;
+
+            if (tick % 20 == 0) CrossedNomad.LOGGER.info(
+                    "W11_TERRACE_EARLY_TRACE tick={} builder={} follower={} runner={} apron={} paid={} builderLandings={} followerLandings={} upper={} builderState={} followerState={}",
+                    tick, builder.getPos(), follower.getPos(), player.getPos(), apronAt[0], paid[0],
+                    landedCells, followerLandings, java.util.Arrays.toString(upper),
+                    builder.getTraversalGoal().getDebugStateKey(), follower.getTraversalGoal().getDebugStateKey());
+            if (upper[0] >= 0 && upper[1] >= 0 && builder.squaredDistanceTo(player) <= 100.0D) {
+                c.assertTrue(paid[0] > 0 && landedCells.size() >= 2 && followerLandings.size() >= 2
+                                && landedCells.containsAll(paidCells) && followerLandings.containsAll(paidCells),
+                        "both original actors must physically land on every actual paid support");
+                c.assertTrue(travel[0] > 5.0D, "runner must have moved continuously during ascent");
+                CrossedNomad.LOGGER.info(
+                        "W11_TERRACE_EARLY_PASS apron={} firstPaid={} firstLanding={} upper={} paid={} builderContacts={} followerContacts={} followerMaterial={} travel={}",
+                        apronAt[0], firstPaidAt[0], firstLandingAt[0], java.util.Arrays.toString(upper),
+                        paid[0], landedCells.size(), followerLandings.size(), follower.getBuildBlocksAvailable(), travel[0]);
+                builder.discard(); follower.discard(); player.discard(); c.complete();
+                return;
+            }
+            if (tick >= 600) c.throwGameTestException(
+                    "W11_TERRACE_EARLY_ASCENT_RED apron=" + apronAt[0] + " firstPaid=" + firstPaidAt[0]
+                    + " firstLanding=" + firstLandingAt[0] + " recoveryDue=" + followerRecoveryDue
+                    + " paid=" + paid[0] + " builderContacts=" + landedCells.size()
+                    + " followerContacts=" + followerLandings.size() + " upper=" + java.util.Arrays.toString(upper)
+                    + " builder=" + builder.getPos() + " follower=" + follower.getPos()
+                    + " runner=" + player.getPos() + " followerState=" + follower.getTraversalGoal().getDebugStateKey());
+        });
+    }
+
+
+    /**
+     * A real one-wide supported hallway and a single stone head obstruction.
+     * The front actor has first access to the obstruction, and both actors
+     * pursue the same walking Survival player across real block boundaries.
+     * Counters are observed only: no injected path, velocity, task or yield.
+     */
+    @GameTest(templateName = ARENA, batchId = "crowd_moving_target_physical",
+            tickLimit = 540, required = true)
+    public void movingRunnerDoesNotEraseConstrictedCrowdYield(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+            for (int y = 2; y <= 10; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        }
+        for (int x = 3; x <= 28; x++) for (int y = 2; y <= 3; y++) {
+            c.setBlockState(new BlockPos(x, y, 6), Blocks.AIR);
+        }
+        BlockPos obstruction = new BlockPos(9, 3, 6);
+        c.setBlockState(obstruction, Blocks.STONE);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.55, 2, 6.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity front = spawn(c, new BlockPos(8, 2, 6), player);
+        NamedCrewCrossedEntity rear = spawn(c, new BlockPos(7, 2, 6), player);
+        var actors = List.of(front, rear);
+        var ids = actors.stream().map(NamedCrewCrossedEntity::getUuid).toList();
+        Vec3d[] previous = {front.getPos(), rear.getPos()};
+        Vec3d[] lastPlayer = {player.getPos()};
+        BlockPos[] lastObjective = {null};
+        int[] previousCounter = {0}, stall = {0}, maxStall = {0}, driftWhileStalled = {0};
+        int[] resetAtDrift = {0}, yieldTicks = {0}, maxYield = {0}, yieldAcrossDrift = {0};
+        int[] maxCounter = {0}, frontWorkTicks = {0}, clearedAt = {-1};
+        double[] travel = {0};
+        boolean[] wasYielding = {false};
+        int exitX = c.getAbsolutePos(new BlockPos(12, 2, 6)).getX();
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            double rearTravel = rear.getPos().distanceTo(previous[1]);
+            for (int i = 0; i < actors.size(); i++) {
+                var mob = actors.get(i);
+                c.assertTrue(mob.isAlive() && mob.getUuid().equals(ids.get(i))
+                                && mob.getTarget() == player, "INVALID_CROWD_IDENTITY actor=" + i);
+                c.assertTrue(mob.getPos().distanceTo(previous[i]) <= 1.15
+                                && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015))
+                                        .iterator().hasNext(), "INVALID_CROWD_PHYSICS actor=" + i + " tick=" + tick);
+                previous[i] = mob.getPos();
+            }
+            boolean frontWork = front.isTerrainModificationActive();
+            boolean obstructed = !c.getWorld().getBlockState(c.getAbsolutePos(obstruction)).isAir();
+            if (!obstructed && clearedAt[0] < 0) clearedAt[0] = tick;
+            if (frontWork && obstructed) frontWorkTicks[0]++;
+            boolean closePriority = front.squaredDistanceTo(rear) <= 2.25
+                    && front.getX() >= rear.getX() - 0.05
+                    && front.squaredDistanceTo(player) < rear.squaredDistanceTo(player)
+                    && front.isInConstrictedPassageToward(player)
+                    && rear.isInConstrictedPassageToward(player);
+            boolean physicalStall = obstructed && frontWork && closePriority && rear.isOnGround()
+                    && front.isOnGround() && !rear.isTerrainModificationActive() && rearTravel < 0.12;
+            stall[0] = physicalStall ? stall[0] + 1 : 0;
+            maxStall[0] = Math.max(maxStall[0], stall[0]);
+            var goal = rear.getTraversalGoal();
+            var objective = goal.getObjective();
+            BlockPos objectivePos = objective == null ? null : objective.position();
+            boolean drift = objectivePos != null && lastObjective[0] != null
+                    && !objectivePos.equals(lastObjective[0]);
+            int counter = observedCrowdCounter(rear);
+            boolean yielding = goal.isCrowdPassageYielding();
+            maxCounter[0] = Math.max(maxCounter[0], counter);
+            if (drift && physicalStall) {
+                driftWhileStalled[0]++;
+                if (previousCounter[0] >= 2 && counter <= 1 && !wasYielding[0]) resetAtDrift[0]++;
+                if (wasYielding[0] && yielding) yieldAcrossDrift[0]++;
+            }
+            yieldTicks[0] = yielding && physicalStall ? yieldTicks[0] + 1 : 0;
+            maxYield[0] = Math.max(maxYield[0], yieldTicks[0]);
+            if (tick % 20 == 0 || drift && physicalStall || yielding != wasYielding[0]) {
+                CrossedNomad.LOGGER.info("CROWD_MOVING_TRACE tick={} front={} rear={} frontWork={} obstruction={} priority={} stall={} drift={} counter={}->{} yielding={} rearTravel={} goal={}",
+                        tick, front.getPos(), rear.getPos(), frontWork, obstructed, closePriority,
+                        stall[0], drift, previousCounter[0], counter, yielding, rearTravel, goal.getDebugStateKey());
+            }
+            previousCounter[0] = counter;
+            lastObjective[0] = objectivePos;
+            wasYielding[0] = yielding;
+            player.move(MovementType.SELF, new Vec3d(tick % 12 < 6 ? 0.15 : -0.15, -0.08, 0));
+            travel[0] += player.getPos().distanceTo(lastPlayer[0]);
+            lastPlayer[0] = player.getPos();
+            c.assertTrue(player.isAlive() && player.isOnGround(), "INVALID_CROWD_RUNNER");
+            boolean drained = !obstructed && front.isOnGround() && rear.isOnGround()
+                    && front.getBlockX() >= exitX && rear.getBlockX() >= exitX;
+            if (drained || tick >= 500) {
+                String evidence = " tick=" + tick + " clearedAt=" + clearedAt[0]
+                        + " frontWorkTicks=" + frontWorkTicks[0] + " maxStall=" + maxStall[0]
+                        + " driftStalled=" + driftWhileStalled[0] + " resets=" + resetAtDrift[0]
+                        + " maxCounter=" + maxCounter[0] + " maxYield=" + maxYield[0]
+                        + " yieldAcrossDrift=" + yieldAcrossDrift[0] + " drained=" + drained
+                        + " travel=" + travel[0];
+                CrossedNomad.LOGGER.info("CROWD_MOVING_SUMMARY{}", evidence);
+                c.assertTrue(maxStall[0] >= 10 && driftWhileStalled[0] >= 2 && frontWorkTicks[0] >= 30
+                                && travel[0] >= 3, "INVALID_CROWD_WITNESS" + evidence);
+                c.assertTrue(maxYield[0] >= 10 && yieldAcrossDrift[0] >= 1 && drained,
+                        "CROWD_MOVING_RED" + evidence);
+                actors.forEach(NamedCrewCrossedEntity::discard);
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+
+    @GameTest(templateName = ARENA, batchId = "crowd_negative_target", tickLimit = 140, required = true)
+    public void crowdYieldRetiresForReplacementTarget(TestContext c) { runCrowdNegative(c, "target"); }
+
+    @GameTest(templateName = ARENA, batchId = "crowd_negative_geometry", tickLimit = 140, required = true)
+    public void crowdYieldRetiresWhenPassageWidens(TestContext c) { runCrowdNegative(c, "geometry"); }
+
+    @GameTest(templateName = ARENA, batchId = "crowd_negative_navigation", tickLimit = 140, required = true)
+    public void crowdYieldCannotOwnForeignNavigation(TestContext c) { runCrowdNegative(c, "navigation"); }
+
+    @GameTest(templateName = ARENA, batchId = "crowd_negative_pathless", tickLimit = 140, required = true)
+    public void crowdYieldCannotOwnForeignPathlessMove(TestContext c) { runCrowdNegative(c, "pathless"); }
+
+    @GameTest(templateName = ARENA, batchId = "crowd_negative_active_worker", tickLimit = 260, required = true)
+    public void actualCrowdWorkerDoesNotInheritFollowerYield(TestContext c) { runCrowdNegative(c, "worker"); }
+
+    /**
+     * Obtain a genuine autonomous yield before intervening. The foreign controls
+     * issue real vanilla navigation or MoveControl commands, never a forged
+     * request revision or yield timer. The active-worker control observes
+     * unchanged physical excavation while its nearby follower actually yields.
+     */
+    private void runCrowdNegative(TestContext c, String reason) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+            for (int y = 2; y <= 10; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        }
+        for (int x = 3; x <= 28; x++) for (int y = 2; y <= 3; y++)
+            c.setBlockState(new BlockPos(x, y, 6), Blocks.AIR);
+        BlockPos obstruction = c.getAbsolutePos(new BlockPos(9, 3, 6));
+        c.getWorld().setBlockState(obstruction, Blocks.STONE.getDefaultState());
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.55, 2, 6.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        PlayerEntity replacement = reason.equals("target") ? c.createMockPlayer(GameMode.SURVIVAL) : null;
+        if (replacement != null) {
+            replacement.refreshPositionAndAngles(c.getAbsolute(new Vec3d(24.5, 2, 6.5)), 0, 0);
+            replacement.setInvulnerable(true);
+            replacement.setOnGround(true);
+        }
+        NamedCrewCrossedEntity front = spawn(c, new BlockPos(8, 2, 6), player);
+        NamedCrewCrossedEntity rear = spawn(c, new BlockPos(7, 2, 6), player);
+        var ids = List.of(front.getUuid(), rear.getUuid());
+        var goal = rear.getTraversalGoal();
+        var request = (com.branrod.crossednomad.util.CrossedNavigationRequest) rear.getNavigation();
+        Vec3d back = c.getAbsolute(new Vec3d(4.5, 2, 6.5));
+        Vec3d[] prev = {front.getPos(), rear.getPos()};
+        Vec3d[] interruptedPos = {null};
+        int[] interrupted = {-1}, activeYield = {0}, ownerTicks = {0};
+        long[] foreignRevision = {-1L};
+        Path[] foreignPath = {null};
+        var foreign = new net.minecraft.entity.ai.goal.Goal() {
+            { setControls(java.util.EnumSet.of(Control.MOVE)); }
+            @Override public boolean canStart() { return interrupted[0] >= 0; }
+            @Override public boolean shouldContinue() { return true; }
+            @Override public boolean shouldRunEveryTick() { return true; }
+            @Override public void tick() {
+                if (reason.equals("pathless")) rear.getMoveControl().moveTo(back.x, back.y, back.z, 0.6D);
+            }
+        };
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            player.move(MovementType.SELF, new Vec3d(tick % 12 < 6 ? 0.15 : -0.15, -0.08, 0));
+            c.assertTrue(player.isAlive() && player.isOnGround(), "INVALID_CROWD_NEGATIVE runner " + reason);
+            for (int i = 0; i < 2; i++) {
+                var mob = i == 0 ? front : rear;
+                c.assertTrue(mob.isAlive() && mob.getUuid().equals(ids.get(i))
+                        && mob.getPos().distanceTo(prev[i]) <= 1.15
+                        && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015))
+                                .iterator().hasNext(), "INVALID_CROWD_NEGATIVE physics " + reason);
+                prev[i] = mob.getPos();
+            }
+            boolean working = front.isTerrainModificationActive();
+            boolean yielding = goal.isCrowdPassageYielding();
+            if (working) {
+                c.assertTrue(!front.getTraversalGoal().isCrowdPassageYielding(),
+                        "CROWD_NEGATIVE_RED active terrain worker acquired yield");
+                if (yielding) activeYield[0]++;
+            }
+            if (reason.equals("worker")) {
+                if (c.getWorld().getBlockState(obstruction).isAir()) {
+                    c.assertTrue(activeYield[0] >= 24 && front.getTraversalGoal().getBreachStarts() == 1,
+                            "INVALID_CROWD_NEGATIVE no actual concurrent miner/follower yield");
+                    CrossedNomad.LOGGER.info("CROWD_NEGATIVE_PASS reason=worker tick={} simultaneousYield={} realBreak=true",
+                            tick, activeYield[0]);
+                    front.discard(); rear.discard(); player.discard(); c.complete();
+                } else if (tick >= 240) {
+                    c.throwGameTestException("CROWD_NEGATIVE_RED actual terrain worker did not complete break");
+                }
+                return;
+            }
+            if (interrupted[0] < 0) {
+                if (!yielding || !working || !rear.isOnGround()
+                        || !rear.isInConstrictedPassageToward(player)) {
+                    if (tick >= 100) c.throwGameTestException("INVALID_CROWD_NEGATIVE no autonomous yield " + reason);
+                    return;
+                }
+                Path inert = rear.getNavigation().getCurrentPath();
+                c.assertTrue(front.getTarget() == player && rear.getTarget() == player
+                        && front.squaredDistanceTo(rear) <= 2.25D
+                        && (inert == null || inert.isFinished())
+                        && !rear.getMoveControl().isMoving(),
+                        "INVALID_CROWD_NEGATIVE no live queue authority with inert navigation " + reason);
+                interrupted[0] = tick;
+                interruptedPos[0] = rear.getPos();
+                long before = request.crossedNomad$getRequestRevision();
+                switch (reason) {
+                    case "target" -> {
+                        rear.setTarget(replacement);
+                        c.assertTrue(rear.getTarget() == replacement && rear.isValidLiveTarget(replacement),
+                                "INVALID_CROWD_NEGATIVE replacement not live");
+                    }
+                    case "geometry" -> {
+                        for (int x = 5; x <= 10; x++) for (int z : new int[]{5,7})
+                            for (int y = 2; y <= 3; y++) c.setBlockState(new BlockPos(x,y,z), Blocks.AIR);
+                        c.assertTrue(!rear.isInConstrictedPassageToward(player),
+                                "INVALID_CROWD_NEGATIVE passage still constricted");
+                    }
+                    case "navigation" -> {
+                        Path path = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(
+                                rear, BlockPos.ofFloored(back), 0);
+                        c.assertTrue(path != null && path.reachesTarget()
+                                && rear.getNavigation().startMovingAlong(path, 0.6D),
+                                "INVALID_CROWD_NEGATIVE no real foreign path");
+                        foreignPath[0] = rear.getNavigation().getCurrentPath();
+                        foreignRevision[0] = request.crossedNomad$getRequestRevision();
+                        c.assertTrue(foreignPath[0] != null && foreignRevision[0] != before,
+                                "INVALID_CROWD_NEGATIVE no foreign request change");
+                    }
+                    case "pathless" -> {
+                        foreignPath[0] = inert;
+                        rear.getMoveControl().moveTo(back.x, back.y, back.z, 0.6D);
+                        foreignRevision[0] = request.crossedNomad$getRequestRevision();
+                        c.assertTrue(foreignRevision[0] == before
+                                && rear.getNavigation().getCurrentPath() == inert
+                                && (inert == null || inert.isFinished()),
+                                "INVALID_CROWD_NEGATIVE pathless control changed navigation");
+                    }
+                    default -> throw new IllegalArgumentException(reason);
+                }
+                c.assertTrue(!goal.isCrowdPassageYielding(),
+                        "CROWD_NEGATIVE_RED stale live yield after " + reason);
+                if (reason.equals("navigation") || reason.equals("pathless")) {
+                    c.assertTrue(request.crossedNomad$getRequestRevision() == foreignRevision[0]
+                            && rear.getNavigation().getCurrentPath() == foreignPath[0],
+                            "CROWD_NEGATIVE_RED foreign request disturbed by yield revalidation");
+                    GameTestEntityAccess.addGoal(rear, 0, foreign);
+                }
+                CrossedNomad.LOGGER.info("CROWD_NEGATIVE_ARMED reason={} tick={} before={} after={} pos={}",
+                        reason,tick,before,request.crossedNomad$getRequestRevision(),rear.getPos());
+                return;
+            }
+            c.assertTrue(!goal.isCrowdPassageYielding(), "CROWD_NEGATIVE_RED stale yield " + reason);
+            if (reason.equals("navigation") || reason.equals("pathless")) {
+                if (GameTestEntityAccess.runningMoveGoals(rear).equals(List.of(foreign))) ownerTicks[0]++;
+                if (ownerTicks[0] < 3) {
+                    if (tick >= interrupted[0] + 12)
+                        c.throwGameTestException("INVALID_CROWD_NEGATIVE foreign MOVE goal never acquired");
+                    return;
+                }
+                c.assertTrue(rear.getNavigation().getCurrentPath() == foreignPath[0]
+                        && request.crossedNomad$getRequestRevision() == foreignRevision[0],
+                        "CROWD_NEGATIVE_RED foreign request replaced " + reason);
+                c.assertTrue(rear.getX() < interruptedPos[0].x - 0.01D,
+                        "CROWD_NEGATIVE_RED foreign backward MOVE made no physical progress " + reason);
+            } else {
+                if (tick < interrupted[0] + 3) return;
+                if (reason.equals("target")) c.assertTrue(rear.getTarget() == replacement,
+                        "CROWD_NEGATIVE_RED replacement target lost");
+                if (reason.equals("geometry")) c.assertTrue(!rear.isInConstrictedPassageToward(player),
+                        "INVALID_CROWD_NEGATIVE constriction returned");
+            }
+            CrossedNomad.LOGGER.info("CROWD_NEGATIVE_PASS reason={} tick={} ownerTicks={} displacement={}",
+                    reason,tick,ownerTicks[0],rear.getPos().distanceTo(interruptedPos[0]));
+            front.discard(); rear.discard(); player.discard();
+            if (replacement != null) replacement.discard();
+            c.complete();
+        });
+    }
+
+    private static int observedCrowdCounter(NamedCrewCrossedEntity mob) {
+        try {
+            var field = mob.getTraversalGoal().getClass().getDeclaredField("crowdStalledTicks");
+            field.setAccessible(true);
+            return field.getInt(mob.getTraversalGoal());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("crowd stall observation unavailable", e);
+        }
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {

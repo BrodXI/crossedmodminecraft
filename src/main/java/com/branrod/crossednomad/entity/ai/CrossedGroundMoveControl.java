@@ -21,6 +21,7 @@ import net.minecraft.util.math.Vec3d;
 public final class CrossedGroundMoveControl extends MoveControl {
 	private final Crossed mob;
 	private double commandedSpeed;
+	private long movementCommandRevision;
 	private double filteredSpeed;
 	private boolean customTick;
 	private float customTurnLimit = 90.0F;
@@ -102,10 +103,21 @@ public final class CrossedGroundMoveControl extends MoveControl {
 
 	@Override
 	public void moveTo(double x, double y, double z, double speed) {
+		this.movementCommandRevision++;
 		this.wetExitSwim = null;
 		super.moveTo(x, y, z, speed);
 		this.commandedSpeed = speed;
 	}
+
+	@Override
+	public void strafeTo(float forward, float sideways) {
+		this.movementCommandRevision++;
+		super.strafeTo(forward, sideways);
+	}
+
+	/** Read-only MOVE provenance for a pathless crowd yield; no motion is changed. */
+	long movementCommandRevision() { return this.movementCommandRevision; }
+	boolean hasPendingMovementIntent() { return this.state != State.WAIT; }
 
 	@Override
 	public void tick() {
