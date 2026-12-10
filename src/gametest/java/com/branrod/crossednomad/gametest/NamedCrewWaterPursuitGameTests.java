@@ -743,6 +743,305 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         }
     }
 
+    @GameTest(templateName = ARENA, batchId = "named_water_dry_claim_observation", tickLimit = 600, required = true)
+    public void namedTwoActorsNaturallyShareDryBank(TestContext c) {
+        // The test server chooses a random world spawn millions of blocks away.
+        // Use the same historical-coordinate lip as the qualified single-actor witness.
+        // No global server settings or original tests are changed.
+        var world = c.getWorld();
+        BlockPos origin = new BlockPos(36, 71, -7);
+        Vec3d originVector = new Vec3d(origin.getX(), origin.getY(), origin.getZ());
+        c.assertTrue(c.getAbsolute(Vec3d.ZERO).squaredDistanceTo(originVector) > 128.0 * 128.0,
+                "DRY_SETTLE_INVALID fixed diagnostic region overlaps test structures");
+        java.util.List<net.minecraft.util.math.ChunkPos> addedChunks = new java.util.ArrayList<>();
+        Runnable releaseChunks = () -> {
+            for (var chunk : addedChunks) {
+                world.setChunkForced(chunk.x, chunk.z, false);
+            }
+        };
+        try {
+            for (int cx = 2; cx <= 4; cx++) {
+                for (int cz = -1; cz <= 0; cz++) {
+                    var chunk = new net.minecraft.util.math.ChunkPos(cx, cz);
+                    if (!world.getForcedChunks().contains(chunk.toLong())) {
+                        world.setChunkForced(cx, cz, true);
+                        addedChunks.add(chunk);
+                    }
+                    world.getChunk(cx, cz);
+                }
+            }
+            // Recreate the original local arena's air volume in the fixed region.
+            for (int x = 0; x < 32; x++) {
+                for (int z = 0; z < 16; z++) {
+                    for (int y = 0; y < 16; y++) {
+                        world.setBlockState(origin.add(x,y,z), Blocks.AIR.getDefaultState(), 3);
+                    }
+                }
+            }
+            com.branrod.crossednomad.CrossedNomad.LOGGER.info("DRY_SETTLE_FIXED_SITE origin={} chunks={}",origin,addedChunks);
+        // Broad local cross-section of the original open bank, with side containment
+        // well away from the central pursuit. No artificial narrow corridor.
+        for (int x = 1; x <= 30; x++) {
+            for (int z = 1; z <= 14; z++) {
+                world.setBlockState(origin.add(x, 1, z), Blocks.STONE.getDefaultState(), 3);
+                int bottom = x <= 10 ? 2 : x == 11 ? 3 : x == 12 ? 4 : x == 13 ? 5 : 6;
+                for (int y = 2; y <= 5; y++) {
+                    boolean wall = x == 1 || z == 1 || z == 14;
+                    world.setBlockState(origin.add(x, y, z), (wall || y < bottom ? Blocks.STONE : Blocks.WATER).getDefaultState(), 3);
+                }
+            }
+        }
+        for (int x = 10; x <= 14; x++) {
+            int bottom = x - 8;
+            c.assertTrue(world.getBlockState(origin.add(x, bottom - 1, 7)).isOf(Blocks.STONE),
+                    "original ramp floor witness x=" + x);
+            for (int y = bottom; y <= 5; y++) {
+                c.assertTrue(world.getBlockState(origin.add(x, y, 7)).isOf(Blocks.WATER),
+                        "original source water witness x=" + x + " y=" + y);
+            }
+            c.assertTrue(world.getBlockState(origin.add(x, 6, 7)).isAir(), "clear air above original ramp");
+        }
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(originVector.add(10.5, 4.25, 7.5), 0, 0);
+        runner.setInvulnerable(true);
+        NamedCrewCrossedEntity named = new NamedCrewCrossedEntity(ModEntities.NAMED_CREW_CROSSED, world);
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.refreshPositionAndAngles(originVector.add(4.5, 4.25, 7.5), -90, 0);
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(runner);
+        if (!world.spawnEntity(named)) {
+            named.discard(); runner.discard();
+            c.assertTrue(false, "DRY_SETTLE_INVALID could not spawn actual actor");
+        }
+        NamedCrewCrossedEntity follower = new NamedCrewCrossedEntity(ModEntities.NAMED_CREW_CROSSED, world);
+        GameTestEntityAccess.restoreDefaultGoals(follower);
+        GameTestEntityAccess.clearTargetGoals(follower);
+        // Only initial placement differs: a separate body one block behind the first.
+        // Both actors acquire all movement routes and claims autonomously.
+        follower.refreshPositionAndAngles(originVector.add(3.5, 4.25, 7.5), -90, 0);
+        follower.setPersistent();
+        follower.refreshBuildBlockBudget();
+        follower.setTarget(runner);
+        if (!world.spawnEntity(follower)) {
+            named.discard(); follower.discard(); runner.discard();
+            c.assertTrue(false,"DRY_CLAIM_INVALID could not spawn second actor");
+        }
+        NamedCrewCrossedEntity[] actors = {named, follower};
+        Vec3d[] previous = {named.getPos(),follower.getPos()};
+        int[] budgets = {named.getBuildBlocksAvailable(),follower.getBuildBlocksAvailable()};
+        int[] ages = {named.age,follower.age}, groundedAt = {-1,-1};
+        int[] denied = {0,0}, deniedStreak = {0,0}, maxDenied = {0,0};
+        int[] wetStillStreak = {0,0}, maxWetStill = {0,0}, alternative = {0,0};
+        int[] setupTicks={0}, streak={0}, elapsed={0};
+        boolean[] ready={false}, runnerLeft={false};
+        Vec3d initialRunner=runner.getPos();
+        Vec3d[] previousRunner={initialRunner};
+        double[] runnerTravel={0};
+        long[] previousWorld={world.getTime()};
+        c.runAtEveryTick(() -> {
+            try {
+                long now=world.getTime(), worldDelta=now-previousWorld[0];
+                previousWorld[0]=now;
+                Vec3d[] before={previous[0],previous[1]};
+                boolean actualReady=worldDelta==1;
+                boolean ticked=worldDelta==1;
+                for (int i=0;i<2;i++) {
+                    var actor=actors[i];
+                    var control=(CrossedGroundMoveControl)actor.getMoveControl();
+                    boolean loaded=world.getEntity(actor.getUuid())==actor
+                            && world.isChunkLoaded(new net.minecraft.util.math.ChunkPos(actor.getBlockPos()).toLong());
+                    boolean actualTick=loaded && actor.age-ages[i]==1;
+                    ages[i]=actor.age;
+                    c.assertTrue(actor.getTarget()==runner && actor.isAlive() && runner.isAlive()
+                                    && !runner.isCreative() && !runner.isSpectator(),
+                            "DRY_CLAIM_INVALID live target changed");
+                    var objective=actor.getTraversalGoal().getObjective();
+                    boolean livePursuit=objective!=null && objective.target()==runner
+                            && GameTestEntityAccess.runningMoveGoals(actor).contains(actor.getTraversalGoal());
+                    Vec3d[] prior={before[i]};
+                    verifyMotion(c,actor,prior,budgets[i]);
+                    previous[i]=prior[0];
+                    ticked &= actualTick;
+                    actualReady &= actualTick && livePursuit && actor.isTouchingWater()
+                            && control.isSwimPursuitActive() && actor.getPos().distanceTo(before[i])>.005;
+                }
+                if (!ready[0]) {
+                    int setup=++setupTicks[0];
+                    c.assertTrue(runner.getPos().squaredDistanceTo(initialRunner)<1e-10,
+                            "DRY_CLAIM_INVALID runner moved before both actors were ready");
+                    streak[0]=actualReady?streak[0]+1:0;
+                    if (setup==1 || setup%20==0 || streak[0]>0) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_CLAIM_READINESS setup={} world={} ages={}/{} readyStreak={} actors={}/{}",
+                                setup,now,ages[0],ages[1],streak[0],named.getPos(),follower.getPos());
+                    }
+                    if (streak[0]>=2) {
+                        ready[0]=true;
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_CLAIM_READY setup={} world={} actorA={} actorB={} runner={} physicalDeadline=200",
+                                setup,now,named.getPos(),follower.getPos(),runner.getPos());
+                        return;
+                    }
+                    c.assertTrue(setup<360,"DRY_CLAIM_INVALID both actors never actually ticked/swum");
+                    return;
+                }
+                c.assertTrue(ticked,"DRY_CLAIM_INVALID entity ticking interrupted");
+                int t=++elapsed[0];
+                Vec3d r=runner.getPos().subtract(originVector);
+                runnerLeft[0] |= r.x>=14.5 && r.y>=5.95 && runner.isOnGround()
+                        && !world.getFluidState(runner.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+                double dx=r.x<14.5?.23:r.x<29.25?.32:-.22;
+                double dy=r.x<14.5 && r.y<6.05?.14:r.x>=14.5?-.08:0;
+                runner.move(MovementType.SELF,new Vec3d(dx,dy,0));
+                double step=runner.getPos().distanceTo(previousRunner[0]);
+                c.assertTrue(step<=1.1,"DRY_CLAIM_INVALID runner did not move physically");
+                runnerTravel[0]+=step;
+                previousRunner[0]=runner.getPos();
+                DryClaimSample[] samples={dryClaimSample(named,now),dryClaimSample(follower,now)};
+                for (int i=0;i<2;i++) {
+                    var actor=actors[i];
+                    var other=actors[1-i];
+                    var own=samples[i];
+                    var peer=samples[1-i];
+                    Vec3d p=actor.getPos(), local=p.subtract(originVector);
+                    boolean wet=actor.isTouchingWater();
+                    boolean swim=((CrossedGroundMoveControl)actor.getMoveControl()).isSwimPursuitActive();
+                    double flatStep=Math.hypot(p.x-before[i].x,p.z-before[i].z);
+                    // The executor has actually entered its denied-claim wait path,
+                    // and the other real actor currently owns that exact dry stand.
+                    boolean deniedNow=own.finalDry() && peer.finalDry() && !own.claimed()
+                            && own.waitExpires()>now && own.valid() && peer.claimed() && peer.valid()
+                            && own.stand().equals(peer.stand()) && own.transition();
+                    BlockPos alt=null;
+                    if (deniedNow) {
+                        denied[i]++;
+                        maxDenied[i]=Math.max(maxDenied[i],++deniedStreak[i]);
+                        alt=clearAdjacentDryClaimCandidate(actor,other,runner,own);
+                        if (alt!=null) { alternative[i]++; }
+                        if (wet && !swim && flatStep<=1e-9) {
+                            maxWetStill[i]=Math.max(maxWetStill[i],++wetStillStreak[i]);
+                        } else { wetStillStreak[i]=0; }
+                    } else { deniedStreak[i]=0; wetStillStreak[i]=0; }
+                    if (t%10==0 || deniedNow || (runnerLeft[0] && local.x>=13)) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_CLAIM_TRACE t={} world={} actor={} uuid={} p={} runner={} wet={} swim={} grounded={} velocity={} flatStep={} source={} stand={} initialized={} claim={} valid={} transition={} waitExpires={} denied={} streak={} wetStill={} alternateCandidate={} peer={} peerStand={} peerClaim={} owner={}",
+                                t,now,i,actor.getUuid(),local,r,wet,swim,actor.isOnGround(),actor.getVelocity(),flatStep,
+                                own.source(),own.stand(),own.initialized(),own.claimed(),own.valid(),own.transition(),
+                                own.waitExpires(),deniedNow,deniedStreak[i],wetStillStreak[i],alt,other.getUuid(),peer.stand(),
+                                peer.claimed(),actor.getTraversalGoal().getDebugSummary());
+                    }
+                    // Real whole-footprint contact with the dry open bank.
+                    boolean bank=!wet && actor.isOnGround() && local.x>=14.3 && local.y>=5.999;
+                    if (bank) {
+                        var box=actor.getBoundingBox();
+                        for (int x=(int)Math.floor(box.minX+1e-6);x<=(int)Math.floor(box.maxX-1e-6);x++) {
+                            for (int z=(int)Math.floor(box.minZ+1e-6);z<=(int)Math.floor(box.maxZ-1e-6);z++) {
+                                BlockPos floor=new BlockPos(x,(int)Math.floor(p.y-.001),z);
+                                bank &= world.getBlockState(floor).isOf(Blocks.STONE) && world.getFluidState(floor).isEmpty();
+                            }
+                        }
+                    }
+                    if (bank && groundedAt[i]<0) {
+                        groundedAt[i]=t;
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_CLAIM_BANK t={} actor={} p={}",t,i,local);
+                    }
+                }
+                if (groundedAt[0]>=0 && groundedAt[1]>=0 && runnerLeft[0] && runnerTravel[0]>=10) {
+                    // Observation, not an assertion that any lawful contention is a bug.
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "{} t={} denied={}/{} maxDenied={}/{} maxWetStill={}/{} alternateCandidateTicks={}/{} groundedAt={}/{}",
+                            denied[0]+denied[1]>0?"DRY_CLAIM_OBSERVED":"DRY_CLAIM_NO_WITNESS",
+                            t,denied[0],denied[1],maxDenied[0],maxDenied[1],maxWetStill[0],maxWetStill[1],
+                            alternative[0],alternative[1],groundedAt[0],groundedAt[1]);
+                    named.discard(); follower.discard(); runner.discard(); releaseChunks.run(); c.complete();
+                }
+                if (t==200) {
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "DRY_CLAIM_UNRESOLVED denied={}/{} maxDenied={}/{} maxWetStill={}/{} alternateCandidateTicks={}/{} groundedAt={}/{}",
+                            denied[0],denied[1],maxDenied[0],maxDenied[1],maxWetStill[0],maxWetStill[1],
+                            alternative[0],alternative[1],groundedAt[0],groundedAt[1]);
+                    c.assertTrue(false,"DRY_CLAIM_INVALID two real bank contacts not established");
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); follower.discard(); runner.discard(); releaseChunks.run(); throw failure;
+            }
+        });
+        } catch (RuntimeException | Error setupFailure) {
+            releaseChunks.run();
+            throw setupFailure;
+        }
+    }
+
+    /** Read-only receipt of actual executor state; no claim acquisition or release. */
+    private record DryClaimSample(Object executor, BlockPos source, BlockPos stand, boolean finalDry,
+                                  boolean initialized, boolean claimed, boolean valid,
+                                  boolean transition, long waitExpires) {}
+
+    private static DryClaimSample dryClaimSample(NamedCrewCrossedEntity actor,long now) {
+        var goal=actor.getTraversalGoal();
+        Object executor=shallowLipRead(shallowLipRead(goal,"waterExit"),"executor");
+        Object plan=shallowLipRead(executor,"plan");
+        int index=(Integer)shallowLipRead(executor,"actionIndex");
+        if (goal.isWaterExitActive() && plan!=null) {
+            var actions=(java.util.List<?>)shallowLipCall(plan,"actions",new Class<?>[0]);
+            if (index==actions.size()-1) {
+                Object action=actions.get(index);
+                BlockPos source=(BlockPos)shallowLipCall(action,"sourcePos",new Class<?>[0]);
+                BlockPos stand=(BlockPos)shallowLipCall(action,"standPos",new Class<?>[0]);
+                boolean dry=(Boolean)shallowLipCall(executor,"isLiveStandStaticallySafe",new Class<?>[]{BlockPos.class},stand);
+                boolean valid=(Boolean)shallowLipCall(executor,"isValid",new Class<?>[]{long.class},now);
+                boolean transition=dry && (Boolean)shallowLipCall(executor,"isLiveWaterTransitionSafe",
+                        new Class<?>[]{BlockPos.class,BlockPos.class,boolean.class},source,stand,true);
+                return new DryClaimSample(executor,source,stand,dry,
+                        (Integer)shallowLipRead(executor,"initializedActionIndex")==index,
+                        (Integer)shallowLipRead(executor,"claimedActionIndex")==index && valid,valid,transition,
+                        (Long)shallowLipRead(executor,"claimWaitExpiresAt"));
+            }
+        }
+        return new DryClaimSample(executor,null,null,false,false,false,false,false,0);
+    }
+
+    /** Candidate geometry only: never calls the planner or attempts a reservation.
+     * The adjacent route must be live collision-clear and free of other bodies.
+     * This cannot by itself prove that switching beats a lawful bounded wait.
+     */
+    private static BlockPos clearAdjacentDryClaimCandidate(NamedCrewCrossedEntity actor,
+            NamedCrewCrossedEntity other, PlayerEntity runner, DryClaimSample claim) {
+        Object executor=claim.executor();
+        var world=actor.getWorld();
+        for (int dz:new int[]{-1,1}) {
+            BlockPos wet=claim.source().add(0,0,dz);
+            BlockPos dry=claim.stand().add(0,0,dz);
+            boolean safeDry=(Boolean)shallowLipCall(executor,"isLiveStandStaticallySafe",new Class<?>[]{BlockPos.class},dry);
+            boolean safeWet=(Boolean)shallowLipCall(executor,"isLiveWaterWaypointSafe",new Class<?>[]{BlockPos.class},wet);
+            if (!safeDry || !safeWet) { continue; }
+            boolean wetEdge=(Boolean)shallowLipCall(executor,"isLiveWaterTransitionSafe",
+                    new Class<?>[]{BlockPos.class,BlockPos.class,boolean.class},claim.source(),wet,false);
+            boolean dryEdge=(Boolean)shallowLipCall(executor,"isLiveWaterTransitionSafe",
+                    new Class<?>[]{BlockPos.class,BlockPos.class,boolean.class},wet,dry,true);
+            boolean liveSweep=(Boolean)shallowLipCall(executor,"isLiveActualWaterSteeringSweepSafe",
+                    new Class<?>[]{double.class,double.class,double.class},wet.getX()+.5,wet.getY()+.25,wet.getZ()+.5);
+            if (!wetEdge || !dryEdge || !liveSweep) { continue; }
+            double half=actor.getWidth()*.5, height=actor.getHeight();
+            double sy=(Double)shallowLipCall(executor,"getStandY",new Class<?>[]{BlockPos.class},dry);
+            Vec3d p=actor.getPos();
+            var sweep=new net.minecraft.util.math.Box(
+                    Math.min(p.x,Math.min(wet.getX()+.5,dry.getX()+.5))-half,
+                    Math.min(p.y,wet.getY()+.25),
+                    Math.min(p.z,Math.min(wet.getZ()+.5,dry.getZ()+.5))-half,
+                    Math.max(p.x,Math.max(wet.getX()+.5,dry.getX()+.5))+half,
+                    Math.max(p.y,sy)+height,
+                    Math.max(p.z,Math.max(wet.getZ()+.5,dry.getZ()+.5))+half);
+            if (sweep.intersects(other.getBoundingBox()) || sweep.intersects(runner.getBoundingBox())
+                    || !world.getOtherEntities(actor,sweep,e->e.isAlive()).isEmpty()) { continue; }
+            return dry;
+        }
+        return null;
+    }
+
     private static Object shallowLipCall(Object instance, String name, Class<?>[] parameters, Object... arguments) {
         try {
             var m = instance.getClass().getDeclaredMethod(name, parameters);
