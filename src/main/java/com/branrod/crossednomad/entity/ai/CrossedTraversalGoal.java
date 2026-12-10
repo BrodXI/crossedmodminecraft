@@ -884,6 +884,10 @@ public final class CrossedTraversalGoal extends Goal {
 									&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
 									&& !retainPostStepSpur && !retainCompletedStair && !keepPartialWalk
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
+                        if (this.p43OwnedApproachObserver != null && this.pendingAction != null
+                                && (changed || targetDrift || rejoinDrift)) {
+                            p43OwnedApproachEvent(invalidated ? "DRIFT_CANCEL" : "DRIFT_RETAIN",null,next);
+                        }
 						if (invalidated) {
 							// Only the queue's physical observation survives a small same-player
 							// coordinate drift. Ordinary path and escalation invalidation is unchanged.
@@ -913,7 +917,6 @@ public final class CrossedTraversalGoal extends Goal {
 							this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 						}
 				if (changed) { this.objectiveAnchor = next; }
-                if (this.pendingAction != null) p43OwnedApproachEvent("DRIFT_CANCEL",null,next);
 				cancelTerrainTask("objective-changed-or-target-drift");
 					this.construction.resetFailures();
 					this.breach.resetFailures();
