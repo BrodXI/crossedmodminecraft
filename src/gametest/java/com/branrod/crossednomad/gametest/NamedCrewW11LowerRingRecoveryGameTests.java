@@ -959,10 +959,12 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                     if (tick >= 100) c.throwGameTestException("INVALID_CROWD_NEGATIVE no autonomous yield " + reason);
                     return;
                 }
+                Path inert = rear.getNavigation().getCurrentPath();
                 c.assertTrue(front.getTarget() == player && rear.getTarget() == player
                         && front.squaredDistanceTo(rear) <= 2.25D
-                        && rear.getNavigation().getCurrentPath() == null,
-                        "INVALID_CROWD_NEGATIVE no live queue authority " + reason);
+                        && (inert == null || inert.isFinished())
+                        && !rear.getMoveControl().isMoving(),
+                        "INVALID_CROWD_NEGATIVE no live queue authority with inert navigation " + reason);
                 interrupted[0] = tick;
                 interruptedPos[0] = rear.getPos();
                 long before = request.crossedNomad$getRequestRevision();
@@ -990,9 +992,12 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                                 "INVALID_CROWD_NEGATIVE no foreign request change");
                     }
                     case "pathless" -> {
+                        foreignPath[0] = inert;
                         rear.getMoveControl().moveTo(back.x, back.y, back.z, 0.6D);
                         foreignRevision[0] = request.crossedNomad$getRequestRevision();
-                        c.assertTrue(foreignRevision[0] == before && rear.getNavigation().getCurrentPath() == null,
+                        c.assertTrue(foreignRevision[0] == before
+                                && rear.getNavigation().getCurrentPath() == inert
+                                && (inert == null || inert.isFinished()),
                                 "INVALID_CROWD_NEGATIVE pathless control changed navigation");
                     }
                     default -> throw new IllegalArgumentException(reason);
