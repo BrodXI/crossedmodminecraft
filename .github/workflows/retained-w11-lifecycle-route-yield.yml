@@ -1,0 +1,140 @@
+name: Retained W11 lifecycle route selection audit
+on:
+  push:
+    branches: [diag/nomad-w11-lifecycle-route-yield-worker6-20261210]
+    paths: ['.github/workflows/retained-w11-lifecycle-route-yield.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify original archive and locked production source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code dac0a355e1128323507b886e3915e614bbe4b547 HEAD -- src build.gradle gradle gradle.properties settings.gradle gradlew tools/cloud64/run_w11.py
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16466613102 --jq '.workflow_run.head_sha + " " + .digest + " " + (.workflow_run.id|tostring)' > "$RUNNER_TEMP/receipt"
+          grep -Fx 'caf3e3a74f38d3b1bd726ae3bcc0f99db2929092 sha256:24b34d82ba9b172af65bb2676b37c231ca984e15f9b6af981121050c37ba1451 48669877879' "$RUNNER_TEMP/receipt"
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16466613102/zip > "$RUNNER_TEMP/retained.zip"
+          echo "24b34d82ba9b172af65bb2676b37c231ca984e15f9b6af981121050c37ba1451  $RUNNER_TEMP/retained.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/retained.zip" -d "$RUNNER_TEMP/retained"
+      - name: Join actual route choices, yield decisions and physical paid contacts
+        run: |
+          set -euo pipefail
+          python3 -u - "$RUNNER_TEMP/retained" <<'PY'
+          import sys,pathlib,json,math,collections,hashlib,re,subprocess
+          sys.path.insert(0,"tools/cloud64")
+          import run_w11 as w
+          import run_w11_lifecycle_dac0 as lc
+          root=pathlib.Path(sys.argv[1])
+          def unique(n):
+              paths=list(root.rglob(n));assert len(paths)==1,(n,paths);return paths[0]
+          def read(n):return json.loads(unique(n).read_text(encoding="utf8"))
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          def emit(k,v):print(k,json.dumps(v,sort_keys=True),flush=True)
+          v=read("w11-verdict.json");m=read("w11-measured-verdict.json");lock=v["source_lock"]
+          assert v==dict(m,shutdown_qualified=True) and v["fixture_qualified"] and v["shutdown_qualified"]
+          assert v["diagnostic_only"] and not v["matched_performance_eligible"]
+          assert lock==read("source-lock.json")
+          assert lock["unmodified_source"]["commit"]=="caf3e3a74f38d3b1bd726ae3bcc0f99db2929092"
+          assert lock["diagnostic_base"]==lc.BASE
+          for p,h in lc.SOURCE_TREES.items():
+              assert subprocess.check_output(["git","rev-parse",lc.BASE+":"+p],text=True).strip()==h,p
+          for n,h in v["raw_sha256"].items():assert sha(unique(n))==h,n
+          assert sha(unique("server.jfr"))==v["jfr_sha256"]
+          assert sha(unique("w11-lifecycle.jsonl"))==v["lifecycle_sha256"]=="4884ede54bb76665416a57b49a6311d10bef0aa1c537f324ca03752459131bd9"
+          assert sha(unique("fixture.py"))==lock["actual_fixture_sha256"] and w.stage_fixture((w.ASSETS/"fixture.py").read_text(encoding="utf8"))==unique("fixture.py").read_text(encoding="utf8")
+          ticks,actors,ids=w.closed(unique("w11-closed.ack").parent)
+          assert len(ticks)==480 and len(actors)==30720 and len(ids)==64
+          raw=w.summarize(unique("w11-closed.ack").parent,unique("fixture.py").parent)
+          for k,val in json.loads(json.dumps(raw,allow_nan=False)).items():assert val==v[k],k
+          rows=[]; states={}; grouped=collections.defaultdict(list); kinds=collections.Counter()
+          for line in unique("w11-lifecycle.jsonl").open(encoding="utf8"):
+              r=json.loads(line);assert r["order"]==len(rows)+1
+              f,i=r["frame"],r["slot"]
+              assert 0<=f<480 and 0<=i<64 and r["actorUuid"]==ids[i]["uuid"]
+              assert r["worldTick"]==int(ticks[f]["tick"]),(f,i,r["worldTick"],ticks[f]["tick"])
+              rows.append(r);kinds[r["kind"]]+=1;grouped[f,i].append(r)
+              if r["kind"]=="STATE":
+                  assert (f,i) not in states
+                  a=actors[f*64+i]
+                  assert math.dist(r["position"],[float(a[k]) for k in "xyz"])<1e-6 and r["grounded"]==(a["ground"]=="true")
+                  states[f,i]=r
+          assert len(states)==30720 and dict(kinds)==v["lifecycle_counts"]
+          assert kinds["SHARED_ROUTE_YIELD"]==738 and kinds["CERTIFICATE"]==462
+          def fields(r):
+              d=r["detail"]
+              if not isinstance(d,str):return d
+              out={}
+              for s in d.split("|"):
+                  if "=" in s:
+                      k,x=s.split("=",1);out.setdefault(k,x)
+              return out
+          def small(r):
+              d=fields(r)
+              return dict(order=r["order"],frame=r["frame"],slot=r["slot"],kind=r["kind"],position=r["position"],grounded=r["grounded"],fields={k:d.get(k) for k in ("objective","liveTarget","material","probe","escalation","action","routeReserved","request","ownedRequest","nav","replay","stair","stepStand","lastFresh","result","complete","liveComplete","usefulPartial","exhaustedFrontier","continuationPartial","sharedRouteConflict","frontPlan","freshEnd","remainingNodes","site","plan","start","actions","stand","paidOrder","payer","payerAfter","committedDebit") if k in d})
+          def find_before(r,kind):
+              return next((q for q in reversed(grouped[r["frame"],r["slot"]]) if q["kind"]==kind and q["order"]<r["order"]),None)
+          def upper(r):
+              x,y,z=r["position"];return r["grounded"] and y>=83.9 and 18<=x<=140 and -15<=z<=15
+          wins={i:next((f for f in range(480) if upper(states[f,i])),None) for i in range(64)}
+          emit("ROUTE_LOCK",dict(kinds=kinds,states=len(states),source=lc.BASE,diagnostic=lock["unmodified_source"]["commit"],first=ticks[0]["tick"],last=ticks[-1]["tick"],upper_slots=[i for i,f in wins.items() if f is not None]))
+          certs={};yields=[]; paid={}; contacts=[]
+          for r in rows:
+              d=fields(r)
+              if r["kind"]=="CERTIFICATE":
+                  key=int(d["plan"]);assert key not in certs or certs[key]["slot"]==r["slot"];certs[key]=r
+              if r["kind"]=="PAID_COMMIT":paid[r["order"]]=r
+              if r["kind"]=="PAID_GROUNDED_CONTACT":
+                  p=paid[int(d["paidOrder"])];assert p["slot"]==r["slot"] and p["order"]<r["order"];contacts.append((p,r))
+          by_slot=collections.defaultdict(collections.Counter);class_counts=collections.Counter();front_matches=[];bad=[]
+          for r in rows:
+              k=r["kind"];i=r["slot"];f=r["frame"];d=fields(r);c=by_slot[i];c[k]+=1
+              if k=="PARTIAL_ASSESSED":
+                  c["assessed_complete" if d["complete"]=="true" or d["liveComplete"]=="true" else "assessed_useful" if d["usefulPartial"]=="true" else "assessed_nonuseful"]+=1
+                  if d["exhaustedFrontier"]=="true":c["assessed_exhausted"]+=1
+              if k=="PROBE_CLASSIFIED":
+                  c["classified_"+d["result"]]+=1
+                  if d["sharedRouteConflict"]=="true":c["classified_shared_conflict"]+=1
+              if k!="SHARED_ROUTE_YIELD":continue
+              p=find_before(r,"PROBE_CLASSIFIED");a=find_before(r,"PARTIAL_ASSESSED");fresh=find_before(r,"FRESH_PROBE")
+              # A retained or earlier-tick state is not proof of a fresh decision.
+              pd=fields(p) if p else {};ad=fields(a) if a else {}
+              plan=int(d["frontPlan"])
+              cert=certs.get(plan) if plan else None
+              same_cert=bool(cert and cert["slot"]==i and cert["frame"]==f and cert["order"]<r["order"])
+              post=states[f,i];nextstate=states.get((f+1,i));ps=fields(post)
+              record=dict(slot=i,frame=f,order=r["order"],probe=pd.get("result"),fresh_event=bool(fresh),classified=bool(p),assessed=bool(a),complete=pd.get("complete"),liveComplete=pd.get("liveComplete"),useful=pd.get("usefulPartial"),exhausted=pd.get("exhaustedFrontier"),sharedConflict=pd.get("sharedRouteConflict"),frontPlan=plan,same_cert=same_cert,confirmed=d.get("escalation"),before_nav=d.get("nav"),before_owned=d.get("ownedRequest")==d.get("request") and d.get("nav")!="none",after_nav=ps.get("nav"),after_replay=ps.get("replay"),grounded=r["grounded"],actor_y=r["position"][1],after_y=post["position"][1],upper_ever=wins[i] is not None)
+              yields.append(record)
+              key=(record["probe"],record["fresh_event"],record["complete"],record["liveComplete"],record["useful"],record["exhausted"],record["sharedConflict"],bool(plan),record["confirmed"])
+              class_counts[str(key)]+=1
+              c["yield_front_plan"]+=bool(plan);c["yield_owned_nav"]+=record["before_owned"];c["yield_nav_cleared"]+=record["before_owned"] and ps.get("nav")=="none"
+              if same_cert:
+                  front_matches.append((r,cert))
+                  emit("YIELD_CERTIFICATE",dict(yield_event=small(r),cert=small(cert),classified=small(p) if p else None,assessed=small(a) if a else None,tail=small(post)))
+              if record["complete"]=="true" or record["liveComplete"]=="true" or not record["fresh_event"] or record["probe"]!="FAILED" or plan and not same_cert:
+                  bad.append(record)
+          emit("YIELD_CENSUS",dict(count=len(yields),classes=class_counts,with_front_plan=sum(bool(r["frontPlan"]) for r in yields),same_frame_certificate=len(front_matches),owned_nav=sum(r["before_owned"] for r in yields),nav_cleared=sum(r["before_owned"] and r["after_nav"]=="none" for r in yields),anomalous_or_missing_context=bad))
+          for p,r in contacts:
+              i=r["slot"];f=r["frame"];seq=[]
+              for j in range(f,min(f+31,480)):
+                  for q in grouped[j,i]:
+                      if q["kind"] in ("SHARED_ROUTE_YIELD","PARTIAL_ASSESSED","PROBE_CLASSIFIED","CERTIFICATE","PAID_COMMIT","PAID_GROUNDED_CONTACT") and (j>f or q["order"]>r["order"]):
+                          seq.append(small(q))
+              emit("CONTACT_FOLLOWTHROUGH",dict(paid=small(p),contact=small(r),upper_at=wins[i],subsequent=seq))
+          for i in range(64):
+              st=[states[f,i] for f in range(480)]
+              first79=next((f for f,r in enumerate(st) if r["grounded"] and r["position"][1]>=78.9),None)
+              own=[r for r in yields if r["slot"]==i]
+              emit("ACTOR_ROUTE_CENSUS",dict(slot=i,uuid=ids[i]["uuid"],first_upper=wins[i],first79=first79,max_ground_y=max((r["position"][1] for r in st if r["grounded"]),default=None),first_yield=own[0]["frame"] if own else None,last_yield=own[-1]["frame"] if own else None,counts=by_slot[i],requests={k:ids[i][k] for k in ("requests","admitted","denied")}))
+          emit("PAID_ROUTE_COMPARISON",dict(commits=len(paid),contacts=len(contacts),paid_actors=sorted({r["slot"] for r in paid.values()}),upper_actors=[i for i,f in wins.items() if f is not None],upper_with_own_paid_contact=[i for i,f in wins.items() if f is not None and any(r["slot"]==i for _,r in contacts)],yielding_upper=[i for i,f in wins.items() if f is not None and by_slot[i]["SHARED_ROUTE_YIELD"]],yielding_not_upper=[i for i,f in wins.items() if f is None and by_slot[i]["SHARED_ROUTE_YIELD"]]))
+          emit("ROUTE_EVIDENCE_LIMIT","Actual paid contacts are for the committing actor only. A follower crossing a paid cell is not independently verified by this observer. Yield events do not identify the conflicting live coordinator lease or exact independent-conflict predicate; no inferred claim validity from coordinates. Native path identity hash is not an exact object identity receipt. No matched performance claim, no new simulation.")
+          PY
