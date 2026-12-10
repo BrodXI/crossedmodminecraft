@@ -999,6 +999,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         BlockPos[] candidateSource = {null}, candidateBlock = {null};
         int[] candidateMaterial = {-1}, qualifyingAt = {-1};
         Object[] priorLease = {null};
+        boolean[] ownerReservationObserved = {false};
         Vec3d[] last = {owner.getPos(), player.getPos(), null};
         double[] travel = {0};
         c.runAtEveryTick(() -> {
@@ -1014,16 +1015,15 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             Object lease = actualYieldLease(c, owner);
             var ownerGoal = owner.getTraversalGoal();
             Object ownerAction = readStairFixtureField(ownerGoal, "pendingAction");
-            if (candidate[0] == null && lease != null && ownerAction != null
-                    && Boolean.TRUE.equals(readStairFixtureField(ownerGoal, "plannedRouteReserved"))
-                    && "PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(ownerAction, "type")))
-                    && ownerBlock.equals(callStairFixtureMethod(ownerAction, "blockPos"))
-                    && ownerBlock.equals(callStairFixtureMethod(lease, "actionBlock"))
-                    && c.getWorld().getBlockState(ownerBlock).isAir()
-                    && owner.getBuildBlocksAvailable() == ownerMaterial) {
-                int radius = ((Number)callStairFixtureMethod(lease, "corridorRadius")).intValue();
+            // The previous run observed the owner reserve at 11 and finish
+            // before 20. Starting the candidate only at reservation made its
+            // second independently fresh failure (22) too late to compete.
+            // Allow the original autonomous candidate to accumulate its own
+            // first failure beforehand; require the real lease at decision.
+            if (candidate[0] == null && tick >= 5) {
+                int radius = Math.max(6, Math.min(48, owner.getEffectiveBreachCoordinationRange()*2));
                 c.assertTrue(radius >= 6 && radius <= 22,
-                        "YIELD_FIXTURE_INVALID: actual wide corridor cannot fit arena: " + radius);
+                        "YIELD_FIXTURE_INVALID: owner corridor cannot fit arena: " + radius);
                 BlockPos local = new BlockPos(4 + radius, 2, 5);
                 candidate[0] = spawn(c, local, player);
                 candidate[0].addCommandTag("crossed_nomad.terrain_debug");
@@ -1033,8 +1033,20 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                 candidateBlock[0] = c.getAbsolutePos(local.east());
                 candidateMaterial[0] = candidate[0].getBuildBlocksAvailable();
                 last[2] = candidate[0].getPos();
+                CrossedNomad.LOGGER.info("YIELD_CANDIDATE_SPAWN tick={} source={} expectedRadius={}",
+                        tick,candidateSource[0],radius);
+            }
+            if (!ownerReservationObserved[0] && lease != null && ownerAction != null
+                    && Boolean.TRUE.equals(readStairFixtureField(ownerGoal, "plannedRouteReserved"))
+                    && "PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(ownerAction, "type")))
+                    && ownerBlock.equals(callStairFixtureMethod(ownerAction, "blockPos"))
+                    && ownerBlock.equals(callStairFixtureMethod(lease, "actionBlock"))
+                    && c.getWorld().getBlockState(ownerBlock).isAir()
+                    && owner.getBuildBlocksAvailable() == ownerMaterial) {
+                ownerReservationObserved[0] = true;
                 CrossedNomad.LOGGER.info("YIELD_OWNER_RESERVED tick={} owner={} source={} action={} radius={} candidate={}",
-                        tick, ownerId, owner.getBlockPos(), ownerBlock, radius, candidateSource[0]);
+                        tick,ownerId,owner.getBlockPos(),ownerBlock,
+                        callStairFixtureMethod(lease,"corridorRadius"),candidateSource[0]);
             }
             if (candidate[0] != null) {
                 var actor = candidate[0];
@@ -1051,7 +1063,9 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                             || ((Number)event.get("expandedNodes")).longValue() < 0) continue;
                     CrossedNomad.LOGGER.info("YIELD_CERT tick={} event={} ownerLease={} candidate={} state={}",
                             tick, event, lease, actor.getPos(), goal.getDebugStateKey());
-                    if (qualifyingAt[0] >= 0 || lease == null || priorLease[0] == null
+                    if (qualifyingAt[0] >= 0 || !ownerReservationObserved[0]
+                            || lease == null || priorLease[0] == null
+                            || !ownerBlock.equals(callStairFixtureMethod(lease, "actionBlock"))
                             || !sameYieldLease(lease, priorLease[0])
                             || !"PLACE_STEP".equals(event.get("firstType"))
                             || !candidateSource[0].toShortString().equals(event.get("firstSource"))
