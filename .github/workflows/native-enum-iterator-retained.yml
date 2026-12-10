@@ -1,0 +1,74 @@
+name: Retained native enum and iterator allocation audit
+on:
+  push:
+    branches: [diag/nomad-native-enum-iterator-retained-20261210]
+    paths: ['.github/workflows/native-enum-iterator-retained.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify retained audit artifacts and print exact allocation stacks and native bytecode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained/stacks retained/bytecode evidence
+          for kind in stacks bytecode; do
+            if [ "$kind" = stacks ]; then
+              id=16455419208; run=48648821378; head=5e0620a5a18f02f91a17590532c96e5c4e99040d; digest=359763110ec21e854434995d9c85ce66ab0bff27ec360c06c363d31f6c65b45b
+            else
+              id=16455454854; run=48649394526; head=a2bb85d333fd335c70a4bd381e3bc25a0cc314bb; digest=a0d54588556d035e733d85c9e3169f924bfdf6ff206324e08666dca9d45d8566
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "evidence/$kind-artifact.json"
+            jq -e --argjson id "$id" --argjson run "$run" --arg head "$head" --arg digest "sha256:$digest" '.id==$id and .workflow_run.id==$run and .workflow_run.head_sha==$head and .digest==$digest and .expired==false' "evidence/$kind-artifact.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$kind.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$kind.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/$kind.zip" -d "retained/$kind"
+          done
+          python3 - <<'PY' | tee evidence/enum-iterator-attribution.txt
+          from pathlib import Path
+          import hashlib,collections
+          root=Path("retained/stacks")
+          expected={"AB-control":"204b17bb61ff7a3e749ddef67c6c114a54f7ceca1cca940236aca4550e318ec4",
+                    "AB-candidate":"55336cb829d1db682cbb5c023dbdcf67b99a402d716850e1c4eb8ff04f24f7bc",
+                    "BA-control":"127857d9768890ba9b9fd040901c036c58df1f83d43c7a69efb2bbc85dc48621",
+                    "BA-candidate":"8ccc998fafffe852393b5b14f22de8181aa77e0548a0c4bc479cbb038483623d"}
+          selected={"java.util.RegularEnumSet","java.util.RegularEnumSet$EnumSetIterator","com.google.common.collect.Iterators$ArrayItr"}
+          for arm,digest in expected.items():
+              paths=list(root.rglob(arm+".tsv"));assert len(paths)==1,paths
+              p=paths[0];assert hashlib.sha256(p.read_bytes()).hexdigest()==digest
+              lines=p.read_text().splitlines()
+              print("ENUM_ITERATOR_ARM",arm,digest,next(l for l in lines if l.startswith("JFR_WINDOW ")))
+              sums=collections.Counter();totals={}
+              for line in lines:
+                  a=line.split("\t")
+                  if len(a)<2 or a[1] not in selected:continue
+                  if a[0]=="TYPE_TOTAL":totals[a[1]]=int(a[2]);print(line)
+                  elif a[0]=="TYPE_STACK":sums[a[1]]+=int(a[2]);print(line)
+              assert dict(sums)==totals
+          p=list(Path("retained/bytecode").rglob("LandPathNodeMaker.javap.txt"))
+          assert len(p)==1
+          assert hashlib.sha256(p[0].read_bytes()).hexdigest()=="c1d348f9cdb3b0ee2457795e5baa60cfcfd2e112011db9be3e8a9f682fccd4c0"
+          text=p[0].read_text()
+          Path("evidence/LandPathNodeMaker.javap.txt").write_bytes(p[0].read_bytes())
+          lines=text.splitlines()
+          for i,line in enumerate(lines):
+              if line.startswith("  ") and not line.startswith("    ") and (" getNodeType(" in line or " getCollidingNodeTypes(" in line or " getNodeTypeFromNeighbors(" in line or " getDefaultNodeType(" in line or " getLandNodeType(" in line):
+                  end=next((j for j in range(i+1,len(lines)) if lines[j].startswith("  ") and not lines[j].startswith("    ")),len(lines))
+                  print("NATIVE_METHOD_BEGIN",line);print("\n".join(lines[i:end]))
+          print("RETAINED_ENUM_ITERATOR_AUDIT_OK")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retained-native-enum-iterator-attribution
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
