@@ -1005,6 +1005,9 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		this.nextProbeAt = now + PROBE_INTERVAL;
+		// Every admitted observation retires the prior blocked-clock witness.
+		// Only a freshly classified FAILED result may arm another one.
+		this.cadenceProbeObjective = null;
 
 		// Even a cached/live complete route or close combat must first pass a fresh probe.
 		Path fresh = arrivalCandidateProbe ? null : raw.target() == null
@@ -1039,7 +1042,6 @@ public final class CrossedTraversalGoal extends Goal {
 			if (recoveringStalledPursuit) { this.stalledPursuitRecoveries++; }
 			this.arrived = isArrived(next);
 					boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);
-					rememberBlockedProbeCadence(world, next, complete || liveComplete || this.arrived);
 						if (complete) {
 							this.elevatedPartialStallWatch.clear();
 							this.elevatedPartialObjective = null;
@@ -1231,6 +1233,7 @@ public final class CrossedTraversalGoal extends Goal {
 									remainingNaturalRouteCells(fresh));
 					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
+					rememberBlockedProbeCadence(world, next, complete || liveComplete || this.arrived);
 				if (continuationPartial) {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
@@ -7457,7 +7460,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private void rememberBlockedProbeCadence(ServerWorld world, TraversalObjective next, boolean complete) {
 		this.cadenceProbeObjective = null;
 		Path live = this.mob.getNavigation().getCurrentPath();
-		if (complete || !eligibleBlockedProbeCadence(next) || live != null && !live.isFinished()) {
+		if (this.lastProbe != TraversalEscalation.Probe.FAILED || complete
+				|| !eligibleBlockedProbeCadence(next) || live != null && !live.isFinished()) {
 			return;
 		}
 		BlockPos stand = this.mob.getBlockPos().toImmutable();
