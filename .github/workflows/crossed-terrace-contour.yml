@@ -1,0 +1,46 @@
+name: Crossed bounded terrace natural contour census
+on:
+  push:
+    branches: [diag/nomad-terrace-contour-20261209]
+    paths: ['tools/cloud64/run_terrace_contour.py', '.github/workflows/crossed-terrace-contour.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - name: Verify original source and fixture isolation
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code 7aae7e1c45b0dba05c9548febde25614e7c61471 HEAD -- src build.gradle settings.gradle gradle.properties gradle gradlew tools/cloud64/run_w11.py tools/cloud64/w11 tools/cloud64/run_terrace64.py tools/cloud64/run_terrace64_bounded.py tools/cloud64/terrace64_bounded
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify locked original fixture and diagnostic anchors
+        run: |
+          python3 tools/cloud64/run_terrace64_bounded.py --verify-only
+          python3 tools/cloud64/run_terrace_contour.py --verify-only
+      - name: Observe original bounded terrace and final loaded contour
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_terrace_contour.py
+      - name: Retain original physical and contour evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-terrace-contour
+          path: |
+            build/cloud64/**
+            run/terrace-contour.tsv
+            run/logs/latest.log
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
