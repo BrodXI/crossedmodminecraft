@@ -1,0 +1,49 @@
+name: Crossed bounded terrace decision diagnostic
+on:
+  push:
+    branches: [diag/nomad-terrace-decisions-20261209]
+    paths: ['tools/cloud64/run_terrace_decisions.py', '.github/workflows/crossed-terrace-decisions.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CROSSED64_CANDIDATE: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 16
+      - name: Verify source and fixture isolation
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code e56b3e15c313c55fa2d34a42dc00a4bab35d88dc HEAD -- src build.gradle settings.gradle gradle.properties gradle gradlew tools/cloud64/run_w11.py tools/cloud64/w11 tools/cloud64/run_terrace64.py tools/cloud64/run_terrace64_bounded.py tools/cloud64/terrace64_bounded
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify locked fixture and diagnostic anchors
+        run: |
+          python3 tools/cloud64/run_terrace64_bounded.py --verify-only
+          python3 tools/cloud64/run_terrace_decisions.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+      - name: Observe exact original bounded terrace
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_terrace_decisions.py
+      - name: Retain raw trace and fixture receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-terrace-decision-trace
+          path: |
+            build/cloud64/**
+            run/w11-decision-trace.tsv
+            run/logs/latest.log
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
