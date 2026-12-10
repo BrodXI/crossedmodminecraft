@@ -632,16 +632,31 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                     if(tick>=65)c.throwGameTestException("INVALID_TREAD_NEGATIVE no real active centering "+reason);
                     return;
                 }
-                c.assertTrue(mob.isOnGround()&&!mob.getBlockPos().equals(tread)
-                        &&NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
-                        "INVALID_TREAD_NEGATIVE not at supported edge "+reason);
+                // The Goal may already have crossed the floored-cell boundary in the
+                // same entity tick that issued the first MOVE command. Observe the
+                // still-incomplete physical centering, not the previous cell index.
+                Vec3d aim=Vec3d.ofBottomCenter(tread);
+                var issued=(com.branrod.crossednomad.mixin.MoveControlAccessor)mob.getMoveControl();
+                boolean supported=NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob);
+                CrossedNomad.LOGGER.info("TREAD_NEGATIVE_WITNESS reason={} tick={} pos={} stand={} grounded={} support={} distance={} move={},{},{} speed={}",
+                        reason,tick,mob.getPos(),tread,mob.isOnGround(),supported,mob.getPos().distanceTo(aim),
+                        issued.crossedNomad$getTargetX(),issued.crossedNomad$getTargetY(),
+                        issued.crossedNomad$getTargetZ(),issued.crossedNomad$getSpeed());
+                c.assertTrue(supported&&Math.abs(mob.getY()-aim.y)<=0.05
+                        &&mob.getPos().squaredDistanceTo(aim)>0.25*0.25
+                        &&issued.crossedNomad$getTargetX()==aim.x&&issued.crossedNomad$getTargetY()==aim.y
+                        &&issued.crossedNomad$getTargetZ()==aim.z&&issued.crossedNomad$getSpeed()>0,
+                        "INVALID_TREAD_NEGATIVE not an unfinished physically supported MOVE "+reason);
                 interrupted[0]=tick;
                 switch(reason){
                     case "support" -> c.getWorld().setBlockState(tread.down(),Blocks.AIR.getDefaultState());
                     case "obstruction" -> {
                         c.getWorld().setBlockState(tread,Blocks.OAK_FENCE.getDefaultState());
-                        c.assertTrue(!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
-                                "INVALID_TREAD_NEGATIVE obstruction intersects initial body");
+                        var swept=mob.getBoundingBox().contract(0.01D).stretch(
+                                aim.x-mob.getX(),0,aim.z-mob.getZ());
+                        c.assertTrue(!NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob)
+                                &&c.getWorld().getBlockCollisions(mob,swept).iterator().hasNext(),
+                                "INVALID_TREAD_NEGATIVE obstruction must intersect only future sweep");
                     }
                     case "owner" -> GameTestEntityAccess.addGoal(mob,0,foreign);
                     case "target" -> mob.setTarget(replacement);
