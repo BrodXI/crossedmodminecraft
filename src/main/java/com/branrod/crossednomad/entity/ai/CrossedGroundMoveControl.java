@@ -107,6 +107,21 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		this.commandedSpeed = speed;
 	}
 
+	/**
+	 * Only the water-exit executor's already certified final dry upward crossing
+	 * calls this. Vanilla moveTo deliberately preserves JUMPING until landing;
+	 * after the owned ascent that would continue the previous waypoint's heading
+	 * instead of the live dry landing command. Re-arm ordinary MOVE_TO without
+	 * replacing vanilla horizontal acceleration, turning, gravity or collision.
+	 */
+	void steerOwnedDryExitCrossing(double x, double y, double z, double speed) {
+		moveTo(x, y, z, speed);
+		if (this.state == State.JUMPING && !this.mob.isTouchingWater()
+				&& !this.mob.isOnGround() && !this.mob.hasVehicle()) {
+			this.state = State.MOVE_TO;
+		}
+	}
+
 	@Override
 	public void tick() {
 		CrossedTraversalGoal traversal = this.mob.getTraversalGoal();
