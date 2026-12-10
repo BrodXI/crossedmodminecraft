@@ -3184,8 +3184,14 @@ public final class CrossedTraversalGoal extends Goal {
 			BlockPos source = w.action().sourcePos();
 			BlockPos target = next.position();
 			int rise = target.getY() - source.getY();
+			long sideDistance = ((long) target.getX() - source.getX()) * w.side().getOffsetX()
+					+ ((long) target.getZ() - source.getZ()) * w.side().getOffsetZ();
 			return rise >= 2 && frontWallStepProjectionStillRelevant(source,
 					w.objective().position(), target, w.side(), rise)
+					// Below the legacy projection floor, only continuously observed
+					// supported crown movement may retain this already certified action.
+					&& (sideDistance >= rise - 1L || this.frontWallStairObservedAt == now
+							&& target.equals(this.frontWallStairObservedTarget))
 					&& CrossedTerrainPlanner.crossesFrontWallPlane(source, target, w.face())
 					&& terrainContextValid(now);
 		}
