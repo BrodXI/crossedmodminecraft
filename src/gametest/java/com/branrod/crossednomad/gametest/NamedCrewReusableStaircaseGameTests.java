@@ -500,6 +500,133 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         c.complete();
     }
 
+    /** Real reserved stair on a raised tread, with a closer ordinary grounded
+     * follower at the lower wall corner. The follower does not occupy the
+     * candidate support or its landing body. No injected task/claim/timer. */
+    @GameTest(templateName = ARENA, batchId = "w11_reserved_step_owner_crowd_gate",
+            tickLimit = 180, required = true)
+    public void namedReservedStepOwnerDoesNotYieldToOrdinaryAheadFollower(TestContext c) {
+        for(int x=1;x<=30;x++)for(int z=1;z<=14;z++){
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for(int y=2;y<=10;y++)c.setBlockState(new BlockPos(x,y,z),Blocks.AIR);
+        }
+        for(int x=6;x<=30;x++)for(int z=6;z<=13;z++)for(int y=2;y<=8;y++)
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(5,2,6),Blocks.COBBLESTONE);
+        // A lower, genuinely supported one-cell corner; its ordinary occupant
+        // stays out of the new step, and cannot mine through bedrock.
+        for(BlockPos p:List.of(new BlockPos(5,2,5),new BlockPos(7,2,5),new BlockPos(6,2,4)))
+            for(int y=0;y<3;y++)c.setBlockState(p.up(y),Blocks.BEDROCK);
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(28.5,9,10.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity owner=spawn(c,new BlockPos(5,3,6),player);
+        owner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.69,3,6.31)),0,0);
+        owner.setOnGround(true);owner.addCommandTag("crossed_nomad.terrain_debug");
+        var goal=owner.getTraversalGoal();
+        Object executor=readStairFixtureField(readStairFixtureField(goal,"construction"),"executor");
+        UUID ownerId=owner.getUuid(),playerId=player.getUuid();
+        BlockPos source=c.getAbsolutePos(new BlockPos(5,3,6));
+        BlockPos support=c.getAbsolutePos(new BlockPos(5,3,7)),stand=support.up();
+        int material=owner.getBuildBlocksAvailable();
+        NamedCrewCrossedEntity[] follower={null};
+        UUID[] followerId={null};
+        Object[] original={null};
+        int[] reservedAt={-1}, qualified={0}, windup={0}, paidAt={-1}, lastActionTicks={0};
+        long[] originalPlanAt={Long.MIN_VALUE};
+        Vec3d[] prev={owner.getPos(),player.getPos(),null};
+        double[] runnerTravel={0};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            long now=c.getWorld().getTime();
+            c.assertTrue(owner.isAlive()&&owner.getUuid().equals(ownerId)&&owner.getTarget()==player
+                    &&player.isAlive()&&player.getUuid().equals(playerId)&&player.isOnGround()
+                    &&owner.getPos().distanceTo(prev[0])<=1.15
+                    &&!c.getWorld().getBlockCollisions(owner,owner.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "STEP_CROWD_FIXTURE_INVALID actor/runner physics or identity");
+            prev[0]=owner.getPos();
+            Object pending=readStairFixtureField(goal,"pendingAction");
+            Object witness=readStairFixtureField(goal,"frontWallStair");
+            boolean lease=Boolean.TRUE.equals(readStairFixtureField(goal,"plannedRouteReserved"));
+            boolean paid=c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE);
+            if(reservedAt[0]<0&&pending!=null&&witness!=null&&lease&&!paid&&owner.isOnGround()
+                    &&owner.getBlockPos().equals(source)
+                    &&"PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(pending,"type")))
+                    &&source.equals(callStairFixtureMethod(pending,"sourcePos"))
+                    &&support.equals(callStairFixtureMethod(pending,"blockPos"))
+                    &&stand.equals(callStairFixtureMethod(pending,"standPos"))){
+                c.assertTrue(owner.getBuildBlocksAvailable()==material,"STEP_CROWD_FIXTURE_INVALID prepayment");
+                reservedAt[0]=tick;original[0]=pending;
+                originalPlanAt[0]=(Long)readStairFixtureField(goal,"pendingActionPlannedAt");
+                follower[0]=spawn(c,new BlockPos(6,2,5),player);
+                follower[0].refreshPositionAndAngles(c.getAbsolute(new Vec3d(6.35,2,5.55)),0,0);
+                follower[0].setOnGround(true);emptyMaterial(follower[0]);
+                followerId[0]=follower[0].getUuid();prev[2]=follower[0].getPos();
+                CrossedNomad.LOGGER.info("STEP_CROWD_RESERVED tick={} action={} owner={} follower={}",
+                        tick,pending,owner.getPos(),follower[0].getPos());
+            }
+            if(reservedAt[0]>=0){
+                var other=follower[0];
+                c.assertTrue(other.isAlive()&&other.getUuid().equals(followerId[0])&&other.getTarget()==player
+                        &&other.getPos().distanceTo(prev[2])<=1.15
+                        &&!c.getWorld().getBlockCollisions(other,other.getBoundingBox().contract(.015)).iterator().hasNext(),
+                        "STEP_CROWD_FIXTURE_INVALID follower physics or identity");
+                prev[2]=other.getPos();
+                Vec3d toPlayer=player.getPos().subtract(owner.getPos());
+                Vec3d toOther=other.getPos().subtract(owner.getPos());
+                boolean blocker=other.isOnGround()&&!other.isAiDisabled()
+                        &&other.getY()<owner.getY()-.5
+                        &&!other.getTraversalGoal().hasPendingConstruction()
+                        &&!other.isTerrainModificationActive()
+                        &&owner.squaredDistanceTo(other)<=2.25D
+                        &&other.squaredDistanceTo(player)+.01<owner.squaredDistanceTo(player)
+                        &&toPlayer.x*toOther.x+toPlayer.z*toOther.z>=0
+                        &&owner.isInConstrictedPassageToward(player)&&other.isInConstrictedPassageToward(player)
+                        &&!other.getBoundingBox().intersects(new net.minecraft.util.math.Box(support))
+                        &&!other.getBoundingBox().intersects(new net.minecraft.util.math.Box(stand).stretch(0,1,0));
+                long yield=(Long)readStairFixtureField(goal,"crowdYieldUntil");
+                long lastFresh=(Long)readStairFixtureField(goal,"lastFreshProbeAt");
+                int actionTicks=(Integer)readStairFixtureField(executor,"actionTicks");
+                int required=(Integer)readStairFixtureField(executor,"requiredActionTicks");
+                int claimed=(Integer)readStairFixtureField(executor,"claimedActionIndex");
+                boolean same=lease&&original[0].equals(pending)
+                        &&originalPlanAt[0]==(Long)readStairFixtureField(goal,"pendingActionPlannedAt");
+                if(!paid&&same&&blocker){
+                    qualified[0]++;
+                    if(claimed>=0&&actionTicks>lastActionTicks[0]&&required>0){
+                        c.assertTrue(lastFresh==now&&"FAILED".equals(String.valueOf(readStairFixtureField(goal,"lastProbe"))),
+                                "STEP_CROWD_FIXTURE_INVALID windup without actual fresh FAILED");
+                        windup[0]++;
+                    }
+                    if(yield>now&&lastFresh<now&&windup[0]>=2&&qualified[0]>=3){
+                        CrossedNomad.LOGGER.info("STEP_CROWD_QUALIFIED_RED tick={} qualified={} windup={} actionTicks={}/{} claim={} lastFresh={} now={} yield={} owner={} follower={}",
+                                tick,qualified[0],windup[0],actionTicks,required,claimed,lastFresh,now,yield,owner.getPos(),other.getPos());
+                        c.throwGameTestException("STEP_CROWD_RED: claimed reserved owner stopped fresh authorization for an ordinary nonoverlapping ahead follower");
+                    }
+                }
+                lastActionTicks[0]=actionTicks;
+                if(tick%5==0||yield>now||paid)CrossedNomad.LOGGER.info("STEP_CROWD_TRACE tick={} blocker={} qualified={} windup={} actionTicks={}/{} claim={} fresh={} now={} yield={} paid={} owner={} follower={} state={}",
+                        tick,blocker,qualified[0],windup[0],actionTicks,required,claimed,lastFresh,now,yield,paid,owner.getPos(),other.getPos(),goal.getDebugStateKey());
+                if(paid&&paidAt[0]<0){
+                    c.assertTrue(qualified[0]>=9&&windup[0]>=2&&owner.getBuildBlocksAvailable()==material-1,
+                            "STEP_CROWD_FIXTURE_INVALID no sustained eligible ordinary blocker and exact debit");
+                    paidAt[0]=tick;
+                }
+                if(paidAt[0]>=0&&owner.isOnGround()&&owner.getBlockPos().equals(stand)){
+                    c.assertTrue(runnerTravel[0]>=.25&&owner.getBuildBlocksAvailable()==material-1,
+                            "STEP_CROWD_FIXTURE_INVALID physical runner motion or debit");
+                    CrossedNomad.LOGGER.info("STEP_CROWD_PASS tick={} reserved={} paid={} qualified={} windup={}",tick,reservedAt[0],paidAt[0],qualified[0],windup[0]);
+                    owner.discard();other.discard();player.discard();c.complete();return;
+                }
+            }
+            player.move(MovementType.SELF,new Vec3d(tick%20<10?.025:-.025,-.08,0));
+            runnerTravel[0]+=player.getPos().distanceTo(prev[1]);prev[1]=player.getPos();
+            if(tick>=150)c.throwGameTestException("STEP_CROWD_FIXTURE_INVALID no qualified exact owner outcome reserved="+reservedAt[0]
+                    +" qualified="+qualified[0]+" windup="+windup[0]+" paid="+paidAt[0]+" "+goal.getDebugStateKey());
+        });
+    }
+
     private static Object readStairFixtureField(Object owner, String name) {
         try {
             var field = owner.getClass().getDeclaredField(name);
