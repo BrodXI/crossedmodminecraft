@@ -1,0 +1,46 @@
+name: Crossed retained terrain trajectories and profiles
+on:
+  push:
+    branches: [diag/nomad-w11-transition-20261209]
+    paths: ['tools/cloud64/audit_retained_terrain.py', '.github/workflows/crossed-retained-terrain.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: flat
+            run: '48447670204'
+            artifact: crossed-flat64-16
+          - scenario: water
+            run: '48447674004'
+            artifact: crossed-64-water64-open-bank-v2-187
+          - scenario: terrace
+            run: '48447678204'
+            artifact: crossed-64-terrace64-bounded-188
+          - scenario: w11
+            run: '48447120654'
+            artifact: crossed-resume-w11-6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: ${{ matrix.run }}
+          github-token: ${{ github.token }}
+          name: ${{ matrix.artifact }}
+          path: retained
+      - name: Independently verify raw identity, distances, fairness and profile
+        run: python3 -u tools/cloud64/audit_retained_terrain.py retained "${{ matrix.scenario }}"
