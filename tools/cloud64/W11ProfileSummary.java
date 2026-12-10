@@ -21,6 +21,8 @@ public final class W11ProfileSummary {
         var owners=new HashMap<String,Long>();
         var allocationOwners=new HashMap<String,Long>();
         var allocationTypes=new HashMap<String,Long>();
+        var callbacks=new HashMap<String,Long>();
+        var identityStacks=new HashMap<String,Long>();
         var categories=new HashMap<String,Long>();
         try(var recording=new RecordingFile(Path.of(args[0]))) {
             while(recording.hasMoreEvents()) {
@@ -47,6 +49,7 @@ public final class W11ProfileSummary {
                     samples++;
                     for(String name:new HashSet<>(names))add(inclusive,name,1);
                     add(leaf,names.getFirst(),1);
+                    if(names.getFirst().equals("java.util.IdentityHashMap.get"))add(identityStacks,String.join(" <- ",names.stream().limit(12).toList()),1);
                     add(owners,owner,1);
                     if(names.stream().anyMatch(n->n.contains("PathNodeNavigator")||n.contains("LandPathNodeMaker")))add(categories,"vanilla_path_search",1);
                     if(names.stream().anyMatch(n->n.contains("CrossedNaturalPathProbe")))add(categories,"fresh_natural_probe",1);
@@ -61,6 +64,7 @@ public final class W11ProfileSummary {
                     add(allocationOwners,owner,weight);
                     RecordedClass cls=e.getClass("objectClass");
                     add(allocationTypes,cls==null?"unknown":cls.getName(),weight);
+                    if(cls!=null&&cls.getName().endsWith("CallbackInfoReturnable"))add(callbacks,String.join(" <- ",names.stream().limit(12).toList()),weight);
                 }
             }
         }
@@ -73,5 +77,7 @@ public final class W11ProfileSummary {
         print("FIRST_MOD_FRAME",owners,samples);
         print("ALLOCATION_FIRST_MOD_FRAME",allocationOwners,weightTotal);
         print("ALLOCATION_TYPE",allocationTypes,weightTotal);
+        print("CALLBACK_ALLOCATION_STACK",callbacks,weightTotal);
+        print("IDENTITY_LOOKUP_STACK",identityStacks,samples);
     }
 }

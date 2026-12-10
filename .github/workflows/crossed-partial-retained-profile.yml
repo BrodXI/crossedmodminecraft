@@ -2,7 +2,7 @@ name: Crossed retained lower-partial production profile
 on:
   push:
     branches: [diag/nomad-partial-retained-profile-20261209]
-    paths: ['.github/workflows/crossed-partial-retained-profile.yml']
+    paths: ['.github/workflows/crossed-partial-retained-profile.yml', 'tools/cloud64/W11ProfileSummary.java']
   workflow_dispatch:
 permissions:
   actions: read
