@@ -1843,6 +1843,328 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /**
+     * Prospective compulsory overhead witness, NOT the archived oak fixture.
+     * A one-cell bedrock shaft cannot be exited at the lower level. The
+     * only breakable obstruction is above its source; the target's deck is
+     * independently supported three levels higher. The side stairs and deck
+     * are installed before either actor spawns and remain physically solid.
+     * A cancellation counts as RED only after real subsequent completion of
+     * the same obstruction and a supported onward arrival prove feasibility.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_compulsory_overhead_drift",
+            tickLimit = 820, required = true)
+    public void namedCompulsoryOverheadMiningSurvivesSupportedSamePlayerDrift(TestContext c) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        for (int x = 7; x <= 9; x++) for (int z = 6; z <= 8; z++) {
+            if (x == 8 && z == 7) continue;
+            for (int y = 2; y <= 3; y++) c.setBlockState(new BlockPos(x,y,z), Blocks.BEDROCK);
+        }
+        BlockPos source = c.getAbsolutePos(new BlockPos(8,2,7));
+        BlockPos obstruction = source.up(2);
+        c.setBlockState(new BlockPos(8,4,7), Blocks.STONE);
+        // The roof above the shaft is NOT the obstruction. Exit sideways
+        // at y4, then use the separate physical staircase around the roof.
+        for (int x = 5; x <= 8; x++) for (int z = 5; z <= 9; z++)
+            c.setBlockState(new BlockPos(x,6,z), Blocks.BEDROCK);
+        for (int z = 7; z <= 10; z++) c.setBlockState(new BlockPos(9,3,z), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(10,4,7), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(11,5,7), Blocks.BEDROCK);
+        for (int x = 5; x <= 12; x++) for (int z = 10; z <= 11; z++)
+            c.setBlockState(new BlockPos(x,6,z), Blocks.BEDROCK);
+        for (int z = 7; z <= 10; z++) c.setBlockState(new BlockPos(12,6,z), Blocks.BEDROCK);
+        var player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(7.5,7,7.5)),0,0);
+        player.setInvulnerable(true); player.setOnGround(true);
+        var actor = spawn(c, new BlockPos(8,2,7), player);
+        actor.addCommandTag("crossed_nomad.terrain_debug");
+        actor.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        var goal = actor.getTraversalGoal();
+        goal.p43EnableGameTestEvents();
+        Object executor = cornerReplayRead(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"breach"), "executor", false);
+        UUID actorId = actor.getUuid(), playerId = player.getUuid();
+        int material = actor.getBuildBlocksAvailable();
+        Vec3d[] previous = {actor.getPos(), player.getPos()};
+        int[] stage = {0}, armed = {-1}, crossed = {-1}, canceled = {-1}, completed = {-1};
+        int[] armedProgress = {-1}, lastProgress = {-1}, warmup = {-1}, duration = {-1};
+        int[] starts = {-1}, generation = {-1}, proofCount = {0};
+        int[] crossProgress = {-1}, retainedProgress = {-1};
+        boolean[] uninterrupted = {true};
+        long[] cancelWorldTick = {-1};
+        Object[] originalAction = {null}, originalPlan = {null};
+        double[] travel = {0};
+        boolean[] newTargetFailed = {false}, reselected = {false};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            long now = c.getWorld().getTime();
+            Vec3d localPlayer = c.getRelative(player.getPos());
+            double dx = stage[0] == 1 ? .065D : stage[0] == 2 ? -.065D : 0.0D;
+            double dz = dx == 0 ? (localPlayer.z > 7.70D ? -.025D
+                    : localPlayer.z < 7.30D ? .025D : tick % 32 < 16 ? .025D : -.025D) : 0.0D;
+            // Keep the same real target moving, including while accumulating
+            // mining. Cross the source column once only after a real witness.
+            player.move(MovementType.SELF, new Vec3d(dx,-.08D,dz));
+            double step = player.getPos().distanceTo(previous[1]); travel[0] += step;
+            c.assertTrue(actor.isAlive() && actor.getUuid().equals(actorId)
+                            && player.isAlive() && player.getUuid().equals(playerId)
+                            && actor.getTarget() == player && actor.isValidLiveTarget(player)
+                            && player.isOnGround() && step >= .02D && step <= .07D
+                            && actor.getPos().distanceTo(previous[0]) <= 1.15D
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, actor)
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, player)
+                            && c.getWorld().getBlockState(player.getBlockPos().down()).isOf(Blocks.BEDROCK)
+                            && player.getBlockY() >= obstruction.getY()+3,
+                    "INVALID_COMPULSORY_OVERHEAD physical continuity or independent support tick="+tick);
+            previous[0]=actor.getPos(); previous[1]=player.getPos();
+            for (var e : goal.p43DrainGameTestEvents()) {
+                if ("RESULT".equals(e.get("type")) && "TERRAIN_BREAK".equals(e.get("site"))
+                        && "ACTION".equals(e.get("outcome"))) proofCount[0]++;
+                if ("RESULT".equals(e.get("type")) && "TERRAIN_BREAK".equals(e.get("site")))
+                    CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_PLAN tick={} event={}",tick,e);
+            }
+            Object action = NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"pendingAction");
+            Object plan = cornerReplayRead(executor,"plan",false);
+            int progress = (Integer)cornerReplayRead(executor,"actionTicks",false);
+            int warm = (Integer)cornerReplayRead(executor,"actionWarmupTicks",false);
+            int total = (Integer)cornerReplayRead(executor,"requiredActionTicks",false);
+            int gen = (Integer)cornerReplayRead(executor,"actionStateGeneration",false);
+            long executorTick = (Long)cornerReplayRead(executor,"lastTerrainTickAt",false);
+            long freshAt = (Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastFreshProbeAt");
+            boolean failed = "FAILED".equals(String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastProbe")));
+            boolean exact = action != null && goal.getDebugSummary().startsWith("terrain BREAK/BREAKING")
+                    && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"sourcePos").equals(source)
+                    && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"blockPos").equals(obstruction)
+                    && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"standPos").equals(source.up());
+            var objective = goal.getObjective();
+            if (armed[0] < 0 && exact && plan != null && progress > warm+4 && total > progress+20
+                    && proofCount[0]>0 && freshAt == executorTick && now-executorTick<=1 && failed
+                    && actor.isOnGround() && actor.getBlockPos().equals(source)
+                    && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,actor)
+                    && Boolean.TRUE.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"plannedRouteReserved"))
+                    && goal.hasTerrainAccessPrivilege() && objective != null && objective.target() == player
+                    && objective.position().equals(player.getBlockPos())
+                    && c.getWorld().getBlockState(obstruction).isOf(Blocks.STONE)) {
+                armed[0]=tick; armedProgress[0]=progress; warmup[0]=warm; duration[0]=total;
+                starts[0]=goal.getBreachStarts(); generation[0]=gen; originalAction[0]=action; originalPlan[0]=plan;
+                stage[0]=1;
+                CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_WITNESS tick={} actor={} player={} obstruction={} source={} progress={}/{} warmup={} fresh={} exec={} generation={} proofCount={}",
+                        tick,actorId,playerId,obstruction,source,progress,total,warm,freshAt,executorTick,gen,proofCount[0]);
+            }
+            if (stage[0]==1 && player.getBlockPos().getX()==source.getX()) {
+                crossed[0]=tick; crossProgress[0]=progress; stage[0]=2;
+                CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_CROSS tick={} target={} support={} progress={} fresh={} executor={}",
+                        tick,player.getBlockPos(),player.getBlockPos().down(),progress,freshAt,executorTick);
+            }
+            if (stage[0]==2 && c.getRelative(player.getPos()).x<=7.5D) stage[0]=3;
+            if (armed[0]>=0 && completed[0]<0 && c.getWorld().getBlockState(obstruction).isOf(Blocks.STONE)) {
+                boolean sameCycle = action==originalAction[0] && plan==originalPlan[0] && gen==generation[0]
+                        && progress>=Math.max(armedProgress[0],lastProgress[0])
+                        && total==duration[0] && warm==warmup[0];
+                uninterrupted[0] &= sameCycle;
+                if (sameCycle && freshAt==executorTick && failed) {
+                    lastProgress[0]=progress;
+                    if (crossed[0]>=0 && tick>crossed[0] && progress>crossProgress[0]
+                            && retainedProgress[0]<0) {
+                        retainedProgress[0]=progress;
+                        CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_RETAIN tick={} generation={} progress={}/{} fresh={} executor={}",
+                                tick,gen,progress,total,freshAt,executorTick);
+                    }
+                }
+                String reason=String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastTerrainCancellation"));
+                long at=(Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastTerrainCancellationAt");
+                if (crossed[0]>=0 && canceled[0]<0 && now-at<=1 && reason.equals("objective-changed-or-target-drift")
+                        && lastProgress[0]>warmup[0] && (plan!=originalPlan[0] || gen!=generation[0])
+                        && actor.getBlockPos().equals(source) && actor.isOnGround()) {
+                    canceled[0]=tick; cancelWorldTick[0]=at;
+                    newTargetFailed[0]=failed && freshAt==at;
+                    CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_CANCEL tick={} crossed={} discarded={} warmup={} fresh={} cancellation={} newFailed={} progress={} generation={}",
+                            tick,crossed[0],lastProgress[0],warmup[0],freshAt,at,newTargetFailed[0],progress,gen);
+                }
+                if (canceled[0]>=0 && exact && plan!=originalPlan[0] && progress>warm
+                        && failed && freshAt==executorTick) reselected[0]=true;
+            }
+            if (completed[0]<0 && c.getWorld().getBlockState(obstruction).isAir()) {
+                c.assertTrue(armed[0]>=0 && crossed[0]>=0 && actor.getBlockPos().equals(source)
+                                && failed && freshAt==executorTick && actor.getBuildBlocksAvailable()==material,
+                        "INVALID_COMPULSORY_OVERHEAD unexpected commit without exact witness");
+                completed[0]=tick;
+                CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_COMMIT tick={} cancel={} starts={} fresh={} material={}",
+                        tick,canceled[0],goal.getBreachStarts(),freshAt,actor.getBuildBlocksAvailable());
+            }
+            if (completed[0]>=0 && actor.isOnGround()
+                    && actor.getY()>=player.getBlockY()-.1D
+                    && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,actor)
+                    && actor.squaredDistanceTo(player)<=36 && travel[0]>=1.0D) {
+                c.assertTrue(c.getWorld().getBlockState(player.getBlockPos().down()).isOf(Blocks.BEDROCK),
+                        "INVALID_COMPULSORY_OVERHEAD target support lost");
+                if (canceled[0]>=0) {
+                    c.assertTrue(newTargetFailed[0] && reselected[0] && goal.getBreachStarts()>starts[0],
+                            "INVALID_COMPULSORY_OVERHEAD cancellation lacks exact fresh/reselected proof");
+                    c.throwGameTestException("COMPULSORY_OVERHEAD_RED same obligatory obstruction discarded real mining="
+                            +(lastProgress[0]-warmup[0])+" cancellation="+canceled[0]+" commit="+completed[0]+" upper="+tick);
+                }
+                c.assertTrue(uninterrupted[0] && retainedProgress[0]>crossProgress[0]
+                                && lastProgress[0]==duration[0]-1 && goal.getBreachStarts()==starts[0]
+                                && completed[0]-armed[0]>=duration[0]-armedProgress[0]-1,
+                        "COMPULSORY_OVERHEAD_RED interrupted generation/progress, altered duration or new start");
+                CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_PASS armed={} cross={} commit={} upper={} duration={} warmup={} travel={} generation={} crossingProgress={} retainedProgress={} finalProgress={}",
+                        armed[0],crossed[0],completed[0],tick,duration[0],warmup[0],travel[0],generation[0],crossProgress[0],retainedProgress[0],lastProgress[0]);
+                actor.discard();player.discard();c.complete();return;
+            }
+            if(tick%25==0) CrossedNomad.LOGGER.info("COMPULSORY_OVERHEAD_TRACE tick={} stage={} armed={} cross={} cancel={} commit={} progress={}/{} warmup={} proof={} actor={} player={} state={}",
+                    tick,stage[0],armed[0],crossed[0],canceled[0],completed[0],progress,total,warm,proofCount[0],actor.getPos(),player.getPos(),goal.getDebugStateKey());
+            if(tick>=780) c.throwGameTestException("INVALID_COMPULSORY_OVERHEAD missing full feasible route witness armed="
+                    +armed[0]+" cross="+crossed[0]+" cancel="+canceled[0]+" commit="+completed[0]+" proof="+proofCount[0]);
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_compulsory_overhead_zero_support_loss",
+            tickLimit = 240, required = true)
+    public void namedRetainedOverheadCancelsWhenIndependentTargetSupportIsLost(TestContext c) {
+        runCompulsoryOverheadNegative(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_compulsory_overhead_zero_target_replacement",
+            tickLimit = 240, required = true)
+    public void namedRetainedOverheadCannotTransferToReplacementTarget(TestContext c) {
+        runCompulsoryOverheadNegative(c, true);
+    }
+
+    private void runCompulsoryOverheadNegative(TestContext c, boolean replaceTarget) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        for (int x = 7; x <= 9; x++) for (int z = 6; z <= 8; z++) {
+            if (x == 8 && z == 7) continue;
+            for (int y = 2; y <= 3; y++) c.setBlockState(new BlockPos(x,y,z), Blocks.BEDROCK);
+        }
+        BlockPos source = c.getAbsolutePos(new BlockPos(8,2,7));
+        BlockPos obstruction = source.up(2);
+        c.setBlockState(new BlockPos(8,4,7), Blocks.STONE);
+        // The roof above the shaft is NOT the obstruction. Exit sideways
+        // at y4, then use the separate physical staircase around the roof.
+        for (int x = 5; x <= 8; x++) for (int z = 5; z <= 9; z++)
+            c.setBlockState(new BlockPos(x,6,z), Blocks.BEDROCK);
+        for (int z = 7; z <= 10; z++) c.setBlockState(new BlockPos(9,3,z), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(10,4,7), Blocks.BEDROCK);
+        c.setBlockState(new BlockPos(11,5,7), Blocks.BEDROCK);
+        for (int x = 5; x <= 12; x++) for (int z = 10; z <= 11; z++)
+            c.setBlockState(new BlockPos(x,6,z), Blocks.BEDROCK);
+        for (int z = 7; z <= 10; z++) c.setBlockState(new BlockPos(12,6,z), Blocks.BEDROCK);
+        var player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(7.5,7,7.5)),0,0);
+        player.setInvulnerable(true); player.setOnGround(true);
+        var actor = spawn(c, new BlockPos(8,2,7), player);
+        actor.addCommandTag("crossed_nomad.terrain_debug");
+        actor.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        var goal = actor.getTraversalGoal();
+        goal.p43EnableGameTestEvents();
+        Object executor = cornerReplayRead(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"breach"), "executor", false);
+        UUID actorId = actor.getUuid(), playerId = player.getUuid();
+        int material = actor.getBuildBlocksAvailable();
+        Vec3d[] previous = {actor.getPos(), player.getPos()};
+        String reason = replaceTarget ? "target" : "support";
+        int[] armed = {-1}, generation = {-1}, cross = {-1}, intervene = {-1}, lastProgress = {-1};
+        Object[] originalAction = {null}, originalPlan = {null};
+        BlockPos[] lostSupport = {null};
+        PlayerEntity[] replacement = {null};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            long now = c.getWorld().getTime();
+            Vec3d local = c.getRelative(player.getPos());
+            double dx = armed[0]>=0 && intervene[0]<0 && local.x<8.5D ? .065D : 0.0D;
+            double dz = dx==0 ? (local.z>7.70D ? -.025D
+                    : local.z<7.30D ? .025D : tick%32<16 ? .025D : -.025D) : 0.0D;
+            if (intervene[0]<0 || replaceTarget) player.move(MovementType.SELF,new Vec3d(dx,-.08D,dz));
+            else player.move(MovementType.SELF,new Vec3d(0,-.08D,.025D));
+            if (replacement[0]!=null) replacement[0].move(MovementType.SELF,
+                    new Vec3d(tick%16<8?.025D:-.025D,-.08D,0));
+            double playerStep=player.getPos().distanceTo(previous[1]);
+            c.assertTrue(actor.isAlive() && actor.getUuid().equals(actorId)
+                            && player.isAlive() && player.getUuid().equals(playerId)
+                            && actor.getPos().distanceTo(previous[0])<=1.15D
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,actor)
+                            && c.getWorld().getBlockState(obstruction).isOf(Blocks.STONE)
+                            && actor.getBuildBlocksAvailable()==material,
+                    "OVERHEAD_NEGATIVE_RED unexpected mutation or actor identity "+reason+" tick="+tick);
+            if (intervene[0]<0) c.assertTrue(actor.getTarget()==player && actor.isValidLiveTarget(player)
+                            && player.isOnGround() && playerStep>=.02D && playerStep<=.07D
+                            && c.getWorld().getBlockState(player.getBlockPos().down()).isOf(Blocks.BEDROCK)
+                            && player.getBlockY()>=obstruction.getY()+3
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,player),
+                    "INVALID_OVERHEAD_NEGATIVE target continuity "+reason);
+            previous[0]=actor.getPos(); previous[1]=player.getPos();
+            goal.p43DrainGameTestEvents();
+            Object action=NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"pendingAction");
+            Object plan=cornerReplayRead(executor,"plan",false);
+            int progress=(Integer)cornerReplayRead(executor,"actionTicks",false);
+            int warm=(Integer)cornerReplayRead(executor,"actionWarmupTicks",false);
+            int total=(Integer)cornerReplayRead(executor,"requiredActionTicks",false);
+            int gen=(Integer)cornerReplayRead(executor,"actionStateGeneration",false);
+            long fresh=(Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastFreshProbeAt");
+            long exec=(Long)cornerReplayRead(executor,"lastTerrainTickAt",false);
+            boolean failed="FAILED".equals(String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastProbe")));
+            var objective=goal.getObjective();
+            boolean exact=action!=null && plan!=null && goal.getDebugSummary().startsWith("terrain BREAK/BREAKING")
+                    && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"sourcePos").equals(source)
+                    && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"blockPos").equals(obstruction)
+                    && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"standPos").equals(source.up())
+                    && actor.isOnGround() && actor.getBlockPos().equals(source)
+                    && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,actor)
+                    && goal.hasTerrainAccessPrivilege()
+                    && Boolean.TRUE.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"plannedRouteReserved"))
+                    && failed && fresh==exec && now-exec<=1;
+            if (armed[0]<0 && exact && progress>warm+4 && total>progress+55
+                    && objective!=null && objective.target()==player && objective.position().equals(player.getBlockPos())) {
+                armed[0]=tick; generation[0]=gen; originalAction[0]=action; originalPlan[0]=plan;
+                lastProgress[0]=progress;
+                CrossedNomad.LOGGER.info("OVERHEAD_NEGATIVE_ARM reason={} tick={} actor={} player={} progress={}/{} warmup={} generation={} fresh={}",
+                        reason,tick,actorId,playerId,progress,total,warm,gen,fresh);
+            }
+            if (armed[0]>=0 && intervene[0]<0) {
+                c.assertTrue(action==originalAction[0] && plan==originalPlan[0] && gen==generation[0]
+                                && progress>=lastProgress[0] && progress<total-15,
+                        "INVALID_OVERHEAD_NEGATIVE lost owned mining before intervention "+reason);
+                lastProgress[0]=progress;
+                if (player.getBlockPos().getX()==source.getX() && player.getBlockPos().getZ()==source.getZ()
+                        && objective!=null && objective.target()==player && objective.position().equals(player.getBlockPos())
+                        && exact && c.getRelative(player.getPos()).x>=8.45D) {
+                    cross[0]=tick; intervene[0]=tick;
+                    CrossedNomad.LOGGER.info("OVERHEAD_NEGATIVE_WITNESS reason={} tick={} target={} support={} progress={}/{} generation={} fresh={} exec={}",
+                            reason,tick,player.getBlockPos(),player.getBlockPos().down(),progress,total,gen,fresh,exec);
+                    if (replaceTarget) {
+                        replacement[0]=c.createMockPlayer(GameMode.SURVIVAL);
+                        replacement[0].refreshPositionAndAngles(c.getAbsolute(new Vec3d(7.5,7,8.5)),0,0);
+                        replacement[0].setInvulnerable(true); replacement[0].setOnGround(true);
+                        c.assertTrue(!replacement[0].getUuid().equals(playerId)
+                                        && c.getWorld().getBlockState(replacement[0].getBlockPos().down()).isOf(Blocks.BEDROCK),
+                                "INVALID_OVERHEAD_NEGATIVE replacement support/identity");
+                        actor.setTarget(replacement[0]);
+                    } else {
+                        lostSupport[0]=player.getBlockPos().down();
+                        c.assertTrue(lostSupport[0].getY()>obstruction.getY()
+                                        && c.getWorld().getBlockState(lostSupport[0]).isOf(Blocks.BEDROCK),
+                                "INVALID_OVERHEAD_NEGATIVE no independent support to remove");
+                        c.getWorld().setBlockState(lostSupport[0],Blocks.AIR.getDefaultState());
+                    }
+                }
+            }
+            if (intervene[0]>=0 && tick>=intervene[0]+4) {
+                c.assertTrue(gen!=generation[0] && plan!=originalPlan[0] && action!=originalAction[0],
+                        "OVERHEAD_NEGATIVE_RED stale initialized action survived "+reason);
+                if (replaceTarget) c.assertTrue(actor.getTarget()==replacement[0]
+                                && actor.isValidLiveTarget(replacement[0]) && replacement[0].isOnGround()
+                                && (objective==null || objective.target()!=player),
+                        "OVERHEAD_NEGATIVE_RED stale target authority");
+                else c.assertTrue(c.getWorld().getBlockState(lostSupport[0]).isAir(),
+                        "OVERHEAD_NEGATIVE_RED support unexpectedly restored");
+                CrossedNomad.LOGGER.info("OVERHEAD_NEGATIVE_PASS reason={} armed={} cross={} tick={} oldGeneration={} generation={} material={} oldProgress={}",
+                        reason,armed[0],cross[0],tick,generation[0],gen,actor.getBuildBlocksAvailable(),lastProgress[0]);
+                actor.discard(); player.discard(); if(replacement[0]!=null) replacement[0].discard(); c.complete(); return;
+            }
+            if(tick>=200) c.throwGameTestException("INVALID_OVERHEAD_NEGATIVE no qualified interruption "+reason
+                    +" armed="+armed[0]+" cross="+cross[0]+" progress="+progress);
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
