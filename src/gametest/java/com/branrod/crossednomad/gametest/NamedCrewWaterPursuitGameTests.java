@@ -450,6 +450,152 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         });
     }
 
+
+    /**
+     * Read-only physical reproduction of the retained open-bank-v2 final lip.
+     * Coordinate translation: original x46/47/48/49/50 -> local x10/11/12/13/14,
+     * original water top block y76 -> local y5. The final four/three/two/one
+     * source-water depths and full-block shore remain unchanged. No forced actor
+     * commands, obstacle injections, alternate routes or production timeouts.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_water_shallow_lip_witness", tickLimit = 220, required = true)
+    public void namedShallowLipPhysicalWitness(TestContext c) {
+        // Broad local cross-section of the original open bank, with side containment
+        // well away from the central pursuit. No artificial narrow corridor.
+        for (int x = 1; x <= 30; x++) {
+            for (int z = 1; z <= 14; z++) {
+                c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+                int bottom = x <= 10 ? 2 : x == 11 ? 3 : x == 12 ? 4 : x == 13 ? 5 : 6;
+                for (int y = 2; y <= 5; y++) {
+                    boolean wall = x == 1 || z == 1 || z == 14;
+                    c.setBlockState(new BlockPos(x, y, z), wall || y < bottom ? Blocks.STONE : Blocks.WATER);
+                }
+            }
+        }
+        for (int x = 10; x <= 14; x++) {
+            int bottom = x - 8;
+            c.assertTrue(c.getBlockState(new BlockPos(x, bottom - 1, 7)).isOf(Blocks.STONE),
+                    "original ramp floor witness x=" + x);
+            for (int y = bottom; y <= 5; y++) {
+                c.assertTrue(c.getBlockState(new BlockPos(x, y, 7)).isOf(Blocks.WATER),
+                        "original source water witness x=" + x + " y=" + y);
+            }
+            c.assertTrue(c.getBlockState(new BlockPos(x, 6, 7)).isAir(), "clear air above original ramp");
+        }
+        PlayerEntity runner = runner(c, new Vec3d(10.5, 4.25, 7.5));
+        NamedCrewCrossedEntity named = named(c, runner, new Vec3d(4.5, 4.25, 7.5));
+        CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+        int budget = named.getBuildBlocksAvailable();
+        Vec3d[] previous = {named.getPos()}, previousRunner = {runner.getPos()};
+        Vec3d[] stillStart = {null}, stillRunner = {null};
+        int[] elapsed = {0}, stillTransitions = {0};
+        boolean[] actualSwim = {false}, runnerLeft = {false}, lipSeen = {false};
+        double[] runnerTravel = {0};
+        c.runAtEveryTick(() -> {
+            try {
+                int t = ++elapsed[0];
+                Vec3d r = c.getRelative(runner.getPos());
+                Vec3d n = c.getRelative(named.getPos());
+                // Genuine collision-limited runner displacement, same established
+                // Survival mock-player method as the existing water fixtures.
+                // Begin swimming pursuit before the target crosses the shallow ramp.
+                if (actualSwim[0] || t >= 12) {
+                    double dx = r.x < 14.5 ? .23 : r.x < 29.25 ? .32 : -.22;
+                    double dy = r.x < 14.5 && r.y < 6.05 ? .14 : r.x >= 14.5 ? -.08 : 0;
+                    runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
+                } else {
+                    runner.move(MovementType.SELF, new Vec3d(.025, 0, 0));
+                }
+                double runnerStep = runner.getPos().distanceTo(previousRunner[0]);
+                runnerTravel[0] += runnerStep;
+                previousRunner[0] = runner.getPos();
+                c.assertTrue(runnerStep <= 1.1, "runner must move physically");
+                Vec3d prior = c.getRelative(previous[0]);
+                verifyMotion(c, named, previous, budget);
+                c.assertTrue(named.getTarget() == runner && named.isAlive() && runner.isAlive(),
+                        "same live Survival target");
+                boolean wet = named.isTouchingWater();
+                boolean swim = control.isSwimPursuitActive();
+                actualSwim[0] |= wet && swim;
+                runnerLeft[0] |= r.x >= 14.5 && r.y >= 5.95
+                        && !c.getWorld().getFluidState(runner.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+                boolean atLip = runnerLeft[0] && wet && !swim && n.x >= 13.05 && n.x <= 13.65
+                        && n.y >= 5.0 && n.y < 6.02 && r.x > 14.5;
+                lipSeen[0] |= atLip;
+                // A horizontal stall requires consecutive equal measured x AND z,
+                // with the actor still wet/non-swimming and real runner motion.
+                boolean stationary = atLip && Math.abs(n.x - prior.x) <= 1e-9
+                        && Math.abs(n.z - prior.z) <= 1e-9 && runnerStep >= .05;
+                if (stationary) {
+                    if (stillTransitions[0]++ == 0) {
+                        stillStart[0] = prior;
+                        stillRunner[0] = r;
+                    }
+                } else {
+                    stillTransitions[0] = 0;
+                    stillStart[0] = null;
+                    stillRunner[0] = null;
+                }
+                if (atLip || t % 10 == 0 || (runnerLeft[0] && n.x > 12)) {
+                    var goal = named.getTraversalGoal();
+                    var path = named.getNavigation().getCurrentPath();
+                    var request = (com.branrod.crossednomad.util.CrossedNavigationRequest) named.getNavigation();
+                    Object exit = shallowLipRead(goal, "waterExit");
+                    Object executor = shallowLipRead(exit, "executor");
+                    String pathInfo = path == null ? "none" : System.identityHashCode(path)
+                            + ":" + path.getCurrentNodeIndex() + "/" + path.getLength()
+                            + ":end=" + path.getEnd().getBlockPos() + ":finished=" + path.isFinished()
+                            + ":reaches=" + path.reachesTarget();
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "SHALLOW_LIP_TRACE t={} world={} actor={} runner={} wet={} swim={} depth={} ground={} collisionH={} collisionV={} velocity={} move=({},{},{}) path={} request={} owned={} ownedRequest={} goal={} executorDecision={} actionIndex={} progressAt={} witness={} lastSwim={} support={} lipBlock={} stationary={}",
+                            t, c.getWorld().getTime(), n, r, wet, swim,
+                            named.getFluidHeight(net.minecraft.registry.tag.FluidTags.WATER),
+                            named.isOnGround(), named.horizontalCollision, named.verticalCollision, named.getVelocity(),
+                            control.getTargetX(), control.getTargetY(), control.getTargetZ(),
+                            pathInfo, request.crossedNomad$getRequestRevision(),
+                            path != null && shallowLipRead(goal, "ownedPath") == path, shallowLipRead(goal, "ownedRequest"),
+                            goal.getDebugSummary(), shallowLipRead(executor, "lastDecision"),
+                            shallowLipRead(executor, "actionIndex"), shallowLipRead(executor, "lastMoveProgressAt"),
+                            shallowLipRead(goal, "swimExitWitness"), shallowLipRead(control, "swimCommandAt"),
+                            c.getWorld().getBlockState(named.getBlockPos().down()),
+                            c.getBlockState(new BlockPos(14, 5, 7)), stillTransitions[0]);
+                }
+                if (stillTransitions[0] >= 10) {
+                    c.assertTrue(actualSwim[0] && runnerLeft[0]
+                            && stillRunner[0].distanceTo(c.getRelative(runner.getPos())) >= 1.0,
+                            "SHALLOW_LIP_INVALID stationary pose without genuine moving wet-to-dry target");
+                    c.assertTrue(false, "SHALLOW_LIP_RED consecutive exact horizontal stall="
+                            + stillTransitions[0] + " start=" + stillStart[0] + " now=" + n
+                            + " runnerStart=" + stillRunner[0] + " runnerNow=" + c.getRelative(runner.getPos()));
+                }
+                if (runnerLeft[0] && actualSwim[0] && n.x >= 14.1 && named.isOnGround() && !wet) {
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "SHALLOW_LIP_NO_WITNESS t={} lipSeen={} actor={} runnerTravel={}", t, lipSeen[0], n, runnerTravel[0]);
+                    // A clean crossing is NOT evidence that the retained physical
+                    // failure was reproduced on this independent local fixture.
+                    named.discard(); runner.discard(); c.complete();
+                }
+                if (t == 200) {
+                    c.assertTrue(false, "SHALLOW_LIP_INVALID no qualified crossing or stationary witness: actualSwim="
+                            + actualSwim[0] + " runnerLeft=" + runnerLeft[0] + " lipSeen=" + lipSeen[0]);
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard(); runner.discard(); throw failure;
+            }
+        });
+    }
+
+    /** Read-only diagnostics of actual production ownership; no field writes. */
+    private static Object shallowLipRead(Object instance, String field) {
+        try {
+            var f = instance.getClass().getDeclaredField(field);
+            f.setAccessible(true);
+            return f.get(instance);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Missing shallow-lip diagnostic: " + field, e);
+        }
+    }
+
     private static PlayerEntity runner(TestContext c, Vec3d position) {
         PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
         player.refreshPositionAndAngles(c.getAbsolute(position), 0, 0);
