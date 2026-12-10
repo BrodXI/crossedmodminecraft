@@ -281,6 +281,156 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         c.complete();
     }
 
+    /**
+     * Isolate the Goal's real completed-step probe admission boundary. Seed only
+     * the completed-step witness and competing budget demand; actual vanilla
+     * path searches, live target validation and route installation are unmocked.
+     * The separate physical construction/landing fixtures remain unchanged.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_completed_step_probe_accounting",
+            tickLimit = 25, required = true)
+    public void completedStepReservesBothActualSearchesAndRetainsWitnessOnDenial(TestContext c) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        BlockPos source = new BlockPos(8, 2, 7);
+        BlockPos stand = source.east().up();
+        c.setBlockState(stand.down(), Blocks.COBBLESTONE);
+        c.setBlockState(new BlockPos(14, 13, 7), Blocks.BEDROCK);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(14.5, 14, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity named = spawn(c, source, player);
+        named.equipStack(net.minecraft.entity.EquipmentSlot.MAINHAND, net.minecraft.item.ItemStack.EMPTY);
+        named.equipStack(net.minecraft.entity.EquipmentSlot.OFFHAND, net.minecraft.item.ItemStack.EMPTY);
+        var goal = named.getTraversalGoal();
+        // Only this fixture calls the real Goal, so no automatic scheduler call
+        // can consume a budget or move the actor between the two observations.
+        for (var configured : GameTestEntityAccess.configuredGoals(named)) {
+            GameTestEntityAccess.removeGoal(named, configured);
+        }
+        goal.start();
+        var counter = (NavigationProbeCounter) named.getNavigation();
+        var absoluteStand = c.getAbsolutePos(stand);
+        Object budget = newProbeBudget();
+        long[] retry = {-1L};
+        long[] built = {-1L};
+        c.runAtEveryTick(() -> {
+            if (c.getTick() < 2L) { return; }
+            long now = c.getWorld().getTime();
+            long serverTick = c.getWorld().getServer().getOverworld().getTime();
+            if (retry[0] >= 0L && now < retry[0]) { return; }
+            c.assertTrue(named.isOnGround() && named.isAlive()
+                            && named.getTarget() == player && named.isValidLiveTarget(player),
+                    "original actor and supported live pursuit target must remain valid");
+            if (retry[0] < 0L) {
+                // Resolve the authentic objective with a fully occupied temporary
+                // budget. This initialization cannot perform any path search.
+                Object setupBudget = newProbeBudget();
+                c.assertTrue(acquireTestProbe(setupBudget, -1, serverTick, 32),
+                        "setup budget must be full");
+                withProbeBudget(c, setupBudget, goal::tick);
+                var objective = (com.branrod.crossednomad.entity.ai.TraversalObjective)
+                        NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "objective");
+                c.assertTrue(objective != null && objective.target() == player,
+                        "real Goal must resolve the live player objective before seeding the witness");
+                built[0] = now;
+                setProbeField(goal, "constructionContinuationSource", c.getAbsolutePos(source));
+                setProbeField(goal, "constructionContinuationStand", absoluteStand);
+                setProbeField(goal, "constructionContinuationObjective", objective);
+                setProbeField(goal, "constructionContinuationBuiltAt", now);
+                setProbeField(goal, "nextProbeAt", 0L);
+                setProbeField(goal, "probeDeniedUntil", 0L);
+                c.assertTrue(acquireTestProbe(budget, -1, serverTick, 31),
+                        "exactly one probe unit must remain");
+                int before = counter.crossedNomad$getPathSearchCount();
+                withProbeBudget(c, budget, goal::tick);
+                c.assertTrue(counter.crossedNomad$getPathSearchCount() == before,
+                        "one remaining unit cannot start either of the two actual vanilla searches");
+                c.assertTrue(absoluteStand.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                goal, "constructionContinuationStand"))
+                                && Long.valueOf(built[0]).equals(NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                goal, "constructionContinuationBuiltAt")),
+                        "atomic admission denial must not retire a valid completed-step witness");
+                c.assertTrue("UNKNOWN".equals(String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(
+                                goal, "lastProbe"))), "denial is not fresh failure evidence");
+                c.assertTrue(acquireTestProbe(budget, -2, serverTick, 1),
+                        "denial must not spend the remaining unit");
+                retry[0] = (Long) NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "probeDeniedUntil");
+                c.assertTrue(retry[0] > now && retry[0] <= now + 3L,
+                        "existing staggered retry must remain bounded");
+                return;
+            }
+            int before = counter.crossedNomad$getPathSearchCount();
+            withProbeBudget(c, budget, goal::tick);
+            c.assertTrue(counter.crossedNomad$getPathSearchCount() - before == 2,
+                    "admitted objective plus completed-step stand must execute two actual vanilla searches");
+            c.assertTrue(Boolean.TRUE.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(
+                            goal, "followingConstructionContinuation"))
+                            && named.getNavigation().getCurrentPath() != null
+                            && named.getNavigation().getCurrentPath().getEnd().getBlockPos().equals(absoluteStand),
+                    "admitted retry must preserve and install the real completed-step route");
+            c.assertTrue(acquireTestProbe(budget, -3, serverTick, 30),
+                    "two actual searches consume exactly two of the 32 units");
+            c.assertTrue(!acquireTestProbe(budget, -4, serverTick, 1),
+                    "no additional search unit remains after total capacity is charged");
+            CrossedNomad.LOGGER.info("W11_COMPLETED_STEP_PROBE_ACCOUNTING denied=0 admitted=2 cap=32 continued=true");
+            named.discard();
+            c.complete();
+        });
+    }
+
+    private static Object newProbeBudget() {
+        try {
+            var constructor = Class.forName("com.branrod.crossednomad.entity.ai.TraversalProbeBudget")
+                    .getDeclaredConstructor(int.class);
+            constructor.setAccessible(true);
+            return constructor.newInstance(32);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Cannot create isolated test probe budget", failure);
+        }
+    }
+
+    private static boolean acquireTestProbe(Object budget, int actor, long tick, int cost) {
+        try {
+            var method = budget.getClass().getDeclaredMethod("acquire", int.class, long.class, int.class);
+            method.setAccessible(true);
+            return (Boolean) method.invoke(budget, actor, tick, cost);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Cannot fill isolated test probe budget", failure);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void withProbeBudget(TestContext c, Object budget, Runnable tick) {
+        try {
+            var field = com.branrod.crossednomad.entity.ai.CrossedTraversalGoal.class
+                    .getDeclaredField("PROBE_BUDGETS");
+            field.setAccessible(true);
+            var budgets = (java.util.Map<Object, Object>) field.get(null);
+            Object server = c.getWorld().getServer();
+            Object old = budgets.put(server, budget);
+            try {
+                tick.run();
+            } finally {
+                if (old == null) { budgets.remove(server); }
+                else { budgets.put(server, old); }
+            }
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Cannot isolate shared probe budget for fixture", failure);
+        }
+    }
+
+    private static void setProbeField(com.branrod.crossednomad.entity.ai.CrossedTraversalGoal goal,
+            String name, Object value) {
+        try {
+            var field = goal.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(goal, value);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("Cannot seed isolated completed-step witness: " + name, failure);
+        }
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {

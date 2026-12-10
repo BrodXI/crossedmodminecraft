@@ -959,10 +959,17 @@ public final class CrossedTraversalGoal extends Goal {
 						// impossible. Never consume a second global probe unit for it.
 						boolean potentialSpurProbe = !liveComplete
 								&& canReservePostStepSpurProbe(next, now);
+					// An uninstalled continuation can require a second fresh vanilla
+					// search to the paid-for stand after the objective search. Charge
+					// that potential call atomically with the primary probe, just as
+					// for the local source/exit/spur. Denial leaves the witness intact.
+					boolean potentialCompletedStepProbe = !liveComplete
+							&& canReserveCompletedStepContinuationProbe(next, now);
 					int probeCost = freshProbeAdmissionCost(
 						this.sourceProbeReserved, next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH,
 							arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0)
-							+ (potentialSpurProbe ? 1 : 0);
+							+ (potentialSpurProbe ? 1 : 0)
+							+ (potentialCompletedStepProbe ? 1 : 0);
 				if (!(this.mob.getWorld() instanceof ServerWorld world)
 						|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor)
 						|| !this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
@@ -1105,6 +1112,7 @@ public final class CrossedTraversalGoal extends Goal {
 						recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
 				if (v3Selection == V3Selection.STARTED) { return; }
 				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
+						&& potentialCompletedStepProbe
 						&& tryStartCompletedStepContinuation(world, next, now)) {
 					return;
 				}
@@ -5029,12 +5037,18 @@ public final class CrossedTraversalGoal extends Goal {
 		return true;
 	}
 
+	private boolean canReserveCompletedStepContinuationProbe(TraversalObjective next, long now) {
+		return this.constructionContinuationBuiltAt != Long.MIN_VALUE
+				&& this.pendingAction == null && !this.parkourReplay.isActive()
+				&& !this.parkourRoute.isActive() && !this.movementKit.isActive()
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& completedStepTargetValid(next, now);
+	}
+
 	private boolean tryStartCompletedStepContinuation(ServerWorld world, TraversalObjective next, long now) {
-		if (this.constructionContinuationBuiltAt == Long.MIN_VALUE
-				|| this.pendingAction != null || this.parkourReplay.isActive()
-				|| this.parkourRoute.isActive() || this.movementKit.isActive()
-				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
-				|| !completedStepTargetValid(next, now)) {
+		// The caller already reserved the extra probe before searching for the
+		// player. Recheck the original live prerequisites before spending it.
+		if (!canReserveCompletedStepContinuationProbe(next, now)) {
 			return false;
 		}
 		Path step = CrossedNaturalPathProbe.findFreshPathTo(this.mob, this.constructionContinuationStand, 0);

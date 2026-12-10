@@ -1015,6 +1015,13 @@ final class CrossedTerrainPlanner {
 		Capabilities stair = new Capabilities(false, true, false, false, BreakTier.NONE, false,
 				caps.maxPlacements(), 0, caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
 				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		// Fresh-stair lateral ranking must not reject the already selected side
+		// from a real paid landing. The pinned face/side and full live crown
+		// certificate below still decide whether the continuation is feasible.
+		boolean pinnedPaidContinuation = requiredFace != null && requiredSide != null
+				&& terrain instanceof WorldTerrainView paidView
+				&& terrain.cell(start.down()).loaded()
+				&& paidView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
 		Boolean reusableCrowdDemand = null;
 		for (Direction face : HORIZONTAL_DIRECTIONS) {
 			if (requiredFace != null && face != requiredFace
@@ -1054,7 +1061,7 @@ final class CrossedTerrainPlanner {
 					}
 				}
 				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
-						|| sideProgress < minimumProgress
+						|| sideProgress < minimumProgress && !pinnedPaidContinuation
 						|| sideProgress <= 0 && !crowdGroundStair
 								&& (!(terrain instanceof WorldTerrainView worldView)
 								|| !terrain.cell(start.down()).loaded()
