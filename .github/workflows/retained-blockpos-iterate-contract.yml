@@ -1,0 +1,67 @@
+name: Pinned native BlockPos iterate contract
+on:
+  push:
+    branches: [diag/nomad-blockpos-iterate-contract-20261210-w5]
+    paths: ['.github/workflows/retained-blockpos-iterate-contract.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Disassemble pinned Loom native iterator and mutable cursor without simulation
+        env:
+          NATIVE_CLASSPATH_FILE: ${{ runner.temp }}/native-classpath.txt
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 111e21e267ebbc0fc7ee3d6cf658498205e3c7fc
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/retained-blockpos-iterate-contract.yml
+          cat > "$RUNNER_TEMP/native-classpath.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              rootProject.tasks.register("writeNativeBytecodeClasspath") {
+                  doLast {
+                      new File(System.getenv("NATIVE_CLASSPATH_FILE")).text = rootProject.sourceSets.main.compileClasspath.asPath
+                  }
+              }
+          }
+          GRADLE
+          chmod +x gradlew
+          ./gradlew -I "$RUNNER_TEMP/native-classpath.gradle" writeNativeBytecodeClasspath --no-daemon --console=plain
+          cp=$(cat "$NATIVE_CLASSPATH_FILE")
+          mkdir -p evidence
+          for class in 'net.minecraft.util.math.BlockPos' 'net.minecraft.util.math.BlockPos$4' 'net.minecraft.util.math.BlockPos$Mutable' 'com.google.common.collect.AbstractIterator'; do
+            short=${class##*.}
+            javap -classpath "$cp" -sysinfo -p -c -s "$class" > "evidence/$short.javap.txt"
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for name, pattern in [
+              ("BlockPos", r"\b(?:iterate|method_\d+|lambda\$iterate\$\d+)\("),
+              ("BlockPos$4", r".*"),
+              ("BlockPos$Mutable", r"\b(?:set|<init>)\("),
+              ("AbstractIterator", r"\b(?:hasNext|next|tryToComputeNext|endOfData)\(")]:
+              s=Path("evidence",name+".javap.txt").read_text()
+              print("NATIVE_CLASS",name,s.splitlines()[0])
+              if name=="BlockPos$4": print(s); continue
+              for m in re.split(r"(?=^  (?:public|private|protected|static) [^\n]*\([^\n]*\);$)",s,flags=re.M):
+                  header=m.splitlines()[0] if m else ""
+                  if re.search(pattern,header): print(m.rstrip())
+          PY
+          sha256sum evidence/*.javap.txt
+          echo PINNED_BLOCKPOS_ITERATE_BYTECODE_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-blockpos-iterate-bytecode
+          path: evidence/
+          retention-days: 7
