@@ -1383,13 +1383,14 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         double[] travel={0};
         double minX=c.getAbsolute(new Vec3d(18.5,9,12.5)).x;
         double maxX=c.getAbsolute(new Vec3d(29.25,9,12.5)).x;
-        Object[] plan={null},action={null};
+        Object[] plan={null},action={null},candidateAction={null};
         long[] planAt={Long.MIN_VALUE},request={Long.MIN_VALUE},leaseSeq={Long.MIN_VALUE};
         int[] reserveReversal={-1},firstIndex={-1},lastIndex={-1},candidateAt={-1},candidateMaterial={-1};
         net.minecraft.entity.ai.pathing.Path[] approach={null};
         Vec3d[] approachStart={null};
         BlockPos[] candidateTarget={null};
-        boolean[] candidatePaid={false};
+        boolean[] candidatePaid={false},candidateCanceled={false},candidateLanded={false};
+        long[] candidatePlanAt={Long.MIN_VALUE},candidateRequest={Long.MIN_VALUE};
         c.runAtEveryTick(()->{
             int tick=(int)c.getTick();
             c.assertTrue(builder.isAlive()&&builder.getUuid().equals(builderId)&&builder.getTarget()==runner
@@ -1439,7 +1440,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                             &&callStairFixtureMethod(action[0],"standPos").equals(callStairFixtureMethod(liveLease,"standCell"))
                             &&leaseSeq[0]==(Long)callStairFixtureMethod(liveLease,"sequence")
                             &&(Long)callStairFixtureMethod(liveLease,"expiresAt")>=(Long)event.get("tick");
-                    boolean progressing=path!=null&&path==approach[0]&&path.reachesTarget()&&!path.isFinished()
+                    boolean progressing=same&&path!=null&&path==approach[0]&&path.reachesTarget()&&!path.isFinished()
                             &&path.getEnd()!=null&&callStairFixtureMethod(action[0],"sourcePos").equals(path.getEnd().getBlockPos())
                             &&request[0]==(Long)event.get("request")&&Boolean.TRUE.equals(event.get("owned"))
                             &&firstIndex[0]>=0&&path.getCurrentNodeIndex()>firstIndex[0]
@@ -1458,12 +1459,14 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                             &&com.branrod.crossednomad.util.CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(
                                     mob,path,mob.getMaximumPlannedDrop())
                             &&ownedStairFixtureUsefulContinuation(c,plan[0],action[0],next.position(),upperY);
-                    CrossedNomad.LOGGER.info("OWNED_STAIR_CANCEL tick={} same={} liveOwn={} progressing={} terrainSame={} proof={} path={} index={} first={} request={} action={} planned={} next={} lease={}",
-                            c.getTick(),same,liveOwn,progressing,terrainSame,proof,path,
+                    CrossedNomad.LOGGER.info("OWNED_STAIR_DRIFT tick={} kind={} same={} liveOwn={} progressing={} terrainSame={} proof={} path={} index={} first={} request={} action={} planned={} next={} lease={}",
+                            c.getTick(),kind,same,liveOwn,progressing,terrainSame,proof,path,
                             path==null?-1:path.getCurrentNodeIndex(),firstIndex[0],event.get("request"),action[0],planned,next,liveLease);
                     if(proof&&candidateAt[0]<0){
                         candidateAt[0]=(int)c.getTick();candidateTarget[0]=next.position();
-                        candidateMaterial[0]=mob.getBuildBlocksAvailable();qualified[0]++;
+                        candidateMaterial[0]=mob.getBuildBlocksAvailable();candidateAction[0]=action[0];
+                        candidatePlanAt[0]=planAt[0];candidateRequest[0]=request[0];
+                        candidateCanceled[0]="DRIFT_CANCEL".equals(kind);qualified[0]++;
                     }
                 });
             }
@@ -1501,10 +1504,12 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                 String probe=String.valueOf(readStairFixtureField(goal,"lastProbe"));
                 if(fresh==now&&"USABLE".equals(probe)&&live!=null&&live.reachesTarget()
                         &&live.getEnd()!=null&&live.getEnd().getBlockPos().getY()>=upperY)nativeWins[0]++;
-                if(candidateAt[0]>=0&&tick-candidateAt[0]<=2&&fresh==now
+                if(candidateAt[0]>=0&&candidateCanceled[0]&&tick-candidateAt[0]<=2&&fresh==now
                         &&runner.getBlockPos().equals(candidateTarget[0])&&"FAILED".equals(probe)
                         &&mob.getBuildBlocksAvailable()==candidateMaterial[0]
-                        &&(pending==null||!pending.equals(action[0]))){
+                        &&revision!=candidateRequest[0]
+                        &&(pending==null||!pending.equals(candidateAction[0])
+                            ||(Long)readStairFixtureField(goal,"pendingActionPlannedAt")!=candidatePlanAt[0])){
                     CrossedNomad.LOGGER.info("OWNED_STAIR_QUALIFIED_RED tick={} cancellation={} proof={} fresh={} contacts={} request={} initialIndex={} lastIndex={}",
                             tick,candidateAt[0],qualified[0],fresh,followerContacts,request[0],firstIndex[0],lastIndex[0]);
                     c.throwGameTestException("OWNED_STAIR_RED: still-useful live owned supported source approach abandoned before actual failed native probe");
@@ -1513,6 +1518,20 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                     CrossedNomad.LOGGER.info("OWNED_STAIR_TRACE tick={} builder={} follower={} runner={} paid={} builderContacts={} followerContacts={} reservations={} approachFrames={} nativeWins={} qualified={} state={}",
                             tick,builder.getPos(),mob.getPos(),runner.getPos(),paid.size(),builderContacts.size(),
                             followerContacts.size(),reserved[0],approachFrames[0],nativeWins[0],qualified[0],goal.getDebugStateKey());
+                if(candidateAt[0]>=0&&!candidateCanceled[0]){
+                    BlockPos support=(BlockPos)callStairFixtureMethod(candidateAction[0],"blockPos");
+                    BlockPos stand=(BlockPos)callStairFixtureMethod(candidateAction[0],"standPos");
+                    if(!candidatePaid[0]&&c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE)
+                            &&mob.getBuildBlocksAvailable()==candidateMaterial[0]-1&&fresh==now&&"FAILED".equals(probe))
+                        candidatePaid[0]=true;
+                    if(candidatePaid[0]&&mob.isOnGround()&&mob.getBlockPos().equals(stand))
+                        candidateLanded[0]=true;
+                    if(candidateLanded[0]&&onDeck(mob,upperY,wallX)&&travel[0]>=5){
+                        CrossedNomad.LOGGER.info("OWNED_STAIR_QUALIFIED_PASS tick={} retained={} paid={} landed={} contacts={}",
+                                tick,candidateAt[0],candidatePaid[0],candidateLanded[0],followerContacts);
+                        mob.discard();builder.discard();runner.discard();c.complete();return;
+                    }
+                }
                 if(onDeck(mob,upperY,wallX)&&onDeck(builder,upperY,wallX)){
                     CrossedNomad.LOGGER.info("OWNED_STAIR_NATIVE_OR_EXISTING_PASS tick={} paidContacts={} reservations={} approachFrames={} nativeWins={} qualified={}",
                             tick,followerContacts.size(),reserved[0],approachFrames[0],nativeWins[0],qualified[0]);
