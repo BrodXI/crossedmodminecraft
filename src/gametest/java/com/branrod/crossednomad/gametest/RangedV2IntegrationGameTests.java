@@ -269,6 +269,59 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 		});
 	}
 
+
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "v2_crowd_unsupported_idle", tickLimit = 60, required = true)
+	public void v2CrowdRejectsStationaryUnsupportedLegacyActor(TestContext context) {
+		largeFlatArena(context);
+		final int laneZ = 7;
+		for (int x = 3; x <= 16; x++) {
+			for (int z = 1; z < 15; z++) {
+				if (z != laneZ) { context.setBlockState(new BlockPos(x, 8, z), Blocks.AIR); }
+			}
+		}
+		VillagerEntity target = fixedTarget(context, new BlockPos(22, 9, laneZ));
+		Crossed rear = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(7, 9, laneZ));
+		Crossed front = liveV2Actor(context, ModEntities.HUNTER_CROSSED, new BlockPos(8, 9, laneZ));
+		for (Crossed actor : List.of(rear, front)) {
+			actor.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+			actor.setRangedShotsRemaining(0);
+			actor.setTarget(target);
+		}
+		Vec3d rearAnchor = rear.getPos().add(0.0D, 0.25D, 0.0D);
+		Vec3d frontAnchor = front.getPos();
+		int[] physicalWitnessTicks = {0};
+		context.runAtEveryTick(() -> {
+			rear.setPosition(rearAnchor.x, rearAnchor.y, rearAnchor.z);
+			rear.setVelocity(Vec3d.ZERO);
+			front.setPosition(frontAnchor.x, frontAnchor.y, frontAnchor.z);
+			front.setVelocity(Vec3d.ZERO);
+			context.assertTrue(rear.isAlive() && front.isAlive()
+					&& rear.getTarget() == target && front.getTarget() == target
+					&& rear.isInConstrictedPassageToward(target) && front.isInConstrictedPassageToward(target)
+					&& rear.squaredDistanceTo(front) <= 2.25D
+					&& !rear.isOnGround() && !rear.isInFluid()
+					&& !rear.getWorld().getBlockCollisions(rear,
+							rear.getBoundingBox().offset(0.0D, -0.01D, 0.0D)).iterator().hasNext(),
+					"INVALID_CROWD_UNSUPPORTED no stationary unsupported constrained witness");
+			if (rear.getNavigation().isIdle() && !rear.getMoveControl().isMoving()) {
+				physicalWitnessTicks[0]++;
+			}
+			context.assertTrue(!rear.isCrowdPassageYielding(),
+					"CROWD_UNSUPPORTED_RED unsupported actor acquired crowd yield");
+			if (context.getTick() >= 30) {
+				context.assertTrue(physicalWitnessTicks[0] >= 24,
+						"INVALID_CROWD_UNSUPPORTED insufficient idle unsupported ticks");
+				com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+						"CROWD_UNSUPPORTED_PASS tick={} idleUnsupportedTicks={} gap=0.25",
+						context.getTick(), physicalWitnessTicks[0]);
+				rear.discard();
+				front.discard();
+				target.discard();
+				context.complete();
+			}
+		});
+	}
+
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE, batchId = "navigation_request_scope", tickLimit = 120)
 	public void nonCrossedNavigationRetainsVanillaBehaviorAndZeroRequestRevision(TestContext context) {
 		largeFlatArena(context);

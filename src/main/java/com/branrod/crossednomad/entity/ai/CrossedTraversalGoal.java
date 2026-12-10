@@ -7656,7 +7656,7 @@ public final class CrossedTraversalGoal extends Goal {
 	/** Crowd evidence never acquires a terrain task or a foreign movement request. */
 	private boolean crowdPassageEligible(LivingEntity target) {
 		if (target == null || target != this.mob.getTarget() || !this.mob.isValidLiveTarget(target)
-				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
 				|| this.pendingAction != null || this.plannedRouteReserved || isTerrainServiceSteering()
 				|| this.waterExit.isActive() || this.villageDisruption.isActive()
 				|| this.parkourReplay.isActive() || this.parkourRoute.isActive() || this.movementKit.isActive()
@@ -7668,6 +7668,9 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		long revision = request.crossedNomad$getRequestRevision();
 		Path live = this.mob.getNavigation().getCurrentPath();
+		if (!this.mob.isOnGround() && !hasStationaryCrowdSupport(live)) {
+			return false;
+		}
 		if (this.crowdYieldUntil > 0L && (revision != this.crowdYieldRequest
 				|| live != this.crowdYieldPath || live != null && !live.isFinished()
 				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
@@ -7693,6 +7696,34 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		return this.mob.isInConstrictedPassageToward(target);
+	}
+
+	/**
+	 * A stationary idle legacy controller can have a stale grounded flag
+	 * despite its entire footprint resting exactly on a solid collision top.
+	 * Only admit that narrow physical case to crowd accounting, never to path
+	 * search, terrain mutation or airborne/committed movement.
+	 */
+	private boolean hasStationaryCrowdSupport(Path live) {
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				|| live != null && !live.isFinished()
+				|| this.mob.getMoveControl().isMoving()
+				|| this.mob.getVelocity().lengthSquared() != 0.0D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+		Box body = this.mob.getBoundingBox();
+		BlockPos floor = this.mob.getBlockPos().down();
+		if (body.minY != floor.getY() + 1.0D
+				|| body.minX < floor.getX() || body.maxX > floor.getX() + 1.0D
+				|| body.minZ < floor.getZ() || body.maxZ > floor.getZ() + 1.0D
+				|| !world.isChunkLoaded(new ChunkPos(floor).toLong())) {
+			return false;
+		}
+		BlockState support = world.getBlockState(floor);
+		return !CrossedTerrainGeometry.isHazardous(support)
+				&& support.getFluidState().isEmpty()
+				&& support.getCollisionShape(world, floor) == net.minecraft.util.shape.VoxelShapes.fullCube();
 	}
 
 	private boolean isLiveCrowdBlocker(Crossed other, LivingEntity target) {
