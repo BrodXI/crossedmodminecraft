@@ -24,6 +24,26 @@ def main(root):
             first_gap=first_gap,first_yield=first_yield,gap_frames=len(gaps),yield_frames=len(yielding),
             denied_frames=len(denied),every_gap_yielding=all(f in yielding for f in gaps),
             samples=[snap(f) for f in sorted(focus)]))
+        # Position-derived nominal entity boxes (ModEntities 0.6F × 1.95F),
+        # not actual collision-policy or claim receipts.
+        import re
+        match=re.search(r"PLACE_STEP:BlockPos\{x=(-?\d+), y=(-?\d+), z=(-?\d+)\}",rows[0]["action"])
+        if match:
+            bx,by,bz=map(int,match.groups())
+            frames=[]
+            for f in range(max(0,start-10),min(end,start+13)):
+                owner=states[f,slot]
+                def overlap(o, y):
+                    x,oy,z=o["xyz"]
+                    return (x+.3>bx and x-.3<bx+1 and oy+1.95>y and oy<y+1 and z+.3>bz and z-.3<bz+1)
+                bodies=[]
+                for other in range(64):
+                    if other==slot:continue
+                    o=states[f,other]
+                    if overlap(o,by) or overlap(o,by+1):
+                        bodies.append(dict(slot=other,xyz=o["xyz"],ground=o["grounded"],support_overlap=overlap(o,by),stand_overlap=overlap(o,by+1),action=o.get("action")))
+                frames.append(dict(frame=f,tick=owner["tick"],counter=owner.get("crowdStalled"),yield_until=owner.get("crowdYieldUntil"),last_fresh=owner.get("lastFresh"),reserved=owner.get("routeReserved"),owner=owner["xyz"],bodies=bodies))
+            emit("W11_RESERVED_BODY_WINDOW",dict(slot=slot,start=start,frames=frames))
         if first_gap is not None:
             s=states[first_gap,slot]
             neighbors=[]
