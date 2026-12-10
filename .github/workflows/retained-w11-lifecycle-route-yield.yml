@@ -53,7 +53,10 @@ jobs:
           assert sha(unique("w11-lifecycle.jsonl"))==v["lifecycle_sha256"]=="4884ede54bb76665416a57b49a6311d10bef0aa1c537f324ca03752459131bd9"
           assert sha(unique("fixture.py"))==lock["actual_fixture_sha256"] and w.stage_fixture((w.ASSETS/"fixture.py").read_text(encoding="utf8"))==unique("fixture.py").read_text(encoding="utf8")
           ticks,actors,ids=w.closed(unique("w11-closed.ack").parent)
-          assert len(ticks)==480 and len(actors)==30720 and len(ids)==64
+          # Original W11 retains tail frames beyond the locked 480-tick exposure.
+          assert v["retained_frames"]==497==len(ticks) and len(actors)==497*64 and len(ids)==64
+          assert v["ticks"]==480 and v["actor_tick_denominator"]==480*64
+          emit("ROUTE_RAW_EXPOSURE",dict(retained_frames=len(ticks),retained_pairs=len(actors),measured_frames=480,measured_pairs=30720))
           raw=w.summarize(unique("w11-closed.ack").parent,unique("fixture.py").parent)
           for k,val in json.loads(json.dumps(raw,allow_nan=False)).items():assert val==v[k],k
           rows=[]; states={}; grouped=collections.defaultdict(list); kinds=collections.Counter()
@@ -86,7 +89,7 @@ jobs:
           def upper(r):
               x,y,z=r["position"];return r["grounded"] and y>=83.9 and 18<=x<=140 and -15<=z<=15
           wins={i:next((f for f in range(480) if upper(states[f,i])),None) for i in range(64)}
-          emit("ROUTE_LOCK",dict(kinds=kinds,states=len(states),source=lc.BASE,diagnostic=lock["unmodified_source"]["commit"],first=ticks[0]["tick"],last=ticks[-1]["tick"],upper_slots=[i for i,f in wins.items() if f is not None]))
+          emit("ROUTE_LOCK",dict(kinds=kinds,states=len(states),source=lc.BASE,diagnostic=lock["unmodified_source"]["commit"],first=ticks[0]["tick"],last=ticks[479]["tick"],retained_last=ticks[-1]["tick"],upper_slots=[i for i,f in wins.items() if f is not None]))
           certs={};yields=[]; paid={}; contacts=[]
           for r in rows:
               d=fields(r)
