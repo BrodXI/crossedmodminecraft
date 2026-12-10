@@ -347,16 +347,31 @@ final class CrossedTerrainActionExecutor {
 	boolean isValid(long now) {
 		if (this.plan == null || this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()) { return false; }
 		TerrainAction action = this.plan.actions().get(this.actionIndex);
-		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
-				&& now <= this.planExpiresAt
-				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
-				&& (this.pillarPhase != PillarPhase.CENTERING
-						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
-				&& isLoaded(action.sourcePos()) && isLoaded(action.standPos())
-				&& isLoaded(action.blockPos())
-				&& (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
-						|| this.claimedActionIndex < 0 || CrossedTerrainCoordinator.ownsClaim(this.mob,
-						action.blockPos(), reservationStand(action), this.planObjectiveSource, this.planObjectiveToken));
+		// Diagnostic only: preserve original short-circuit order and return
+		// exactly the same result; expose which predicate failed.
+		if(!this.mob.getWorld().getRegistryKey().equals(this.planDimension))return strictValidityFailure(now,action,"dimension");
+		if(now>this.planExpiresAt)return strictValidityFailure(now,action,"plan-expiry");
+		if(this.initializedActionIndex>=0&&now>this.actionExpiresAt)return strictValidityFailure(now,action,"action-expiry");
+		if(this.pillarPhase==PillarPhase.CENTERING&&this.pillarObstructionDeadline!=0L&&now>this.pillarObstructionDeadline)
+			return strictValidityFailure(now,action,"obstruction-deadline");
+		if(!isLoaded(action.sourcePos()))return strictValidityFailure(now,action,"source-unloaded");
+		if(!isLoaded(action.standPos()))return strictValidityFailure(now,action,"stand-unloaded");
+		if(!isLoaded(action.blockPos()))return strictValidityFailure(now,action,"block-unloaded");
+		if(!(isBreachSettling()||isConstructionLanding()||isOpeningCommittedFall()
+				||this.claimedActionIndex<0||CrossedTerrainCoordinator.ownsClaim(this.mob,
+				action.blockPos(),reservationStand(action),this.planObjectiveSource,this.planObjectiveToken)))
+			return strictValidityFailure(now,action,"claim-lost");
+		return true;
+	}
+
+	private boolean strictValidityFailure(long now,TerrainAction action,String cause){
+		if(this.mob.getCommandTags().contains("crossed_nomad.strict20_trace")){
+			com.branrod.crossednomad.CrossedNomad.LOGGER.info("STRICT20_EXECUTOR_INVALID tick={} uuid={} cause={} phase={} initialized={} claimed={} planExpires={} actionExpires={} obstructionDeadline={} actionTicks={} action={} body={} grounded={} objectiveToken={}",
+					now,this.mob.getUuid(),cause,this.pillarPhase,this.initializedActionIndex,this.claimedActionIndex,
+					this.planExpiresAt,this.actionExpiresAt,this.pillarObstructionDeadline,this.actionTicks,action,
+					this.mob.getBoundingBox(),this.mob.isOnGround(),this.planObjectiveToken);
+		}
+		return false;
 	}
 
 	void tick() {
