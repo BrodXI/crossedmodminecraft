@@ -1,0 +1,58 @@
+name: Retained flat collision callsite audit
+on:
+  push:
+    branches: [diag/nomad-flat-collision-sites-20261210-w5]
+    paths: ['.github/workflows/flat-collision-sites-w5.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Read exact retained flat profile, no build or simulation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD~2)" = 1e36c26131c765c26db819bb1b6b635fd57fb735
+          test "$(git rev-parse HEAD~3)" = dac0a355e1128323507b886e3915e614bbe4b547
+          git diff --exit-code HEAD~2 HEAD -- src
+          git diff --exit-code HEAD~3 HEAD~2 -- src/main/java/com/branrod/crossednomad/entity/ai/CrossedRouteWorldView.java src/main/java/com/branrod/crossednomad/entity/ai/CrossedGroundMoveControl.java src/main/java/com/branrod/crossednomad/entity/ai/CrossedMotionModel.java
+          mkdir -p retained evidence
+          id=16466648115
+          digest=da741d52c5cfc4e380b5f2b1c9c68cdab281355e219a982ecbc901f410bc7130
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > evidence/artifact.json
+          jq -e --arg digest "sha256:$digest" '.id==16466648115 and .workflow_run.id==48670812177 and .workflow_run.head_sha=="dac0a355e1128323507b886e3915e614bbe4b547" and .digest==$digest and .expired==false' evidence/artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/flat64.zip"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/flat64.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/flat64.zip" -d retained
+          root="$(dirname "$(find retained -name flat64-verdict.json -print -quit)")"
+          test -f "$root/server.jfr"
+          printf '%s  %s\n' '9309716ddcb27713a01069bb8a0a05b2a044d8f3744c1afa8c5ab7fcaef6cde2' "$root/server.jfr" '67eb7a751b8aedf7f856a67d4cc24636af2efb7c2449f36d9b214f7744f32165' "$root/w11-ticks.csv" | sha256sum --check
+          read -r first last < <(python3 - "$root/w11-ticks.csv" <<'PY'
+          import csv,sys
+          with open(sys.argv[1]) as f: rows=list(csv.DictReader(f))
+          assert len(rows)==483
+          print(int(rows[0]["epoch_ms"])-round(int(rows[0]["work_ns"])/1e6),int(rows[479]["epoch_ms"]))
+          PY
+          )
+          java tools/cloud64/FlatCollisionSiteAudit.java "$root/server.jfr" "$first" "$last" > evidence/collision-profile.tsv
+          grep -E '^(FLAT_COLLISION_CENSUS|SITE_COUNT)' evidence/collision-profile.tsv
+          awk -F '\t' '$1=="CPU_SITE" && ++c<=35 {print} $1=="ALLOCATION_CLASS_STACK" && ++a<=20 {print}' evidence/collision-profile.tsv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: flat-collision-site-audit
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
