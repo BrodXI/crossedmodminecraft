@@ -1134,6 +1134,160 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         });
     }
 
+    /** Same autonomous competing certificates, but the first action touches
+     * the actual owner's symmetric corridor radius. This must still yield. */
+    @GameTest(templateName = ARENA, batchId = "p43_conflicting_certified_stair_shared_yield",
+            tickLimit = 100, required = true)
+    public void namedConflictingCertifiedStairStillYieldsToOriginalBuilder(TestContext c) {
+        for (int x = 1; x <= 31; x++) for (int z = 1; z <= 14; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 9; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 2; x <= 30; x++) for (int z = 6; z <= 13; z++)
+            for (int y = 2; y <= 5; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(29.5, 6, 12.5)), 0, 0);
+        player.setInvulnerable(true); player.setOnGround(true);
+        NamedCrewCrossedEntity owner = spawn(c, new BlockPos(3, 2, 5), player);
+        owner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(3.85, 2, 5.5)), 0, 0);
+        owner.setOnGround(true);
+        owner.addCommandTag("crossed_nomad.terrain_debug");
+        UUID ownerId = owner.getUuid(), playerId = player.getUuid();
+        BlockPos ownerBlock = c.getAbsolutePos(new BlockPos(4, 2, 5));
+        int ownerMaterial = owner.getBuildBlocksAvailable();
+        NamedCrewCrossedEntity[] candidate = {null};
+        UUID[] candidateId = {null};
+        BlockPos[] candidateSource = {null}, candidateBlock = {null};
+        int[] candidateMaterial = {-1}, qualifyingAt = {-1};
+        Object[] priorLease = {null};
+        boolean[] ownerReservationObserved = {false};
+        Vec3d[] last = {owner.getPos(), player.getPos(), null};
+        double[] travel = {0};
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            c.assertTrue(owner.isAlive() && owner.getUuid().equals(ownerId)
+                    && owner.getTarget() == player && player.isAlive()
+                    && player.getUuid().equals(playerId) && player.isOnGround()
+                    && owner.getPos().distanceTo(last[0]) <= 1.15
+                    && !c.getWorld().getBlockCollisions(owner,
+                            owner.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "YIELD_CONFLICT_FIXTURE_INVALID: original owner/target or physics changed");
+            last[0] = owner.getPos();
+            Object lease = actualYieldLease(c, owner);
+            var ownerGoal = owner.getTraversalGoal();
+            Object ownerAction = readStairFixtureField(ownerGoal, "pendingAction");
+            // The previous run observed the owner reserve at 11 and finish
+            // before 20. Starting the candidate only at reservation made its
+            // second independently fresh failure (22) too late to compete.
+            // Allow the original autonomous candidate to accumulate its own
+            // first failure beforehand; require the real lease at decision.
+            if (candidate[0] == null && tick >= 5) {
+                int radius = Math.max(6, Math.min(48, owner.getEffectiveBreachCoordinationRange()*2));
+                c.assertTrue(radius >= 6 && radius <= 22,
+                        "YIELD_CONFLICT_FIXTURE_INVALID: owner corridor cannot fit arena: " + radius);
+                BlockPos local = new BlockPos(4 + radius - 1, 2, 5);
+                candidate[0] = spawn(c, local, player);
+                candidate[0].addCommandTag("crossed_nomad.terrain_debug");
+                candidate[0].getTraversalGoal().p43EnableGameTestEvents();
+                candidateId[0] = candidate[0].getUuid();
+                candidateSource[0] = c.getAbsolutePos(local);
+                candidateBlock[0] = c.getAbsolutePos(local.east());
+                candidateMaterial[0] = candidate[0].getBuildBlocksAvailable();
+                last[2] = candidate[0].getPos();
+                CrossedNomad.LOGGER.info("YIELD_CONFLICT_CANDIDATE_SPAWN tick={} source={} expectedRadius={}",
+                        tick,candidateSource[0],radius);
+            }
+            if (!ownerReservationObserved[0] && lease != null && ownerAction != null
+                    && Boolean.TRUE.equals(readStairFixtureField(ownerGoal, "plannedRouteReserved"))
+                    && "PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(ownerAction, "type")))
+                    && ownerBlock.equals(callStairFixtureMethod(ownerAction, "blockPos"))
+                    && ownerBlock.equals(callStairFixtureMethod(lease, "actionBlock"))
+                    && c.getWorld().getBlockState(ownerBlock).isAir()
+                    && owner.getBuildBlocksAvailable() == ownerMaterial) {
+                ownerReservationObserved[0] = true;
+                CrossedNomad.LOGGER.info("YIELD_CONFLICT_OWNER_RESERVED tick={} owner={} source={} action={} radius={} candidate={}",
+                        tick,ownerId,owner.getBlockPos(),ownerBlock,
+                        callStairFixtureMethod(lease,"corridorRadius"),candidateSource[0]);
+            }
+            if (candidate[0] != null) {
+                var actor = candidate[0];
+                var goal = actor.getTraversalGoal();
+                c.assertTrue(actor.isAlive() && actor.getUuid().equals(candidateId[0])
+                        && actor.getTarget() == player && actor.getPos().distanceTo(last[2]) <= 1.15
+                        && !c.getWorld().getBlockCollisions(actor,
+                                actor.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                        "YIELD_CONFLICT_FIXTURE_INVALID: candidate identity or physical body changed");
+                last[2] = actor.getPos();
+                var events = goal.p43DrainGameTestEvents();
+                for (var event : events) {
+                    if (!"FRONT_WALL".equals(event.get("site")) || !"RESULT".equals(event.get("type"))
+                            || ((Number)event.get("expandedNodes")).longValue() < 0) continue;
+                    CrossedNomad.LOGGER.info("YIELD_CONFLICT_CERT tick={} event={} ownerLease={} candidate={} state={}",
+                            tick, event, lease, actor.getPos(), goal.getDebugStateKey());
+                    if (qualifyingAt[0] >= 0 || !ownerReservationObserved[0]
+                            || lease == null || priorLease[0] == null
+                            || !ownerBlock.equals(callStairFixtureMethod(lease, "actionBlock"))
+                            || !sameYieldLease(lease, priorLease[0])
+                            || !"PLACE_STEP".equals(event.get("firstType"))
+                            || !candidateSource[0].toShortString().equals(event.get("firstSource"))
+                            || !candidateBlock[0].toShortString().equals(event.get("firstBlock"))
+                            || !candidateBlock[0].up().toShortString().equals(event.get("firstStand"))
+                            || !goal.getDebugStateKey().contains("probe=FAILED")
+                            || !goal.getDebugStateKey().contains("escalation=true")) continue;
+                    double radius = ((Number)callStairFixtureMethod(lease, "corridorRadius")).doubleValue();
+                    double candidateRadius = Math.max(6, Math.min(48, actor.getEffectiveBreachCoordinationRange()*2.0));
+                    if ("COMPLETED".equals(callStairFixtureMethod(lease, "actionType"))) continue;
+                    var cells = (List<?>)callStairFixtureMethod(lease, "corridorCells");
+                    boolean sourceInside = false, independent = true;
+                    for (Object cell : cells) {
+                        BlockPos p = (BlockPos)cell;
+                        sourceInside |= p.getSquaredDistance(candidateSource[0]) <= radius * radius;
+                        double combined = Math.max(radius, candidateRadius);
+                        independent &= p.getSquaredDistance(candidateBlock[0]) > combined*combined
+                                && p.getSquaredDistance(candidateBlock[0].up()) > combined*combined;
+                    }
+                    if (!sourceInside || independent) continue;
+                    var objective = (com.branrod.crossednomad.entity.ai.TraversalObjective)
+                            readStairFixtureField(goal, "objective");
+                    c.assertTrue(objective != null && objective.target() == player
+                            && objective.position().equals(player.getBlockPos())
+                            && playerId.equals(callStairFixtureMethod(lease, "objectiveToken"))
+                            && ownerId.equals(callStairFixtureMethod(lease, "owner")),
+                            "YIELD_CONFLICT_FIXTURE_INVALID: actual live lease/objective identity mismatch");
+                    c.assertTrue(actor.isOnGround() && actor.getBlockPos().equals(candidateSource[0])
+                            && c.getWorld().getBlockState(candidateBlock[0]).isAir()
+                            && actor.getBuildBlocksAvailable() == candidateMaterial[0],
+                            "YIELD_CONFLICT_FIXTURE_INVALID: conflicting support must be real and unpaid at decision");
+                    qualifyingAt[0] = tick;
+                    CrossedNomad.LOGGER.info("YIELD_CONFLICT_QUALIFIED tick={} radius={} candidateRadius={} ownerCells={} source={} firstBlock={} firstStand={} event={}",
+                            tick, radius, candidateRadius, cells, candidateSource[0],
+                            candidateBlock[0], candidateBlock[0].up(), event);
+                    c.assertTrue(Boolean.TRUE.equals(event.get("sharedRouteYield"))
+                            && readStairFixtureField(goal, "pendingAction") == null
+                            && !Boolean.TRUE.equals(readStairFixtureField(goal, "plannedRouteReserved"))
+                            && actualYieldLease(c, actor) == null && actor.getNavigation().isIdle()
+                            && sameYieldLease(lease, actualYieldLease(c, owner))
+                            && actor.getBuildBlocksAvailable() == candidateMaterial[0]
+                            && c.getWorld().getBlockState(candidateBlock[0]).isAir(),
+                            "YIELD_CONFLICT_RED: certified overlapping first action must yield without evicting the real owner or spending material");
+                    c.assertTrue(travel[0] >= .25,
+                            "YIELD_CONFLICT_FIXTURE_INVALID: runner must have moved during real competing proofs");
+                    CrossedNomad.LOGGER.info("YIELD_CERTIFIED_CONFLICT_PASS tick={} qualifiedAt={} owner={} candidate={} radius={} candidateRadius={}",
+                            tick,qualifyingAt[0],ownerId,candidateId[0],radius,candidateRadius);
+                    actor.discard(); owner.discard(); player.discard(); c.complete(); return;
+                }
+            }
+            priorLease[0] = lease;
+            player.move(MovementType.SELF,new Vec3d(tick%20<10?.025:-.025,-.08,0));
+            travel[0] += player.getPos().distanceTo(last[1]); last[1] = player.getPos();
+            if (tick%10 == 0) CrossedNomad.LOGGER.info("YIELD_CONFLICT_TRACE tick={} ownerLease={} owner={} candidate={} qualified={}",
+                    tick,lease,ownerGoal.getDebugStateKey(),candidate[0]==null?"not spawned":candidate[0].getTraversalGoal().getDebugStateKey(),qualifyingAt[0]);
+            if (tick>=80)c.throwGameTestException("YIELD_CONFLICT_FIXTURE_INVALID: no actual simultaneous conflicting "
+                    +"confirmed proof/lease and rejected mutation; candidate="+(candidate[0]!=null)+" qualified="+qualifyingAt[0]);
+        });
+    }
+
     private static Object actualYieldLease(TestContext c, NamedCrewCrossedEntity actor) {
         try {
             var coordinator = Class.forName("com.branrod.crossednomad.util.CrossedTerrainCoordinator");
