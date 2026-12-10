@@ -1,0 +1,143 @@
+name: Retained W11 reservation and execution chain audit
+on:
+  push:
+    branches: [diag/nomad-dac0-w11-reservation-chain-prime-20261210]
+    paths: ['.github/workflows/retained-w11-reservation-chain.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify original archive and locked production source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code dac0a355e1128323507b886e3915e614bbe4b547 HEAD -- src build.gradle gradle gradle.properties settings.gradle gradlew tools/cloud64/run_w11.py
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16466613102 --jq '.workflow_run.head_sha + " " + .digest + " " + (.workflow_run.id|tostring)' > "$RUNNER_TEMP/receipt"
+          grep -Fx 'caf3e3a74f38d3b1bd726ae3bcc0f99db2929092 sha256:24b34d82ba9b172af65bb2676b37c231ca984e15f9b6af981121050c37ba1451 48669877879' "$RUNNER_TEMP/receipt"
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16466613102/zip > "$RUNNER_TEMP/retained.zip"
+          echo "24b34d82ba9b172af65bb2676b37c231ca984e15f9b6af981121050c37ba1451  $RUNNER_TEMP/retained.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/retained.zip" -d "$RUNNER_TEMP/retained"
+      - name: Join actual reservation, execution and paid contact identities
+        run: |
+          set -euo pipefail
+          python3 -u - "$RUNNER_TEMP/retained" <<'PY'
+          import sys,pathlib,json,math,collections,hashlib,re,subprocess
+          sys.path.insert(0,"tools/cloud64")
+          import run_w11 as w
+          import run_w11_lifecycle_dac0 as lc
+          root=pathlib.Path(sys.argv[1])
+          def unique(n):
+              paths=list(root.rglob(n));assert len(paths)==1,(n,paths);return paths[0]
+          def read(n):return json.loads(unique(n).read_text(encoding="utf8"))
+          def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          def emit(k,v):print(k,json.dumps(v,sort_keys=True),flush=True)
+          v=read("w11-verdict.json");m=read("w11-measured-verdict.json");lock=v["source_lock"]
+          assert v==dict(m,shutdown_qualified=True) and v["fixture_qualified"] and v["shutdown_qualified"]
+          assert v["diagnostic_only"] and not v["matched_performance_eligible"]
+          assert lock==read("source-lock.json")
+          assert lock["unmodified_source"]["commit"]=="caf3e3a74f38d3b1bd726ae3bcc0f99db2929092"
+          assert lock["diagnostic_base"]==lc.BASE
+          for p,h in lc.SOURCE_TREES.items():
+              assert subprocess.check_output(["git","rev-parse",lc.BASE+":"+p],text=True).strip()==h,p
+          for n,h in v["raw_sha256"].items():assert sha(unique(n))==h,n
+          assert sha(unique("server.jfr"))==v["jfr_sha256"]
+          assert sha(unique("w11-lifecycle.jsonl"))==v["lifecycle_sha256"]=="4884ede54bb76665416a57b49a6311d10bef0aa1c537f324ca03752459131bd9"
+          assert sha(unique("fixture.py"))==lock["actual_fixture_sha256"] and w.stage_fixture((w.ASSETS/"fixture.py").read_text(encoding="utf8"))==unique("fixture.py").read_text(encoding="utf8")
+          ticks,actors,ids=w.closed(unique("w11-closed.ack").parent)
+          # Original W11 retains tail frames beyond the locked 480-tick exposure.
+          assert v["retained_frames"]==497==len(ticks) and len(actors)==497*64 and len(ids)==64
+          assert v["ticks"]==480 and v["actor_tick_denominator"]==480*64
+          emit("ROUTE_RAW_EXPOSURE",dict(retained_frames=len(ticks),retained_pairs=len(actors),measured_frames=480,measured_pairs=30720))
+          raw=w.summarize(unique("w11-closed.ack").parent,unique("fixture.py").parent)
+          for k,val in json.loads(json.dumps(raw,allow_nan=False)).items():assert val==v[k],k
+          rows=[]; states={}; grouped=collections.defaultdict(list); kinds=collections.Counter()
+          for line in unique("w11-lifecycle.jsonl").open(encoding="utf8"):
+              r=json.loads(line);assert r["order"]==len(rows)+1
+              f,i=r["frame"],r["slot"]
+              assert 0<=f<480 and 0<=i<64 and r["actorUuid"]==ids[i]["uuid"]
+              assert r["worldTick"]==int(ticks[f]["tick"]),(f,i,r["worldTick"],ticks[f]["tick"])
+              rows.append(r);kinds[r["kind"]]+=1;grouped[f,i].append(r)
+              if r["kind"]=="STATE":
+                  assert (f,i) not in states
+                  a=actors[f*64+i]
+                  assert math.dist(r["position"],[float(a[k]) for k in "xyz"])<1e-6 and r["grounded"]==(a["ground"]=="true")
+                  states[f,i]=r
+          assert len(states)==30720 and dict(kinds)==v["lifecycle_counts"]
+          assert kinds["SHARED_ROUTE_YIELD"]==738 and kinds["CERTIFICATE"]==462
+          def fields(r):
+              d=r["detail"]
+              if isinstance(d,dict):return d
+              out={}
+              for s in d.split("|"):
+                  if "=" in s:
+                      k,x=s.split("=",1);out.setdefault(k,x)
+              return out
+          def ex(r):
+              d=r["detail"]
+              if isinstance(d,str) and "|executor=" in d:
+                  return fields({"detail":d.split("|executor=",1)[1]})
+              return {}
+          def brief(r):
+              if r is None:return None
+              d=fields(r)
+              return dict(order=r["order"],slot=r["slot"],frame=r["frame"],tick=r["worldTick"],kind=r["kind"],pos=r["position"],ground=r["grounded"],detail={k:d[k] for k in ("site","plan","actions","action","reason","denied","probe","lastFresh","planAt","routeReserved","material","liveTarget","objective","escalation","nav","stand","payer","payerAfter","committedDebit","paidOrder") if k in d},executor=ex(r))
+          certs=collections.defaultdict(list); per_actor=collections.defaultdict(list); paid={}; contacts=collections.defaultdict(list)
+          reserves=[];denied=[]
+          for r in rows:
+              per_actor[r["slot"]].append(r)
+              d=fields(r);k=r["kind"]
+              if k=="CERTIFICATE":certs[int(d["plan"])].append(r)
+              elif k=="RESERVED":reserves.append(r)
+              elif k=="RESERVATION_DENIED":denied.append(r)
+              elif k=="PAID_COMMIT":paid[r["order"]]=r
+              elif k=="PAID_GROUNDED_CONTACT":
+                  p=paid[int(d["paidOrder"])]
+                  assert p["slot"]==r["slot"] and p["order"]<r["order"]
+                  contacts[p["order"]].append(r)
+          assert all(len({r["slot"] for r in rr})==1 for rr in certs.values())
+          def certificate(r):
+              plan=int(fields(r)["plan"])
+              return next((c for c in reversed(certs.get(plan,[])) if c["slot"]==r["slot"] and c["order"]<r["order"]),None)
+          chain_kinds={"CLAIM_ACQUIRED","CLAIM_LOST","CLAIM_DENIED","OCCUPIED_SUPPORT_WAIT","INITIALIZED","MUTATION_PERMIT","PAID_COMMIT","EXECUTOR_COMPLETE","INVALIDATED","CANCEL"}
+          linked=set();episodes=[]
+          for r in reserves:
+              d=fields(r); c=certificate(r); seg=[]; boundary="measurement_end"
+              for q in per_actor[r["slot"]]:
+                  if q["order"]<=r["order"]:continue
+                  if q["kind"]=="RESERVED":boundary="next_reservation";break
+                  if q["kind"] in chain_kinds:
+                      seg.append(q);linked.add(q["order"])
+                      if q["kind"]=="CANCEL":boundary="cancel";break
+              counts=collections.Counter(q["kind"] for q in seg)
+              permits=[q for q in seg if q["kind"]=="MUTATION_PERMIT"]
+              init=[q for q in seg if q["kind"]=="INITIALIZED"]
+              payments=[q for q in seg if q["kind"]=="PAID_COMMIT"]
+              tail=seg[-1]["frame"] if seg else r["frame"]
+              ep=dict(reserve=brief(r),certificate=brief(c),exact_certificate=bool(c),boundary=boundary,counts=counts,
+                  events=[brief(q) for q in seg if q["kind"] not in ("MUTATION_PERMIT","OCCUPIED_SUPPORT_WAIT")],
+                  permit_count=len(permits),permit_denied=sum(fields(q).get("denied")=="true" for q in permits),
+                  permit_allowed=sum(fields(q).get("denied")=="false" for q in permits),
+                  permit_same_tick_failed=sum(fields(q).get("probe")=="FAILED" and fields(q).get("lastFresh")==str(q["worldTick"]) for q in permits),
+                  permit_first=brief(permits[0]) if permits else None,permit_last=brief(permits[-1]) if permits else None,
+                  occupied_wait_frames=[q["frame"] for q in seg if q["kind"]=="OCCUPIED_SUPPORT_WAIT"],
+                  exact_action_init=sum(fields(q).get("action")==d.get("action") for q in init),
+                  exact_action_paid=sum(fields(q).get("action")==d.get("action") for q in payments),
+                  contacts=[brief(z) for q in payments for z in contacts[q["order"]]],
+                  states=[brief(states[f,r["slot"]]) for f in sorted({r["frame"],min(479,r["frame"]+1),tail,min(479,tail+1)})])
+              episodes.append(ep);emit("RESERVATION_EPISODE",ep)
+          for r in denied:emit("DENIED_RESERVATION",dict(event=brief(r),certificate=brief(certificate(r))))
+          unlinked=[brief(r) for r in rows if r["kind"] in chain_kinds and r["order"] not in linked]
+          emit("UNLINKED_EVENTS",unlinked)
+          requesters=[r for r in ids if int(r["requests"])>0]
+          emit("RESERVATION_CHAIN_CENSUS",dict(requesters=len(requesters),admitted_requesters=sum(int(r["admitted"])>0 for r in requesters),cert_events=kinds["CERTIFICATE"],unique_cert_ids=len(certs),reserves=len(reserves),exact_cert_reserves=sum(e["exact_certificate"] for e in episodes),denials=len(denied),exact_cert_denials=sum(certificate(r) is not None for r in denied),episodes_with_init=sum(e["counts"]["INITIALIZED"]>0 for e in episodes),episodes_with_paid=sum(e["counts"]["PAID_COMMIT"]>0 for e in episodes),episodes_with_contacts=sum(bool(e["contacts"]) for e in episodes),cancel_reasons=collections.Counter(fields(r).get("reason") for r in rows if r["kind"]=="CANCEL"),unlinked_counts=collections.Counter(r["kind"] for r in unlinked),planner_peak=v["planner_peak"],probe_peak=v["probe_peak"]))
+          emit("RESERVATION_EVIDENCE_LIMIT","Exact certificate plan IDs and paid-order contacts are directly linked. Reservation intervals are bounded by actual actor cancellation or next reservation; executor plans have distinct object IDs. Inspect action text, generation, objective, claim and permit fields; interval association alone does not prove identical action or a defect. No performance claim, no simulation.")
+          PY
