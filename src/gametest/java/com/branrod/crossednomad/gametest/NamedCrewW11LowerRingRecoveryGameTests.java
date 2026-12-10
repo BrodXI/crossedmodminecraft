@@ -809,13 +809,10 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         Vec3d[] previous = {builder.getPos(), follower.getPos(), player.getPos()};
         double[] travel = {0.0D};
         int[] direction = {1}, apronAt = {-1}, firstPaidAt = {-1}, firstLandingAt = {-1};
-        int[] upper = {-1, -1}, paid = {0}, qualifiedApproaches = {0}, usefulStairProofs = {0};
-        int[] safeLowerPartials = {0}, progressingLowerPartials = {0}, apronInPartial = {0},
-                actualLowerAdoptions = {0}, flankStairProofs = {0};
-        long[] previousProbe = {-1};
+        int[] upper = {-1, -1}, paid = {0};
         var paidCells = new java.util.HashSet<BlockPos>();
         var landedCells = new java.util.HashSet<BlockPos>();
-        String[] latest = {"none"};
+        var followerLandings = new java.util.HashSet<BlockPos>();
 
         c.runAtEveryTick(() -> {
             int tick = (int) c.getTick();
@@ -860,195 +857,51 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 paid[0] = spent;
                 if (spent > 0 && firstPaidAt[0] < 0) firstPaidAt[0] = tick;
             }
-            if (builder.isOnGround() && paidCells.contains(builder.getBlockPos().down())) {
-                landedCells.add(builder.getBlockPos().down());
-                if (firstLandingAt[0] < 0) firstLandingAt[0] = tick;
+            // Count only actual grounded foot contact with live, paid cobble.
+            // No observer navigation searches, planner calls, or commands.
+            for (int i = 0; i < actors.size(); i++) {
+                var mob = actors.get(i);
+                BlockPos support = mob.getBlockPos().down();
+                if (mob.isOnGround() && paidCells.contains(support)
+                        && c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE)
+                        && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, mob)) {
+                    var contacts = i == 0 ? landedCells : followerLandings;
+                    if (contacts.add(support.toImmutable())) CrossedNomad.LOGGER.info(
+                            "W11_TERRACE_PAID_CONTACT tick={} actor={} id={} support={} material={}",
+                            tick, i, mob.getUuid(), support, mob.getBuildBlocksAvailable());
+                    if (i == 0 && firstLandingAt[0] < 0) firstLandingAt[0] = tick;
+                }
             }
             boolean onNaturalApron = builder.isOnGround() && builder.getBlockX() == entry.getX()
                     && builder.getBlockY() == entry.getY() && builder.getBlockZ() >= minZ
                     && builder.getBlockZ() <= maxZ && c.getWorld().getBlockState(builder.getBlockPos().down()).isOf(Blocks.STONE);
             if (onNaturalApron && apronAt[0] < 0) apronAt[0] = tick;
 
-            // Observe only at new admitted native probes. Neither query
-            // issues a navigation command, reserves a claim, or changes a block.
-            var goal = builder.getTraversalGoal();
-            long probes = goal.getFreshProbeCount();
-            if (probes > 0 && probes != previousProbe[0] && builder.isOnGround()
-                    && firstLandingAt[0] < 0) {
-                previousProbe[0] = probes;
-                Path approach = com.branrod.crossednomad.util.CrossedNaturalPathProbe
-                        .findFreshPathTo(builder, entry, 0);
-                boolean safeApproach = approach != null && approach.reachesTarget()
-                        && approach.getEnd() != null && approach.getEnd().getBlockPos().equals(entry)
-                        && CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(builder, approach, 3);
-                if (safeApproach) qualifiedApproaches[0]++;
-                Path targetPath = com.branrod.crossednomad.util.CrossedNaturalPathProbe
-                        .findFreshPathTo(builder, player, 1);
-                BlockPos end = targetPath == null || targetPath.getEnd() == null
-                        ? null : targetPath.getEnd().getBlockPos();
-                // The Named target-reaching safety overload intentionally
-                // rejects every partial. Use the exact ordinary safety
-                // predicates that the production Goal uses for incomplete paths.
-                boolean safePartial = end != null && !targetPath.reachesTarget() && !targetPath.isFinished()
-                        && CrossedNavigationHelper.isImmediateTerrainSafePath(builder, targetPath,
-                                builder.getMaximumPlannedDrop())
-                        && CrossedNavigationHelper.isEntireTerrainSafePath(builder, targetPath,
-                                builder.getMaximumPlannedDrop());
-                var nativeNodes = terracePathCells(targetPath);
-                var liveNodes = terracePathCells(builder.getNavigation().getCurrentPath());
-                var entryNodes = terracePathCells(approach);
-                boolean includesApron = nativeNodes.stream().anyMatch(p -> p.getX() == entry.getX()
-                        && p.getY() == entry.getY() && p.getZ() >= minZ && p.getZ() <= maxZ);
-                int maxY = nativeNodes.stream().mapToInt(BlockPos::getY).max().orElse(Integer.MIN_VALUE);
-                var goalObjective = goal.getObjective();
-                Vec3d objectiveCenter = Vec3d.ofBottomCenter(goalObjective == null
-                        ? player.getBlockPos() : goalObjective.position());
-                boolean progressing = safePartial && !end.equals(builder.getBlockPos())
-                        && Vec3d.ofBottomCenter(end).squaredDistanceTo(builder.getPos()) > .25D
-                        && Vec3d.ofBottomCenter(end).squaredDistanceTo(objectiveCenter) + 1.0D
-                            < builder.getPos().squaredDistanceTo(objectiveCenter);
-                if (safePartial) safeLowerPartials[0]++;
-                if (progressing) progressingLowerPartials[0]++;
-                if (includesApron) apronInPartial[0]++;
-                if (progressing && !liveNodes.isEmpty() && liveNodes.get(liveNodes.size()-1).equals(end)
-                        && !includesApron) actualLowerAdoptions[0]++;
-                // A certificate may only be evaluated from the actor's REAL
-                // current grounded stand and genuine native endpoint. Never
-                // move the actor or create a synthetic path to inspect the apron.
-                boolean proof = safePartial && inspectTerraceStairProof(builder, player, end);
-                if (proof && onNaturalApron) usefulStairProofs[0]++;
-                if (proof && !onNaturalApron) flankStairProofs[0]++;
-                latest[0] = "tick=" + tick + " actor=" + builder.getPos() + " runner=" + player.getPos()
-                        + " apron=" + onNaturalApron + " nativeEntry=" + safeApproach
-                        + " nativePartial=" + safePartial + " progressing=" + progressing
-                        + " nativeEnd=" + end + " maxPathY=" + maxY + " includesApron=" + includesApron
-                        + " entryNodes=" + entryNodes + " nativeNodes=" + nativeNodes + " liveNodes=" + liveNodes
-                        + " completeStairProof=" + proof + " goal=" + goal.getDebugStateKey();
-                CrossedNomad.LOGGER.info("W11_TERRACE_EARLY_PROBE {}", latest[0]);
-            }
-            // Read-only sparse probes at fixed physical samples. The production
-            // Goal and its native navigation remain untouched; no route is
-            // installed, no block or permit is written, no recovery is changed.
-            if (tick == 2 || tick == 22 || tick == 80 || tick == 160 || tick == 180
-                    || tick == 200 || tick == 240 || tick == 320 || tick == 400 || tick == 500 || tick == 580) {
-                var followerGoal = follower.getTraversalGoal();
-                var objective = followerGoal.getObjective();
-                Path live = follower.getNavigation().getCurrentPath();
-                Path targetPath = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(follower, player, 1);
-                Path approach = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(follower, entry, 0);
-                BlockPos highest = paidCells.stream().max(java.util.Comparator.comparingInt(BlockPos::getY)).orElse(null);
-                BlockPos top = highest == null || highest.getY() + 2 != upperY ? null
-                        : new BlockPos(wallX, upperY, highest.getZ());
-                Path topPath = top == null ? null
-                        : com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(follower, top, 0);
-                var targetNodes = terracePathCells(targetPath);
-                String route = objective == null ? "none" : com.branrod.crossednomad.util.CrossedTerrainCoordinator
-                        .getSharedRouteDebugSummary(follower, objective.position(), objective.token());
-                boolean yield = objective != null && !targetNodes.isEmpty()
-                        && com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-                            follower, objective.position(), objective.token(), targetNodes);
-                boolean ownsLive = false;
-                long ownedRevision = -1L, actualRevision = -1L;
-                try {
-                    var pathField = followerGoal.getClass().getDeclaredField("ownedPath");
-                    var revisionField = followerGoal.getClass().getDeclaredField("ownedRequest");
-                    pathField.setAccessible(true);
-                    revisionField.setAccessible(true);
-                    ownedRevision = revisionField.getLong(followerGoal);
-                    actualRevision = ((com.branrod.crossednomad.util.CrossedNavigationRequest) follower.getNavigation())
-                            .crossedNomad$getRequestRevision();
-                    ownsLive = live != null && pathField.get(followerGoal) == live && ownedRevision == actualRevision;
-                } catch (ReflectiveOperationException ex) {
-                    throw new IllegalStateException("Cannot observe exact follower route ownership", ex);
-                }
-                CrossedNomad.LOGGER.info(
-                        "W11_TERRACE_FOLLOWER tick={} actor={} runner={} paid={} top={} material={} goal={} route={} yield={} ownLive={} revisions={}/{} target={} entry={} topPath={} live={}",
-                        tick, follower.getPos(), player.getPos(), paid[0], top, follower.getBuildBlockBudgetDebugSummary(),
-                        followerGoal.getDebugStateKey(), route, yield, ownsLive, ownedRevision, actualRevision,
-                        terraceFollowerPathReceipt(follower, targetPath, paidCells),
-                        terraceFollowerPathReceipt(follower, approach, paidCells),
-                        terraceFollowerPathReceipt(follower, topPath, paidCells),
-                        terraceFollowerPathReceipt(follower, live, paidCells));
-            }
             if (tick % 20 == 0) CrossedNomad.LOGGER.info(
-                    "W11_TERRACE_EARLY_TRACE tick={} builder={} follower={} runner={} apron={} paid={} landings={} upper={} state={}",
+                    "W11_TERRACE_EARLY_TRACE tick={} builder={} follower={} runner={} apron={} paid={} builderLandings={} followerLandings={} upper={} builderState={} followerState={}",
                     tick, builder.getPos(), follower.getPos(), player.getPos(), apronAt[0], paid[0],
-                    landedCells, java.util.Arrays.toString(upper), goal.getDebugStateKey());
+                    landedCells, followerLandings, java.util.Arrays.toString(upper),
+                    builder.getTraversalGoal().getDebugStateKey(), follower.getTraversalGoal().getDebugStateKey());
             if (upper[0] >= 0 && upper[1] >= 0 && builder.squaredDistanceTo(player) <= 100.0D) {
-                c.assertTrue(paid[0] > 0 && landedCells.size() >= 2,
-                        "real paid supports and repeated grounded paid landings are required");
+                c.assertTrue(paid[0] > 0 && landedCells.size() >= 2 && followerLandings.size() >= 2
+                                && landedCells.containsAll(paidCells) && followerLandings.containsAll(paidCells),
+                        "both original actors must physically land on every actual paid support");
                 c.assertTrue(travel[0] > 5.0D, "runner must have moved continuously during ascent");
                 CrossedNomad.LOGGER.info(
-                        "W11_TERRACE_EARLY_PASS apron={} firstPaid={} firstLanding={} approaches={} proofs={} upper={} paid={} travel={}",
-                        apronAt[0], firstPaidAt[0], firstLandingAt[0], qualifiedApproaches[0],
-                        usefulStairProofs[0], java.util.Arrays.toString(upper), paid[0], travel[0]);
+                        "W11_TERRACE_EARLY_PASS apron={} firstPaid={} firstLanding={} upper={} paid={} builderContacts={} followerContacts={} followerMaterial={} travel={}",
+                        apronAt[0], firstPaidAt[0], firstLandingAt[0], java.util.Arrays.toString(upper),
+                        paid[0], landedCells.size(), followerLandings.size(), follower.getBuildBlocksAvailable(), travel[0]);
                 builder.discard(); follower.discard(); player.discard(); c.complete();
                 return;
             }
             if (tick >= 600) c.throwGameTestException(
-                    (usefulStairProofs[0] == 0 ? "W11_TERRACE_EARLY_NO_APRON_WITNESS"
-                            : "W11_TERRACE_EARLY_ASCENT_RED") + " apron=" + apronAt[0] + " firstPaid=" + firstPaidAt[0]
-                    + " firstLanding=" + firstLandingAt[0] + " nativeApproaches=" + qualifiedApproaches[0]
-                    + " nativeStairProofs=" + usefulStairProofs[0] + " flankStairProofs=" + flankStairProofs[0]
-                    + " safeLowerPartials=" + safeLowerPartials[0] + " progressingLowerPartials=" + progressingLowerPartials[0]
-                    + " apronInPartial=" + apronInPartial[0] + " actualLowerAdoptions=" + actualLowerAdoptions[0]
-                    + " recoveryDue=" + followerRecoveryDue + " paid=" + paid[0]
-                    + " paidLandings=" + landedCells + " upper=" + java.util.Arrays.toString(upper)
+                    "W11_TERRACE_EARLY_ASCENT_RED apron=" + apronAt[0] + " firstPaid=" + firstPaidAt[0]
+                    + " firstLanding=" + firstLandingAt[0] + " recoveryDue=" + followerRecoveryDue
+                    + " paid=" + paid[0] + " builderContacts=" + landedCells.size()
+                    + " followerContacts=" + followerLandings.size() + " upper=" + java.util.Arrays.toString(upper)
                     + " builder=" + builder.getPos() + " follower=" + follower.getPos()
-                    + " runner=" + player.getPos() + " lastEarlyProbe=" + latest[0]
-                    + " current=" + goal.getDebugStateKey());
+                    + " runner=" + player.getPos() + " followerState=" + follower.getTraversalGoal().getDebugStateKey());
         });
-    }
-
-    private static String terraceFollowerPathReceipt(NamedCrewCrossedEntity mob, Path path,
-            java.util.Set<BlockPos> paidCells) {
-        if (path == null) return "null";
-        var cells = terracePathCells(path);
-        int maxY = cells.stream().mapToInt(BlockPos::getY).max().orElse(Integer.MIN_VALUE);
-        long paidContacts = cells.stream().filter(p -> paidCells.contains(p.down())).count();
-        int drop = mob.getMaximumPlannedDrop();
-        return "reaches=" + path.reachesTarget() + ",finished=" + path.isFinished()
-                + ",len=" + path.getLength() + ",index=" + path.getCurrentNodeIndex()
-                + ",end=" + (path.getEnd() == null ? null : path.getEnd().getBlockPos())
-                + ",maxY=" + maxY + ",paidContacts=" + paidContacts
-                + ",ordinaryImmediate=" + CrossedNavigationHelper.isImmediateTerrainSafePath(mob, path, drop)
-                + ",ordinaryEntire=" + CrossedNavigationHelper.isEntireTerrainSafePath(mob, path, drop)
-                + ",namedEntire=" + CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(mob, path, drop)
-                + ",nodes=" + cells;
-    }
-
-    private static java.util.List<BlockPos> terracePathCells(Path path) {
-        var nodes = new java.util.ArrayList<BlockPos>();
-        if (path != null) for (int i = path.getCurrentNodeIndex(); i < path.getLength(); i++) {
-            nodes.add(path.getNode(i).getBlockPos());
-        }
-        return nodes;
-    }
-
-    private static boolean inspectTerraceStairProof(NamedCrewCrossedEntity builder,
-            PlayerEntity player, BlockPos nativeEnd) {
-        // Existing package-private read-only certificate; its detour witness
-        // is the actual native endpoint above, never a manufactured path.
-        try {
-            var method = Class.forName("com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner")
-                    .getDeclaredMethod("certifyFrontWallTopOut", com.branrod.crossednomad.entity.Crossed.class,
-                            BlockPos.class, BlockPos.class, java.util.Set.class, double.class,
-                            net.minecraft.util.math.Direction.class, net.minecraft.util.math.Direction.class);
-            method.setAccessible(true);
-            var result = (java.util.Optional<?>) method.invoke(null, builder, player.getBlockPos(), nativeEnd,
-                    java.util.Set.of(), 2.25D, null, null);
-            if (result.isEmpty()) return false;
-            var actionsMethod = result.get().getClass().getDeclaredMethod("actions");
-            actionsMethod.setAccessible(true);
-            for (Object action : (java.util.List<?>) actionsMethod.invoke(result.get())) {
-                var typeMethod = action.getClass().getDeclaredMethod("type");
-                typeMethod.setAccessible(true);
-                if ("PLACE_STEP".equals(String.valueOf(typeMethod.invoke(action)))) return true;
-            }
-            return false;
-        } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("Cannot observe terrace certificate", e);
-        }
     }
 
     private static String lowerCobble(TestContext c) {
