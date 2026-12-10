@@ -245,7 +245,7 @@ public final class CrossedTraversalGoal extends Goal {
 	// Evidence for another fresh search, never an executable plan suffix.
 	private record FrontWallStairWitness(TraversalObjective objective, BlockPos detourEnd,
 			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed,
-			boolean needsSourceRecertification) {}
+			boolean needsSourceRecertification, boolean raisedSourceApproach) {}
 	private FrontWallStairWitness frontWallStair;
 	// Original proof and deadline stay immutable. This separate observation is
 	// only evidence that the same runner has remained on a supported crown.
@@ -2420,7 +2420,9 @@ public final class CrossedTraversalGoal extends Goal {
 					|| !CrossedTerrainPlanner.crossesFrontWallPlane(start, detourEnd, direction)
 					|| !world.isChunkLoaded(new ChunkPos(wall).toLong())) { continue; }
 			if (world.getBlockState(wall).isSolidBlock(world, wall)
-					&& (rise == 1 || world.getBlockState(wall.up()).isSolidBlock(world, wall.up()))) {
+					&& (rise == 1 || world.getBlockState(wall.up()).isSolidBlock(world, wall.up()))
+					|| requiredFace == null && requiredSide == null
+						&& CrossedTerrainPlanner.hasRaisedFrontWallFace(world, start, next.position(), detourEnd, direction)) {
 				face = true;
 				break;
 			}
@@ -2435,6 +2437,11 @@ public final class CrossedTraversalGoal extends Goal {
 	 * FRONT_WALL admission site, telemetry and failure keys. */
 	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
 			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide) {
+		return admitFrontWallCertification(world, next, detourEnd, now, requiredFace, requiredSide, false);
+	}
+
+	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide, boolean recertifyRaisedSource) {
 		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return new FrontWallCertification(false, null); }
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -2443,7 +2450,7 @@ public final class CrossedTraversalGoal extends Goal {
 				next.arrivalDistanceSquared(), committedPillarBaseY(world));
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
-				next.arrivalDistanceSquared(), requiredFace, requiredSide).orElse(null);
+				next.arrivalDistanceSquared(), requiredFace, requiredSide, recertifyRaisedSource).orElse(null);
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return new FrontWallCertification(true, plan);
@@ -2588,7 +2595,19 @@ public final class CrossedTraversalGoal extends Goal {
 		int offset = 0;
 		BlockPos start = plan.start();
 		TerrainAction approach = plan.actions().getFirst();
-		if (approach.type() == ActionType.MOVE && approach.standPos().getY() == start.getY()) {
+		Direction raisedFace = null;
+		TerrainAction finalMove = plan.actions().getLast();
+		if (approach.type() == ActionType.MOVE && approach.sourcePos().equals(start)
+				&& approach.blockPos().equals(approach.standPos()) && finalMove.type() == ActionType.MOVE) {
+			for (Direction face : Direction.Type.HORIZONTAL) {
+				if (approach.standPos().equals(start.offset(face).up())
+						&& finalMove.standPos().equals(finalMove.sourcePos().offset(face).up())) {
+					raisedFace = face;
+					break;
+				}
+			}
+		}
+		if (approach.type() == ActionType.MOVE && (approach.standPos().getY() == start.getY() || raisedFace != null)) {
 			if (!approach.sourcePos().equals(start) || !approach.blockPos().equals(approach.standPos())
 					|| Math.abs(approach.standPos().getX() - start.getX())
 						+ Math.abs(approach.standPos().getZ() - start.getZ()) != 1) { return null; }
@@ -2596,7 +2615,7 @@ public final class CrossedTraversalGoal extends Goal {
 			offset = 1;
 		}
 		for (Direction side : Direction.Type.HORIZONTAL) {
-			if (offset == 1 && !start.offset(side).equals(plan.start())) { continue; }
+			if (offset == 1 && raisedFace == null && !start.offset(side).equals(plan.start())) { continue; }
 			BlockPos cursor = start;
 			boolean valid = true, hasPlacement = false;
 			for (int i = offset; i < lastIndex;) {
@@ -2616,7 +2635,8 @@ public final class CrossedTraversalGoal extends Goal {
 			TerrainAction last = plan.actions().getLast();
 			if (valid && hasPlacement && last.type() == ActionType.MOVE && last.sourcePos().equals(cursor)) {
 				for (Direction face : Direction.Type.HORIZONTAL) {
-					if (face.getAxis() != side.getAxis() && last.standPos().equals(cursor.offset(face).up())
+					if (face.getAxis() != side.getAxis() && (raisedFace == null || face == raisedFace)
+							&& last.standPos().equals(cursor.offset(face).up())
 							&& last.standPos().getY() == plan.objective().getY()) { return side; }
 				}
 			}
@@ -2722,7 +2742,11 @@ public final class CrossedTraversalGoal extends Goal {
 		Direction face = stairFace(plan, side);
 		this.frontWallStair = new FrontWallStairWitness(this.objective, detour.toImmutable(), face, side,
 				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false,
-				!plan.start().equals(action.sourcePos()));
+				!plan.start().equals(action.sourcePos()),
+				plan.actions().getFirst().type() == ActionType.MOVE
+					&& action.sourcePos().getY() == plan.start().getY() + 1
+					&& plan.actions().getFirst().standPos().equals(action.sourcePos())
+					&& action.sourcePos().equals(plan.start().offset(face).up()));
 		this.frontWallStairObservedTarget = this.objective.position();
 		this.frontWallStairObservedAt = now;
 	}
@@ -3573,7 +3597,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (!mutationPermitted()) { return false; }
 		FrontWallCertification certification = admitFrontWallCertification(world, this.objective,
-				w.detourEnd(), now, w.face(), w.side());
+				w.detourEnd(), now, w.face(), w.side(), w.raisedSourceApproach());
 		if (!certification.admitted()) { return false; }
 		TerrainPlan plan = certification.plan();
 		Direction side = stairSide(plan);
@@ -3584,7 +3608,7 @@ public final class CrossedTraversalGoal extends Goal {
 			return false;
 		}
 		this.frontWallStair = new FrontWallStairWitness(w.objective(), w.detourEnd(), w.face(), w.side(),
-				w.action(), w.expiresAt(), false, false);
+				w.action(), w.expiresAt(), false, false, false);
 		return true;
 	}
 
@@ -3613,7 +3637,7 @@ public final class CrossedTraversalGoal extends Goal {
 			FrontWallStairWitness w = this.frontWallStair;
 			if (w != null && !w.completed() && w.action().equals(finishedAction)) {
 				this.frontWallStair = completed ? new FrontWallStairWitness(w.objective(), w.detourEnd(),
-						w.face(), w.side(), w.action(), now + COMPLETED_STEP_CONTINUATION_TICKS, true, false) : null;
+						w.face(), w.side(), w.action(), now + COMPLETED_STEP_CONTINUATION_TICKS, true, false, false) : null;
 			}
 			long nextAttempt = exact.nextAttemptAt();
 				this.constructionContinuationStand = completed && finishedAction != null
