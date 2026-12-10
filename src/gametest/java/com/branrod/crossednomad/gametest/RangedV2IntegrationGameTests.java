@@ -239,6 +239,23 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 						"one-wide bridge queue must stay on its supported lane");
 				sawConstricted[i] |= actor.isInConstrictedPassageToward(target);
 				sawYield[0] |= actor.isCrowdPassageYielding();
+				var goal = actor.getTraversalGoal();
+				Path live = actor.getNavigation().getCurrentPath();
+				Path owned = (Path) bridgeObservation(goal, "ownedPath");
+				long ownerRev = (Long) bridgeObservation(goal, "ownedRequest");
+				var req = (CrossedNavigationRequest) actor.getNavigation();
+				var blocker = (Crossed) bridgeObservation(goal, "crowdYieldBlocker");
+				com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+						"ORIGINAL_BRIDGE_TRACE tick={} actor={} x={} z={} released={} drained={} ground={} constricted={} target={} count={} yield={} remaining={} blocker={} progress={} crowdProgress={} live={} finished={} owned={} same={} native={} rev={} ownerRev={} move={} state={}",
+						context.getTick(), i, actor.getX()-frontAnchor.x, actor.getZ()-laneCenterZ,
+						releasedFront[0], drainedCount[0], actor.isOnGround(), actor.isInConstrictedPassageToward(target),
+						actor.getTarget()==target, bridgeObservation(goal,"crowdStalledTicks"), actor.isCrowdPassageYielding(),
+						(Long)bridgeObservation(goal,"crowdYieldUntil")-actor.getWorld().getTime(),
+						blocker==null?-1:actors.indexOf(blocker), bridgeObservation(goal,"progressPosition"),
+						bridgeObservation(goal,"crowdProgressPosition"), System.identityHashCode(live),
+						live!=null&&live.isFinished(),System.identityHashCode(owned),live==owned,
+						live!=null&&req.crossedNomad$isNativeRecalculationOf(owned,live,ownerRev),
+						req.crossedNomad$getRequestRevision(),ownerRev,actor.getMoveControl().isMoving(),goal.getDebugStateKey());
 
 				List<Goal> moveGoals = GameTestEntityAccess.runningMoveGoals(actor);
 				if (!moveGoals.isEmpty()) {
@@ -312,6 +329,16 @@ public final class RangedV2IntegrationGameTests implements FabricGameTest {
 						+ " travel2=" + horizontalTravelSquared + " revision=" + request.crossedNomad$getRequestRevision());
 			}
 		});
+	}
+
+	private static Object bridgeObservation(CrossedTraversalGoal goal, String name) {
+		try {
+			var field = CrossedTraversalGoal.class.getDeclaredField(name);
+			field.setAccessible(true);
+			return field.get(goal);
+		} catch (ReflectiveOperationException e) {
+			throw new AssertionError("bridge observation missing " + name, e);
+		}
 	}
 
 	private static Crossed liveV2Actor(
