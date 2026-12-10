@@ -470,6 +470,45 @@ public final class CrossedTerrainCoordinator {
 	}
 
 	/**
+	 * A certified local stair's first action may step OUT of the broad wait
+	 * radius. This is a read-only preflight, not a reservation or permission
+	 * to mutate. The normal atomic acquisition must still accept both cells.
+	 * No exemption for overlapping action corridors or completed handoffs.
+	 */
+	public static synchronized boolean independentCertifiedStairStep(
+			Crossed mob, BlockPos source, BlockPos block, BlockPos stand,
+			BlockPos objective, UUID objectiveToken) {
+		if (mob == null || source == null || block == null || stand == null
+				|| objective == null || objectiveToken == null || !mob.isOnGround()
+				|| !source.equals(mob.getBlockPos()) || !stand.equals(block.up())
+				|| source.getY() != block.getY()
+				|| Math.abs((long) source.getX() - block.getX())
+						+ Math.abs((long) source.getZ() - block.getZ()) != 1L
+				|| !(mob.getWorld() instanceof ServerWorld world)) { return false; }
+		cleanup(world);
+		ServerState serverState = SERVER_STATES.get(world.getServer());
+		DimensionState state = serverState == null ? null : serverState.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		UUID owner = mob.getUuid();
+		GroupIdentity group = groupIdentity(mob);
+		double radius = corridorRadius(mob);
+		boolean activeSourceWait = false;
+		for (RouteLease route : state.routesNearAny(owner, List.of(source, block, stand),
+				MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(owner)) { continue; }
+			boolean sameObjective = routesShareObjective(route, objective, objectiveToken);
+			if ((sameObjective || route.group().equals(group))
+					&& routesShareCorridor(route, block, stand, radius)) { return false; }
+			if (sameObjective && routesShareCorridor(route, source, source, route.corridorRadius())
+					&& !isToppedOutCompletedRoute(world, route)) {
+				if (route.actionType().equals(COMPLETED_ACTION)) { return false; }
+				activeSourceWait = true;
+			}
+		}
+		return activeSourceWait;
+	}
+
+	/**
 	 * A completed stage is a handoff lease only while its owner can still extend
 	 * it. Once that owner physically stands, grounded, at the objective's level,
 	 * no further construction by it is pending; followers must not keep waiting
