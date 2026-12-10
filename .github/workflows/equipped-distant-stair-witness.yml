@@ -1,0 +1,116 @@
+name: Equipped distant staircase physical witness (isolated diagnostic)
+on:
+  push:
+    branches: [diag/nomad-equipped-distant-stair-worker6-20261210]
+    paths: ['.github/workflows/equipped-distant-stair-witness.yml']
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Instrument only the tagged equipped actor, preserving production material gate
+        run: |
+          set -euo pipefail
+          git diff --exit-code e18d1de94ba9fc005459a7029057dca5c23c7c26 HEAD -- src/main build.gradle gradle.properties settings.gradle gradle gradlew
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path("src/main/java/com/branrod/crossednomad/entity/ai/CrossedTraversalGoal.java")
+          s=p.read_text()
+          def once(a,b):
+              global s
+              assert s.count(a)==1,(a,s.count(a))
+              s=s.replace(a,b,1)
+          once("private boolean eligibleCompletedStairApproach(TraversalObjective next) {\n\t\treturn this.mob.getArchetype() == CrossedArchetype.NAMED_CREW\n\t\t\t\t&& this.mob.getBuildBlocksAvailable() == 0 && next != null",
+               "private boolean eligibleCompletedStairApproach(TraversalObjective next) {\n\t\treturn this.mob.getBuildBlocksAvailable() == 0 && commonCompletedStairEligibility(next);\n\t}\n\n\tprivate boolean commonCompletedStairEligibility(TraversalObjective next) {\n\t\treturn this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && next != null")
+          once("int probeCost = freshProbeAdmissionCost(",
+               """CrossedTerrainCoordinator.CompletedStairTop equippedStairCandidate =
+                  !liveComplete && this.equippedStairWitnessTick < 0 && this.equippedStairWitnessAttempts < 8
+                  && this.mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")
+                  && this.mob.getBuildBlocksAvailable() > 0 && this.mob.isOnGround()
+                  && commonCompletedStairEligibility(next)
+                  ? CrossedTerrainCoordinator.findCompletedStairTop(this.mob, next.position(), next.token()) : null;
+              int probeCost = freshProbeAdmissionCost(""")
+          once("+ (completedStairCandidate != null ? 1 : 0);",
+               "+ (completedStairCandidate != null ? 1 : 0) + (equippedStairCandidate != null ? 1 : 0);")
+          once("this.followingConstructionContinuation = continuationPartial;",
+               """this.followingConstructionContinuation = continuationPartial;
+                  if (!complete && !liveComplete && !continuationPartial && equippedStairCandidate != null) {
+                      observeEquippedStairAlternative(world, next, equippedStairCandidate, now);
+                  }""")
+          once("private boolean completedStairSupportLive(ServerWorld world,",
+               """// Test-only read-only witness: no MOVE, no mutation, no extra uncharged search.
+              private long equippedStairWitnessTick = -1;
+              private int equippedStairWitnessAttempts;
+              public long getEquippedStairWitnessTick() { return this.equippedStairWitnessTick; }
+              private void observeEquippedStairAlternative(ServerWorld world, TraversalObjective next,
+                      CrossedTerrainCoordinator.CompletedStairTop top, long now) {
+                  if (!commonCompletedStairEligibility(next) || this.mob.getBuildBlocksAvailable() <= 0
+                          || !this.mob.isOnGround() || this.lastFreshProbeAt != now
+                          || !completedStairSupportLive(world, top)
+                          || !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) return;
+                  Path lower = this.mob.getNavigation().getCurrentPath();
+                  if (lower == null || lower != this.ownedPath || lower.isFinished() || lower.reachesTarget()
+                          || request.crossedNomad$getRequestRevision() != this.ownedRequest
+                          || lower.getEnd() == null || highestRemainingPathNodeY(lower) >= next.position().getY()
+                          || !CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, lower, this.mob.getMaximumPlannedDrop())) return;
+                  if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) return;
+                  this.equippedStairWitnessAttempts++;
+                  boolean crown = CrossedTerrainPlanner.certifyCompletedStairCrown(this.mob, top.stand(),
+                          next.position(), next.arrivalDistanceSquared());
+                  if (!crown) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_STAIR_PROOF_REJECT tick={} reason=crown attempt={}", now, this.equippedStairWitnessAttempts);
+                      return;
+                  }
+                  long revision = request.crossedNomad$getRequestRevision();
+                  // Atomically reserved with primary native probe above.
+                  this.freshProbeCount++;
+                  Path approach = CrossedNaturalPathProbe.findFreshPathTo(this.mob, top.stand(), 0);
+                  boolean safe = approach != null && approach.reachesTarget() && !approach.isFinished()
+                          && approach.getEnd() != null && approach.getEnd().getBlockPos().equals(top.stand())
+                          && top.stand().equals(approach.getTarget()) && approach.getLength() >= 2
+                          && approach.getNode(approach.getLength()-2).getBlockPos().equals(top.support().up())
+                          && CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, approach, this.mob.getMaximumPlannedDrop());
+                  if (!safe || this.mob.getNavigation().getCurrentPath() != lower
+                          || request.crossedNomad$getRequestRevision() != revision) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_STAIR_PROOF_REJECT tick={} reason=approach attempt={}", now, this.equippedStairWitnessAttempts);
+                      return;
+                  }
+                  this.equippedStairWitnessTick = now;
+                  CrossedNomad.LOGGER.info("EQUIPPED_STAIR_WRONG_PARTIAL_WITNESS tick={} actor={} pos={} target={} material={} lowerEnd={} lowerNodes={} revision={} support={} exit={} approachNodes={} crown=true charged=true",
+                          now, this.mob.getUuid(), this.mob.getPos(), next.position(), this.mob.getBuildBlocksAvailable(),
+                          lower.getEnd().getBlockPos(), lower.getLength(), revision, top.support(), top.stand(), approach.getLength());
+              }
+
+              private boolean completedStairSupportLive(ServerWorld world,""")
+          p.write_text(s)
+          p=pathlib.Path("src/gametest/resources/fabric.mod.json")
+          d=json.loads(p.read_text())
+          d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewEquippedDistantStairGameTests"]
+          p.write_text(json.dumps(d))
+          PY
+          git diff --stat
+      - name: Focused physical equipped follower witness only
+        run: |
+          chmod +x gradlew
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: equipped-distant-stair-witness
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+          if-no-files-found: warn
+          retention-days: 7
