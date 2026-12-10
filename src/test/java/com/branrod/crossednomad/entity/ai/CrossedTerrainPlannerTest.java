@@ -32,6 +32,35 @@ import net.minecraft.util.math.Direction;
 
 final class CrossedTerrainPlannerTest {
 	@Test
+	void primitiveOccupancyLookupMatchesFormerBoxedOverloadForEveryPackedKeyKind() {
+		var cache = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Boolean>();
+		var reference = new HashMap<Long, Boolean>();
+		long[] keys = {0L, 1L, -1L, Long.MIN_VALUE, Long.MAX_VALUE,
+				new BlockPos(-30000000, -64, 29999999).asLong(),
+				new BlockPos(29999999, 319, -30000000).asLong()};
+		Random random = new Random(0x4f43435550494544L);
+		for (int i = 0; i < 4096; i++) {
+			long key = i < keys.length ? keys[i] : i % 4 == 0
+					? keys[i % keys.length] : random.nextLong();
+			Boolean expected = reference.get(key);
+			assertSame(expected, cache.get((Object) Long.valueOf(key)));
+			assertSame(expected, cache.get(key));
+			if (expected == null) {
+				Boolean result = Boolean.valueOf((i & 1) == 0);
+				cache.put(key, result);
+				reference.put(key, result);
+			}
+		}
+		assertEquals(reference.size(), cache.size());
+		for (var entry : reference.entrySet()) {
+			long key = entry.getKey();
+			assertSame(entry.getValue(), cache.get(key));
+			assertSame(entry.getValue(), cache.get((Object) Long.valueOf(key)));
+		}
+		assertSame(null, new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Boolean>().get(0L));
+	}
+
+	@Test
 	void physicallyCompleteCrowdedSevenRiseStairMayOverrunThreeSideCellsOnly() {
 		assertEquals(3L, CrossedTerrainPlanner.minimumSharedStairProgress(6));
 		assertEquals(2L, CrossedTerrainPlanner.minimumSharedStairProgress(5));
