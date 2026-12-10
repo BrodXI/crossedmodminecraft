@@ -422,6 +422,7 @@ public final class CrossedNavigationHelper {
 					|| !isSafeHorizontalNodeTransition(previousNodePos, nodePos)
 					|| !Double.isFinite(nodeStandY)
 					|| !isSafeVerticalTransition(previousStandY, nodeStandY, maximumSafeDrop)) {
+				traceRingSafetyRejection(mob,path,index,"node-or-transition",previousNodePos,previousStandY,nodePos,nodeStandY,node);
 				return false;
 			}
 			// Vanilla can include BLOCKED-typed waypoints on real dry treads.
@@ -429,6 +430,7 @@ public final class CrossedNavigationHelper {
 			if (verifyBlocked && (node.type == PathNodeType.BLOCKED
 					|| index > 0 && path.getNode(index - 1).type == PathNodeType.BLOCKED)
 					&& !isPhysicallyClearDryEdge(mob, previousNodePos, previousStandY, nodePos, nodeStandY)) {
+				traceRingSafetyRejection(mob,path,index,"blocked-edge-sweep",previousNodePos,previousStandY,nodePos,nodeStandY,node);
 				return false;
 			}
 			previousNodePos = nodePos;
@@ -437,6 +439,24 @@ public final class CrossedNavigationHelper {
 		}
 
 		return !escapingPowderSnow;
+	}
+
+
+	// Diagnostic branch only: log the precise reason and real support of rejected
+	// complete native routes without substituting any safety predicate.
+	private static void traceRingSafetyRejection(MobEntity mob,Path path,int index,String reason,
+			BlockPos from,double fromY,BlockPos to,double toY,PathNode node) {
+		if (!path.reachesTarget() || !mob.getCommandTags().contains("crossed_nomad.ground_pursuit_debug")
+				|| mob.getWorld().getTime()%5L != 0L || to == null) { return; }
+		World w=mob.getWorld();
+		if (!isLoadedStandColumn(w,to) || !isLoadedStandColumn(w,from)) { return; }
+		com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+				"RING_ROUTE_REJECT tick={} actor={} reason={} index={} length={} from={} fromY={} to={} toY={} type={} penalty={} horizontal={} vertical={} feet={} head={} support={} fromSupport={} body={}",
+				w.getTime(),mob.getPos(),reason,index,path.getLength(),from,fromY,to,toY,node.type,
+				node.type==null?0:mob.getPathfindingPenalty(node.type),
+				isSafeHorizontalNodeTransition(from,to),isSafeVerticalTransition(fromY,toY,maximumPlannedDrop(mob)),
+				w.getBlockState(to),w.getBlockState(to.up()),w.getBlockState(to.down()),w.getBlockState(from.down()),
+				mob.getBoundingBox());
 	}
 
 	private static boolean isPowderSnowStand(World world, BlockPos feetPos) {

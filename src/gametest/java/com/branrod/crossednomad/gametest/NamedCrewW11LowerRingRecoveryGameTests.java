@@ -111,6 +111,14 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 c.assertTrue(!c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015))
                                 .iterator().hasNext(), "Named intersects solid geometry: " + i);
                 previous[i] = mob.getPos();
+                if (!checkBlockedClock && tick % 5 == 0) {
+                    Path live=mob.getNavigation().getCurrentPath();
+                    CrossedNomad.LOGGER.info("RING_ALL_TRACE tick={} actor={} pos={} runner={} ground={} path={} node={}/{} end={} reaches={} goal={}",
+                            tick,i,c.getRelative(mob.getPos()),c.getRelative(player.getPos()),mob.isOnGround(),
+                            live==null?0:System.identityHashCode(live),live==null?-1:live.getCurrentNodeIndex(),
+                            live==null?-1:live.getLength(),live==null||live.getEnd()==null?"none":live.getEnd().getBlockPos().subtract(c.getAbsolutePos(BlockPos.ORIGIN)),
+                            live!=null&&live.reachesTarget(),mob.getTraversalGoal().getDebugStateKey());
+                }
                 if (checkBlockedClock && mob.getTraversalGoal().getFreshProbeCount() > 0
                         && mob.getTraversalGoal().getDebugStateKey().contains("|probe=USABLE|")) {
                     c.assertTrue(!blockedClockArmed(mob),
