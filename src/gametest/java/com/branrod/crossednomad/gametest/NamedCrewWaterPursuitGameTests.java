@@ -457,8 +457,8 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
      * source-water depths and full-block shore remain unchanged. No forced actor
      * commands, obstacle injections, alternate routes or production timeouts.
      */
-    @GameTest(templateName = ARENA, batchId = "named_water_dry_bank_ready_settling", tickLimit = 600, required = true)
-    public void namedReadyDryBankSettlesAfterFullFootprintClearsLip(TestContext c) {
+    @GameTest(templateName = ARENA, batchId = "named_water_exit_heading", tickLimit = 600, required = true)
+    public void namedOwnedDryExitConsumesChangedHeading(TestContext c) {
         // The test server chooses a random world spawn millions of blocks away.
         // Pin this diagnostic alone to the historical original lip coordinates.
         // No global server settings or original tests are changed.
@@ -540,9 +540,13 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         int[] setupTicks = {0}, previousAge = {named.age}, readyStreak = {0};
         long[] previousWorldTick = {world.getTime()};
         boolean[] ready = {false};
-        int[] elapsed = {0}, qualifiedAt = {-1}, lifted = {0}, consecutiveLift = {0}, maxConsecutive = {0};
-        boolean[] actualSwim = {false}, runnerLeft = {false}, previousQualified = {false};
+        int[] elapsed = {0}, qualifiedAt = {-1}, stuck = {0}, maxStuck = {0}, crossingTicks = {0};
+        boolean[] actualSwim = {false}, runnerLeft = {false}, previousQualified = {false}, witnessedBank = {false};
         Object[] qualifiedPlan = {null};
+        float[] priorYaw = {named.getYaw()};
+        String[] priorState = {""};
+        long[] priorInvalidationAt = {-1};
+        boolean[] wrongHeadingInvalidated = {false};
         BlockPos[] qualifiedStand = {null};
         double[] runnerTravel = {0}, qualifiedRunnerTravel = {0};
         c.runAtEveryTick(() -> {
@@ -617,97 +621,117 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 Object plan = shallowLipRead(executor, "plan");
                 int index = (Integer) shallowLipRead(executor, "actionIndex");
                 boolean active = goal.isWaterExitActive();
-                boolean qualified = false;
-                double horizontal = Double.NaN, standY = Double.NaN;
-                boolean claim = false, sweep = false, fullSupport = false, descentClear = false;
+                String state = String.valueOf(shallowLipRead(control, "state"));
+                float yaw = named.getYaw();
+                double aimX = control.getTargetX(), aimY = control.getTargetY(), aimZ = control.getTargetZ();
+                Vec3d p = named.getPos();
+                double dxAim = aimX-p.x, dzAim = aimZ-p.z;
+                double aimDistance = Math.hypot(dxAim,dzAim);
+                float wantedYaw = (float)(Math.toDegrees(Math.atan2(dzAim,dxAim))-90.0);
+                float headingError = Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(wantedYaw-yaw));
+                float yawStep = Math.abs(net.minecraft.util.math.MathHelper.wrapDegrees(yaw-priorYaw[0]));
+                double forward = aimDistance > .001 ? ((n.x-prior.x)*dxAim+(n.z-prior.z)*dzAim)/aimDistance : 0;
+                double lateral = aimDistance > .001 ? Math.abs((n.x-prior.x)*dzAim-(n.z-prior.z)*dxAim)/aimDistance : 0;
+                boolean qualified = false, claim = false, sweep = false, transition = false, corridor = false;
+                boolean exactAim = false, initialized = false;
                 BlockPos stand = null;
+                double standY = Double.NaN;
                 if (active && plan != null) {
-                    var actions = (java.util.List<?>) shallowLipCall(plan, "actions", new Class<?>[0]);
-                    if (index == actions.size() - 1) {
+                    var actions = (java.util.List<?>) shallowLipCall(plan,"actions",new Class<?>[0]);
+                    if (index == actions.size()-1) {
                         Object action = actions.get(index);
-                        stand = (BlockPos) shallowLipCall(action, "standPos", new Class<?>[0]);
-                        BlockPos source = (BlockPos) shallowLipCall(action, "sourcePos", new Class<?>[0]);
-                        standY = (Double) shallowLipCall(executor, "getStandY",
-                                new Class<?>[]{BlockPos.class}, stand);
-                        Vec3d p = named.getPos();
-                        horizontal = Math.hypot(p.x - (stand.getX() + .5), p.z - (stand.getZ() + .5));
-                        boolean dryStand = (Boolean) shallowLipCall(executor, "isLiveStandStaticallySafe",
-                                new Class<?>[]{BlockPos.class}, stand);
-                        if (dryStand && standY > source.getY() && !wet && !swim && horizontal <= .6
-                                && p.y >= standY && p.y <= standY + .85) {
-                            var body = named.getBoundingBox();
-                            // Exact occupied horizontal cells, not the feet cell or center alone.
-                            // The historical lip has full stone floor blocks: require all of them.
-                            fullSupport = true;
-                            for (int x = (int)Math.floor(body.minX + 1e-6); x <= (int)Math.floor(body.maxX - 1e-6); x++) {
-                                for (int z = (int)Math.floor(body.minZ + 1e-6); z <= (int)Math.floor(body.maxZ - 1e-6); z++) {
-                                    BlockPos floor = new BlockPos(x, (int)Math.floor(standY - .001), z);
-                                    fullSupport &= world.getBlockState(floor).isOf(Blocks.STONE)
-                                            && world.getFluidState(floor).isEmpty()
-                                            && world.getFluidState(floor.up()).isEmpty();
+                        stand = (BlockPos) shallowLipCall(action,"standPos",new Class<?>[0]);
+                        BlockPos source = (BlockPos) shallowLipCall(action,"sourcePos",new Class<?>[0]);
+                        standY = (Double) shallowLipCall(executor,"getStandY",new Class<?>[]{BlockPos.class},stand);
+                        exactAim = aimX == stand.getX()+.5 && aimY == standY && aimZ == stand.getZ()+.5;
+                        initialized = (Integer) shallowLipRead(executor,"initializedActionIndex") == index;
+                        claim = (Integer) shallowLipRead(executor,"claimedActionIndex") == index
+                                && (Boolean) shallowLipCall(executor,"isValid",new Class<?>[]{long.class},world.getTime());
+                        boolean dryStand = (Boolean) shallowLipCall(executor,"isLiveStandStaticallySafe",
+                                new Class<?>[]{BlockPos.class},stand);
+                        if (dryStand && standY > source.getY() && !wet && !swim && !named.isOnGround()
+                                && p.y >= standY+.015 && p.y <= standY+.85 && exactAim) {
+                            sweep = (Boolean) shallowLipCall(executor,"isLiveActualWaterSteeringSweepSafe",
+                                    new Class<?>[]{double.class,double.class,double.class},aimX,aimY,aimZ);
+                            transition = (Boolean) shallowLipCall(executor,"isLiveWaterTransitionSafe",
+                                    new Class<?>[]{BlockPos.class,BlockPos.class,boolean.class},source,stand,true);
+                            corridor = p.x >= Math.min(source.getX()+.5,aimX)-.45
+                                    && p.x <= Math.max(source.getX()+.5,aimX)+.45
+                                    && p.z >= Math.min(source.getZ()+.5,aimZ)-.45
+                                    && p.z <= Math.max(source.getZ()+.5,aimZ)+.45;
+                            qualified = initialized && claim && sweep && transition && corridor
+                                    && actualSwim[0] && runnerLeft[0] && livePursuit && !named.horizontalCollision
+                                    && named.getNavigation().isIdle();
+                            if (qualified) {
+                                crossingTicks[0]++;
+                                if (qualifiedAt[0] < 0) {
+                                    qualifiedAt[0] = t;
+                                    qualifiedRunnerTravel[0] = runnerTravel[0];
                                 }
-                            }
-                            var descent = new net.minecraft.util.math.Box(body.minX + .001, standY + .001,
-                                    body.minZ + .001, body.maxX - .001, body.maxY - .001, body.maxZ - .001);
-                            descentClear = world.isBlockSpaceEmpty(named, descent);
-                            sweep = (Boolean) shallowLipCall(executor, "isLiveActualWaterSteeringSweepSafe",
-                                    new Class<?>[]{double.class,double.class,double.class},
-                                    stand.getX()+.5, standY, stand.getZ()+.5);
-                            claim = (Integer) shallowLipRead(executor,"claimedActionIndex") == index
-                                    && (Boolean) shallowLipCall(executor,"isValid",new Class<?>[]{long.class},world.getTime());
-                            qualified = fullSupport && descentClear && sweep && claim && !named.horizontalCollision
-                                    && !named.isOnGround() && actualSwim[0] && runnerLeft[0] && livePursuit;
-                            if (qualified && qualifiedAt[0] < 0) {
-                                qualifiedAt[0] = t;
-                                qualifiedPlan[0] = plan;
-                                qualifiedStand[0] = stand;
-                                qualifiedRunnerTravel[0] = runnerTravel[0];
                             }
                         }
                     }
                 }
-                if (qualifiedAt[0] >= 0 && active) {
-                    c.assertTrue(plan == qualifiedPlan[0] && qualifiedStand[0].equals(stand),
-                            "DRY_SETTLE_INVALID final exit plan changed before settlement");
-                    c.assertTrue((Integer) shallowLipRead(executor,"claimedActionIndex") == index
-                            && (Boolean) shallowLipCall(executor,"isValid",new Class<?>[]{long.class},c.getWorld().getTime()),
-                            "DRY_SETTLE_INVALID claim or route authority lost");
-                }
-                // Post-travel velocity was already negative. Positive measured Y on
-                // the next tick in clear dry space is renewed lift, not inertial ascent.
-                boolean renewedLift = previousQualified[0] && active && priorVelocity[0].y < -.01
-                        && n.y - prior.y > .015;
-                if (renewedLift) {
-                    lifted[0]++;
-                    maxConsecutive[0] = Math.max(maxConsecutive[0], ++consecutiveLift[0]);
-                } else {
-                    consecutiveLift[0] = 0;
-                }
-                previousQualified[0] = qualified;
-                priorVelocity[0] = named.getVelocity();
-                if (t % 10 == 0 || qualifiedAt[0] >= 0 || (runnerLeft[0] && n.x >= 13)) {
+                // A fresh owner-issued aim exists, but vanilla airborne JUMPING
+                // retains the previous heading despite another moveTo request.
+                boolean wrong = qualified && previousQualified[0] && plan == qualifiedPlan[0]
+                        && stand.equals(qualifiedStand[0]) && state.equals("JUMPING")
+                        && priorState[0].equals("JUMPING") && headingError >= 60 && yawStep < .01
+                        && lateral >= .01 && forward <= .01;
+                if (wrong) {
+                    maxStuck[0] = Math.max(maxStuck[0],++stuck[0]);
+                } else { stuck[0] = 0; }
+                long invalidAt = (Long) shallowLipRead(executor,"lastInvalidationAt");
+                Object invalid = shallowLipRead(executor,"lastInvalidation");
+                if (invalidAt > priorInvalidationAt[0] && maxStuck[0] >= 5
+                        && "TRANSIENT_WORLD_STATE".equals(String.valueOf(invalid))) {
+                    wrongHeadingInvalidated[0] = true;
                     com.branrod.crossednomad.CrossedNomad.LOGGER.info(
-                            "DRY_SETTLE_TRACE t={} world={} actor={} runner={} wet={} swim={} ground={} collisionH={} collisionV={} velocity={} yaw={} aim=({},{},{}) horizontal={} standY={} claim={} sweep={} fullSupport={} descentClear={} qualified={} renewedLift={} liftCount={} owner={} invalid={} invalidAt={}",
-                            t,c.getWorld().getTime(),n,r,wet,swim,named.isOnGround(),named.horizontalCollision,named.verticalCollision,
-                            named.getVelocity(),named.getYaw(),control.getTargetX(),control.getTargetY(),control.getTargetZ(),horizontal,standY,claim,sweep,fullSupport,descentClear,qualified,renewedLift,lifted[0],
-                            goal.getDebugSummary(),shallowLipRead(executor,"lastInvalidation"),shallowLipRead(executor,"lastInvalidationAt"));
+                            "WATER_HEADING_INVALIDATED t={} world={} maxStuck={} invalid={} invalidAt={}",
+                            t,world.getTime(),maxStuck[0],invalid,invalidAt);
                 }
-                if (runnerLeft[0] && actualSwim[0] && n.x >= 14.1 && named.isOnGround() && !wet) {
-                    c.assertTrue(qualifiedAt[0] >= 0 && runnerTravel[0] >= 10.0
-                            && runnerTravel[0] - qualifiedRunnerTravel[0] >= .1,
-                            "DRY_SETTLE_INVALID no qualified owned dry-bank descent or moving runner");
-                    String evidence = "qualifiedAt=" + qualifiedAt[0] + " groundedAt=" + t
-                            + " renewedLift=" + lifted[0] + " consecutive=" + maxConsecutive[0]
-                            + " invalid=" + shallowLipRead(executor,"lastInvalidation")
-                            + " stand=" + qualifiedStand[0] + " actor=" + n;
-                    com.branrod.crossednomad.CrossedNomad.LOGGER.info("DRY_SETTLE_LANDED {}",evidence);
-                    c.assertTrue(lifted[0] <= 1 || maxConsecutive[0] >= 3,
-                            "DRY_SETTLE_INVALID renewed lift was not a sustained physical span: " + evidence);
-                    c.assertTrue(lifted[0] <= 1, "DRY_SETTLE_RED renewed positive lift after full dry support: " + evidence);
+                if (qualified) { qualifiedPlan[0] = plan; qualifiedStand[0] = stand; }
+                previousQualified[0] = qualified;
+                priorState[0] = state;
+                priorYaw[0] = yaw;
+                priorInvalidationAt[0] = invalidAt;
+                if (t % 10 == 0 || qualified || (runnerLeft[0] && n.x >= 13)) {
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "WATER_HEADING_TRACE t={} world={} age={} actor={} runner={} wet={} swim={} ground={} collisionH={} velocity={} yaw={} wanted={} error={} yawStep={} state={} aim=({},{},{}) stand={} standY={} initialized={} claim={} sweep={} transition={} corridor={} exactAim={} qualified={} forward={} lateral={} wrong={} streak={} maxStreak={} owner={} invalid={}",
+                            t,world.getTime(),named.age,n,r,wet,swim,named.isOnGround(),named.horizontalCollision,
+                            named.getVelocity(),yaw,wantedYaw,headingError,yawStep,state,aimX,aimY,aimZ,stand,standY,
+                            initialized,claim,sweep,transition,corridor,exactAim,qualified,forward,lateral,wrong,stuck[0],maxStuck[0],
+                            goal.getDebugSummary(),invalid);
+                }
+                // Real whole footprint contact, not just becoming dry above water.
+                var body = named.getBoundingBox();
+                boolean fullBank = !wet && named.isOnGround() && n.x >= 14.3;
+                if (fullBank) {
+                    for (int x=(int)Math.floor(body.minX+1e-6);x<=(int)Math.floor(body.maxX-1e-6);x++) {
+                        for (int z=(int)Math.floor(body.minZ+1e-6);z<=(int)Math.floor(body.maxZ-1e-6);z++) {
+                            BlockPos floor = new BlockPos(x,(int)Math.floor(p.y-.001),z);
+                            fullBank &= world.getBlockState(floor).isOf(Blocks.STONE)
+                                    && world.getFluidState(floor).isEmpty();
+                        }
+                    }
+                }
+                if (fullBank && runnerLeft[0] && actualSwim[0]) {
+                    c.assertTrue(qualifiedAt[0]>=0 && crossingTicks[0]>=2 && runnerTravel[0]>=10
+                                    && runnerTravel[0]-qualifiedRunnerTravel[0]>=.1,
+                            "WATER_HEADING_INVALID missing real owned crossing or moving target");
+                    witnessedBank[0] = true;
+                    com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                            "WATER_HEADING_LANDED t={} actor={} crossingTicks={} maxStuck={} invalidated={}",
+                            t,n,crossingTicks[0],maxStuck[0],wrongHeadingInvalidated[0]);
+                    c.assertTrue(maxStuck[0]<5 && !wrongHeadingInvalidated[0],
+                            "WATER_HEADING_RED sustained stale JUMPING heading and wrong movement even before eventual contact");
                     named.discard(); runner.discard(); releaseChunks.run(); c.complete();
                 }
                 if (t == physicalDeadline) {
-                    c.assertTrue(false, "DRY_SETTLE_INVALID no qualified grounded landing: " + qualifiedAt[0]);
+                    c.assertTrue(maxStuck[0]>=5 && wrongHeadingInvalidated[0] && !witnessedBank[0],
+                            "WATER_HEADING_INVALID missing qualified sustained controller/heading stall; max="+maxStuck[0]);
+                    c.assertTrue(false, "WATER_HEADING_RED repeated stale JUMPING heading on certified owned dry exit; max="
+                            +maxStuck[0]+" crossingTicks="+crossingTicks[0]+" no grounded bank contact");
                 }
             } catch (RuntimeException | Error failure) {
                 named.discard(); runner.discard(); releaseChunks.run(); throw failure;
@@ -731,13 +755,19 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
 
     /** Read-only diagnostics of actual production ownership; no field writes. */
     private static Object shallowLipRead(Object instance, String field) {
-        try {
-            var f = instance.getClass().getDeclaredField(field);
-            f.setAccessible(true);
-            return f.get(instance);
-        } catch (ReflectiveOperationException e) {
-            throw new AssertionError("Missing shallow-lip diagnostic: " + field, e);
+        // MoveControl.state is inherited, unlike the executor's own diagnostics.
+        for (Class<?> type=instance.getClass();type!=null;type=type.getSuperclass()) {
+            try {
+                var f=type.getDeclaredField(field);
+                f.setAccessible(true);
+                return f.get(instance);
+            } catch (NoSuchFieldException absent) {
+                // Read-only search up the actual controller's class hierarchy.
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("Missing heading diagnostic: "+field,e);
+            }
         }
+        throw new AssertionError("Missing heading diagnostic: "+field);
     }
 
     private static PlayerEntity runner(TestContext c, Vec3d position) {
