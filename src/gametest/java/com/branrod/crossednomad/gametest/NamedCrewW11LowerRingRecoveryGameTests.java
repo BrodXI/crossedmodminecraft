@@ -752,6 +752,125 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         c.complete();
     }
 
+
+    /**
+     * A real one-wide supported hallway and a single stone head obstruction.
+     * The front actor has first access to the obstruction, and both actors
+     * pursue the same walking Survival player across real block boundaries.
+     * Counters are observed only: no injected path, velocity, task or yield.
+     */
+    @GameTest(templateName = ARENA, batchId = "crowd_moving_target_physical",
+            tickLimit = 540, required = true)
+    public void movingRunnerDoesNotEraseConstrictedCrowdYield(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+            for (int y = 2; y <= 10; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        }
+        for (int x = 3; x <= 28; x++) for (int y = 2; y <= 3; y++) {
+            c.setBlockState(new BlockPos(x, y, 6), Blocks.AIR);
+        }
+        BlockPos obstruction = new BlockPos(9, 3, 6);
+        c.setBlockState(obstruction, Blocks.STONE);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.55, 2, 6.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity front = spawn(c, new BlockPos(8, 2, 6), player);
+        NamedCrewCrossedEntity rear = spawn(c, new BlockPos(7, 2, 6), player);
+        var actors = List.of(front, rear);
+        var ids = actors.stream().map(NamedCrewCrossedEntity::getUuid).toList();
+        Vec3d[] previous = {front.getPos(), rear.getPos()};
+        Vec3d[] lastPlayer = {player.getPos()};
+        BlockPos[] lastObjective = {null};
+        int[] previousCounter = {0}, stall = {0}, maxStall = {0}, driftWhileStalled = {0};
+        int[] resetAtDrift = {0}, yieldTicks = {0}, maxYield = {0}, yieldAcrossDrift = {0};
+        int[] maxCounter = {0}, frontWorkTicks = {0}, clearedAt = {-1};
+        double[] travel = {0};
+        boolean[] wasYielding = {false};
+        int exitX = c.getAbsolutePos(new BlockPos(12, 2, 6)).getX();
+        c.runAtEveryTick(() -> {
+            int tick = (int)c.getTick();
+            double rearTravel = rear.getPos().distanceTo(previous[1]);
+            for (int i = 0; i < actors.size(); i++) {
+                var mob = actors.get(i);
+                c.assertTrue(mob.isAlive() && mob.getUuid().equals(ids.get(i))
+                                && mob.getTarget() == player, "INVALID_CROWD_IDENTITY actor=" + i);
+                c.assertTrue(mob.getPos().distanceTo(previous[i]) <= 1.15
+                                && !c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015))
+                                        .iterator().hasNext(), "INVALID_CROWD_PHYSICS actor=" + i + " tick=" + tick);
+                previous[i] = mob.getPos();
+            }
+            boolean frontWork = front.isTerrainModificationActive();
+            boolean obstructed = !c.getWorld().getBlockState(c.getAbsolutePos(obstruction)).isAir();
+            if (!obstructed && clearedAt[0] < 0) clearedAt[0] = tick;
+            if (frontWork && obstructed) frontWorkTicks[0]++;
+            boolean closePriority = front.squaredDistanceTo(rear) <= 2.25
+                    && front.getX() >= rear.getX() - 0.05
+                    && front.squaredDistanceTo(player) < rear.squaredDistanceTo(player)
+                    && front.isInConstrictedPassageToward(player)
+                    && rear.isInConstrictedPassageToward(player);
+            boolean physicalStall = obstructed && frontWork && closePriority && rear.isOnGround()
+                    && front.isOnGround() && !rear.isTerrainModificationActive() && rearTravel < 0.12;
+            stall[0] = physicalStall ? stall[0] + 1 : 0;
+            maxStall[0] = Math.max(maxStall[0], stall[0]);
+            var goal = rear.getTraversalGoal();
+            var objective = goal.getObjective();
+            BlockPos objectivePos = objective == null ? null : objective.position();
+            boolean drift = objectivePos != null && lastObjective[0] != null
+                    && !objectivePos.equals(lastObjective[0]);
+            int counter = observedCrowdCounter(rear);
+            boolean yielding = goal.isCrowdPassageYielding();
+            maxCounter[0] = Math.max(maxCounter[0], counter);
+            if (drift && physicalStall) {
+                driftWhileStalled[0]++;
+                if (previousCounter[0] >= 2 && counter <= 1 && !wasYielding[0]) resetAtDrift[0]++;
+                if (wasYielding[0] && yielding) yieldAcrossDrift[0]++;
+            }
+            yieldTicks[0] = yielding && physicalStall ? yieldTicks[0] + 1 : 0;
+            maxYield[0] = Math.max(maxYield[0], yieldTicks[0]);
+            if (tick % 20 == 0 || drift && physicalStall || yielding != wasYielding[0]) {
+                CrossedNomad.LOGGER.info("CROWD_MOVING_TRACE tick={} front={} rear={} frontWork={} obstruction={} priority={} stall={} drift={} counter={}->{} yielding={} rearTravel={} goal={}",
+                        tick, front.getPos(), rear.getPos(), frontWork, obstructed, closePriority,
+                        stall[0], drift, previousCounter[0], counter, yielding, rearTravel, goal.getDebugStateKey());
+            }
+            previousCounter[0] = counter;
+            lastObjective[0] = objectivePos;
+            wasYielding[0] = yielding;
+            player.move(MovementType.SELF, new Vec3d(tick % 12 < 6 ? 0.15 : -0.15, -0.08, 0));
+            travel[0] += player.getPos().distanceTo(lastPlayer[0]);
+            lastPlayer[0] = player.getPos();
+            c.assertTrue(player.isAlive() && player.isOnGround(), "INVALID_CROWD_RUNNER");
+            boolean drained = !obstructed && front.isOnGround() && rear.isOnGround()
+                    && front.getBlockX() >= exitX && rear.getBlockX() >= exitX;
+            if (drained || tick >= 500) {
+                String evidence = " tick=" + tick + " clearedAt=" + clearedAt[0]
+                        + " frontWorkTicks=" + frontWorkTicks[0] + " maxStall=" + maxStall[0]
+                        + " driftStalled=" + driftWhileStalled[0] + " resets=" + resetAtDrift[0]
+                        + " maxCounter=" + maxCounter[0] + " maxYield=" + maxYield[0]
+                        + " yieldAcrossDrift=" + yieldAcrossDrift[0] + " drained=" + drained
+                        + " travel=" + travel[0];
+                CrossedNomad.LOGGER.info("CROWD_MOVING_SUMMARY{}", evidence);
+                c.assertTrue(maxStall[0] >= 10 && driftWhileStalled[0] >= 2 && frontWorkTicks[0] >= 30
+                                && travel[0] >= 3, "INVALID_CROWD_WITNESS" + evidence);
+                c.assertTrue(maxYield[0] >= 10 && yieldAcrossDrift[0] >= 1 && drained,
+                        "CROWD_MOVING_RED" + evidence);
+                actors.forEach(NamedCrewCrossedEntity::discard);
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    private static int observedCrowdCounter(NamedCrewCrossedEntity mob) {
+        try {
+            var field = mob.getTraversalGoal().getClass().getDeclaredField("crowdStalledTicks");
+            field.setAccessible(true);
+            return field.getInt(mob.getTraversalGoal());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("crowd stall observation unavailable", e);
+        }
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
