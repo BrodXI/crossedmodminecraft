@@ -477,26 +477,33 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
             tickLimit = 200, required = true)
     public void namedReacquiresStairFromPhysicalSupportBoundary(TestContext c) {
         NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
-        for(int x=7;x<=11;x++){
-            int floor=4+x-7;
-            for(int y=2;y<=floor;y++)c.setBlockState(new BlockPos(x,y,3),Blocks.COBBLESTONE);
+        // Match the observed first same-height BLOCKED node followed by a
+        // perpendicular one-block rise. The prior straight east staircase
+        // did not reproduce the actual route-rejection witness.
+        for(int[] cell:new int[][]{{10,3,4},{9,3,5},{9,4,6},{9,5,7},{9,6,8}}){
+            for(int y=2;y<=cell[2];y++)c.setBlockState(new BlockPos(cell[0],y,cell[1]),Blocks.COBBLESTONE);
         }
-        for(int x=12;x<=20;x++)for(int z=2;z<=5;z++)for(int y=2;y<=8;y++)
+        for(int x=7;x<=13;x++)for(int z=7;z<=13;z++)for(int y=2;y<=8;y++)
             c.setBlockState(new BlockPos(x,y,z),Blocks.STONE);
         PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
-        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(16.5,9,3.5)),0,0);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(9.5,9,8.5)),0,0);
         runner.setInvulnerable(true);
         runner.setOnGround(true);
-        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(7,5,3),runner);
-        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(7.5,5,4.2614869)),180,0);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(10,5,3),runner);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(10.626833,5,4.2614869)),180,0);
         var original=mob.getUuid();
         BlockPos tread=c.getAbsolutePos(new BlockPos(7,5,3));
-        c.assertTrue(mob.getBlockPos().equals(c.getAbsolutePos(new BlockPos(7,5,4)))
+        c.assertTrue(mob.getBlockPos().equals(c.getAbsolutePos(new BlockPos(10,5,4)))
                         && c.getWorld().getBlockState(mob.getBlockPos().down()).isAir()
                         && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob)
                         && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,mob),
                 "INVALID_TREAD_WITNESS initial physical overlap missing");
         Path observed=com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob,runner,1);
+        CrossedNomad.LOGGER.info("TREAD_INITIAL_NATIVE exists={} reaches={} nodes={} first={} firstType={} safe={}",
+                observed!=null,observed!=null&&observed.reachesTarget(),observed==null?-1:observed.getLength(),
+                observed==null||observed.getLength()==0?"none":observed.getNode(0).getBlockPos(),
+                observed==null||observed.getLength()==0?"none":observed.getNode(0).type,
+                observed!=null&&CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(mob,observed,mob.getMaximumPlannedDrop()));
         c.assertTrue(observed!=null&&observed.reachesTarget()&&observed.getLength()>1
                         && !CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(
                                 mob,observed,mob.getMaximumPlannedDrop()),
