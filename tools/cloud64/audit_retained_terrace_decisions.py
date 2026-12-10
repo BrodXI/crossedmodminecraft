@@ -10,7 +10,10 @@ import run_cloud64 as cloud
 
 def one(root,name):
     hits=list(root.rglob(name))
-    assert len(hits)==1,(name,hits)
+    assert hits,(name,hits)
+    # The observer uploads both the runtime trace and its evidence copy.
+    # Accept duplicate copies only if they are byte-identical.
+    assert len({hashlib.sha256(p.read_bytes()).hexdigest() for p in hits})==1,(name,hits)
     return hits[0]
 root=Path(sys.argv[1])
 v=json.loads(one(root,"w11-verdict.json").read_text())
