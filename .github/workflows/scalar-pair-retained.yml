@@ -1,0 +1,44 @@
+name: Retained scalar AB BA allocation-stack audit
+on:
+  push:
+    branches: [diag/nomad-scalar-pair-retained-20261210]
+    paths: ['.github/workflows/scalar-pair-retained.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retained:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify exact retained pair artifacts and extract only on cloud runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained/AB retained/BA evidence
+          for arm in AB BA; do
+            if [ "$arm" = AB ]; then run=48653103498; id=16459083925; digest=d7685a0252b9a838bb29c589f66d84e19964b7464019b679f9ce4971eee4d5d9; name=crossed-w11-pair-200
+            else run=48653108239; id=16460671577; digest=f4335d97ef33b0baea1c3a2e18bae09c5a281bf34871d5c60dff35c1d1423f81; name=crossed-w11-pair-201; fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "evidence/$arm-artifact.json"
+            jq -e --argjson id "$id" --argjson run "$run" --arg digest "sha256:$digest" --arg name "$name" '.id==$id and .workflow_run.id==$run and .workflow_run.head_sha=="e56471e82ff5b4e7fa39875e1546c82b03a80a7c" and .digest==$digest and .name==$name and .expired==false' "evidence/$arm-artifact.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$arm.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$arm.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/$arm.zip" -d "retained/$arm"
+          done
+      - name: Recompute physical receipts and streaming JFR attribution (no simulation)
+        run: python3 -u tools/cloud64/audit_scalar_pair_retained.py retained/AB retained/BA evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retained-scalar-allocation-stacks
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
