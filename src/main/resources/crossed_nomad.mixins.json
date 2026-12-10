@@ -2,10 +2,12 @@
 	"required": true,
 	"package": "com.branrod.crossednomad.mixin",
 	"compatibilityLevel": "JAVA_21",
+	"plugin": "com.branrod.crossednomad.transform.NativeSimpleVoxelScalarPlugin",
 	"mixins": [
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
 		"FabricLandPathRegistryLookupMixin",
+		"NativeSimpleVoxelScalarMarkerMixin",
 		"MoveControlAccessor",
 		"ServerWorldParkourTerrainRevisionMixin",
 		"VillagerEntityMixin"
