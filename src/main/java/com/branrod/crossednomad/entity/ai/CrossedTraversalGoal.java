@@ -343,6 +343,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private long certifiedTargetRevision = Long.MIN_VALUE;
 	private int fullSafetyScanCount;
 	private LivingEntity crowdYieldTarget;
+	private Crossed crowdYieldBlocker;
+	private LivingEntity crowdObservedTarget;
+	private Vec3d crowdProgressPosition;
+	private long crowdYieldRequest = Long.MIN_VALUE;
 	private long crowdYieldUntil;
 	private long nextCrowdPassageAttemptAt;
 	private int crowdStalledTicks;
@@ -643,6 +647,10 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// Early-return movement/terrain owners must not inherit a crowd lease.
+		if (this.crowdObservedTarget != null && !crowdPassageEligible(this.crowdObservedTarget)) {
+			resetCrowdPassageState();
+		}
 		observeFrontWallStairTarget(this.mob.getWorld().getTime());
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
@@ -816,6 +824,15 @@ public final class CrossedTraversalGoal extends Goal {
 									&& !retainPostStepSpur && !keepPartialWalk
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
 						if (invalidated) {
+							// Only the queue's physical observation survives a small same-player
+							// coordinate drift. Ordinary path and escalation invalidation is unchanged.
+							boolean retainCrowdPassage = retainPursuitFailureEvidence
+									&& next.target() instanceof PlayerEntity
+									&& this.crowdObservedTarget == next.target()
+									&& resolutionTarget != null && resolutionTarget.matches(next.target())
+									&& next.position().getY() == this.objective.position().getY()
+									&& next.position().getSquaredDistance(this.objective.position()) <= 4.0D
+									&& crowdPassageEligible(next.target());
 							// Coordinate drift of the SAME chased player does not change
 							// the physical unsupported lip. Keep its safety lease, but let
 							// all ordinary path and task invalidation run as usual.
@@ -847,7 +864,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (!keepBlockedProbeDeadline) { this.nextProbeAt = 0L; }
 			this.arrived = false;
 			clearPathSafetyCertification();
-			resetCrowdPassageState();
+			if (!retainCrowdPassage) { resetCrowdPassageState(); }
 				if (changed && !isComplete(this.ownedPath, next)) {
 					stopOwnedPath();
 				}
@@ -7336,45 +7353,90 @@ public final class CrossedTraversalGoal extends Goal {
 				&& supportedNow && !safeLandingAhead && horizontalSpeedSquared >= 0.0001D;
 	}
 
+	/** Crowd evidence never acquires a terrain task or a foreign movement request. */
+	private boolean crowdPassageEligible(LivingEntity target) {
+		if (target == null || target != this.mob.getTarget() || !this.mob.isValidLiveTarget(target)
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.pendingAction != null || this.plannedRouteReserved || isTerrainServiceSteering()
+				|| this.waterExit.isActive() || this.villageDisruption.isActive()
+				|| this.parkourReplay.isActive() || this.parkourRoute.isActive() || this.movementKit.isActive()
+				|| this.v3Route != null || this.ownedTaskApproach || this.ownedRangedReposition
+				|| this.followingConstructionContinuation || this.pillarClearance != null
+				|| this.supportedTreadCenter != null || this.frontWallStairReplayCenterRequest != Long.MIN_VALUE
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) {
+			return false;
+		}
+		long revision = request.crossedNomad$getRequestRevision();
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (this.crowdYieldUntil > 0L && revision != this.crowdYieldRequest
+				|| live != null && !live.isFinished()
+						&& (this.ownedPath == null || revision != this.ownedRequest)) {
+			return false;
+		}
+		return this.mob.isInConstrictedPassageToward(target);
+	}
+
+	private boolean isLiveCrowdBlocker(Crossed other, LivingEntity target) {
+		return other != null && other != this.mob && other.isAlive() && !other.isRemoved()
+				&& other.getWorld() == this.mob.getWorld() && other.getTarget() == target
+				&& other.squaredDistanceTo(this.mob) <= CROWD_BLOCKER_RADIUS_SQUARED
+				&& other.isInConstrictedPassageToward(target)
+				&& isPassageBlockerAhead(this.mob, other, target)
+				&& shouldYieldPassage(this.mob.getId(), this.mob.squaredDistanceTo(target),
+						other.getId(), other.squaredDistanceTo(target), other.isTerrainModificationActive());
+	}
+
 	private boolean handleCrowdPassageYield(TraversalObjective destination, long now, boolean progressed,
 			CrossedObjectiveProviders.TargetSnapshot targetSnapshot) {
 		LivingEntity target = destination.kind() == TraversalObjective.Kind.PURSUIT ? destination.target() : null;
+		if (targetSnapshot == null || !targetSnapshot.matches(target)
+				|| !crowdPassageEligible(target) || isArrived(destination)) {
+			resetCrowdPassageState();
+			return false;
+		}
+		if (this.crowdObservedTarget != target) {
+			resetCrowdPassageState();
+			this.crowdObservedTarget = target;
+		}
 		if (this.crowdYieldUntil > 0L) {
-			if (target == this.crowdYieldTarget && targetSnapshot != null && targetSnapshot.matches(target)
-					&& now < this.crowdYieldUntil) {
-				stopOwnedPath();
+			if (target == this.crowdYieldTarget && now < this.crowdYieldUntil
+					&& isLiveCrowdBlocker(this.crowdYieldBlocker, target)) {
+				// The exact navigation request was stopped on lease acquisition. Do
+				// not repeatedly stop navigation or supersede a newer MOVE owner.
 				this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
 				resetEscalationEvidence();
 				return true;
 			}
 			clearCrowdPassageYield();
 		}
-		if (target == null || isArrived(destination)) {
-			this.crowdStalledTicks = 0;
+		// The general progress anchor resets on objective drift for path and
+		// escalation accounting. A separate physical sample keeps real movement
+		// from being mistaken for a stall while the crowd's target moves.
+		Vec3d pos = this.mob.getPos();
+		Vec3d delta = this.crowdProgressPosition == null ? Vec3d.ZERO : pos.subtract(this.crowdProgressPosition);
+		Path live = this.mob.getNavigation().getCurrentPath();
+		Vec3d direction = live != null && !live.isFinished()
+				? Vec3d.ofBottomCenter(live.getCurrentNodePos()).subtract(pos)
+				: Vec3d.ofBottomCenter(destination.position()).subtract(pos);
+		boolean crowdProgressed = progressed || delta.horizontalLengthSquared() >= 0.04D
+				&& delta.x * direction.x + delta.z * direction.z > 0.0D;
+		if (crowdProgressed || this.crowdProgressPosition == null) {
+			this.crowdProgressPosition = pos;
+		}
+		this.crowdStalledTicks = crowdProgressed ? 0 : Math.min(CROWD_PASSAGE_STALL_TICKS, this.crowdStalledTicks + 1);
+		if (!shouldSeekCrowdPassageBlocker(true, this.crowdStalledTicks, now, this.nextCrowdPassageAttemptAt)) {
 			return false;
 		}
-		this.crowdStalledTicks = progressed ? 0 : Math.min(CROWD_PASSAGE_STALL_TICKS, this.crowdStalledTicks + 1);
-		if (!shouldSeekCrowdPassageBlocker(this.mob.isInConstrictedPassageToward(target), this.crowdStalledTicks,
-				now, this.nextCrowdPassageAttemptAt)) {
-			return false;
-		}
-		double selfDistance = this.mob.squaredDistanceTo(target);
 		for (Crossed other : this.mob.getWorld().getEntitiesByClass(
-				Crossed.class,
-				this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D),
-				other -> other != this.mob && other.isAlive() && !other.isRemoved()
-						&& other.getTarget() == target
-						&& other.squaredDistanceTo(this.mob) <= CROWD_BLOCKER_RADIUS_SQUARED
-						&& other.isInConstrictedPassageToward(target)
-						&& isPassageBlockerAhead(this.mob, other, target)
-						&& shouldYieldPassage(
-								this.mob.getId(), selfDistance, other.getId(), other.squaredDistanceTo(target),
-								other.isTerrainModificationActive()))) {
+				Crossed.class, this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D),
+				other -> isLiveCrowdBlocker(other, target))) {
 			this.crowdYieldTarget = target;
+			this.crowdYieldBlocker = other;
 			this.crowdYieldUntil = now + CROWD_PASSAGE_YIELD_TICKS;
 			this.nextCrowdPassageAttemptAt = now + CROWD_PASSAGE_COOLDOWN_TICKS;
 			this.crowdStalledTicks = 0;
 			stopOwnedPath();
+			this.crowdYieldRequest = ((CrossedNavigationRequest) this.mob.getNavigation()).crossedNomad$getRequestRevision();
 			resetEscalationEvidence();
 			return true;
 		}
@@ -7400,12 +7462,16 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private void clearCrowdPassageYield() {
 		this.crowdYieldTarget = null;
+		this.crowdYieldBlocker = null;
+		this.crowdYieldRequest = Long.MIN_VALUE;
 		this.crowdYieldUntil = 0L;
 		this.crowdStalledTicks = 0;
+		this.crowdProgressPosition = null;
 	}
 
 	private void resetCrowdPassageState() {
 		clearCrowdPassageYield();
+		this.crowdObservedTarget = null;
 		this.nextCrowdPassageAttemptAt = 0L;
 	}
 
@@ -7971,7 +8037,11 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	public boolean isEscalationConfirmed() { return this.escalation.isConfirmed(); }
-	public boolean isCrowdPassageYielding() { return this.crowdYieldUntil > this.mob.getWorld().getTime(); }
+	public boolean isCrowdPassageYielding() {
+		return this.crowdYieldUntil > this.mob.getWorld().getTime()
+				&& crowdPassageEligible(this.crowdYieldTarget)
+				&& isLiveCrowdBlocker(this.crowdYieldBlocker, this.crowdYieldTarget);
+	}
 	public boolean hasArrived() { return this.arrived; }
 	public long getFreshProbeCount() { return this.freshProbeCount; }
 	public int getFullSafetyScanCount() { return this.fullSafetyScanCount; }
