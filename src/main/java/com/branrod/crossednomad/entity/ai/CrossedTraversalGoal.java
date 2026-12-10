@@ -7365,14 +7365,14 @@ public final class CrossedTraversalGoal extends Goal {
 				|| this.followingConstructionContinuation || this.pillarClearance != null
 				|| this.supportedTreadCenter != null || this.frontWallStairReplayCenterRequest != Long.MIN_VALUE
 				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) {
-			return false;
+			return crowdDiagnosticReject(1);
 		}
 		long revision = request.crossedNomad$getRequestRevision();
 		Path live = this.mob.getNavigation().getCurrentPath();
 		if (this.crowdYieldUntil > 0L && (revision != this.crowdYieldRequest
 				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
 						&& control.movementCommandRevision() != this.crowdYieldMoveRevision)) {
-			return false;
+			return crowdDiagnosticReject(2);
 		}
 		// A revision alone cannot prove ownership of a substituted path. Only
 		// the exact issued object or the mixin's witnessed native replacement
@@ -7380,7 +7380,7 @@ public final class CrossedTraversalGoal extends Goal {
 		if (live != null && (this.ownedPath == null || revision != this.ownedRequest
 				|| live != this.ownedPath && !request.crossedNomad$isNativeRecalculationOf(
 						this.ownedPath, live, this.ownedRequest))) {
-			return false;
+			return crowdDiagnosticReject(3);
 		}
 		// A pathless command can be issued directly through MoveControl; it
 		// must not inherit a navigation-based lease. The Named command epoch
@@ -7388,10 +7388,28 @@ public final class CrossedTraversalGoal extends Goal {
 		if (live == null || live.isFinished()) {
 			if (this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
 					? control.hasPendingMovementIntent() : this.mob.getMoveControl().isMoving()) {
-				return false;
+				return crowdDiagnosticReject(4);
 			}
 		}
 		return this.mob.isInConstrictedPassageToward(target);
+	}
+
+	// Diagnostic-only, on one tagged test actor; do not include in integration.
+	private boolean crowdDiagnosticReject(int reason) {
+		if (!this.mob.getCommandTags().contains("crossed_nomad.crowd_gate_diagnostic")) { return false; }
+		Path live = this.mob.getNavigation().getCurrentPath();
+		var request = (CrossedNavigationRequest)this.mob.getNavigation();
+		var move = (MoveControlAccessor)this.mob.getMoveControl();
+		CrossedNomad.LOGGER.info("CROWD_GATE_REJECT reason={} tick={} count={} live={} finished={} owned={} exact={} nativeRecalc={} rev={} ownerRev={} moving={} speed={} aim={},{},{} actor={} pending={} reserved={} terrain={} ground={} targetMatch={}",
+				reason,this.mob.getWorld().getTime(),this.crowdStalledTicks,
+				groundPursuitPathId(live),live != null && live.isFinished(),groundPursuitPathId(this.ownedPath),
+				live == this.ownedPath, live != null && request.crossedNomad$isNativeRecalculationOf(this.ownedPath,live,this.ownedRequest),
+				request.crossedNomad$getRequestRevision(),this.ownedRequest,
+				this.mob.getMoveControl() instanceof CrossedGroundMoveControl control && control.hasPendingMovementIntent(),
+				move.crossedNomad$getSpeed(),move.crossedNomad$getTargetX(),move.crossedNomad$getTargetY(),move.crossedNomad$getTargetZ(),
+				this.mob.getPos(),this.pendingAction,this.plannedRouteReserved,isTerrainServiceSteering(),this.mob.isOnGround(),
+				this.crowdObservedTarget == this.mob.getTarget());
+		return false;
 	}
 
 	private boolean isLiveCrowdBlocker(Crossed other, LivingEntity target) {
