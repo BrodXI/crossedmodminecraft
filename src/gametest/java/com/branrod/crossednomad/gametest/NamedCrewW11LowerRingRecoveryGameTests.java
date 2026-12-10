@@ -778,7 +778,22 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         player.setOnGround(true);
         NamedCrewCrossedEntity builder = spawn(c, new BlockPos(4, 2, 7), player);
         NamedCrewCrossedEntity follower = spawn(c, new BlockPos(2, 2, 3), player);
-        while (follower.consumeBuildBlock()) {}
+        // Use the real renewable-budget policy to schedule exhaustion beyond
+        // the observation horizon, not AI disabling, per-tick drains, or field
+        // injection. Restore the config immediately: only the follower's
+        // legitimately scheduled recovery timestamp survives setup.
+        var terrainConfig = com.branrod.crossednomad.config.ConfigManager.get().terrainTraversal;
+        int originalRecoveryTicks = terrainConfig.buildBudgetRecoveryTicks;
+        try {
+            terrainConfig.buildBudgetRecoveryTicks = Math.max(originalRecoveryTicks, 1200);
+            while (follower.consumeBuildBlock()) {}
+        } finally {
+            terrainConfig.buildBudgetRecoveryTicks = originalRecoveryTicks;
+        }
+        long followerRecoveryDue = follower.getNextBuildBlockRecoveryTick();
+        c.assertTrue(follower.getBuildBlocksAvailable() == 0 && !follower.hasConstructionMaterial()
+                        && followerRecoveryDue > c.getWorld().getTime() + 650L,
+                "fixture must establish zero material without a donor through the original deadline");
         builder.addCommandTag("crossed_nomad.ground_pursuit_debug");
         builder.addCommandTag("crossed_nomad.terrain_debug");
         UUID builderId = builder.getUuid(), followerId = follower.getUuid(), targetId = player.getUuid();
@@ -794,6 +809,8 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         double[] travel = {0.0D};
         int[] direction = {1}, apronAt = {-1}, firstPaidAt = {-1}, firstLandingAt = {-1};
         int[] upper = {-1, -1}, paid = {0}, qualifiedApproaches = {0}, usefulStairProofs = {0};
+        int[] safeLowerPartials = {0}, progressingLowerPartials = {0}, apronInPartial = {0},
+                actualLowerAdoptions = {0}, flankStairProofs = {0};
         long[] previousProbe = {-1};
         var paidCells = new java.util.HashSet<BlockPos>();
         var landedCells = new java.util.HashSet<BlockPos>();
@@ -826,7 +843,10 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 if (mob.isOnGround() && mob.getBlockY() >= upperY && mob.getBlockX() >= wallX
                         && mob.getBlockZ() >= minZ && mob.getBlockZ() <= maxZ && upper[i] < 0) upper[i] = tick;
             }
-            c.assertTrue(follower.getBuildBlocksAvailable() == 0, "original follower must remain material-empty");
+            c.assertTrue(follower.getBuildBlocksAvailable() == 0 && !follower.hasConstructionMaterial()
+                            && follower.getNextBuildBlockRecoveryTick() == followerRecoveryDue
+                            && c.getWorld().getTime() < followerRecoveryDue,
+                    "original follower must remain legitimately material-empty, without a donor or due refill");
 
             int spent = material - builder.getBuildBlocksAvailable();
             if (spent != paid[0]) {
@@ -865,14 +885,43 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         .findFreshPathTo(builder, player, 1);
                 BlockPos end = targetPath == null || targetPath.getEnd() == null
                         ? null : targetPath.getEnd().getBlockPos();
+                // The Named target-reaching safety overload intentionally
+                // rejects every partial. Use the exact ordinary safety
+                // predicates that the production Goal uses for incomplete paths.
                 boolean safePartial = end != null && !targetPath.reachesTarget() && !targetPath.isFinished()
-                        && CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(builder, targetPath, 3);
-                boolean proof = onNaturalApron && safePartial
-                        && inspectTerraceStairProof(builder, player, end);
-                if (proof) usefulStairProofs[0]++;
+                        && CrossedNavigationHelper.isImmediateTerrainSafePath(builder, targetPath,
+                                builder.getMaximumPlannedDrop())
+                        && CrossedNavigationHelper.isEntireTerrainSafePath(builder, targetPath,
+                                builder.getMaximumPlannedDrop());
+                var nativeNodes = terracePathCells(targetPath);
+                var liveNodes = terracePathCells(builder.getNavigation().getCurrentPath());
+                var entryNodes = terracePathCells(approach);
+                boolean includesApron = nativeNodes.stream().anyMatch(p -> p.getX() == entry.getX()
+                        && p.getY() == entry.getY() && p.getZ() >= minZ && p.getZ() <= maxZ);
+                int maxY = nativeNodes.stream().mapToInt(BlockPos::getY).max().orElse(Integer.MIN_VALUE);
+                var goalObjective = goal.getObjective();
+                Vec3d objectiveCenter = Vec3d.ofBottomCenter(goalObjective == null
+                        ? player.getBlockPos() : goalObjective.position());
+                boolean progressing = safePartial && !end.equals(builder.getBlockPos())
+                        && Vec3d.ofBottomCenter(end).squaredDistanceTo(builder.getPos()) > .25D
+                        && Vec3d.ofBottomCenter(end).squaredDistanceTo(objectiveCenter) + 1.0D
+                            < builder.getPos().squaredDistanceTo(objectiveCenter);
+                if (safePartial) safeLowerPartials[0]++;
+                if (progressing) progressingLowerPartials[0]++;
+                if (includesApron) apronInPartial[0]++;
+                if (progressing && !liveNodes.isEmpty() && liveNodes.get(liveNodes.size()-1).equals(end)
+                        && !includesApron) actualLowerAdoptions[0]++;
+                // A certificate may only be evaluated from the actor's REAL
+                // current grounded stand and genuine native endpoint. Never
+                // move the actor or create a synthetic path to inspect the apron.
+                boolean proof = safePartial && inspectTerraceStairProof(builder, player, end);
+                if (proof && onNaturalApron) usefulStairProofs[0]++;
+                if (proof && !onNaturalApron) flankStairProofs[0]++;
                 latest[0] = "tick=" + tick + " actor=" + builder.getPos() + " runner=" + player.getPos()
                         + " apron=" + onNaturalApron + " nativeEntry=" + safeApproach
-                        + " nativePartial=" + safePartial + " nativeEnd=" + end
+                        + " nativePartial=" + safePartial + " progressing=" + progressing
+                        + " nativeEnd=" + end + " maxPathY=" + maxY + " includesApron=" + includesApron
+                        + " entryNodes=" + entryNodes + " nativeNodes=" + nativeNodes + " liveNodes=" + liveNodes
                         + " completeStairProof=" + proof + " goal=" + goal.getDebugStateKey();
                 CrossedNomad.LOGGER.info("W11_TERRACE_EARLY_PROBE {}", latest[0]);
             }
@@ -892,14 +941,26 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 return;
             }
             if (tick >= 600) c.throwGameTestException(
-                    "W11_TERRACE_EARLY_RED apron=" + apronAt[0] + " firstPaid=" + firstPaidAt[0]
+                    (usefulStairProofs[0] == 0 ? "W11_TERRACE_EARLY_NO_APRON_WITNESS"
+                            : "W11_TERRACE_EARLY_ASCENT_RED") + " apron=" + apronAt[0] + " firstPaid=" + firstPaidAt[0]
                     + " firstLanding=" + firstLandingAt[0] + " nativeApproaches=" + qualifiedApproaches[0]
-                    + " nativeStairProofs=" + usefulStairProofs[0] + " paid=" + paid[0]
+                    + " nativeStairProofs=" + usefulStairProofs[0] + " flankStairProofs=" + flankStairProofs[0]
+                    + " safeLowerPartials=" + safeLowerPartials[0] + " progressingLowerPartials=" + progressingLowerPartials[0]
+                    + " apronInPartial=" + apronInPartial[0] + " actualLowerAdoptions=" + actualLowerAdoptions[0]
+                    + " recoveryDue=" + followerRecoveryDue + " paid=" + paid[0]
                     + " paidLandings=" + landedCells + " upper=" + java.util.Arrays.toString(upper)
                     + " builder=" + builder.getPos() + " follower=" + follower.getPos()
                     + " runner=" + player.getPos() + " lastEarlyProbe=" + latest[0]
                     + " current=" + goal.getDebugStateKey());
         });
+    }
+
+    private static java.util.List<BlockPos> terracePathCells(Path path) {
+        var nodes = new java.util.ArrayList<BlockPos>();
+        if (path != null) for (int i = path.getCurrentNodeIndex(); i < path.getLength(); i++) {
+            nodes.add(path.getNode(i).getBlockPos());
+        }
+        return nodes;
     }
 
     private static boolean inspectTerraceStairProof(NamedCrewCrossedEntity builder,
