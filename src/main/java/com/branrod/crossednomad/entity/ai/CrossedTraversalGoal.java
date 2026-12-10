@@ -223,6 +223,15 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos cadenceProbeStand, cadenceTerrainMin, cadenceTerrainMax;
 	private long cadenceTerrainRevision;
 	private BlockState[] cadenceTerrainStates;
+	// Independent, short-lived permission to keep a physically advancing owned
+	// WALK suffix until its already scheduled observation. Never a FAILED witness.
+	private record PartialWalkCadence(TraversalObjective objective, Path path, long request,
+			long targetRevision, Vec3d targetPosition, BlockPos min, BlockPos max,
+			long terrainRevision, long deadline) {}
+	private PartialWalkCadence partialWalkCadence;
+	private Vec3d partialWalkPreviousPosition;
+	private int partialWalkPreviousNode;
+	private long partialWalkProgressAt;
 	private BlockPos frontWallWitnessStand;
 	private TraversalObjective frontWallWitnessObjective;
 	private BlockPos frontWallWitnessEnd;
@@ -769,6 +778,7 @@ public final class CrossedTraversalGoal extends Goal {
 					&& next.destructiveEntryAllowed() == this.objective.destructiveEntryAllowed();
 				// Ordinary coordinate drift is still a new destination snapshot.
 				// Only the blocked actor's existing probe deadline may survive it.
+				boolean keepPartialWalk = observeProgressingPartialCadence(next, now);
 				boolean keepBlockedProbeDeadline = observeBlockedProbeCadence(next, now);
 				// Phase 1B: same-player one-block zigzags do not evict an owned, still-usable
 				// complete walking route. The immutable committed target/course sets a bounded
@@ -792,7 +802,7 @@ public final class CrossedTraversalGoal extends Goal {
 								&& canRetainPostStepSpur(next, now);
 					boolean invalidated = (changed || targetDrift || rejoinDrift)
 									&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
-									&& !retainPostStepSpur
+									&& !retainPostStepSpur && !keepPartialWalk
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
 						if (invalidated) {
 							// Coordinate drift of the SAME chased player does not change
@@ -1008,6 +1018,7 @@ public final class CrossedTraversalGoal extends Goal {
 		// Every admitted observation retires the prior blocked-clock witness.
 		// Only a freshly classified FAILED result may arm another one.
 		this.cadenceProbeObjective = null;
+		this.partialWalkCadence = null;
 
 		// Even a cached/live complete route or close combat must first pass a fresh probe.
 		Path fresh = arrivalCandidateProbe ? null : raw.target() == null
@@ -1373,7 +1384,10 @@ public final class CrossedTraversalGoal extends Goal {
 					this.adoptedPartialEnd = fresh.getEnd().getBlockPos().toImmutable();
 					this.followingConstructionContinuation = continuationPartial;
 				}
-				if (!continuationPartial) { resetEscalationEvidence(); }
+				if (!continuationPartial) {
+					resetEscalationEvidence();
+					rememberProgressingPartialCadence(world, next, now);
+				}
 				return;
 			}
 					if (!complete) {
@@ -7260,6 +7274,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void stopOwnedPath() {
+		this.partialWalkCadence = null;
 		this.pursuitWalkRoute.clear();
 		if (this.ownedPath != null && this.mob.getNavigation() instanceof CrossedNavigationRequest request
 				&& request.crossedNomad$getRequestRevision() == this.ownedRequest) {
@@ -7276,6 +7291,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void rememberOwnedPath(int distance, boolean taskApproach) {
+		this.partialWalkCadence = null;
 		// Every successfully issued replacement has a new owner snapshot. A
 		// newly certified complete player route must NEVER inherit stale spur
 		// metadata that could stop it on the next tick. Starting a new spur
@@ -7372,6 +7388,109 @@ public final class CrossedTraversalGoal extends Goal {
 						this.mob.getBlockPos(), live.getEnd().getBlockPos(),
 						this.objective.position(), next.position(), now, this.nextProbeAt,
 						live.getLength() - live.getCurrentNodeIndex());
+	}
+
+
+	/**
+	 * Retain only a freshly admitted, useful, level lower suffix which is
+	 * actually moving under this Goal's exact navigation request. The next
+	 * probe remains due at its original deadline, irrespective of cell drift.
+	 * Terrain revisions are conservative wakeups, not cached path authority.
+	 */
+	private boolean eligibleProgressingPartial(TraversalObjective next, Path live) {
+		return eligibleBlockedProbeCadence(next) && this.mob.isOnGround()
+				&& this.lastProbe == TraversalEscalation.Probe.USABLE
+				&& this.pendingAction == null && this.terminalEdgeHoldStand == null
+				&& !this.followingConstructionContinuation && this.postStepSpurStand == null
+				&& this.frontWallStair == null && !this.pursuitRecoveryPending
+				&& !this.ownedTaskApproach && !this.ownedRangedReposition
+				&& live != null && live == this.ownedPath && !live.reachesTarget()
+				&& !live.isFinished() && live.getEnd() != null
+				&& live.getLength() - live.getCurrentNodeIndex() >= 3
+				&& next.position().getY() >= this.mob.getBlockPos().getY() + 3
+				&& highestRemainingPathNodeY(live) == this.mob.getBlockPos().getY()
+				&& firstRemainingPathNodeY(live, this.mob.getBlockPos()) == this.mob.getBlockPos().getY()
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == this.ownedRequest;
+	}
+
+	private void rememberProgressingPartialCadence(ServerWorld world, TraversalObjective next, long now) {
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (this.lastFreshProbeAt != now || !eligibleProgressingPartial(next, live) || !isSafe(live)) {
+			return;
+		}
+		// Include the entire remaining physical corridor and the bounded target
+		// region. New remote access as well as changed immediate support wakes
+		// the clock. Large/unloaded regions use the original fresh cadence.
+		BlockPos actor = this.mob.getBlockPos(), target = next.position();
+		int minX = Math.min(actor.getX(), target.getX()), maxX = Math.max(actor.getX(), target.getX());
+		int minY = Math.min(actor.getY(), target.getY()), maxY = Math.max(actor.getY(), target.getY());
+		int minZ = Math.min(actor.getZ(), target.getZ()), maxZ = Math.max(actor.getZ(), target.getZ());
+		for (int i = live.getCurrentNodeIndex(); i < live.getLength(); i++) {
+			PathNode node = live.getNode(i);
+			if (node.y != actor.getY()) { return; }
+			minX = Math.min(minX,node.x); maxX = Math.max(maxX,node.x);
+			minZ = Math.min(minZ,node.z); maxZ = Math.max(maxZ,node.z);
+		}
+		if ((long)maxX-minX > 64L || (long)maxZ-minZ > 64L || (long)maxY-minY > 16L) { return; }
+		BlockPos min = new BlockPos(minX-4,minY-2,minZ-4);
+		BlockPos max = new BlockPos(maxX+4,maxY+3,maxZ+4);
+		if (!blockedCadenceRegionLoaded(world,min,max)) { return; }
+		this.partialWalkCadence = new PartialWalkCadence(next, live, this.ownedRequest,
+				this.mob.getTraversalTargetRevision(), next.target().getPos(), min, max,
+				ParkourTerrainRevision.revision(world,min,max), this.nextProbeAt);
+		this.partialWalkPreviousPosition = this.mob.getPos();
+		this.partialWalkPreviousNode = live.getCurrentNodeIndex();
+		this.partialWalkProgressAt = now;
+	}
+
+	private boolean observeProgressingPartialCadence(TraversalObjective next, long now) {
+		PartialWalkCadence held = this.partialWalkCadence;
+		if (held == null) { return false; }
+		if (now >= held.deadline() || now >= this.nextProbeAt) {
+			this.partialWalkCadence = null;
+			return false;
+		}
+		Path live = this.mob.getNavigation().getCurrentPath();
+		boolean valid = eligibleProgressingPartial(next,live)
+				&& live == held.path() && this.ownedRequest == held.request()
+				&& sameCadenceAuthority(held.objective(),next)
+				&& this.mob.getTraversalTargetRevision() == held.targetRevision()
+				&& sameCadenceAuthority(this.cadenceObservedObjective,next)
+				&& this.cadenceObservedAt == now-1L && this.cadenceObservedPosition != null
+				&& next.position().getY() == held.objective().position().getY()
+				&& next.target().getPos().squaredDistanceTo(held.targetPosition()) <= 16.0D
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& blockedCadenceRegionLoaded(world,held.min(),held.max())
+				&& ParkourTerrainRevision.revision(world,held.min(),held.max()) == held.terrainRevision()
+				&& isSafe(live);
+		if (valid) {
+			Vec3d position = next.target().getPos();
+			Vec3d motion = position.subtract(this.cadenceObservedPosition);
+			double length = motion.horizontalLengthSquared();
+			double course = this.cadenceCourseX*this.cadenceCourseX + this.cadenceCourseZ*this.cadenceCourseZ;
+			valid = length <= 1.0D && Math.abs(motion.y) <= 0.25D
+					&& !(length >= 0.0009D && course >= 0.0009D
+							&& motion.x*this.cadenceCourseX + motion.z*this.cadenceCourseZ < 0.0D);
+			Vec3d actor = this.mob.getPos();
+			Vec3d delta = actor.subtract(this.partialWalkPreviousPosition);
+			Vec3d toward = Vec3d.ofBottomCenter(live.getCurrentNodePos()).subtract(this.partialWalkPreviousPosition);
+			if (live.getCurrentNodeIndex() > this.partialWalkPreviousNode
+					|| delta.horizontalLengthSquared() >= 0.0025D && delta.x*toward.x + delta.z*toward.z > 0.0D) {
+				this.partialWalkProgressAt = now;
+			}
+			valid = valid && delta.squaredDistanceTo(Vec3d.ZERO) <= 1.3225D
+					&& live.getCurrentNodeIndex() >= this.partialWalkPreviousNode
+					&& now-this.partialWalkProgressAt <= 2L;
+			this.partialWalkPreviousPosition = actor;
+			this.partialWalkPreviousNode = live.getCurrentNodeIndex();
+		}
+		if (!valid) {
+			this.partialWalkCadence = null;
+			this.nextProbeAt = 0L;
+			return false;
+		}
+		return true;
 	}
 
 	/**
