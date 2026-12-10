@@ -1,0 +1,32 @@
+name: Canopy input receipt isolated overlay contract
+on:
+  push:
+    branches: [diagnostic/canopy-input-application-20261210]
+    paths:
+      - 'tools/cloud64/natural/diagnostics/java/**'
+      - 'tools/cloud64/natural/diagnostics/build_carpet_overlay.py'
+      - '.github/workflows/crossed-canopy-input-overlay.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: |
+          git diff --exit-code a216caded940533732518999884df0d44f1ca888 HEAD -- src tools/cloud64/run_natural.py tools/cloud64/run_cloud64.py tools/cloud64/natural/forest tools/cloud64/natural/observe.py tools/cloud64/natural/rcon_client.py
+          python3 tools/cloud64/natural/diagnostics/build_carpet_overlay.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: canopy-overlay-contract-${{ github.run_id }}
+          path: build/canopy-input-overlay/**
+          if-no-files-found: error
+          retention-days: 7
