@@ -85,8 +85,10 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
         NavigationProbeCounter counter = (NavigationProbeCounter) named.getNavigation();
         Vec3d forward = c.getAbsolute(new Vec3d(0, 0, 0.30D))
                 .subtract(c.getAbsolute(Vec3d.ZERO));
-        long[] lastCount = {goal.getFreshProbeCount()};
-        int[] lastNative = {counter.crossedNomad$getPathSearchCount()};
+        long initialGoalCount = goal.getFreshProbeCount();
+        int initialNativeCount = counter.crossedNomad$getPathSearchCount();
+        long[] lastCount = {initialGoalCount};
+        int[] lastNative = {initialNativeCount};
         long[] lastProbeTick = {-1L}, phaseAt = {-1L};
         int[] phase = {0}, gaps = {0}, minimumGap = {Integer.MAX_VALUE}, crossings = {0};
         BlockPos[] previousRunner = {runner.getBlockPos()};
@@ -135,6 +137,9 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
                     c.assertTrue(minimumGap[0] >= 10,
                             "routine same-height target cell drift restarted the scheduled ten-tick probe: min="
                                     + minimumGap[0] + " gaps=" + gaps[0] + " crossings=" + crossings[0]);
+                    CrossedNomad.LOGGER.info("BLOCKED_TARGET_CADENCE_ROUTINE tick={} goalSearches={} nativeAttempts={} minGap={} crossings={} travel={}",
+                            tick, count - initialGoalCount, nativeCount - initialNativeCount,
+                            minimumGap[0], crossings[0], travel[0]);
                     phase[0] = 1;
                     phaseAt[0] = tick;
                     player.move(MovementType.SELF, forward.multiply(-1).add(0, -0.08D, 0));
@@ -199,8 +204,9 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
             if (phase[0] == 4) {
                 if (named.getPos().distanceTo(start) >= 0.60D) {
                     c.assertTrue(named.isOnGround(), "reacquired route must move on real support");
-                    CrossedNomad.LOGGER.info("BLOCKED_TARGET_CADENCE_OK minGap={} routineGaps={} crossings={} travel={} reversal=true identity=true localOpening=true",
-                            minimumGap[0], gaps[0], crossings[0], travel[0]);
+                    CrossedNomad.LOGGER.info("BLOCKED_TARGET_CADENCE_OK minGap={} routineGaps={} crossings={} travel={} goalSearches={} nativeAttempts={} reversal=true identity=true localOpening=true",
+                            minimumGap[0], gaps[0], crossings[0], travel[0],
+                            count - initialGoalCount, nativeCount - initialNativeCount);
                     named.discard();
                     c.complete();
                     return;
