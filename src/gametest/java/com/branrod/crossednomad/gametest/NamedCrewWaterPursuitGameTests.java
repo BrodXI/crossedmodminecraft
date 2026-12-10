@@ -465,7 +465,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         var world = c.getWorld();
         BlockPos origin = new BlockPos(36, 71, -7);
         Vec3d originVector = new Vec3d(origin.getX(), origin.getY(), origin.getZ());
-        c.assertTrue(c.getAbsolute(new BlockPos(0, 0, 0)).getSquaredDistance(origin) > 128.0 * 128.0,
+        c.assertTrue(c.getAbsolute(Vec3d.ZERO).squaredDistanceTo(originVector) > 128.0 * 128.0,
                 "DRY_SETTLE_INVALID fixed diagnostic region overlaps test structures");
         java.util.List<net.minecraft.util.math.ChunkPos> addedChunks = new java.util.ArrayList<>();
         Runnable releaseChunks = () -> {
