@@ -1,0 +1,113 @@
+name: Retained natural steep and historical canopy control audit
+on:
+  push:
+    branches: [diag/nomad-retained-steep-20261210]
+    paths: ['.github/workflows/retained-steep.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dac0a355e1128323507b886e3915e614bbe4b547
+          persist-credentials: false
+      - name: Verify original steep raw samples and historical valid canopy control
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 -u - <<'PY'
+          import hashlib,json,math,subprocess,zipfile,io,re,statistics,collections
+          from pathlib import Path,PurePosixPath
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          commit='dac0a355e1128323507b886e3915e614bbe4b547'
+          def emit(tag,o):print(tag,json.dumps(o,sort_keys=True),flush=True)
+          def archive(aid,run,digest,rev):
+              base=f'repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}'
+              meta=json.loads(subprocess.check_output(['gh','api',base]))
+              assert meta['id']==aid and meta['workflow_run']['id']==run and meta['workflow_run']['head_sha']==rev and not meta['expired']
+              data=subprocess.check_output(['gh','api',base+'/zip'])
+              assert sha(data)==digest and meta['digest']=='sha256:'+digest
+              z=zipfile.ZipFile(io.BytesIO(data));assert z.testzip() is None
+              emit('ARCHIVE',dict(id=aid,run=run,digest=digest,commit=rev,members=z.namelist()))
+              return z
+          def read(z,name):
+              hits=[n for n in z.namelist() if PurePosixPath(n).name==name];assert len(hits)==1,(name,hits)
+              b=z.read(hits[0]);emit('MEMBER_HASH',dict(name=hits[0],sha256=sha(b),size=len(b)));return b
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==commit
+          z=archive(16465779457,48670287129,'0338b8ccddbce027c290d94e13394cc1c0079c742d61f2f0f555bc8e4badbd79',commit)
+          r=json.loads(read(z,'steep-result.json'));logs=read(z,'steep-server.log').decode(errors='replace').splitlines()
+          tree=hashlib.sha256();paths=[p for p in sorted(Path('src').rglob('*')) if p.is_file() and not p.is_symlink()]
+          for p in paths:tree.update(p.as_posix().encode()+b'\0'+hashlib.sha256(p.read_bytes()).digest())
+          assert r['commit']==commit and r['active_candidate_name'] is None and tree.hexdigest()==r['active_source_tree_sha256'] and len(paths)==r['active_source_files']
+          routefile=Path('tools/cloud64/natural/steep-route.json').read_bytes().replace(b'\r\n',b'\n')
+          assert sha(routefile)==r['route_lock']=='f4f7e65557770c27c229592a8a7f5d6fdead9bbf96dcfb52eee99c628e2b6898' and json.loads(routefile)==r['route']
+          assert sha(Path('tools/cloud64/run_steep.py').read_bytes())==r['driver_sha256']
+          route=r['route'];p=route['route'];s=r['samples'];pre=r['preflight']
+          assert route['seed']==pre['seed']==424242 and len(p)==pre['route_cells']==36 and pre['spawn']==[277.5,101,-201.5]
+          assert pre['face']==[[y,'minecraft:air','minecraft:stone' if y<=108 else 'minecraft:dirt' if y<=111 else 'minecraft:grass_block'] for y in range(102,113)]
+          assert len(r['identities'])==2 and len(set(r['identities']))==2 and all(re.fullmatch(r'-?\d+(,-?\d+){3}',x) for x in r['identities'])
+          assert len(s)==r['sample_count']==428 and r['ticks']==1010 and all(a['t']<b['t'] for a,b in zip(s,s[1:]))
+          ds=[math.dist(x['runner'],x['mob']) for x in s];assert all(abs(d-x['distance'])<1e-9 for d,x in zip(ds,s))
+          travel=sum(math.dist(a['runner'],b['runner']) for a,b in zip(s,s[1:]));mobtravel=sum(math.dist(a['mob'],b['mob']) for a,b in zip(s,s[1:]))
+          assert abs(travel-r['player_travel'])<1e-8 and abs(mobtravel-r['mob_travel'])<1e-8
+          assert all(math.dist(a['runner'],b['runner'])<5 for a,b in zip(s,s[1:]))
+          upper=[i for i,x in enumerate(s) if x['mob_grounded'] and x['mob'][1]>=p[0][1]+8]
+          near6=sum(d<=6 for d in ds);near10=sum(d<=10 for d in ds)
+          assert (near6,near10,len(upper))==(r['near6'],r['near10'],r['mob_upper_ground_samples'])==(388,428,207)
+          assert max(x['mob'][1] for x in s)==r['mob_max_y']==118.24918707874468
+          high=max(x['runner'][1] for x in s if x['grounded']);assert high==r['player_max_ground_y']==119
+          # Verify recorded target advances through each physically reached waypoint.
+          target=1;direction=1;reached=0
+          for x in s:
+              q=p[target];pos=x['runner']
+              if x['grounded'] and abs(pos[1]-q[1])<.15 and math.dist(pos[::2],[q[0]+.5,q[2]+.5])<.65:
+                  reached=max(reached,target)
+                  if target==len(p)-1:direction=-1
+                  elif target==0:direction=1
+                  target+=direction
+              assert x['target']==target
+          assert reached==r['waypoint_reached']==35
+          assert r['duration']>=48 and r['ticks']>=800 and travel>=30 and r['jump_inputs']>=8 and all(r['gates'].values()) and r['fixture_qualified']
+          emit('STEEP_VERIFIED',dict(source=tree.hexdigest(),route_lock=r['route_lock'],identity=r['identities'],preflight=pre,ticks=r['ticks'],seconds=r['duration'],samples=len(s),travel=travel,mobtravel=mobtravel,near6=near6,near10=near10,maxY=r['mob_max_y'],upper_ground=len(upper),upper_near6=sum(ds[i]<=6 for i in upper),upper_near10=sum(ds[i]<=10 for i in upper),grounded=sum(x['mob_grounded'] for x in s),max_grounded_y=max(x['mob'][1] for x in s if x['mob_grounded']),runner_high=high,reached=reached,jump_inputs=r['jump_inputs'],max_gap=max(ds),median_gap=statistics.median(ds),timebase='sequential RCON positions and OnGround flags; not per-tick; no live support block ID or contact event at each sample'))
+          def spans(flags):
+              a=None
+              for i,b in enumerate(list(flags)+[False]):
+                  if b and a is None:a=i
+                  if not b and a is not None:yield a,i-1;a=None
+          for i,x in enumerate(s):
+              emit('STEEP_SAMPLE',dict(i=i,**x))
+          for name,flags in [('outside6',[d>6 for d in ds]),('upper_ground',[i in upper for i in range(len(s))]),('actor_airborne',[not x['mob_grounded'] for x in s])]:
+              emit('STEEP_SPANS',dict(kind=name,spans=[dict(first=a,last=b,t0=s[a]['t'],t1=s[b]['t'],actor0=s[a]['mob'],actor1=s[b]['mob'],max_gap=max(ds[a:b+1])) for a,b in spans(flags)]))
+          emit('STEEP_LOG_EVENTS',[x for x in logs if re.search(r'GroundPursuitDebug|TraversalCancel|attack|damage|knockback|slain|WARN|ERROR|STE[E]P',x,re.I)])
+          emit('STEEP_LOG_END',logs[-15:])
+          # Older valid dark original control. Fetch only immutable archive, source via remote GitHub API.
+          old='e56b3e15c313c55fa2d34a42dc00a4bab35d88dc'
+          z=archive(16354714103,48449288688,'1e3d9ab995742885557eda178e923ecbfcdc50937e901ff26315585d6cca1d20',old)
+          lock=json.loads(read(z,'natural-source-lock.json'));oldr=json.loads(read(z,'natural-result.json'));v=json.loads(read(z,'natural-verdict.json'));ids=json.loads(read(z,'natural-identity.json'))
+          assert lock['commit']==old and v['fixture_qualified'] and all(v['gates'].values()) and ids['closed'] and ids['survival']
+          assert all(lock[k]==v[k] for k in lock)
+          for name in ['tools/cloud64/run_natural.py','tools/cloud64/natural/observe.py','tools/cloud64/natural/forest/canopy_sustained_gapv4.py','tools/cloud64/natural/rcon_client.py']:
+              import base64
+              b=json.loads(subprocess.check_output(['gh','api',f'repos/BrodXI/crossedmodminecraft/contents/{name}?ref={old}']))
+              raw=base64.b64decode(b['content']);cur=Path(name).read_bytes()
+              expected=lock['driver_sha256'] if name.endswith('run_natural.py') else lock['identity_observer_sha256'] if name.endswith('observe.py') else lock['helper_hashes'][name.split('/natural/')[1]]
+              assert sha(raw)==expected
+              emit('CANOPY_SOURCE_COMPARE',dict(path=name,old=sha(raw),current=sha(cur),identical=raw==cur))
+          t=oldr['trial'];s=t['samples'];route=oldr['route']
+          assert sha(json.dumps([(x['x'],x['z'],x['feet_y'],tuple(x['trunk'])) for x in route]).encode())==lock['route_sha256']
+          assert len(s)==283 and t['ticks']==1002 and t['player_route_valid'] and t['classification']=='valid_canopy_trial'
+          ds=[math.dist(x['runner'],x['mob']) for x in s];eligible=[i for i,x in enumerate(s) if x['on_leaf']]
+          assert (len(eligible),sum(ds[i]<=6 for i in eligible),sum(ds[i]<=10 for i in eligible))==(234,5,216)
+          emit('OLD_VALID_DARK',dict(fields={k:x for k,x in t.items() if k not in ('samples','actions','landings','transitions')},identity=ids,route=route,actions=t['actions'],landings=t['landings'],transitions=t['transitions']))
+          # Compare observed sampling intervals and route progress, not inferred command timing.
+          path=route+list(reversed(route[:-1]))
+          for i,x in enumerate(s):
+              q=path[x['waypoint']%len(path)]
+              emit('OLD_DARK_SAMPLE',dict(i=i,**x,dt=x['t']-s[max(0,i-1)]['t'],step=math.dist(x['runner'],s[max(0,i-1)]['runner']),goal=q,remaining=math.dist(x['runner'][::2],[q['x']+.5,q['z']+.5])))
+          emit('AUDIT_COMPLETE',dict(physical_replays=0))
+          PY
