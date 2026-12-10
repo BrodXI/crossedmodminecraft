@@ -633,11 +633,67 @@ final class CrossedTerrainActionExecutor {
 			// disappears before its body has crossed the ledge. Hold a small bounded
 			// upward component for this single horizontal segment so gravity cannot pull
 			// it back into the pool at the block boundary.
+			boolean settle = dryShore && this.actionIndex == this.plan.actions().size() - 1
+					&& canSettleOverDryWaterExit(destination, destinationY, velocity);
 			this.mob.setVelocity(
 					velocity.x,
-					waterExitVerticalVelocity(steeringPhase, velocity.y),
+					settle ? Math.min(0.08D, velocity.y)
+							: waterExitVerticalVelocity(steeringPhase, velocity.y),
 					velocity.z);
 		}
+	}
+
+	/**
+	 * Only the already claimed final upward dry exit may stop renewing lift.
+	 * A dry feet cell alone is insufficient: the complete actual footprint,
+	 * its current horizontal momentum and the remaining certified bearing must
+	 * all have live, flat, non-bouncing dry support. Partial supports and a
+	 * footprint still over water keep the original ascent assistance.
+	 */
+	private boolean canSettleOverDryWaterExit(BlockPos destination, double standY, Vec3d velocity) {
+		if (this.mob.isTouchingWater() || this.mob.isOnGround() || this.mob.hasVehicle()
+				|| standY != destination.getY() || this.mob.getY() < standY
+				|| squaredHorizontalDistanceToCenter(destination) > 0.36D
+				|| !Double.isFinite(velocity.x) || !Double.isFinite(velocity.z)
+				|| Math.abs(velocity.x) > 1.0D || Math.abs(velocity.z) > 1.0D) {
+			return false;
+		}
+		World world = this.mob.getWorld();
+		Box body = this.mob.getBoundingBox();
+		double halfX = (body.maxX - body.minX) * 0.5D;
+		double halfZ = (body.maxZ - body.minZ) * 0.5D;
+		double centerX = destination.getX() + 0.5D;
+		double centerZ = destination.getZ() + 0.5D;
+		double minX = Math.min(Math.min(body.minX, body.minX + velocity.x), centerX - halfX);
+		double maxX = Math.max(Math.max(body.maxX, body.maxX + velocity.x), centerX + halfX);
+		double minZ = Math.min(Math.min(body.minZ, body.minZ + velocity.z), centerZ - halfZ);
+		double maxZ = Math.max(Math.max(body.maxZ, body.maxZ + velocity.z), centerZ + halfZ);
+		BlockPos floorMin = BlockPos.ofFloored(minX, standY - 0.001D, minZ);
+		BlockPos floorMax = BlockPos.ofFloored(Math.nextDown(maxX), standY - 0.001D, Math.nextDown(maxZ));
+		for (BlockPos floor : BlockPos.iterate(floorMin, floorMax)) {
+			if (!isLoaded(floor) || !isLiveStandStaticallySafe(floor.up())) {
+				return false;
+			}
+			BlockState support = world.getBlockState(floor);
+			if (!support.isFullCube(world, floor) || !support.getFluidState().isEmpty()
+					|| CrossedTerrainGeometry.bouncesOnLanding(support)) {
+				return false;
+			}
+		}
+		Box descent = new Box(minX, standY + 0.001D, minZ, maxX, body.maxY, maxZ);
+		if (!isLiveWaterSweepSafe(descent)) {
+			return false;
+		}
+		// Unlike the ordinary water sweep, this settlement proof is entirely dry.
+		BlockPos minimum = BlockPos.ofFloored(descent.minX, descent.minY, descent.minZ);
+		BlockPos maximum = BlockPos.ofFloored(Math.nextDown(descent.maxX),
+				Math.nextDown(descent.maxY), Math.nextDown(descent.maxZ));
+		for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+			if (!isLoaded(pos) || !world.getFluidState(pos).isEmpty()) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** One-tick movement grant, not a route or a new movement owner. */
