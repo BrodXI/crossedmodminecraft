@@ -2165,6 +2165,120 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /**
+     * Reduced physical reproduction of the bounded terrace's natural side pocket:
+     * standing-height approach, solid head obstruction, then a real turning
+     * corridor to a distant same-height moving player. Bedrock confines the
+     * independent fixture so an unrelated climb cannot hide the missing proof.
+     * No changes to the original terrace or any existing test.
+     */
+    @GameTest(templateName = ARENA, batchId = "terrace_low_ceiling_turning_pursuit",
+            tickLimit = 1620, required = true)
+    public void namedRecoversLowCeilingSidePocketTowardMovingPlayer(TestContext c) {
+        for (int x=1; x<=30; x++) for (int z=1; z<=13; z++) {
+            c.setBlockState(new BlockPos(x,1,z),Blocks.BEDROCK);
+            for (int y=2; y<=10; y++) c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        for (int x=3; x<=17; x++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(x,y,3),Blocks.AIR);
+        for (int z=3; z<=8; z++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(17,y,z),Blocks.AIR);
+        for (int x=17; x<=28; x++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(x,y,8),Blocks.AIR);
+        var heads=new java.util.ArrayList<BlockPos>();
+        for (int x=9; x<=16; x++) {
+            BlockPos head=new BlockPos(x,3,3);
+            c.setBlockState(head,Blocks.STONE);
+            heads.add(c.getAbsolutePos(head));
+        }
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(25.5,2,8.5)),0,0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(7,2,3),player);
+        var id=mob.getUuid();
+        Vec3d[] previous={mob.getPos(),player.getPos()};
+        double[] runnerTravel={0};
+        int[] maxRemoved={0}, partialFrames={0};
+        int[] maxX={7};
+        boolean[] pocket={false};
+        java.util.Map<String,Integer> phaseTicks=new java.util.TreeMap<>();
+        java.util.Map<String,Long> phaseProbes=new java.util.TreeMap<>();
+        long[] priorProbes={0L};
+        int[] lastCleared={0}, lastActionTicks={-1};
+        Object goal=mob.getTraversalGoal();
+        Object breach=traceRead(goal,"breach");
+        Object executor=traceRead(breach,"executor");
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            player.move(MovementType.SELF,new Vec3d(tick%80<40?0.055:-0.055,-0.08,0));
+            runnerTravel[0]+=player.getPos().distanceTo(previous[1]);
+            c.assertTrue(mob.isAlive()&&mob.getUuid().equals(id)&&mob.getTarget()==player
+                    && player.isAlive()&&player.isOnGround()
+                    && mob.getPos().distanceTo(previous[0])<=1.15
+                    && !c.getWorld().getBlockCollisions(mob,mob.getBoundingBox().contract(0.015)).iterator().hasNext(),
+                    "INVALID_TERRACE_POCKET_PHYSICS tick="+tick);
+            previous[0]=mob.getPos(); previous[1]=player.getPos();
+            int localX=mob.getBlockX()-c.getAbsolutePos(BlockPos.ORIGIN).getX();
+            int localZ=mob.getBlockZ()-c.getAbsolutePos(BlockPos.ORIGIN).getZ();
+            maxX[0]=Math.max(maxX[0],localX);
+            pocket[0]|=localX>=8&&localZ==3&&mob.isOnGround();
+            Path live=mob.getNavigation().getCurrentPath();
+            if(live!=null&&!live.reachesTarget()&&!live.isFinished())partialFrames[0]++;
+            int removed=0;
+            for(BlockPos head:heads)if(c.getWorld().getBlockState(head).isAir())removed++;
+            maxRemoved[0]=Math.max(maxRemoved[0],removed);
+            int actionTicks=(Integer)traceRead(executor,"actionTicks");
+            int required=(Integer)traceRead(executor,"requiredActionTicks");
+            int warmup=(Integer)traceRead(executor,"actionWarmupTicks");
+            long recoveryUntil=(Long)traceRead(mob,"terrainBreakRecoveryUntil");
+            boolean active=traceRead(executor,"plan")!=null;
+            Object pending=traceRead(goal,"pendingAction");
+            String phase=recoveryUntil>c.getWorld().getTime()?"mandatory-recovery":
+                    active?(required<=0?"active-preinitialization":actionTicks<=warmup?"warmup":"mining"):
+                    pending!=null?"pending-approach":"route-or-replan";
+            long probes=mob.getTraversalGoal().getFreshProbeCount();
+            phaseTicks.merge(phase,1,Integer::sum);
+            phaseProbes.merge(phase,probes-priorProbes[0],Long::sum);
+            priorProbes[0]=probes;
+            if(removed!=lastCleared[0]||actionTicks<lastActionTicks[0]||tick%50==0){
+                CrossedNomad.LOGGER.info("POCKET_PHASE tick={} removed={} phase={} actionTicks={}/{} warmup={} recoveryUntil={} pending={} pos={} probes={} tier={} effectiveBreakTicks={} executorDecision={}",
+                        tick,removed,phase,actionTicks,required,warmup,recoveryUntil,pending,
+                        c.getRelative(mob.getPos()),probes,
+                        pending==null?"none":traceRead(pending,"breakTier"),
+                        pending==null?-1:mob.getEffectiveBlockBreakTicks((com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier)traceRead(pending,"breakTier")),
+                        traceRead(executor,"lastDecision"));
+            }
+            lastCleared[0]=removed;lastActionTicks[0]=actionTicks;
+            if(tick%100==0)CrossedNomad.LOGGER.info("TERRACE_POCKET_TRACE tick={} x={} z={} removed={} partialFrames={} goal={}",tick,localX,localZ,removed,partialFrames[0],mob.getTraversalGoal().getDebugStateKey());
+            if(mob.isOnGround()&&localX>=20&&localZ==8&&mob.distanceTo(player)<=6.0){
+                c.assertTrue(pocket[0]&&maxRemoved[0]==heads.size()&&runnerTravel[0]>=3
+                        && mob.getTraversalGoal().getBreachStarts()>0,
+                        "INVALID_TERRACE_POCKET_SUCCESS");
+                CrossedNomad.LOGGER.info("POCKET_PHASE_SUMMARY ticks={} probes={}",phaseTicks,phaseProbes);
+                CrossedNomad.LOGGER.info("TERRACE_POCKET_PASS tick={} cleared={} runnerTravel={} partialFrames={}",tick,maxRemoved[0],runnerTravel[0],partialFrames[0]);
+                mob.discard();player.discard();c.complete();return;
+            }
+            if(tick>=1580){
+                CrossedNomad.LOGGER.info("POCKET_PHASE_SUMMARY ticks={} probes={}",phaseTicks,phaseProbes);
+                c.assertTrue(pocket[0]&&runnerTravel[0]>=3&&mob.getTraversalGoal().getFreshProbeCount()>2,
+                        "INVALID_TERRACE_POCKET_WITNESS x="+maxX[0]+" travel="+runnerTravel[0]);
+                c.throwGameTestException("TERRACE_POCKET_RED x="+localX+" z="+localZ
+                        +" cleared="+maxRemoved[0]+" partialFrames="+partialFrames[0]
+                        +" runnerTravel="+runnerTravel[0]+" goal="+mob.getTraversalGoal().getDebugStateKey());
+            }
+        });
+    }
+
+    private static Object traceRead(Object target,String field){
+        for(Class<?> type=target.getClass();type!=null;type=type.getSuperclass()){
+            try{
+                var f=type.getDeclaredField(field);f.setAccessible(true);return f.get(target);
+            }catch(NoSuchFieldException ignored){}catch(ReflectiveOperationException e){throw new AssertionError(e);}
+        }
+        throw new AssertionError("Missing diagnostic field "+field);
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
