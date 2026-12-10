@@ -535,7 +535,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         // Initial ordinary co-pursuers crowd the real lower approach before
         // the owner's autonomous certificate; each can move itself.
         List<NamedCrewCrossedEntity> occupants=new java.util.ArrayList<>();
-        for(double z:new double[]{7.24,7.54,7.82,8.4,9.1,9.8}){
+        for(double z:new double[]{7.32,7.94,8.56,9.18,9.80,10.42}){
             var other=spawn(c,new BlockPos(5,2,(int)z),player);
             other.refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5,2,z)),0,0);
             other.setOnGround(true);emptyMaterial(other);occupants.add(other);
@@ -544,6 +544,19 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         ahead.refreshPositionAndAngles(c.getAbsolute(new Vec3d(6.35,2,5.55)),0,0);
         ahead.setOnGround(true);emptyMaterial(ahead);
         List<NamedCrewCrossedEntity> followers=new java.util.ArrayList<>(occupants);followers.add(ahead);
+        // Validate actual spawn geometry before the first natural movement tick.
+        // No body starts inside the existing tread or another original body.
+        for(int i=0;i<followers.size();i++){
+            var other=followers.get(i);
+            boolean terrainClear=!c.getWorld().getBlockCollisions(other,other.getBoundingBox().contract(.015)).iterator().hasNext();
+            boolean bodyClear=!other.getBoundingBox().intersects(owner.getBoundingBox());
+            for(int j=0;j<followers.size();j++)if(i!=j)
+                bodyClear&=!other.getBoundingBox().intersects(followers.get(j).getBoundingBox());
+            CrossedNomad.LOGGER.info("STEP_CLEARANCE_SPAWN i={} pos={} body={} alive={} target={} ai={} terrainClear={} bodyClear={} occupiedSupport={}",
+                    i,other.getPos(),other.getBoundingBox(),other.isAlive(),other.getTarget()==player,!other.isAiDisabled(),
+                    terrainClear,bodyClear,other.getBoundingBox().intersects(supportBox));
+            c.assertTrue(terrainClear&&bodyClear,"STEP_CLEARANCE_FIXTURE_INVALID initial spawn geometry "+i);
+        }
         var ids=followers.stream().map(NamedCrewCrossedEntity::getUuid).toList();
         Vec3d[] prior=followers.stream().map(NamedCrewCrossedEntity::getPos).toArray(Vec3d[]::new);
         Vec3d[] prev={owner.getPos(),player.getPos()};
@@ -562,10 +575,17 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             prev[0]=owner.getPos();
             for(int i=0;i<followers.size();i++){
                 var other=followers.get(i);
-                c.assertTrue(other.isAlive()&&other.getUuid().equals(ids.get(i))&&other.getTarget()==player
-                        &&!other.isAiDisabled()&&other.getPos().distanceTo(prior[i])<=1.15
-                        &&!c.getWorld().getBlockCollisions(other,other.getBoundingBox().contract(.015)).iterator().hasNext(),
-                        "STEP_CLEARANCE_FIXTURE_INVALID original lower actor physics "+i);
+                boolean alive=other.isAlive(),identity=other.getUuid().equals(ids.get(i));
+                boolean target=other.getTarget()==player,ai=!other.isAiDisabled();
+                double displacement=other.getPos().distanceTo(prior[i]);
+                boolean terrainClear=!c.getWorld().getBlockCollisions(other,other.getBoundingBox().contract(.015)).iterator().hasNext();
+                boolean valid=alive&&identity&&target&&ai&&displacement<=1.15&&terrainClear;
+                if(tick<=2||!valid)CrossedNomad.LOGGER.info(
+                        "STEP_CLEARANCE_PHYSICS tick={} i={} alive={} identity={} target={} ai={} displacement={} terrainClear={} grounded={} pos={} previous={} body={}",
+                        tick,i,alive,identity,target,ai,displacement,terrainClear,other.isOnGround(),other.getPos(),prior[i],other.getBoundingBox());
+                c.assertTrue(valid,"STEP_CLEARANCE_FIXTURE_INVALID original lower actor physics "+i
+                        +" alive="+alive+" identity="+identity+" target="+target+" ai="+ai
+                        +" displacement="+displacement+" terrainClear="+terrainClear);
                 prior[i]=other.getPos();
             }
             Object pending=readStairFixtureField(goal,"pendingAction");
