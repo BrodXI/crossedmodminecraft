@@ -59,8 +59,10 @@ jobs:
           assert sha(unique("server.jfr"))==v["jfr_sha256"]
           runtime=unique("w11-closed.ack").parent; fixture=unique("fixture.py").parent
           raw=bounded.summarize(runtime,fixture)
-          for k in raw:
-              assert raw[k]==v[k],(k,str(raw[k])[:150],str(v[k])[:150])
+          # Compare exact serialized values, including tuple-to-JSON-array conversion.
+          normalized=json.loads(json.dumps(raw,allow_nan=False))
+          for k in normalized:
+              assert normalized[k]==v[k],(k,str(normalized[k])[:150],str(v[k])[:150])
           ticks,actors,ids=w11.closed(runtime)
           assert len(ticks)==480 and len(actors)==30720 and len(ids)==64
           cpu=w11.cpu_metrics(read("jfr-cpu-load.json"),int(ticks[0]["epoch_ms"])-round(int(ticks[0]["work_ns"])/1e6),int(ticks[-1]["epoch_ms"]))
