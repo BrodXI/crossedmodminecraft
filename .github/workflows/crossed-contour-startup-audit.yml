@@ -1,0 +1,24 @@
+name: Crossed inspect retained contour startup failure
+on:
+  push:
+    branches: [diag/nomad-terrace-contour-startup-20261209]
+    paths: ['.github/workflows/crossed-contour-startup-audit.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48465510102'
+          github-token: ${{ github.token }}
+          name: crossed-terrace-contour
+          path: retained
+      - name: Read exact retained failure
+        run: |
+          find retained -name server-console.log -print -exec tail -n 100 {} \;
