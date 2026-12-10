@@ -13,6 +13,9 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 public final class NativeLandNodeCachePlugin implements IMixinConfigPlugin {
     private static final String MARKER = "com.branrod.crossednomad.mixin.NativeLandNodeCacheMarkerMixin";
 
+    private static volatile boolean applied;
+    public static boolean wasApplied() { return applied; }
+
     @Override public void onLoad(String mixinPackage) {}
     @Override public String getRefMapperConfig() { return null; }
     @Override public boolean shouldApplyMixin(String targetClassName, String mixinClassName) { return true; }
@@ -31,7 +34,7 @@ public final class NativeLandNodeCachePlugin implements IMixinConfigPlugin {
                 m.mapFieldName("intermediary", "net.minecraft.class_14", "field_49156",
                         "Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;"),
                 m.mapMethodName("intermediary", "net.minecraft.class_2338", "method_10064", "(III)J"));
-        boolean applied = NativeLandNodeCacheHit.apply(targetClass, names);
+        applied = NativeLandNodeCacheHit.apply(targetClass, names);
         var logger = LoggerFactory.getLogger("crossed_nomad");
         if (applied) logger.info("NATIVE_LAND_NODE_CACHE_HIT_APPLIED: exact native miss factory retained");
         else logger.warn("NATIVE_LAND_NODE_CACHE_HIT_DISABLED: unrecognized native method shape; vanilla unchanged");
