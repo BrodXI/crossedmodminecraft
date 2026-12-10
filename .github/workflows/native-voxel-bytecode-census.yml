@@ -1,0 +1,98 @@
+name: Retained actor census and pinned native voxel bytecode
+on:
+  push:
+    branches: [diag/nomad-native-cache-pair-retained-20261210]
+    paths: ['.github/workflows/native-voxel-bytecode-census.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Reconcile requested actor census from retained exact pair artifacts only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained/AB retained/BA evidence
+          for order in AB BA; do
+            if [ "$order" = AB ]; then id=16456330309; digest=7b8b33b2d4d1c0d3fa77857747d9da785d8a5224479f567bbf7cb93243b2de35
+            else id=16456251144; digest=107df3083958b19c6d2770375298a350c31ee30544a2587a14f70ef478ad4803; fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$order.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$order.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/$order.zip" -d "retained/$order"
+          done
+          PYTHONPATH=tools/cloud64 python3 - <<'PY' | tee evidence/actor-census.txt
+          import csv,json
+          from pathlib import Path
+          from audit_native_cache_pair_retained import EXPECTED,sha,FIXTURE
+          for order in ("AB","BA"):
+              for arm in ("control","candidate"):
+                  paths=list(Path("retained",order).rglob(arm+"/w11-identity.csv"))
+                  assert len(paths)==1,paths
+                  p=paths[0]
+                  assert sha(p)==EXPECTED[order,arm][3]
+                  assert sha(p.parent/"fixture"/"fixture.py")==FIXTURE
+                  verdict=json.loads((p.parent/"w11-verdict.json").read_text())
+                  expected_source="1fc9422ed8a728f9e664d9d169e04f0ffc56e770" if arm=="control" else "d610bb17535d1629db586f6729005f1594b0d5e1"
+                  assert verdict["source_lock"]["unmodified_source"]["commit"]==expected_source
+                  with p.open() as f:
+                      reader=csv.DictReader(f);fields=reader.fieldnames;rows=list(reader)
+                  assert len(rows)==64 and len({r["uuid"] for r in rows})==64
+                  assert all(int(r["requests"])==int(r["admitted"])+int(r["denied"]) for r in rows)
+                  blocked=[r for r in rows if int(r["requests"])>0 and int(r["admitted"])==0]
+                  print("ACTOR_CENSUS",json.dumps(dict(order=order,arm=arm,source=expected_source,fixture=FIXTURE,
+                         identity_sha=sha(p),fields=fields,total_requests=sum(int(r["requests"]) for r in rows),
+                         total_denials=sum(int(r["denied"]) for r in rows),never_admitted=blocked,
+                         no_request_slots=[int(r["slot"]) for r in rows if int(r["requests"])==0],
+                         request_frame_fields_available=any("first_request" in x or "last_request" in x for x in fields),
+                         actor_frame_fields=next(csv.reader((p.parent/"w11-actors.csv").open())))),flush=True)
+                  assert sorted(int(r["slot"]) for r in blocked)==sorted(verdict["ascent_diagnostics"]["never_admitted_slots"])
+          PY
+      - name: Disassemble actual pinned named Minecraft classes from Loom classpath
+        env:
+          NATIVE_CLASSPATH_FILE: ${{ runner.temp }}/native-classpath.txt
+        run: |
+          set -euo pipefail
+          git diff --exit-code 1fc9422ed8a728f9e664d9d169e04f0ffc56e770 HEAD -- src/main build.gradle gradle.properties settings.gradle gradle gradlew
+          cat > "$RUNNER_TEMP/native-classpath.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              rootProject.tasks.register("writeNativeBytecodeClasspath") {
+                  doLast {
+                      new File(System.getenv("NATIVE_CLASSPATH_FILE")).text = rootProject.sourceSets.main.compileClasspath.asPath
+                  }
+              }
+          }
+          GRADLE
+          chmod +x gradlew
+          ./gradlew -I "$RUNNER_TEMP/native-classpath.gradle" writeNativeBytecodeClasspath --no-daemon --console=plain
+          test -s "$NATIVE_CLASSPATH_FILE"
+          cp=$(cat "$NATIVE_CLASSPATH_FILE")
+          for class in net.minecraft.util.shape.SimpleVoxelShape net.minecraft.util.shape.VoxelShape net.minecraft.util.shape.FractionalDoubleList net.minecraft.util.shape.VoxelSet net.minecraft.entity.ai.pathing.LandPathNodeMaker; do
+            short=${class##*.}
+            javap -classpath "$cp" -sysinfo -p -c -s "$class" > "evidence/$short.javap.txt"
+          done
+          cat evidence/SimpleVoxelShape.javap.txt evidence/FractionalDoubleList.javap.txt
+          grep -A 26 -E ' (getPointPosition|getMax|getMin)\(' evidence/VoxelShape.javap.txt
+          grep -A 30 -E ' getSize\(' evidence/VoxelSet.javap.txt
+          grep -A 35 -E ' getFeetY\(' evidence/LandPathNodeMaker.javap.txt
+          sha256sum evidence/*.javap.txt
+          echo PINNED_NATIVE_VOXEL_BYTECODE_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retained-actor-census-native-voxel-bytecode
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
