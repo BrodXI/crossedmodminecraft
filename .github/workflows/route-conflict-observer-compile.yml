@@ -1,0 +1,25 @@
+name: Exact route conflict observer compile-only
+on:
+  push:
+    branches: [diag/nomad-exact-route-conflict-20261210]
+permissions:
+  contents: read
+jobs:
+  compile-observer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify immutable source and stage exact decision receipts
+        run: python3 tools/cloud64/stage_w11_route_conflict.py --compile-stage
+      - name: Compile isolated diagnostic only (no physical simulation)
+        run: bash gradlew compileJava --no-daemon --max-workers=2 --console=plain
+      - name: Explicit diagnostic scope
+        run: echo "Diagnostic compilation only; no original workload or playable artifact."
