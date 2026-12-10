@@ -7290,17 +7290,18 @@ public final class CrossedTraversalGoal extends Goal {
 		this.cadenceObservedTargetRevision = revision;
 
 		if (this.cadenceProbeObjective == null || now >= this.nextProbeAt) { return false; }
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (!this.mob.getBlockPos().equals(this.cadenceProbeStand)
+				|| live != null && !live.isFinished()) {
+			// A path may have been installed after the observation. Do not
+			// change its schedule, even on a turn, outside the blocked scope.
+			this.cadenceProbeObjective = null;
+			return false;
+		}
 		if (!sameCadenceAuthority(this.cadenceProbeObjective, next)
 				|| abrupt || this.cadenceProbeObjective.position().getY() != next.position().getY()
 				|| position.squaredDistanceTo(this.cadenceProbeTargetPosition) > 16.0D) {
 			this.nextProbeAt = 0L;
-			this.cadenceProbeObjective = null;
-			return false;
-		}
-		Path live = this.mob.getNavigation().getCurrentPath();
-		if (!this.mob.getBlockPos().equals(this.cadenceProbeStand)
-				|| live != null && !live.isFinished()) {
-			// Moving/owned unfinished routes retain their original selection logic.
 			this.cadenceProbeObjective = null;
 			return false;
 		}
