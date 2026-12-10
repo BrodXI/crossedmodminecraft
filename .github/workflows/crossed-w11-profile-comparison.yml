@@ -1,0 +1,47 @@
+name: Crossed W11 retained profile comparison
+on:
+  push:
+    branches: [diag/nomad-w11-transition-20261209]
+    paths: ['tools/cloud64/W11ProfileSummary.java', 'tools/cloud64/profile_retained_w11.py', '.github/workflows/crossed-w11-profile-comparison.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: 47571241437
+          github-token: ${{ github.token }}
+          name: crossed-resume-w11-4
+          path: evidence/control
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: 48443972582
+          github-token: ${{ github.token }}
+          name: crossed-w11-decision-trace
+          path: evidence/trace
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: 48445641336
+          github-token: ${{ github.token }}
+          name: crossed-resume-w11-5
+          path: evidence/integrated
+      - name: Stream verified measured-window profiles
+        run: |
+          python3 -u tools/cloud64/profile_retained_w11.py evidence/control 0fac3cbd37577f1d74f8987e81d87425d6adda22 control
+          python3 -u tools/cloud64/profile_retained_w11.py evidence/trace 7e51d31591a6b3e537be37c81dd3d9cfb18876b9 diagnostic
+          python3 -u tools/cloud64/profile_retained_w11.py evidence/integrated 04d5bf6efcddb4c58addeb314c8b33edca32866c integrated
