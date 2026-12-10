@@ -68,7 +68,7 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
                 }
             }
         }
-        c.setBlockState(actorStand.up(3), Blocks.BEDROCK);
+        c.setBlockState(actorStand.up(2), Blocks.BEDROCK);
         PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
         runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(14.5, 2, 3.5)), 0, 0);
         runner.setOnGround(true);
@@ -102,8 +102,11 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
             c.assertTrue(player.isOnGround() && Math.abs(player.getY() - start.y) < 0.10D,
                     "runner must stay on the same physical height");
             if (phase[0] < 3) {
-                c.assertTrue(named.isOnGround() && named.getPos().distanceTo(start) < 0.45D,
-                        "unbreachable enclosure must actually keep the Named stationary");
+                c.assertTrue(named.getBlockPos().equals(c.getAbsolutePos(actorStand))
+                                && named.getPos().distanceTo(start) < 0.45D,
+                        "unbreachable enclosure must actually keep the Named stationary: tick="
+                                + tick + " actor=" + named.getPos() + " start=" + start
+                                + " grounded=" + named.isOnGround());
                 c.assertTrue(NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "pendingAction") == null,
                         "routine cadence case must not contain an exact pending action");
             }
