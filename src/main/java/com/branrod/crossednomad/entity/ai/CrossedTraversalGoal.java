@@ -1439,7 +1439,8 @@ public final class CrossedTraversalGoal extends Goal {
 					}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-							this.mob, next.position(), next.token())) {
+							this.mob, next.position(), next.token())
+					&& !independentCertifiedFrontWallAction(frontWallPlan, next, now)) {
 				// Annotate the same actual admitted result; never add an admission or search.
 				if (this.p43GameTestTelemetryEnabled && frontWallPlan != null) {
 					for (int i = this.p43GameTestEvents.size() - 1; i >= 0; i--) {
@@ -2750,6 +2751,26 @@ public final class CrossedTraversalGoal extends Goal {
 				!plan.start().equals(action.sourcePos()));
 		this.frontWallStairObservedTarget = this.objective.position();
 		this.frontWallStairObservedAt = now;
+	}
+
+	/** Only a fresh, confirmed, physically local front-wall stair proof may
+	 * replace a source-based broad yield with the exact action conflict test.
+	 * The original planTerrain path still owns atomic reservation and execution. */
+	private boolean independentCertifiedFrontWallAction(TerrainPlan plan, TraversalObjective next, long now) {
+		if (plan == null || this.pendingAction != null || this.lastFreshProbeAt != now
+				|| !this.escalation.isConfirmed() || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !plan.objective().equals(next.position()) || !this.mob.isOnGround()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !plan.start().equals(this.mob.getBlockPos()) || stairSide(plan) == null) { return false; }
+		TerrainAction action = firstMutation(plan);
+		return action != null && action.type() == ActionType.PLACE_STEP
+				&& plan.start().equals(action.sourcePos())
+				&& CrossedTerrainCoordinator.independentCertifiedStairStep(this.mob, action.sourcePos(),
+						action.blockPos(), action.standPos(), next.position(), next.token());
 	}
 
 	private void planTerrain(ServerWorld world, long now) {
