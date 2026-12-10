@@ -919,6 +919,155 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /**
+     * Corner-specific arbitration witness, not a replay ban. The remnant is
+     * initial real terrain, not work attributed to the new actor. A RED
+     * requires a real same-tick admitted full front-wall certificate AND
+     * a separately committed standalone downward replay with a lower
+     * physical landing. A fall alone or a missing certificate is not RED.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_corner_replay_upward_alternative",
+            tickLimit = 360, required = true)
+    public void namedCornerReplayDoesNotDiscardAdmittedFullUpwardAlternative(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 10; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        // Side boundary is open, as at the observed W11 x18/z-15
+        // corner. The earlier tread is inward; do not assume that a
+        // staircase reversal through that tread's headroom is legal.
+        for (int x = 8; x <= 30; x++) for (int z = 3; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.STONE);
+        BlockPos first = new BlockPos(7, 2, 4), second = new BlockPos(7, 3, 3);
+        c.setBlockState(first, Blocks.COBBLESTONE);
+        c.setBlockState(second, Blocks.COBBLESTONE);
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(25.5, 9, 10.5)), 0, 0);
+        runner.setInvulnerable(true);
+        runner.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawn(c, second.up(), runner);
+        actor.refreshPositionAndAngles(c.getAbsolute(new Vec3d(7.467006976144194, 4, 3.142149286278835)), -90, 0);
+        actor.setOnGround(true);
+        actor.addCommandTag("crossed_nomad.terrain_debug");
+        UUID actorId = actor.getUuid(), targetId = runner.getUuid();
+        int material = actor.getBuildBlocksAvailable();
+        BlockPos initialStand = c.getAbsolutePos(second.up());
+        var goal = actor.getTraversalGoal();
+        goal.p43EnableGameTestEvents();
+        c.assertTrue(actor.getBlockPos().equals(initialStand) && actor.isOnGround()
+                && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, actor)
+                && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, actor),
+                "CORNER_REPLAY_FIXTURE_INVALID: no real initial supported second rise");
+        Vec3d[] previous = {actor.getPos(), runner.getPos()};
+        boolean[] previousGround = {true}, previousReplay = {false};
+        int[] proofCount = {0}, replayCount = {0}, competingAt = {-1};
+        BlockPos[] descentLaunch = {null}, descentLanding = {null}, decisionTarget = {null};
+        double[] travel = {0};
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            c.assertTrue(actor.isAlive() && actor.getUuid().equals(actorId)
+                    && runner.isAlive() && runner.getUuid().equals(targetId)
+                    && actor.getTarget() == runner && runner.isOnGround()
+                    && actor.getPos().distanceTo(previous[0]) <= 1.15
+                    && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c, actor),
+                    "CORNER_REPLAY_FIXTURE_INVALID: physical actor or target continuity lost");
+            c.assertTrue(c.getWorld().getBlockState(c.getAbsolutePos(first)).isOf(Blocks.COBBLESTONE)
+                    && c.getWorld().getBlockState(c.getAbsolutePos(second)).isOf(Blocks.COBBLESTONE),
+                    "initial remnant must remain unchanged");
+            boolean admittedProof = false;
+            long freshAt = (Long) NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "lastFreshProbeAt");
+            for (var e : goal.p43DrainGameTestEvents()) {
+                if ("RESULT".equals(e.get("type")) && "FRONT_WALL".equals(e.get("site"))
+                        && ((Number)e.get("expandedNodes")).longValue() >= 0) {
+                    proofCount[0]++;
+                    if (((Number)e.get("serverTick")).longValue() == freshAt) admittedProof = true;
+                    CrossedNomad.LOGGER.info("CORNER_REPLAY_CERT tick={} event={} actor={} runner={}",
+                            tick, e, actor.getPos(), runner.getPos());
+                }
+            }
+            Object replay = NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "parkourReplay");
+            Object link = cornerReplayRead(replay, "activeLink", true);
+            boolean replayActive = Boolean.TRUE.equals(cornerReplayRead(replay, "isActive", true));
+            Object commitment = NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "parkourRoute");
+            List<?> hops = (List<?>) cornerReplayRead(commitment, "hops", false);
+            BlockPos predicted = (BlockPos) cornerReplayRead(commitment, "plannedTarget", false);
+            BlockPos frontWitness = (BlockPos) NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "frontWallWitnessStand");
+            var objective = (com.branrod.crossednomad.entity.ai.TraversalObjective)
+                    NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "objective");
+            if (replayActive && !previousReplay[0] && link != null) {
+                replayCount[0]++;
+                BlockPos launch = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(link, "launch");
+                BlockPos landing = NamedCrewBuiltStepHeightRetentionGameTests.actionPos(link, "landing");
+                boolean autonomous = Boolean.TRUE.equals(NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "activeParkourAutonomous"));
+                CrossedNomad.LOGGER.info("CORNER_REPLAY_CHOICE tick={} launch={} landing={} predicted={} live={} hops={} auto={} proof={} witness={} state={}",
+                        tick, launch, landing, predicted, runner.getBlockPos(), hops, autonomous,
+                        admittedProof, frontWitness, goal.getDebugStateKey());
+                if (competingAt[0] < 0 && autonomous && hops.size() == 1 && admittedProof
+                        && previousGround[0] && BlockPos.ofFloored(previous[0]).equals(initialStand)
+                        && initialStand.equals(frontWitness) && initialStand.equals(launch)
+                        && landing.getY() < launch.getY()
+                        && predicted != null && predicted.getY() >= launch.getY()
+                        && objective != null && objective.target() == runner
+                        && runner.getBlockPos().equals(objective.position())
+                        && runner.getBlockY() > launch.getY()
+                        && actor.getBuildBlocksAvailable() == material
+                        && NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "pendingAction") == null
+                        && NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "constructionContinuationStand") == null
+                        && NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "v3Route") == null) {
+                    competingAt[0] = tick;
+                    descentLaunch[0] = launch;
+                    descentLanding[0] = landing;
+                    decisionTarget[0] = runner.getBlockPos().toImmutable();
+                }
+            }
+            if (competingAt[0] >= 0 && tick > competingAt[0] && actor.isOnGround()
+                    && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, actor)
+                    && actor.getBlockPos().equals(descentLanding[0])
+                    && actor.getY() < descentLaunch[0].getY() - .1
+                    && actor.getBuildBlocksAvailable() == material
+                    && runner.getBlockPos().getSquaredDistance(decisionTarget[0]) <= 49
+                    && runner.getBlockY() == decisionTarget[0].getY()) {
+                c.throwGameTestException("CORNER_REPLAY_RED: same-tick admitted full upward proof lost to "
+                        + "standalone lower replay; selected=" + competingAt[0] + " touchdown=" + tick
+                        + " launch=" + descentLaunch[0] + " landing=" + descentLanding[0]);
+            }
+            if (competingAt[0] < 0 && proofCount[0] > 0 && actor.isOnGround()
+                    && actor.getY() >= initialStand.getY() + .9
+                    && c.getWorld().getBlockState(actor.getBlockPos().down()).isOf(Blocks.COBBLESTONE)
+                    && actor.getBuildBlocksAvailable() < material && travel[0] >= .5) {
+                CrossedNomad.LOGGER.info("CORNER_REPLAY_PASS tick={} realUpper={} proofs={} replays={}",
+                        tick, actor.getPos(), proofCount[0], replayCount[0]);
+                actor.discard(); runner.discard(); c.complete(); return;
+            }
+            previous[0] = actor.getPos();
+            previousGround[0] = actor.isOnGround();
+            previousReplay[0] = replayActive;
+            runner.move(MovementType.SELF, new Vec3d(tick % 20 < 10 ? .28D : -.28D, -.08D, 0));
+            travel[0] += runner.getPos().distanceTo(previous[1]);
+            previous[1] = runner.getPos();
+            if (tick % 10 == 0) CrossedNomad.LOGGER.info(
+                    "CORNER_REPLAY_TRACE tick={} actor={} runner={} proofs={} replays={} competing={} state={}",
+                    tick, actor.getPos(), runner.getPos(), proofCount[0], replayCount[0],
+                    competingAt[0], goal.getDebugStateKey());
+            if (tick >= 320) c.throwGameTestException("CORNER_REPLAY_FIXTURE_INVALID: no qualified "
+                    + "competing full certificate/lower touchdown or paid upward continuation; proofs="
+                    + proofCount[0] + " replays=" + replayCount[0] + " competingAt=" + competingAt[0]);
+        });
+    }
+
+    private static Object cornerReplayRead(Object owner, String name, boolean method) {
+        try {
+            if (method) {
+                var m = owner.getClass().getDeclaredMethod(name);
+                m.setAccessible(true);
+                return m.invoke(owner);
+            }
+            var f = owner.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(owner);
+        } catch (ReflectiveOperationException ex) { throw new AssertionError(ex); }
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
