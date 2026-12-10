@@ -36,6 +36,26 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
 
     @GameTest(templateName = ARENA, batchId = "w11_lower_ring_paid_ascent", tickLimit = 730, required = true)
     public void namedRecoverFromSpentLowerRingWithPaidSupportedUpperPursuit(TestContext c) {
+        runLowerRing(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_blocked_clock_excludes_usable_partial",
+            tickLimit = 730, required = true)
+    public void usablePhysicalPartialCannotArmBlockedProbeClock(TestContext c) {
+        runLowerRing(c, true);
+    }
+
+    private static boolean blockedClockArmed(NamedCrewCrossedEntity mob) {
+        try {
+            var field = mob.getTraversalGoal().getClass().getDeclaredField("cadenceProbeObjective");
+            field.setAccessible(true);
+            return field.get(mob.getTraversalGoal()) != null;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("blocked clock observation unavailable", e);
+        }
+    }
+
+    private void runLowerRing(TestContext c, boolean checkBlockedClock) {
         // The test template is large enough for the existing P43 30-block arena.
         // Use a bounded real plateau, fully filled so there is no fabricated
         // partial, injected mutation or invisible collision.
@@ -91,6 +111,22 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 c.assertTrue(!c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(0.015))
                                 .iterator().hasNext(), "Named intersects solid geometry: " + i);
                 previous[i] = mob.getPos();
+                if (checkBlockedClock && mob.getTraversalGoal().getFreshProbeCount() > 0
+                        && mob.getTraversalGoal().getDebugStateKey().contains("|probe=USABLE|")) {
+                    c.assertTrue(!blockedClockArmed(mob),
+                            "W11_CADENCE_SCOPE_RED: usable native result armed blocked clock tick="
+                                    + tick + " actor=" + i + " pos=" + mob.getPos());
+                    if (i == 2 && mob.getNavigation().getCurrentPath() != null
+                            && !mob.getNavigation().getCurrentPath().reachesTarget()
+                            && !mob.getNavigation().getCurrentPath().isFinished()
+                            && tick >= 8) {
+                        CrossedNomad.LOGGER.info("W11_CADENCE_SCOPE_PASS tick={} actor={} actualPartial=true", tick, i);
+                        for (var member : crew) member.discard();
+                        player.discard();
+                        c.complete();
+                        return;
+                    }
+                }
                 if (mob.getBlockPos().getY() == c.getAbsolutePos(new BlockPos(1, 2, 1)).getY()
                         && mob.getBlockPos().getX() >= c.getAbsolutePos(new BlockPos(8, 2, 1)).getX()
                         && mob.getBlockPos().getZ() <= c.getAbsolutePos(new BlockPos(8, 2, 3)).getZ()) {
