@@ -1,0 +1,58 @@
+name: Pinned native direction iterator loop bytecode
+on:
+  push:
+    branches: [diag/nomad-native-enum-iterator-retained-20261210]
+    paths: ['.github/workflows/native-direction-loop-bytecode.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Inspect pinned native direction array and original successor loops
+        env:
+          NATIVE_CLASSPATH_FILE: ${{ runner.temp }}/native-classpath.txt
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          cat > "$RUNNER_TEMP/native-classpath.gradle" <<'GRADLE'
+          gradle.projectsEvaluated {
+              rootProject.tasks.register("writeNativeBytecodeClasspath") {
+                  doLast {
+                      new File(System.getenv("NATIVE_CLASSPATH_FILE")).text = rootProject.sourceSets.main.compileClasspath.asPath
+                  }
+              }
+          }
+          GRADLE
+          chmod +x gradlew
+          ./gradlew -I "$RUNNER_TEMP/native-classpath.gradle" writeNativeBytecodeClasspath --no-daemon --console=plain
+          test -s "$NATIVE_CLASSPATH_FILE"
+          cp=$(cat "$NATIVE_CLASSPATH_FILE")
+          javap -classpath "$cp" -sysinfo -p -c -s 'net.minecraft.util.math.Direction$Type' > evidence/DirectionType.javap.txt
+          javap -classpath "$cp" -sysinfo -p -c -s net.minecraft.entity.ai.pathing.LandPathNodeMaker > evidence/LandPathNodeMaker.javap.txt
+          cat evidence/DirectionType.javap.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          a=Path("evidence/LandPathNodeMaker.javap.txt").read_text().splitlines()
+          i=next(i for i,s in enumerate(a) if s.startswith("  public int getSuccessors("))
+          end=next(i for i in range(i+1,len(a)) if a[i].startswith("  ") and not a[i].startswith("    "))
+          print("\n".join(a[i:end]))
+          PY
+          sha256sum evidence/*.javap.txt
+          echo PINNED_NATIVE_DIRECTION_LOOPS_OK
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pinned-native-direction-loop-bytecode
+          path: evidence/
+          retention-days: 7
