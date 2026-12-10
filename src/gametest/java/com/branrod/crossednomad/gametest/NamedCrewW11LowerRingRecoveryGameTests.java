@@ -467,6 +467,69 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         }
     }
 
+    @GameTest(templateName = ARENA, batchId = "w11_native_registry_provider_equivalence",
+            tickLimit = 100, required = true)
+    @SuppressWarnings("unchecked")
+    public void nativePathRegistryFastPathPreservesLiveProviders(TestContext c) throws Exception {
+        // A new isolated corridor; no registration survives this synchronous
+        // observation, even if a test assertion fails.
+        for(int x=1;x<=16;x++) for(int z=1;z<=5;z++){
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for(int y=2;y<=5;y++) c.setBlockState(new BlockPos(x,y,z),
+                    z==3&&x>=2&&x<=15?Blocks.AIR:Blocks.BEDROCK);
+        }
+        var block=Blocks.SHORT_GRASS;
+        BlockPos plant=c.getAbsolutePos(new BlockPos(8,2,3));
+        c.setBlockState(new BlockPos(8,2,3),block);
+        PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(13.5,2,3.5)),0,0);
+        runner.setOnGround(true);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(3,2,3),runner);
+        var registry=net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.class;
+        var field=registry.getDeclaredField("NODE_TYPES");
+        field.setAccessible(true);
+        var map=(java.util.Map<net.minecraft.block.Block,
+                net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.PathNodeTypeProvider>)field.get(null);
+        var original=map.get(block);
+        try {
+            if(original!=null)throw new IllegalStateException("unexpected preexisting short-grass provider in isolated fixture");
+            c.assertTrue(net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.getPathNodeTypeProvider(block)==null,
+                    "absent provider must remain absent");
+            Path before=com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob,runner,1);
+            c.assertTrue(before!=null&&before.reachesTarget(),"real open native corridor must be reachable");
+            int[] calls={0,0};
+            net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.DynamicPathNodeTypeProvider dynamic=
+                    (state,world,pos,neighbor)->{
+                        if(pos.equals(plant))calls[neighbor?1:0]++;
+                        return null; // exactly the original vanilla result, not a path override
+                    };
+            net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.registerDynamic(block,dynamic);
+            c.assertTrue(net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.getPathNodeTypeProvider(block)==dynamic,
+                    "dynamic registration must become immediately visible");
+            Path after=com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(mob,runner,1);
+            c.assertTrue(after!=null&&after.reachesTarget()&&after.getLength()==before.getLength(),
+                    "null custom result must preserve actual native route");
+            for(int i=0;i<before.getLength();i++){
+                c.assertTrue(before.getNode(i).getBlockPos().equals(after.getNode(i).getBlockPos()),
+                        "native waypoint mismatch at "+i);
+            }
+            c.assertTrue(calls[0]+calls[1]>0,"actual native search must invoke the registered dynamic provider");
+            net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.register(block,
+                    (state,neighbor)->neighbor?PathNodeType.DANGER_OTHER:PathNodeType.DAMAGE_OTHER);
+            c.assertTrue(net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.getPathNodeType(
+                    c.getWorld().getBlockState(plant),c.getWorld(),plant,false)==PathNodeType.DAMAGE_OTHER
+                    &&net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.getPathNodeType(
+                    c.getWorld().getBlockState(plant),c.getWorld(),plant,true)==PathNodeType.DANGER_OTHER,
+                    "provider replacement and direct/neighbor distinction must remain live");
+            CrossedNomad.LOGGER.info("NATIVE_REGISTRY_EQUIVALENCE nodes={} dynamicDirect={} dynamicNeighbor={} providers={}",
+                    before.getLength(),calls[0],calls[1],map.size());
+        }finally{
+            if(original==null)map.remove(block);else map.put(block,original);
+            mob.discard();runner.discard();
+        }
+        c.complete();
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {

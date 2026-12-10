@@ -5,6 +5,7 @@
 	"mixins": [
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
+		"FabricLandPathRegistryLookupMixin",
 		"MoveControlAccessor",
 		"ServerWorldParkourTerrainRevisionMixin",
 		"VillagerEntityMixin"
