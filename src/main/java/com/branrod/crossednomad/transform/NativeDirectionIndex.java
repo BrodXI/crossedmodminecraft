@@ -47,6 +47,51 @@ public final class NativeDirectionIndex implements Opcodes {
                 &&call(c.get(2),INVOKESTATIC,"com/google/common/collect/Iterators","forArray",
                     "([Ljava/lang/Object;)Lcom/google/common/collect/UnmodifiableIterator;",false)&&c.get(3).getOpcode()==ARETURN;
     }
+    // The pinned Guava iterator delegates to a zero-offset, full-array
+    // ArrayItr. Validate its actual bytecode before changing the native caller.
+    public static boolean guavaMatches(ClassNode factory,ClassNode arrayItr,ClassNode indexed){
+        String root="com/google/common/collect/", arrayClass=root+"Iterators$ArrayItr", indexedClass=root+"AbstractIndexedListIterator";
+        if(!factory.name.equals(root+"Iterators")||!arrayItr.name.equals(arrayClass)
+                ||!indexed.name.equals(indexedClass)||!indexedClass.equals(arrayItr.superName)
+                ||(arrayItr.access&ACC_FINAL)==0)return false;
+        MethodNode f=method(factory,"forArray","([Ljava/lang/Object;)L"+root+"UnmodifiableIterator;");
+        MethodNode range=method(factory,"forArray","([Ljava/lang/Object;III)L"+root+"UnmodifiableListIterator;");
+        MethodNode get=method(arrayItr,"get","(I)Ljava/lang/Object;");
+        MethodNode has=method(indexed,"hasNext","()Z");
+        MethodNode next=method(indexed,"next","()Ljava/lang/Object;");
+        if(f==null||range==null||get==null||has==null||next==null
+                ||!f.tryCatchBlocks.isEmpty()||!range.tryCatchBlocks.isEmpty()||!get.tryCatchBlocks.isEmpty()
+                ||!has.tryCatchBlocks.isEmpty()||!next.tryCatchBlocks.isEmpty()
+                ||(has.access&ACC_FINAL)==0||(next.access&ACC_FINAL)==0)return false;
+        var a=code(f);var g=code(get);var h=code(has);
+        if(a.size()!=7||!var(a.get(0),ALOAD,0)||a.get(1).getOpcode()!=ICONST_0
+                ||!var(a.get(2),ALOAD,0)||a.get(3).getOpcode()!=ARRAYLENGTH||a.get(4).getOpcode()!=ICONST_0
+                ||!call(a.get(5),INVOKESTATIC,factory.name,"forArray",range.desc,false)
+                ||a.get(6).getOpcode()!=ARETURN)return false;
+        if(g.size()!=8||!var(g.get(0),ALOAD,0)||!field(g.get(1),GETFIELD,arrayClass,"array","[Ljava/lang/Object;")
+                ||!var(g.get(2),ALOAD,0)||!field(g.get(3),GETFIELD,arrayClass,"offset","I")
+                ||!var(g.get(4),ILOAD,1)||g.get(5).getOpcode()!=IADD||g.get(6).getOpcode()!=AALOAD
+                ||g.get(7).getOpcode()!=ARETURN)return false;
+        if(h.size()!=9||!var(h.get(0),ALOAD,0)||!field(h.get(1),GETFIELD,indexedClass,"position","I")
+                ||!var(h.get(2),ALOAD,0)||!field(h.get(3),GETFIELD,indexedClass,"size","I")
+                ||!(h.get(4) instanceof JumpInsnNode exhausted)||exhausted.getOpcode()!=IF_ICMPGE
+                ||nextCode(exhausted.label)!=h.get(7)||h.get(5).getOpcode()!=ICONST_1
+                ||!(h.get(6) instanceof JumpInsnNode done)||done.getOpcode()!=GOTO||nextCode(done.label)!=h.get(8)
+                ||h.get(7).getOpcode()!=ICONST_0||h.get(8).getOpcode()!=IRETURN)return false;
+        var x=code(next);
+        if(x.size()!=17||!var(x.get(0),ALOAD,0)||!call(x.get(1),INVOKEVIRTUAL,indexedClass,"hasNext","()Z",false)
+                ||!(x.get(2) instanceof JumpInsnNode available)||available.getOpcode()!=IFNE
+                ||nextCode(available.label)!=x.get(7)
+                ||!(x.get(3) instanceof TypeInsnNode fail)||fail.getOpcode()!=NEW||!fail.desc.equals("java/util/NoSuchElementException")
+                ||x.get(4).getOpcode()!=DUP||!call(x.get(5),INVOKESPECIAL,"java/util/NoSuchElementException","<init>","()V",false)
+                ||x.get(6).getOpcode()!=ATHROW||!var(x.get(7),ALOAD,0)||!var(x.get(8),ALOAD,0)
+                ||x.get(9).getOpcode()!=DUP||!field(x.get(10),GETFIELD,indexedClass,"position","I")
+                ||x.get(11).getOpcode()!=DUP_X1||x.get(12).getOpcode()!=ICONST_1||x.get(13).getOpcode()!=IADD
+                ||!field(x.get(14),PUTFIELD,indexedClass,"position","I")
+                ||!call(x.get(15),INVOKEVIRTUAL,indexedClass,"get","(I)Ljava/lang/Object;",false)
+                ||x.get(16).getOpcode()!=ARETURN)return false;
+        return true;
+    }
     private record Loop(int start,int exit,JumpInsnNode branch,JumpInsnNode back){}
     public static boolean apply(ClassNode maker,ClassNode type,Names n){
         if(!maker.name.equals(n.maker)||!nativeTypeMatches(type,n))return false;
@@ -74,7 +119,7 @@ public final class NativeDirectionIndex implements Opcodes {
         if(loops.size()!=2||loops.get(0).exit!=loops.get(1).start)return false;
         Loop last=loops.get(1);
         if(last.exit+2!=c.size()||!var(c.get(last.exit),ILOAD,3)||c.get(last.exit+1).getOpcode()!=IRETURN)return false;
-        long local9=c.stream().filter(i->i instanceof VarInsnNode v&&v.var==9||i instanceof IincInsnNode v&&v.var==9).count();
+        long local9=c.stream().filter(i->i instanceof VarInsnNode v&&v.var==9||i instanceof IincInsnNode inc&&inc.var==9).count();
         if(local9!=6)return false;
         for(Loop loop:loops){
             // Ensure no extra control-flow entry into the replaced header,
