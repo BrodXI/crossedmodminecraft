@@ -19,7 +19,9 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKey;
+import net.minecraft.util.math.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -480,6 +482,46 @@ public final class CrossedTerrainCoordinator {
 				&& world.getEntity(route.owner()) instanceof Crossed owner
 				&& owner.isAlive() && owner.isOnGround()
 				&& owner.getBlockY() >= route.objective().getY() - 1;
+	}
+
+	/** A completed support is only a discovery hint, never a MOVE or mutation
+	 * lease. A follower must independently certify both parts of its route. */
+	public record CompletedStairTop(BlockPos support, BlockPos stand) {}
+
+	public static synchronized CompletedStairTop findCompletedStairTop(Crossed mob,
+			BlockPos objective, UUID token) {
+		if (!(mob.getWorld() instanceof ServerWorld world) || mob.getTarget() == null
+				|| token == null || objective.getY() - mob.getBlockY() < 2) { return null; }
+		cleanup(world);
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return null; }
+		CompletedStairTop best = null;
+		double bestDistance = Double.POSITIVE_INFINITY;
+		for (RouteLease route : state.routesNearAny(mob.getUuid(), mob.getBlockPos(), objective,
+				MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(mob.getUuid()) || !route.actionType().equals(COMPLETED_ACTION)
+					|| !routesShareObjective(route, objective, token)
+					|| route.objective().getY() != objective.getY()
+					|| !(world.getEntity(route.owner()) instanceof Crossed owner)
+					|| !owner.isAlive() || owner.getTarget() != mob.getTarget()
+					|| !owner.isOnGround() || owner.getBlockY() < objective.getY()) { continue; }
+			BlockPos support = route.actionBlock();
+			if (!route.committedCells().contains(support) || support.getY() + 2 != objective.getY()
+					|| !world.isChunkLoaded(new ChunkPos(support).toLong())
+					|| !world.getBlockState(support).isOf(Blocks.COBBLESTONE)) { continue; }
+			for (Direction face : Direction.Type.HORIZONTAL) {
+				BlockPos stand = support.up(2).offset(face);
+				if (!world.isChunkLoaded(new ChunkPos(stand).toLong())
+						|| !world.getBlockState(stand.down()).isSolidBlock(world, stand.down())
+						|| !world.getBlockState(stand).isAir() || !world.getBlockState(stand.up()).isAir()) { continue; }
+				double distance = stand.getSquaredDistance(objective);
+				if (distance >= support.up().getSquaredDistance(objective) || distance >= bestDistance) { continue; }
+				bestDistance = distance;
+				best = new CompletedStairTop(support.toImmutable(), stand.toImmutable());
+			}
+		}
+		return best;
 	}
 
 	/** Bounded server-side route state for diagnostics and regression failures. */

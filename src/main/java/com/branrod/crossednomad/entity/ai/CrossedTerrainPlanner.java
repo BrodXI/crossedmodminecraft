@@ -1336,6 +1336,39 @@ final class CrossedTerrainPlanner {
 		return Optional.empty();
 	}
 
+	/** Read-only natural crown proof for one actual completed stair exit.
+	 * The caller holds the normal planner slot; both deterministic axis
+	 * orderings share the original single-pass allowance. No virtual blocks,
+	 * generated paths, mutations, or additional native probes. */
+	static boolean certifyCompletedStairCrown(Crossed mob, BlockPos stand, BlockPos objective,
+			double goalRangeSquared) {
+		if (stand == null || objective == null || stand.getY() != objective.getY()) { return false; }
+		Capabilities caps = new Capabilities(false, false, false, false, BreakTier.NONE, false,
+				0, 0, mob.getMaximumPlannedDrop(), PressureSettings.getTerrainHorizontalPlanRadius(),
+				PressureSettings.getTerrainVerticalPlanRange(), PressureSettings.getTerrainMaxExpandedNodes(),
+				PressureSettings.getTerrainMaxActionsPerPlan(), Math.max(1.0D, goalRangeSquared), 1);
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		long dx = (long) objective.getX() - stand.getX(), dz = (long) objective.getZ() - stand.getZ();
+		if (exceedsManhattanHorizon(dx, dz, horizon)) { return false; }
+		WorldTerrainView terrain = new WorldTerrainView(mob, caps);
+		if (!terrain.isDiscreteStandValid(stand) || terrain.occupied(stand)) { return false; }
+		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
+		for (boolean xFirst : new boolean[] {true, false}) {
+			BlockPos cursor = stand;
+			if (isVirtualGoal(terrain, cursor, objective, caps, Set.of(), Set.of(), Set.of())) { return true; }
+			for (Direction direction : axisOrderedRoute(dx, dz, xFirst, horizon)) {
+				if (!work.tryConsume()) { return false; }
+				BlockPos next = cursor.offset(direction);
+				if (!terrain.isDiscreteStandValid(next) || !solidWallCell(terrain.cell(next.down()))
+						|| terrain.occupied(next) || !terrain.landTransitionClear(cursor, next,
+							Set.of(), Set.of(), Set.of())) { break; }
+				cursor = next;
+				if (isVirtualGoal(terrain, cursor, objective, caps, Set.of(), Set.of(), Set.of())) { return true; }
+			}
+		}
+		return false;
+	}
+
 	/** Read-only proof. Caller must hold a planner slot and separately admit fresh natural probes. */
 	static Optional<TerrainPlan> certifyFrontWallTopOut(
 			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
