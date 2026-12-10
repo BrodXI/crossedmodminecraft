@@ -525,6 +525,18 @@ public final class CrossedTraversalGoal extends Goal {
 		p43GameTestEvent(world, "RESULT", site, p43GameTestKey(site), snapshot,
 				actualMutation ? "ACTION" : "NO_ACTION",
 				result == null ? -1L : result.expandedNodes(), elapsedNanos);
+		// Diagnostic-only receipt of the actual selected mutation, not another planner call.
+		if ("FRONT_WALL".equals(site) && result != null) {
+			TerrainAction action = firstMutation(result);
+			if (action != null) {
+				Map<String, Object> receipt = new HashMap<>(this.p43GameTestEvents.getLast());
+				receipt.put("firstType", action.type().name());
+				receipt.put("firstSource", action.sourcePos().toShortString());
+				receipt.put("firstBlock", action.blockPos().toShortString());
+				receipt.put("firstStand", reservationStand(action).toShortString());
+				this.p43GameTestEvents.set(this.p43GameTestEvents.size() - 1, Map.copyOf(receipt));
+			}
+		}
 	}
 
 	@Override
@@ -1428,6 +1440,19 @@ public final class CrossedTraversalGoal extends Goal {
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
 							this.mob, next.position(), next.token())) {
+				// Annotate the same actual admitted result; never add an admission or search.
+				if (this.p43GameTestTelemetryEnabled && frontWallPlan != null) {
+					for (int i = this.p43GameTestEvents.size() - 1; i >= 0; i--) {
+						Map<String, Object> event = this.p43GameTestEvents.get(i);
+						if ("RESULT".equals(event.get("type")) && "FRONT_WALL".equals(event.get("site"))
+								&& Long.valueOf(world.getServer().getOverworld().getTime()).equals(event.get("serverTick"))) {
+							Map<String, Object> receipt = new HashMap<>(event);
+							receipt.put("sharedRouteYield", true);
+							this.p43GameTestEvents.set(i, Map.copyOf(receipt));
+							break;
+						}
+					}
+				}
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
