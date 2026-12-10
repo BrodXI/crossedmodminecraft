@@ -1,0 +1,81 @@
+name: Native provider cache matched baseline control
+on:
+  push:
+    branches: [diag/nomad-native-provider-control-20261210]
+    paths: ['.github/workflows/native-provider-cache-control.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      BASE: 1fc9422ed8a728f9e664d9d169e04f0ffc56e770
+      CANDIDATE: d610bb17535d1629db586f6729005f1594b0d5e1
+      TEST: src/gametest/java/com/branrod/crossednomad/gametest/NativeLandNodeCacheGameTests.java
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Same runner, exact production sources, identical physical control
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --exit-code "$BASE" HEAD -- src/main build.gradle gradle.properties settings.gradle gradle
+          git cat-file -e "$CANDIDATE^{commit}"
+          git worktree add --detach "$RUNNER_TEMP/native-candidate" "$CANDIDATE"
+          test "$(git -C "$RUNNER_TEMP/native-candidate" rev-parse HEAD)" = "$CANDIDATE"
+          cp "$TEST" "$RUNNER_TEMP/native-candidate/$TEST"
+          sha256sum "$TEST" "$RUNNER_TEMP/native-candidate/$TEST" | tee evidence/test-sha256.txt
+          cmp "$TEST" "$RUNNER_TEMP/native-candidate/$TEST"
+          for variant in base candidate; do
+            root="$GITHUB_WORKSPACE"
+            if [ "$variant" = candidate ]; then root="$RUNNER_TEMP/native-candidate"; fi
+            (
+              cd "$root"
+              python3 - <<'PY'
+          import json, pathlib
+          p=pathlib.Path("src/gametest/resources/fabric.mod.json")
+          d=json.loads(p.read_text())
+          d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NativeLandNodeCacheGameTests"]
+          p.write_text(json.dumps(d))
+          PY
+              chmod +x gradlew
+              export NATIVE_CACHE_CONTROL_VARIANT="$variant"
+              set +e
+              ./gradlew runGameTest --no-daemon --console=plain --stacktrace > "$GITHUB_WORKSPACE/evidence/$variant.log" 2>&1
+              result=$?
+              set -e
+              echo "$result" > "$GITHUB_WORKSPACE/evidence/$variant.exit"
+              echo "CONTROL_VARIANT=$variant SOURCE=$(git rev-parse HEAD) EXIT=$result"
+              grep -E 'NATIVE_(WORLD_CACHE|PROVIDER_ORIGINAL|CACHE_SUBCLASS|LAND_NODE_CACHE_HIT)|Fresh native search must consult|GAME TESTS COMPLETE|required tests failed|error:' "$GITHUB_WORKSPACE/evidence/$variant.log" | tail -50 || true
+            )
+          done
+          python3 - <<'PY'
+          from pathlib import Path
+          for v in ("base","candidate"):
+              log=Path(f"evidence/{v}.log").read_text()
+              assert "NATIVE_CACHE_SUBCLASS_OK hits=64 misses=3 reset=true" in log, v+" subclass control not proven"
+              assert f"NATIVE_PROVIDER_ORIGINAL_CONTROL variant={v} first=BLOCKED next=BLOCKED firstCalls=1 calls=1 misses=2 replacementRegistered=true" in log, v+" original failure not reproduced identically"
+              assert f"NATIVE_WORLD_CACHE_CONTROL_OK variant={v}" in log, v+" native world cache lifecycle not proved"
+              assert "contextWorldCacheIdentity=true activeSearchRetained=true" in log, v+" world cache identity or per-search retention missing"
+              assert "Fresh native search must consult replacement provider and observe changed classification: BLOCKED -> BLOCKED calls=1" in log, v+" original assertion failure missing"
+              assert "3 GAME TESTS COMPLETE" in log and "1 required tests failed" in log, v+" unexpected tests or failure count"
+              assert Path(f"evidence/{v}.exit").read_text().strip()!="0", v+" original failing assertion unexpectedly passed"
+              assert ("NATIVE_LAND_NODE_CACHE_HIT_APPLIED" in log)==(v=="candidate"), v+" transformation marker mismatch"
+          print("MATCHED_NATIVE_WORLD_CACHE_CONTROL_OK both exact sources reproduce original failure; only test-local native invalidation and fresh search restore dynamic provider; original assertion preserved")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-provider-cache-matched-control
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 7
