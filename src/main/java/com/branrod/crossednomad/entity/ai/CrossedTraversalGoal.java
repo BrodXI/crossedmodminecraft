@@ -7427,7 +7427,7 @@ public final class CrossedTraversalGoal extends Goal {
 		int minY = Math.min(actor.getY(), target.getY()), maxY = Math.max(actor.getY(), target.getY());
 		int minZ = Math.min(actor.getZ(), target.getZ()), maxZ = Math.max(actor.getZ(), target.getZ());
 		for (int i = live.getCurrentNodeIndex(); i < live.getLength(); i++) {
-			PathNode node = live.getNode(i);
+			var node = live.getNode(i);
 			if (node.y != actor.getY()) { return; }
 			minX = Math.min(minX,node.x); maxX = Math.max(maxX,node.x);
 			minZ = Math.min(minZ,node.z); maxZ = Math.max(maxZ,node.z);
