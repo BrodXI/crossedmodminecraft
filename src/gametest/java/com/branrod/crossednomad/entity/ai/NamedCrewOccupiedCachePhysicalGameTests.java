@@ -49,6 +49,146 @@ public final class NamedCrewOccupiedCachePhysicalGameTests implements FabricGame
         }
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_planner_sweep_native_equivalence",
+            tickLimit = 40, required = true)
+    public void indexedSweepsMatchNativeRealShapeAndOverlayOrder(TestContext c) {
+        flat(c);
+        NamedCrewCrossedEntity actor = actor(c, new BlockPos(3, 2, 6));
+        BlockPos feet = c.getAbsolutePos(new BlockPos(7, 2, 6));
+        BlockPos first = c.getAbsolutePos(new BlockPos(7, 2, 6));
+        BlockPos solid = c.getAbsolutePos(new BlockPos(8, 3, 7));
+        BlockPos fluid = c.getAbsolutePos(new BlockPos(9, 3, 7));
+        c.setBlockState(new BlockPos(8, 3, 7), Blocks.STONE);
+        c.setBlockState(new BlockPos(9, 3, 7), Blocks.WATER);
+        c.setBlockState(new BlockPos(7, 2, 6), Blocks.OAK_TRAPDOOR.getDefaultState()
+                .with(net.minecraft.state.property.Properties.OPEN, false));
+        net.minecraft.util.math.Box wide = new net.minecraft.util.math.Box(
+                first.getX() + 0.25, first.getY() + 0.001, first.getZ() + 0.25,
+                fluid.getX() + 0.75, fluid.getY() + 0.75, fluid.getZ() + 0.75);
+        double half = Math.max(0.1D, actor.getWidth() * 0.5D - 0.001D);
+        double height = Math.max(1.0D, actor.getHeight() - 0.002D);
+        net.minecraft.util.math.Box body = new net.minecraft.util.math.Box(
+                feet.getX() + 0.5D - half, feet.getY() + 0.001D, feet.getZ() + 0.5D - half,
+                feet.getX() + 0.5D + half, feet.getY() + height, feet.getZ() + 0.5D + half);
+        int cases = 0;
+        try {
+            Object actual = view(actor);
+            Method sweep = actual.getClass().getDeclaredMethod("virtualLandSweepClear",
+                    net.minecraft.util.math.Box.class, java.util.Set.class, java.util.Set.class, java.util.Set.class);
+            Method clear = actual.getClass().getDeclaredMethod("computeBodyClear",
+                    BlockPos.class, java.util.Set.class, java.util.Set.class, java.util.Set.class);
+            sweep.setAccessible(true);
+            clear.setAccessible(true);
+            // Each case has explicit genuine world and overlay effects, including
+            // precedence of broken over placed and virtual open vs closed shape.
+            cases += compareSweep(c, actual, sweep, wide, null, false,
+                    java.util.Set.of(), java.util.Set.of(), java.util.Set.of(), false);
+            cases += compareSweep(c, actual, sweep, wide, null, false,
+                    java.util.Set.of(first.asLong()), java.util.Set.of(first.asLong(), solid.asLong()),
+                    java.util.Set.of(), false); // fluid still rejects after earlier broken cells
+            cases += compareSweep(c, actual, sweep, wide, null, false,
+                    java.util.Set.of(first.asLong()), java.util.Set.of(first.asLong(), solid.asLong(), fluid.asLong()),
+                    java.util.Set.of(), true);
+            cases += compareSweep(c, actual, sweep, wide, null, false,
+                    java.util.Set.of(first.east().asLong()), java.util.Set.of(first.asLong(), solid.asLong(), fluid.asLong()),
+                    java.util.Set.of(), false); // virtual full cube blocks
+            long floor = feet.down().asLong();
+            cases += compareSweep(c, actual, clear, body, feet, true,
+                    java.util.Set.of(floor), java.util.Set.of(), java.util.Set.of(), false);
+            cases += compareSweep(c, actual, clear, body, feet, true,
+                    java.util.Set.of(floor), java.util.Set.of(), java.util.Set.of(first.asLong()), true);
+            cases += compareSweep(c, actual, clear, body, feet, true,
+                    java.util.Set.of(floor, first.asLong()), java.util.Set.of(first.asLong()), java.util.Set.of(), true);
+            cases += compareSweep(c, actual, clear, body, feet, true,
+                    java.util.Set.of(floor, first.up().asLong()), java.util.Set.of(first.asLong()), java.util.Set.of(), false);
+            c.assertTrue(c.getWorld().getBlockState(first).isOf(Blocks.OAK_TRAPDOOR)
+                            && !c.getWorld().getBlockState(first).get(net.minecraft.state.property.Properties.OPEN)
+                            && c.getWorld().getBlockState(solid).isOf(Blocks.STONE)
+                            && c.getWorld().getBlockState(fluid).isOf(Blocks.WATER),
+                    "virtual overlays must not change real blocks");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Cannot compare real WorldTerrainView sweeps", e);
+        }
+        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                "PLANNER_SWEEP_NATIVE_EQUIVALENCE cases={} realOverlayOrder=true earlyExit=true", cases);
+        actor.discard();
+        c.complete();
+    }
+
+    private static int compareSweep(TestContext c, Object view, Method method,
+            net.minecraft.util.math.Box box, BlockPos feet, boolean body,
+            java.util.Set<Long> placed, java.util.Set<Long> broken, java.util.Set<Long> opened,
+            boolean expected) throws ReflectiveOperationException {
+        var nativeTrace = new java.util.ArrayList<String>();
+        var actualTrace = new java.util.ArrayList<String>();
+        var np = new TraceOverlay("P", placed, nativeTrace);
+        var nb = new TraceOverlay("B", broken, nativeTrace);
+        var no = new TraceOverlay("O", opened, nativeTrace);
+        var ap = new TraceOverlay("P", placed, actualTrace);
+        var ab = new TraceOverlay("B", broken, actualTrace);
+        var ao = new TraceOverlay("O", opened, actualTrace);
+        if (body) {
+            // The fixture deliberately uses virtual support, so native floor
+            // resolution short-circuits on the placed floor in both paths.
+            c.assertTrue(np.contains(feet.down().asLong()), "virtual floor witness missing");
+        }
+        boolean reference = nativeSweep(c, box, body, np, nb, no);
+        boolean actual = (boolean) method.invoke(view, body ? feet : box, ap, ab, ao);
+        c.assertTrue(reference == expected && actual == reference && actualTrace.equals(nativeTrace),
+                "native sweep mismatch body=" + body + " expected=" + expected + " native=" + reference
+                        + " actual=" + actual + " nativeTrace=" + nativeTrace + " actualTrace=" + actualTrace);
+        return 1;
+    }
+
+    private static boolean nativeSweep(TestContext c, net.minecraft.util.math.Box box, boolean body,
+            java.util.Set<Long> placed, java.util.Set<Long> broken, java.util.Set<Long> opened) {
+        BlockPos min = BlockPos.ofFloored(box.minX, box.minY, box.minZ);
+        BlockPos max = BlockPos.ofFloored(box.maxX - 0.0001D, box.maxY - 0.0001D, box.maxZ - 0.0001D);
+        for (BlockPos pos : BlockPos.iterate(min, max)) {
+            if (!body && !c.getWorld().isChunkLoaded(new net.minecraft.util.math.ChunkPos(pos).toLong())) {
+                return false;
+            }
+            long key = pos.asLong();
+            if (broken.contains(key)) continue;
+            net.minecraft.util.shape.VoxelShape shape;
+            if (placed.contains(key)) {
+                shape = net.minecraft.util.shape.VoxelShapes.fullCube();
+            } else {
+                var state = c.getWorld().getBlockState(pos);
+                if (!body && (!state.getFluidState().isEmpty() || CrossedTerrainGeometry.isHazardous(state))) {
+                    return false;
+                }
+                if (opened.contains(key) && state.contains(net.minecraft.state.property.Properties.OPEN)) {
+                    state = state.with(net.minecraft.state.property.Properties.OPEN, true);
+                }
+                shape = state.getCollisionShape(c.getWorld(), pos);
+            }
+            if (CrossedTerrainPlanner.intersectsTerrainShape(box, shape, pos)) return false;
+        }
+        return true;
+    }
+
+    private static final class TraceOverlay extends java.util.AbstractSet<Long> {
+        private final String kind;
+        private final java.util.Set<Long> values;
+        private final java.util.List<String> trace;
+        TraceOverlay(String kind, java.util.Set<Long> values, java.util.List<String> trace) {
+            this.kind = kind;
+            // A nonempty out-of-bounds sentinel preserves the ordinary Set
+            // contains callback even for an otherwise empty overlay.
+            var copy = new java.util.HashSet<>(values);
+            copy.add(Long.MIN_VALUE);
+            this.values = java.util.Set.copyOf(copy);
+            this.trace = trace;
+        }
+        @Override public int size() { return values.size(); }
+        @Override public java.util.Iterator<Long> iterator() { return values.iterator(); }
+        @Override public boolean contains(Object key) {
+            trace.add(kind + ":" + key);
+            return values.contains(key);
+        }
+    }
+
     @GameTest(templateName = ARENA, batchId = "p43_occupied_cache_real_entity",
             tickLimit = 40, required = true)
     public void cachesRealEmptyAndOccupiedBodiesOnlyWithinTheCurrentSearch(TestContext c) {
