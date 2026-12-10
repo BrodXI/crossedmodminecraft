@@ -40,7 +40,7 @@ METHOD = r'''
                         double h=mob.getHeight()-0.02D,r=mob.getWidth()*0.5D-0.01D;
                         double x=from.getX()+0.5D,z=from.getZ()+0.5D,y=Math.max(sy,ty)+0.01D;
                         var high=new net.minecraft.util.math.Box(x-r,y,z-r,x+r,y+h,z+r);
-                        var low=new net.minecraft.util.math.Box(x-r,sy+0.01D,z-r,x+r,sy+0.01D+h);
+                        var low=new net.minecraft.util.math.Box(x-r,sy+0.01D,z-r,x+r,sy+0.01D+h,z+r);
                         double dx=to.getX()-from.getX(),dz=to.getZ()-from.getZ();
                         var dest=new net.minecraft.util.math.Box(x+dx-r,ty+0.01D,z+dz-r,x+dx+r,ty+0.01D+h,z+dz+r);
                         if(world.getBlockCollisions(mob,high.stretch(dx,0,dz)).iterator().hasNext()
