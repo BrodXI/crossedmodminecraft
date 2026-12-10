@@ -3122,6 +3122,21 @@ final class CrossedTerrainPlanner {
 	}
 
 	/**
+	 * Matches the pinned BlockPos.iterate cursor: x advances fastest, then y,
+	 * then z. Index arithmetic is independent of any mutation by a collision
+	 * provider. Each sweep owns a fresh cursor and only sets it immediately
+	 * before visiting the next cell; early returns never advance it.
+	 */
+	static void setSweepCursor(BlockPos.Mutable cursor, int index, int width, int height,
+			int minX, int minY, int minZ) {
+		int x = index % width;
+		int quotient = index / width;
+		int y = quotient % height;
+		int z = quotient / height;
+		cursor.set(minX + x, minY + y, minZ + z);
+	}
+
+	/**
 	 * Exact equivalent of intersecting each translated collision-shape box.
 	 * Air and canonical full cubes avoid materializing the bounding-box list;
 	 * noncanonical and multipart shapes keep the original decomposition.
@@ -6338,7 +6353,16 @@ final class CrossedTerrainPlanner {
 					sweep.maxX - 0.0001D,
 					sweep.maxY - 0.0001D,
 					sweep.maxZ - 0.0001D);
-			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+			int minX = Math.min(minimum.getX(), maximum.getX());
+			int minY = Math.min(minimum.getY(), maximum.getY());
+			int minZ = Math.min(minimum.getZ(), maximum.getZ());
+			int width = Math.max(minimum.getX(), maximum.getX()) - minX + 1;
+			int height = Math.max(minimum.getY(), maximum.getY()) - minY + 1;
+			int depth = Math.max(minimum.getZ(), maximum.getZ()) - minZ + 1;
+			int volume = width * height * depth;
+			BlockPos.Mutable pos = new BlockPos.Mutable();
+			for (int index = 0; index != volume; index++) {
+				setSweepCursor(pos, index, width, height, minX, minY, minZ);
 				if (!isLoaded(pos)) {
 					return false;
 				}
@@ -6757,7 +6781,16 @@ final class CrossedTerrainPlanner {
 					body.maxX - 0.0001D,
 					body.maxY - 0.0001D,
 					body.maxZ - 0.0001D);
-			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+			int minX = Math.min(minimum.getX(), maximum.getX());
+			int minY = Math.min(minimum.getY(), maximum.getY());
+			int minZ = Math.min(minimum.getZ(), maximum.getZ());
+			int width = Math.max(minimum.getX(), maximum.getX()) - minX + 1;
+			int height = Math.max(minimum.getY(), maximum.getY()) - minY + 1;
+			int depth = Math.max(minimum.getZ(), maximum.getZ()) - minZ + 1;
+			int volume = width * height * depth;
+			BlockPos.Mutable pos = new BlockPos.Mutable();
+			for (int index = 0; index != volume; index++) {
+				setSweepCursor(pos, index, width, height, minX, minY, minZ);
 				long key = pos.asLong();
 				if (containsPacked(broken, key)) {
 					continue;
