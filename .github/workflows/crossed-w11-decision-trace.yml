@@ -1,0 +1,48 @@
+name: Crossed W11 physical decision trace
+on:
+  push:
+    branches: [diag/nomad-w11-transition-20261209]
+    paths: ['tools/cloud64/run_w11_diagnostic.py', '.github/workflows/crossed-w11-decision-trace.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CROSSED64_CANDIDATE: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact committed source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "SOURCE_EXACT_SHA=$(git rev-parse HEAD)"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check locked fixture, diagnostic anchors and existing tests
+        run: |
+          python3 tools/cloud64/run_w11.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          python3 -c "import sys; sys.path.insert(0, 'tools/cloud64'); import run_w11_diagnostic as d; d.patches()"
+      - name: Trace the unchanged physical W11 chase
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_w11_diagnostic.py
+      - name: Preserve trace, profile and raw physical evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-w11-decision-trace
+          path: |
+            build/cloud64/**
+            run/w11-decision-trace.tsv
+            run/logs/latest.log
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
