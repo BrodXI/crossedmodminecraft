@@ -1,0 +1,71 @@
+name: Retained native CPU overhead attribution
+on:
+  push:
+    branches: [diag/nomad-native-cpu-overhead-retained-20261210]
+    paths: ['.github/workflows/native-cpu-overhead-retained.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Extract exact retained CPU and callback attribution, no simulation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained/scalar retained/registry evidence
+          for kind in scalar registry; do
+            if [ "$kind" = scalar ]; then
+              id=16460862475; run=48656627044; head=50a8205b8df36242a195492c78f408c7c90ce8ba; digest=d6052677835bced44106121abe3569dc8664d76c42d7956a699ae62ce17a1340
+            else
+              id=16455419208; run=48648821378; head=5e0620a5a18f02f91a17590532c96e5c4e99040d; digest=359763110ec21e854434995d9c85ce66ab0bff27ec360c06c363d31f6c65b45b
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "evidence/$kind-artifact.json"
+            jq -e --argjson id "$id" --argjson run "$run" --arg head "$head" --arg digest "sha256:$digest" '.id==$id and .workflow_run.id==$run and .workflow_run.head_sha==$head and .digest==$digest and .expired==false' "evidence/$kind-artifact.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$kind.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$kind.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/$kind.zip" -d "retained/$kind"
+          done
+          python3 - <<'PY' | tee evidence/cpu-overhead-attribution.txt
+          from pathlib import Path
+          import hashlib,collections
+          expected={
+          "scalar":{"AB-control":"df4bfcb1ed94c933868fc43ffffa11a0706c05b1e5de302545a5d4feade324b6","AB-candidate":"db0e452b16e00df5d8cef77650e88a22a8317293cc5ad1f9a86fa5d22a45863c","BA-control":"5c30db7dfda31d4307b75c34bcbdbbe887d6e91a7ff6e9a2721e36a73a17c982","BA-candidate":"ade8d26077638f6f139cde5b6fdea288c1f1e3c4f75d4798033f169d35efdc1c"},
+          "registry":{"AB-control":"204b17bb61ff7a3e749ddef67c6c114a54f7ceca1cca940236aca4550e318ec4","AB-candidate":"55336cb829d1db682cbb5c023dbdcf67b99a402d716850e1c4eb8ff04f24f7bc","BA-control":"127857d9768890ba9b9fd040901c036c58df1f83d43c7a69efb2bbc85dc48621","BA-candidate":"8ccc998fafffe852393b5b14f22de8181aa77e0548a0c4bc479cbb038483623d"}}
+          for family,arms in expected.items():
+              for arm,digest in arms.items():
+                  paths=list(Path("retained",family).rglob(arm+".tsv"));assert len(paths)==1
+                  p=paths[0];assert hashlib.sha256(p.read_bytes()).hexdigest()==digest
+                  lines=p.read_text().splitlines()
+                  print("CPU_ARM",family,arm,next(l for l in lines if l.startswith("JFR_WINDOW ")),flush=True)
+                  for l in lines:
+                      if l.startswith(("LEAF\t","CATEGORY\t","FIRST_MOD_FRAME\t","ALLOCATION_FIRST_MOD_FRAME\t","CALLBACK_ALLOCATION_STACK\t")):
+                          print(l)
+                  weights=collections.Counter();count=collections.Counter();total=0
+                  for l in lines:
+                      a=l.split("\t")
+                      if a[0]!="TYPE_STACK":continue
+                      w=int(a[2]);total+=w
+                      if a[1].endswith("CallbackInfoReturnable"):
+                          print("CALLBACK_EXACT",l)
+                      stack=a[6].split(" <- ")
+                      owner=next((x for x in stack if x.startswith("com.branrod.crossednomad.")),"other")
+                      if "CrossedTerrainPlanner" in owner or "CrossedWorldModificationPolicy" in owner:
+                          weights[(a[1],owner)]+=w;count[(a[1],owner)]+=int(a[3])
+                  assert total==int(next(l for l in lines if l.startswith("JFR_WINDOW ")).split("allocation_weight=")[1].split()[0])
+                  for (typ,site),w in weights.most_common(15):
+                      print("PLANNER_ALLOCATION_SITE",typ,w,count[(typ,site)],site)
+          print("RETAINED_CPU_OVERHEAD_AUDIT_OK")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: retained-native-cpu-overhead-attribution
+          path: evidence/
+          retention-days: 7
