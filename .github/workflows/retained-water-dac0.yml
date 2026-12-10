@@ -1,0 +1,152 @@
+name: Retained integrated open bank physical and cadence audit
+on:
+  push:
+    branches: [diag/nomad-retained-water-dac0-20261210]
+    paths: ['.github/workflows/retained-water-dac0.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dac0a355e1128323507b886e3915e614bbe4b547
+          persist-credentials: false
+      - name: Verify archive and measure individual water handoffs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16466921313 > artifact.json
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16466921313/zip > retained.zip
+          python3 -u - <<'PY'
+          import collections,csv,hashlib,io,json,math,re,statistics,subprocess,zipfile
+          from pathlib import Path,PurePosixPath
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          emit=lambda name,obj:print(name,json.dumps(obj,sort_keys=True),flush=True)
+          commit='dac0a355e1128323507b886e3915e614bbe4b547'
+          digest='0e0b8f88fe0330e66dc7897effa2af89cfbaca4b320546398344a856e1c11705'
+          meta=json.loads(Path('artifact.json').read_text())
+          assert meta['id']==16466921313 and meta['workflow_run']['id']==48669291199 and meta['workflow_run']['head_sha']==commit and not meta['expired']
+          assert meta['digest']=='sha256:'+digest and sha(Path('retained.zip').read_bytes())==digest
+          assert subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()==commit
+          z=zipfile.ZipFile('retained.zip'); assert z.testzip() is None
+          def read(name):
+              hits=[n for n in z.namelist() if PurePosixPath(n).name==name]
+              assert len(hits)==1,(name,hits)
+              b=z.read(hits[0]); emit('MEMBER_HASH',dict(name=hits[0],sha256=sha(b),bytes=len(b)));return b
+          emit('ARCHIVE',dict(id=meta['id'],run=48669291199,commit=commit,digest=digest,members=z.namelist()))
+          v=json.loads(read('w11-verdict.json'))
+          assert v['fixture_qualified'] and v['shutdown_qualified']
+          assert v['source_lock']['unmodified_source']['commit']==commit
+          for n,h in v['raw_sha256'].items(): assert sha(read(n))==h,n
+          assert sha(read('server.jfr'))==v['jfr_sha256']
+          assert sha(Path('tools/cloud64/water64_open_bank_v2/fixture.py').read_bytes())=='e3504891e03a254fe19f046f30b8bcddaa39d0d53f7b6c6f72048b37cc8cee49'
+          def rows(n): return list(csv.DictReader(io.StringIO(read(n).decode())))
+          ticks=rows('w11-ticks.csv')[:480]; actors=rows('w11-actors.csv')[:480*64]; ids=rows('w11-identity.csv')
+          assert len(ticks)==480 and len(actors)==30720 and len(ids)==64
+          assert len({r['uuid'] for r in ids})==64
+          assert all(r['survival']=='true' and int(r['named_count'])==64 and int(r['bad_identity'])==0 and int(r['planner_admits'])<=4 and int(r['probe_units'])<=32 for r in ticks)
+          assert all(int(b['tick'])==int(a['tick'])+1 for a,b in zip(ticks,ticks[1:]))
+          pos=lambda r,p='':tuple(float(r[p+k]) for k in 'xyz')
+          wet=lambda r:r['wet']=='true'
+          swim=lambda r:r['swim']=='true'
+          shore=lambda r:not wet(r) and r['ground']=='true' and float(r['x'])>=50 and float(r['y'])>=76.9
+          runner=[pos(r,'player_') for r in ticks]
+          tracks=[[] for _ in ids]
+          for j,r in enumerate(actors):
+              f,i=divmod(j,64);assert int(r['slot'])==i and r['tick']==ticks[f]['tick']
+              assert abs(math.dist(pos(r),runner[f])-float(r['dist']))<1e-6
+              tracks[i].append(r)
+          entry=next(i for i,r in enumerate(ticks) if r['player_wet']=='true')
+          exit=next(i for i,r in enumerate(ticks) if i>entry and r['player_wet']=='false' and r['player_ground']=='true' and runner[i][0]>=50)
+          assert (entry,exit)==(23,142) and all(r['player_wet']=='false' for r in ticks[exit:])
+          lastwet=max(i for i,r in enumerate(ticks) if r['player_wet']=='true')
+          emit('RUNNER',dict(entry=entry,shore=exit,last_wet=lastwet,first_tick=int(ticks[0]['tick']),last_tick=int(ticks[-1]['tick']),wet_actor_pairs_after_shore=sum(wet(r) for tr in tracks for r in tr[exit:]),source_lock=v['source_lock']))
+          assert sum(wet(r) for tr in tracks for r in tr[exit:])==3726
+          # Verify exact identity accounting and recompute the full recorded window.
+          assert sorted(int(r['slot']) for r in ids)==list(range(64))
+          assert all(int(r['requests'])==int(r['admitted'])+int(r['denied']) for r in ids)
+          assert all(int(r['planner_admits'])>=0 and int(r['probe_units'])>=0 for r in ticks)
+          near6=sum(float(r['dist'])<=6 for r in actors)
+          near10=sum(float(r['dist'])<=10 for r in actors)
+          assert (near6,near10)==(9966,16284)
+          elapsed=int(ticks[-1]['elapsed_ns'])/1e9
+          work=[int(r['work_ns'])/1e6 for r in ticks]
+          heap=[int(r['heap_used']) for r in ticks]
+          alloc=[int(r['server_thread_alloc_bytes']) for r in ticks]
+          pct=lambda xs,q: sorted(xs)[min(len(xs)-1,max(0,math.ceil(q*len(xs))-1))]
+          emit('PERF_RAW',dict(elapsed_s=elapsed,tps=480/elapsed,mean_mspt=statistics.mean(work),median_mspt=statistics.median(work),p95_mspt_nearest_rank=pct(work,.95),p99_mspt_nearest_rank=pct(work,.99),heap_mean=statistics.mean(heap),heap_peak=max(heap),alloc_mean=statistics.mean(alloc),gc_count_delta=int(ticks[-1]['gc_count'])-int(ticks[0]['gc_count']),gc_ms_delta=int(ticks[-1]['gc_ms'])-int(ticks[0]['gc_ms']),gc_first={k:ticks[0][k] for k in ('gc_count','gc_ms')},gc_last={k:ticks[-1][k] for k in ('gc_count','gc_ms')},planner_peak=max(int(r['planner_admits']) for r in ticks),probe_peak=max(int(r['probe_units']) for r in ticks),ticket_peak=max(int(r['ticket_count']) for r in ticks),ticket_age=max(int(r['ticket_max_age']) for r in ticks),ticket_admit_age=max(int(r['ticket_admit_max_age']) for r in ticks),near6=near6,near10=near10))
+          emit('REQUESTERS',dict(requesters=sum(int(r['requests'])>0 for r in ids),admitted_actors=sum(int(r['admitted'])>0 for r in ids),requesting_without_admission=[int(r['slot']) for r in ids if int(r['requests'])>0 and not int(r['admitted'])],requests=sum(int(r['requests']) for r in ids),admitted=sum(int(r['admitted']) for r in ids),denied=sum(int(r['denied']) for r in ids),probe_calls=sum(int(r['probe_calls']) for r in ids),probe_units=sum(int(r['probe_units']) for r in ids),unresolved=[(r['slot'],r['unresolved_denied_since']) for r in ids if int(r['unresolved_denied_since'])>=0],max_denial_to_admission=max(int(r['max_denial_to_admission_ticks']) for r in ids)))
+          for r in ids: emit('REQUESTER_SLOT',r)
+          from datetime import datetime
+          Path('retained.jfr').write_bytes(z.read(next(n for n in z.namelist() if PurePosixPath(n).name=='server.jfr')))
+          events=json.loads(subprocess.check_output(['jfr','print','--json','--events','jdk.CPULoad,jdk.GarbageCollection,jdk.GCPhasePause','retained.jfr'],text=True))['recording']['events']
+          start=int(ticks[0]['epoch_ms'])-int(ticks[0]['work_ns'])/1e6
+          end=int(ticks[-1]['epoch_ms'])
+          def epoch(e): return datetime.fromisoformat(e['values']['startTime'].replace('Z','+00:00')).timestamp()*1000
+          cpu=[e['values'] for e in events if e['type']=='jdk.CPULoad' and start<=epoch(e)<=end]
+          emit('CPU_RAW',dict(samples=len(cpu),mean_jvm=statistics.mean(float(e['jvmUser'])+float(e['jvmSystem']) for e in cpu),mean_machine=statistics.mean(float(e['machineTotal']) for e in cpu),first_ms=start,last_ms=end))
+          for e in events:
+              if e['type']!='jdk.CPULoad': emit('GC_JFR_EVENT',dict(in_window=start<=epoch(e)<=end,type=e['type'],values=e['values']))
+          def runs(flags):
+              out=[];a=None
+              for i,b in enumerate(list(flags)+[False]):
+                  if b and a is None:a=i
+                  if not b and a is not None:out.append((a,i-1));a=None
+              return out
+          summary=[]
+          for i,tr in enumerate(tracks):
+              ps=[pos(r) for r in tr]
+              ds=[float(r['dist']) for r in tr]
+              dx=[0]+[b[0]-a[0] for a,b in zip(ps,ps[1:])]
+              step=[0]+[math.dist(a,b) for a,b in zip(ps,ps[1:])]
+              first=next(f for f,r in enumerate(tr) if wet(r))
+              dry=next(f for f,r in enumerate(tr) if f>first and shore(r))
+              def frame(f):
+                  r=tr[f];return dict(f=f,tick=int(r['tick']),p=ps[f],runner=runner[f],dist=round(ds[f],3),wet=wet(r),swim=swim(r),ground=r['ground']=='true',depth=round(float(r['fluid_height']),3),dx=round(dx[f],4),step=round(step[f],4))
+              def window(a,b):
+                  if b<a:return None
+                  return dict(first=frame(a),last=frame(b),net_x=round(ps[b][0]-ps[a][0],3),path=round(sum(step[a+1:b+1]),3),runner_path=round(sum(math.dist(runner[f-1],runner[f]) for f in range(a+1,b+1)),3),wet=sum(wet(r) for r in tr[a:b+1]),swim=sum(swim(r) for r in tr[a:b+1]),backward=sum(d<-.02 for d in dx[a+1:b+1]),flat_step=sum(d<=.005 for d in step[a+1:b+1]))
+              def episodes(flags,a,b):
+                  return [(u+a,w+a) for u,w in runs(flags[a:b+1])]
+              # Distinguish remaining underwater from actual loss of physical progress.
+              a=max(first+1,lastwet+1);b=dry-1
+              still=episodes([d<=.005 for d in step],a,b)
+              slow=episodes([d<=.03 for d in step],a,b)
+              backward=episodes([d<-.02 for d in dx],a,b)
+              stop_swim=[f for f in range(a,dry) if swim(tr[f-1]) and not swim(tr[f])]
+              starts_swim=[f for f in range(a,dry) if not swim(tr[f-1]) and swim(tr[f])]
+              rewet=[f for f in range(dry+1,480) if wet(tr[f]) and not wet(tr[f-1])]
+              late=[f for f in range(max(a,lastwet+100),dry) if wet(tr[f])]
+              def best(xs):return max(xs,key=lambda p:p[1]-p[0],default=None)
+              def span_info(p):return None if p is None else window(max(0,p[0]-1),p[1])
+              def transition(f):
+                  return window(max(0,f-4),min(479,f+8))
+              rec=dict(slot=i,uuid=ids[i]['uuid'],entry=first,shore=dry,lag=dry-exit,near10=sum(d<=10 for d in ds),closest=round(min(ds),3),wet_after_runner=sum(wet(r) for r in tr[exit:]),last_wet=max(f for f,r in enumerate(tr) if wet(r)),rewet=rewet,wet_after_100_from_last_runner_wet=len(late),shore_window=window(max(first,exit),dry),before_shore=window(max(first,dry-20),dry),after_shore=window(dry,min(479,dry+20)),longest_still=span_info(best(still)),longest_slow=span_info(best(slow)),longest_reverse=span_info(best(backward)),swim_off=stop_swim,swim_on=starts_swim,swim_off_windows=[transition(f) for f in stop_swim],end=frame(479))
+              summary.append(rec)
+              # More detail only for the worst proximity or physical transition cases.
+              emit('SLOT',rec)
+              if rec['near10']==0 or dry-exit>=110:
+                  emit('WORST_FRAMES',dict(slot=i,frames=[frame(f) for f in sorted(set(range(max(first,exit-5),dry+1,5))|set(range(max(first,dry-8),min(480,dry+9))))]))
+          assert sum(s['near10'] for s in summary)==16284 and sum(s['near10']==0 for s in summary)==3
+          emit('CENSUS',dict(shore_min=min(s['shore'] for s in summary),shore_max=max(s['shore'] for s in summary),shore_median=statistics.median(s['shore'] for s in summary),six=[s['slot'] for s in summary if s['near10']==0],still_rank=sorted([(s['slot'],s['longest_still']['last']['f']-s['longest_still']['first']['f']) for s in summary if s['longest_still']],key=lambda p:-p[1])[:12],reverse_rank=sorted([(s['slot'],s['longest_reverse']['net_x']) for s in summary if s['longest_reverse']],key=lambda p:p[1])[:12],late_wet=[(s['slot'],s['wet_after_100_from_last_runner_wet']) for s in summary if s['wet_after_100_from_last_runner_wet']]))
+          exact=[]
+          for i,tr in enumerate(tracks):
+              ps=[pos(r) for r in tr]
+              spans=runs([f>lastwet and wet(r) and not swim(r) and 49.0<=ps[f][0]<50.0 and f>0 and math.hypot(ps[f][0]-ps[f-1][0],ps[f][2]-ps[f-1][2])<=1e-9 and math.dist(runner[f],runner[f-1])>=.05 for f,r in enumerate(tr)])
+              for a,b in spans:
+                  if b-a+1>=10:
+                      rec=dict(slot=i,uuid=ids[i]['uuid'],first=a,last=b,transitions=b-a+1,world_first=int(tr[a]['tick']),world_last=int(tr[b]['tick']),position_first=ps[a],position_last=ps[b],gap_first=float(tr[a]['dist']),gap_last=float(tr[b]['dist']),runner_travel=sum(math.dist(runner[f],runner[f-1]) for f in range(a,b+1)))
+                      exact.append(rec);emit('WET_STATIONARY_SPAN',rec)
+          emit('WET_STATIONARY_CENSUS',dict(spans=len(exact),actors=len(set(x['slot'] for x in exact)),longest=max((x['transitions'] for x in exact),default=0)))
+          emit('DRY_AND_SWIM_CENSUS',dict(all_swim=sum(any(swim(r) for r in tr) for tr in tracks),all_enter=sum(any(wet(r) for r in tr) for tr in tracks),all_exit=len(summary),never_near10=[s['slot'] for s in summary if s['near10']==0],rewet=sum(bool(s['rewet']) for s in summary),shore_min=min(s['shore'] for s in summary),shore_median=statistics.median(s['shore'] for s in summary),shore_max=max(s['shore'] for s in summary)))
+          for name in z.namelist():
+              if name.endswith('.log'):
+                  b=z.read(name);ls=b.decode(errors='replace').splitlines()
+                  matches=[x for x in ls if re.search(r'GroundPursuitDebug|TraversalCancel|SwimExitWitness|WaterExitDebug|P43_SCHED_TRACE|WET_CADENCE_TRACE|DRY_CLAIM_TRACE|claimWait|water.exit.*(tick=|mob=)|swim.*(tick=|mob=)',x,re.I)]
+                  emit('LOG_CHECK',dict(name=name,sha256=sha(b),lines=len(ls),matches=len(matches),first=matches[:12],last=matches[-5:]))
+          PY
