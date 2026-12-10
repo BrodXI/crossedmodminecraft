@@ -1,0 +1,275 @@
+name: Equipped consecutive admitted route decisions (isolated diagnostic)
+on:
+  push:
+    branches: [diag/nomad-equipped-admitted-decisions-worker6-20261210]
+    paths: ['.github/workflows/equipped-admitted-decisions-witness.yml']
+permissions:
+  contents: read
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Instrument only the tagged equipped actor, preserving production material gate
+        run: |
+          set -euo pipefail
+          git diff --exit-code e18d1de94ba9fc005459a7029057dca5c23c7c26 HEAD -- src/main build.gradle gradle.properties settings.gradle gradle gradlew
+          python3 - <<'PY'
+          import pathlib,json
+          p=pathlib.Path("src/main/java/com/branrod/crossednomad/entity/ai/CrossedTraversalGoal.java")
+          s=p.read_text()
+          def once(a,b):
+              global s
+              assert s.count(a)==1,(a,s.count(a))
+              s=s.replace(a,b,1)
+          once("private boolean eligibleCompletedStairApproach(TraversalObjective next) {\n\t\treturn this.mob.getArchetype() == CrossedArchetype.NAMED_CREW\n\t\t\t\t&& this.mob.getBuildBlocksAvailable() == 0 && next != null",
+               "private boolean eligibleCompletedStairApproach(TraversalObjective next) {\n\t\treturn this.mob.getBuildBlocksAvailable() == 0 && commonCompletedStairEligibility(next);\n\t}\n\n\tprivate boolean commonCompletedStairEligibility(TraversalObjective next) {\n\t\treturn this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && next != null")
+          once("int probeCost = freshProbeAdmissionCost(",
+               """CrossedTerrainCoordinator.CompletedStairTop equippedStairCandidate =
+                  !liveComplete && this.equippedStairWitnessAttempts < 100
+                  && this.mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")
+                  && this.mob.getBuildBlocksAvailable() > 0 && this.mob.isOnGround()
+                  && commonCompletedStairEligibility(next)
+                  ? CrossedTerrainCoordinator.findCompletedStairTop(this.mob, next.position(), next.token()) : null;
+              int probeCost = freshProbeAdmissionCost(""")
+          once("+ (completedStairCandidate != null ? 1 : 0);",
+               "+ (completedStairCandidate != null ? 1 : 0) + (equippedStairCandidate != null ? 1 : 0);")
+          once("if (now < this.nextProbeAt || now < this.probeDeniedUntil) {",
+               """if (now < this.nextProbeAt || now < this.probeDeniedUntil) {
+                  if (this.mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_DEFER world={} next={} deniedUntil={}", now, this.nextProbeAt, this.probeDeniedUntil);
+                  }""")
+          once("|| !acquireProbe(world, now, probeCost, invalidated)) {",
+               """|| !acquireProbe(world, now, probeCost, invalidated)) {
+                  if (this.mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_PRIMARY_REJECT world={} cost={} candidate={}", now, probeCost, equippedStairCandidate != null);
+                  }""")
+          once("this.nextProbeAt = now + PROBE_INTERVAL;\n\t\t// Every admitted observation",
+               """if (this.mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")) {
+                  if (equippedStairCandidate != null) this.equippedCandidateAdmissions++;
+                  CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_PRIMARY world={} cost={} candidate={} candidateAdmissions={} grounded={}", now, probeCost, equippedStairCandidate != null, this.equippedCandidateAdmissions, this.mob.isOnGround());
+              }
+              this.nextProbeAt = now + PROBE_INTERVAL;
+              // Every admitted observation""")
+          once("boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);",
+               """boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);
+              if (this.mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")) {
+                  CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_PRIMARY_RESULT world={} complete={} liveComplete={} freshEnd={} nodes={}", now, complete, liveComplete, fresh == null || fresh.getEnd() == null ? null : fresh.getEnd().getBlockPos(), fresh == null ? 0 : fresh.getLength());
+              }""")
+          once("this.followingConstructionContinuation = continuationPartial;",
+               """this.followingConstructionContinuation = continuationPartial;
+                  if (!complete && !liveComplete && !continuationPartial && equippedStairCandidate != null) {
+                      observeEquippedStairAlternative(world, next, equippedStairCandidate, now);
+                  }""")
+          once("private boolean completedStairSupportLive(ServerWorld world,",
+               """// Test-only read-only witness: no MOVE, no mutation, no extra uncharged search.
+              private long equippedStairWitnessTick = -1;
+              private int equippedStairWitnessAttempts;
+              private long equippedStairLastWitnessTick = -1;
+              private int equippedStairWitnessCount;
+              private int equippedCandidateAdmissions;
+              private int equippedEligibleDecisions;
+              public int getEquippedCandidateAdmissionCount() { return this.equippedCandidateAdmissions; }
+              public int getEquippedEligibleDecisionCount() { return this.equippedEligibleDecisions; }
+              private CrossedTerrainCoordinator.EquippedLeaseSnapshot equippedLocalSelectedLease, equippedLocalProofLease;
+              private BlockPos equippedLocalProofExit, equippedLocalProofTarget;
+              private java.util.List<BlockPos> equippedLocalProofNodes = java.util.List.of();
+              public void recordEquippedLocalSelectedLease(CrossedTerrainCoordinator.EquippedLeaseSnapshot lease) {
+                  this.equippedLocalSelectedLease = lease;
+              }
+              public CrossedTerrainCoordinator.EquippedLeaseSnapshot getEquippedLocalProofLease() { return this.equippedLocalProofLease; }
+              public BlockPos getEquippedLocalProofExit() { return this.equippedLocalProofExit; }
+              public boolean isEquippedLocalProofInArena(BlockPos min, BlockPos max) {
+                  if (this.equippedLocalProofNodes.isEmpty() || this.equippedLocalProofTarget == null) return false;
+                  java.util.ArrayList<BlockPos> cells = new java.util.ArrayList<>(this.equippedLocalProofNodes);
+                  cells.add(this.equippedLocalProofTarget);
+                  return cells.stream().allMatch(p -> p.getX()>min.getX() && p.getX()<max.getX()
+                          && p.getY()>min.getY() && p.getY()+1<max.getY() && p.getZ()>min.getZ() && p.getZ()<max.getZ());
+              }
+              public long getEquippedStairWitnessTick() { return this.equippedStairWitnessTick; }
+              public long getEquippedStairLastWitnessTick() { return this.equippedStairLastWitnessTick; }
+              public int getEquippedStairWitnessCount() { return this.equippedStairWitnessCount; }
+              public boolean isEquippedStairOwnedLower() {
+                  Path p = this.mob.getNavigation().getCurrentPath();
+                  return this.objective != null && this.pendingAction == null && p != null
+                          && p == this.ownedPath && !p.isFinished() && !p.reachesTarget()
+                          && p.getEnd() != null && highestRemainingPathNodeY(p) < this.objective.position().getY()
+                          && this.mob.getNavigation() instanceof CrossedNavigationRequest request
+                          && request.crossedNomad$getRequestRevision() == this.ownedRequest;
+              }
+              private void observeEquippedStairAlternative(ServerWorld world, TraversalObjective next,
+                      CrossedTerrainCoordinator.CompletedStairTop top, long now) {
+                  if (!commonCompletedStairEligibility(next) || this.mob.getBuildBlocksAvailable() <= 0
+                          || !this.mob.isOnGround() || this.lastFreshProbeAt != now
+                          || !completedStairSupportLive(world, top)
+                          || !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) return;
+                  Path lower = this.mob.getNavigation().getCurrentPath();
+                  if (lower == null || lower != this.ownedPath || lower.isFinished() || lower.reachesTarget()
+                          || request.crossedNomad$getRequestRevision() != this.ownedRequest
+                          || lower.getEnd() == null || highestRemainingPathNodeY(lower) >= next.position().getY()
+                          || !CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, lower, this.mob.getMaximumPlannedDrop())) return;
+                  var selected = this.equippedLocalSelectedLease;
+                  if (selected == null || selected.expiresAt() <= now || !selected.type().equals("COMPLETED")
+                          || !selected.support().equals(top.support()) || !next.token().equals(selected.token())) return;
+                  this.equippedEligibleDecisions++;
+                  CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_LOWER_DECISION world={} sequence={} candidateAdmissions={} ownerRevision={} lease={} expiry={}", now, this.equippedEligibleDecisions, this.equippedCandidateAdmissions, this.ownedRequest, selected.sequence(), selected.expiresAt());
+                  if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_PLANNER_DENIED world={} decision={}", now, this.equippedEligibleDecisions);
+                      return;
+                  }
+                  this.equippedStairWitnessAttempts++;
+                  // No observer-imposed clock cadence; only actual admitted decisions.
+                  boolean crown = CrossedTerrainPlanner.certifyCompletedStairCrown(this.mob, top.stand(),
+                          next.position(), next.arrivalDistanceSquared());
+                  if (!crown) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_STAIR_PROOF_REJECT tick={} reason=crown attempt={}", now, this.equippedStairWitnessAttempts);
+                      return;
+                  }
+                  long revision = request.crossedNomad$getRequestRevision();
+                  // Atomically reserved with primary native probe above.
+                  this.freshProbeCount++;
+                  Path approach = CrossedNaturalPathProbe.findFreshPathTo(this.mob, top.stand(), 0);
+                  boolean safe = approach != null && approach.reachesTarget() && !approach.isFinished()
+                          && approach.getEnd() != null && approach.getEnd().getBlockPos().equals(top.stand())
+                          && top.stand().equals(approach.getTarget()) && approach.getLength() >= 2
+                          && approach.getNode(approach.getLength()-2).getBlockPos().equals(top.support().up())
+                          && CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, approach, this.mob.getMaximumPlannedDrop());
+                  if (!safe || this.mob.getNavigation().getCurrentPath() != lower
+                          || request.crossedNomad$getRequestRevision() != revision) {
+                      CrossedNomad.LOGGER.info("EQUIPPED_STAIR_PROOF_REJECT tick={} reason=approach attempt={}", now, this.equippedStairWitnessAttempts);
+                      return;
+                  }
+                  this.equippedLocalProofLease = selected;
+                  this.equippedLocalProofExit = top.stand().toImmutable();
+                  this.equippedLocalProofTarget = next.position().toImmutable();
+                  var nodes = new java.util.ArrayList<BlockPos>();
+                  for (int i=0; i<approach.getLength(); i++) nodes.add(approach.getNode(i).getBlockPos().toImmutable());
+                  this.equippedLocalProofNodes = java.util.List.copyOf(nodes);
+                  CrossedNomad.LOGGER.info("EQUIPPED_LOCAL_PROOF_LEASE tick={} owner={} sequence={} expiry={} identity={} support={} exit={} target={} nodes={} crown=true",
+                          now, selected.owner(), selected.sequence(), selected.expiresAt(), System.identityHashCode(selected.identity()), selected.support(), top.stand(), next.position(), this.equippedLocalProofNodes);
+                  if (this.equippedStairWitnessTick < 0) this.equippedStairWitnessTick = now;
+                  this.equippedStairLastWitnessTick = now;
+                  this.equippedStairWitnessCount++;
+                  CrossedNomad.LOGGER.info("EQUIPPED_ADMITTED_PROOF world={} decision={} candidateAdmissions={} proofs={}", now, this.equippedEligibleDecisions, this.equippedCandidateAdmissions, this.equippedStairWitnessCount);
+                  CrossedNomad.LOGGER.info("EQUIPPED_STAIR_WRONG_PARTIAL_WITNESS tick={} actor={} pos={} target={} material={} lowerEnd={} lowerNodes={} revision={} support={} exit={} approachNodes={} crown=true charged=true",
+                          now, this.mob.getUuid(), this.mob.getPos(), next.position(), this.mob.getBuildBlocksAvailable(),
+                          lower.getEnd().getBlockPos(), lower.getLength(), revision, top.support(), top.stand(), approach.getLength());
+              }
+
+              private boolean completedStairSupportLive(ServerWorld world,""")
+          p.write_text(s)
+          # Record the actual selected coordinator lease, and observe its real
+          # publication/expiry. No new search, renewal, or cleanup in the reader.
+          p=pathlib.Path("src/main/java/com/branrod/crossednomad/util/CrossedTerrainCoordinator.java")
+          s=p.read_text()
+          once("CompletedStairTop best = null;",
+               "CompletedStairTop best = null;\n\t\tRouteLease equippedSelected = null;")
+          once("best = new CompletedStairTop(support.toImmutable(), stand.toImmutable());",
+               "best = new CompletedStairTop(support.toImmutable(), stand.toImmutable());\n\t\t\t\tequippedSelected = route;")
+          once("\t\treturn best;\n\t}\n\n\t/** Bounded server-side route state for diagnostics and regression failures. */",
+               """        if (mob.getCommandTags().contains("crossed_nomad.equipped_stair_witness")) {
+                  mob.getTraversalGoal().recordEquippedLocalSelectedLease(equippedSnapshot(equippedSelected));
+              }
+              return best;
+          }
+
+          public record EquippedLeaseSnapshot(Object identity, UUID owner, long sequence, long expiresAt,
+                  BlockPos support, BlockPos objective, UUID token, List<BlockPos> committed, String type) {}
+          private static EquippedLeaseSnapshot equippedSnapshot(RouteLease route) {
+              return route == null ? null : new EquippedLeaseSnapshot(route, route.owner(), route.sequence(),
+                      route.expiresAt(), route.actionBlock(), route.objective(), route.objectiveToken(),
+                      route.committedCells(), route.actionType());
+          }
+          public static synchronized EquippedLeaseSnapshot equippedDiagnosticLease(Crossed owner) {
+              if (!(owner.getWorld() instanceof ServerWorld world)) return null;
+              ServerState server = SERVER_STATES.get(world.getServer());
+              DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+              return state == null ? null : equippedSnapshot(state.route(owner.getUuid()));
+          }
+
+          /** Bounded server-side route state for diagnostics and regression failures. */""")
+          once("\t\tserverState.reconcileRoutes(owner, dimension, group);\n\t\treturn true;\n\t}\n\n\tstatic List<BlockPos> mergeCompletedCells(",
+               """        serverState.reconcileRoutes(owner, dimension, group);
+              if (mob.getCommandTags().contains("crossed_nomad.equipped_stair_accounting")) {
+                  var lease = dimensionState.route(owner);
+                  com.branrod.crossednomad.CrossedNomad.LOGGER.info("EQUIPPED_LOCAL_LEASE_PUBLISHED world={} owner={} sequence={} expires={} identity={} support={} cells={}",
+                          world.getTime(), owner, lease.sequence(), lease.expiresAt(), System.identityHashCode(lease), lease.actionBlock(), lease.committedCells());
+              }
+              return true;
+          }
+
+          static List<BlockPos> mergeCompletedCells(""")
+          once("if (route.expiresAt() <= now) {\n\t\t\t\t\trouteIterator.remove();",
+               """if (route.expiresAt() <= now) {
+                      if (route.actionType().equals(COMPLETED_ACTION)) {
+                          com.branrod.crossednomad.CrossedNomad.LOGGER.info("EQUIPPED_LOCAL_LEASE_EXPIRED world={} owner={} sequence={} expires={} identity={} support={}",
+                                  now, route.owner(), route.sequence(), route.expiresAt(), System.identityHashCode(route), route.actionBlock());
+                      }
+                      routeIterator.remove();""")
+          p.write_text(s)
+          # Instrument successful material commits and recovery transitions only.
+          p=pathlib.Path("src/main/java/com/branrod/crossednomad/entity/Crossed.java")
+          s=p.read_text()
+          once("public void commitConstructionMaterial() {",
+               """private int equippedDiagnosticCommits;
+              private int equippedDiagnosticRecovered;
+              public int getEquippedDiagnosticCommits() { return this.equippedDiagnosticCommits; }
+              public int getEquippedDiagnosticRecovered() { return this.equippedDiagnosticRecovered; }
+              public void commitConstructionMaterial() {
+                  if (this.getCommandTags().contains("crossed_nomad.equipped_stair_accounting")) {
+                      this.equippedDiagnosticCommits++;
+                      com.branrod.crossednomad.CrossedNomad.LOGGER.info("EQUIPPED_STAIR_DEBIT tick={} owner={} committed={} available={}", this.getWorld().getTime(), this.getUuid(), this.equippedDiagnosticCommits, this.buildBlocksAvailable);
+                  }""")
+          once("if (this.buildBlocksAvailable > previousAvailable) {",
+               """if (this.buildBlocksAvailable > previousAvailable) {
+                  if (this.getCommandTags().contains("crossed_nomad.equipped_stair_accounting")) {
+                      int increment = this.buildBlocksAvailable - previousAvailable;
+                      this.equippedDiagnosticRecovered += increment;
+                      com.branrod.crossednomad.CrossedNomad.LOGGER.info("EQUIPPED_STAIR_RECOVERY tick={} owner={} increment={} recovered={} available={}", now, this.getUuid(), increment, this.equippedDiagnosticRecovered, this.buildBlocksAvailable);
+                  }""")
+          p.write_text(s)
+          p=pathlib.Path("src/main/java/com/branrod/crossednomad/entity/ai/CrossedTerrainActionExecutor.java")
+          s=p.read_text()
+          once("\n\t\tmaterialOwner.commitConstructionMaterial();",
+               """
+              materialOwner.commitConstructionMaterial();
+              if (materialOwner.getCommandTags().contains("crossed_nomad.equipped_stair_accounting")) {
+                  com.branrod.crossednomad.CrossedNomad.LOGGER.info("EQUIPPED_STAIR_PLACEMENT tick={} actor={} owner={} block={} live={}", now, this.mob.getUuid(), materialOwner.getUuid(), action.blockPos(), world.getBlockState(action.blockPos()).isOf(Blocks.COBBLESTONE));
+              }""")
+          once("\n\t\t\t\tmaterialOwner.commitConstructionMaterial();",
+               """
+                  materialOwner.commitConstructionMaterial();
+                  if (materialOwner.getCommandTags().contains("crossed_nomad.equipped_stair_accounting")) {
+                      com.branrod.crossednomad.CrossedNomad.LOGGER.info("EQUIPPED_STAIR_PLACEMENT tick={} actor={} owner={} block={} live={}", now, this.mob.getUuid(), materialOwner.getUuid(), base, world.getBlockState(base).isOf(Blocks.COBBLESTONE));
+                  }""")
+          p.write_text(s)
+          p=pathlib.Path("src/gametest/resources/fabric.mod.json")
+          d=json.loads(p.read_text())
+          d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewEquippedAdmittedDecisionsGameTests"]
+          p.write_text(json.dumps(d))
+          PY
+          git diff --stat
+      - name: Focused physical equipped follower witness only
+        run: |
+          chmod +x gradlew
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: equipped-admitted-decisions-witness
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+          if-no-files-found: warn
+          retention-days: 7
