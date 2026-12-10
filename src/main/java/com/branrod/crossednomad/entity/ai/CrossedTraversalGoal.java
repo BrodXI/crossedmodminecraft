@@ -1139,6 +1139,7 @@ public final class CrossedTraversalGoal extends Goal {
 					// staircase can offer an independently complete coordinate approach
 					// and supported onward proof, without granting any mutation permit.
 					if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
+							&& (this.mob.getBuildBlocksAvailable() == 0 || this.completedStairApproach != null)
 							&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {
 						this.lastProbe = TraversalEscalation.Probe.USABLE;
 						this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
@@ -1437,6 +1438,19 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 						}
 					if (usefulPartial && !exhaustedFrontier) {
+					// Equipped actors may choose a fully certified existing paid stair
+					// instead of the lower partial they would otherwise install. Do not
+					// replace a construction continuation, FAILED-probe terrain work,
+					// complete player route, or any earlier certified movement choice.
+					if (!complete && !liveComplete && !this.arrived && !continuationPartial
+							&& this.mob.getBuildBlocksAvailable() > 0
+							&& completedStairCandidate != null
+							&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {
+						this.lastProbe = TraversalEscalation.Probe.USABLE;
+						this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
+						resetEscalationEvidence();
+						return;
+					}
 					long requestBefore = groundPursuitDebugRequestRevision();
 					Path pathBefore = this.mob.getNavigation().getCurrentPath();
 					if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
@@ -4875,7 +4889,7 @@ public final class CrossedTraversalGoal extends Goal {
 	 */
 	private boolean eligibleCompletedStairApproach(TraversalObjective next) {
 		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
-				&& this.mob.getBuildBlocksAvailable() == 0 && next != null
+				&& next != null
 				&& next.kind() == TraversalObjective.Kind.PURSUIT
 				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
 				&& this.mob.isValidLiveTarget(player) && player.getBlockPos().equals(next.position())
