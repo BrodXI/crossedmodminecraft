@@ -1,0 +1,25 @@
+name: Crossed retained terrace component audit
+on:
+  push:
+    branches: [diag/nomad-terrace-retained-components-20261210]
+    paths: ['tools/cloud64/audit_retained_terrace_components.py', '.github/workflows/crossed-terrace-retained-components.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48465923818'
+          github-token: ${{ github.token }}
+          name: crossed-terrace-contour
+          path: retained
+      - name: Reanalyse exact retained geometry and original trajectories
+        run: python3 -u tools/cloud64/audit_retained_terrace_components.py retained
