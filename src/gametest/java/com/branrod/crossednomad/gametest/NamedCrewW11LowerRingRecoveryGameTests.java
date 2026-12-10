@@ -752,6 +752,182 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         c.complete();
     }
 
+    /**
+     * Reduced physical terrace witness: the retained exterior component has a
+     * natural one-rise apron before a six-rise discontinuity to the crown.
+     * Start on the original lower ground, not on an injected paid perch.
+     * This separate arena does not modify the archived 64-actor terrace.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_terrace_early_supported_approach",
+            tickLimit = 650, required = true)
+    public void namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 12; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        // Continuous natural apron, one real rise from the lower exterior.
+        // Its crown-facing edge still needs six physical rises to the deck.
+        for (int z = 4; z <= 13; z++) c.setBlockState(new BlockPos(5, 2, z), Blocks.STONE);
+        for (int x = 6; x <= 30; x++) for (int z = 4; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(18.5, 9, 7.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(4, 2, 7), player);
+        NamedCrewCrossedEntity follower = spawn(c, new BlockPos(2, 2, 3), player);
+        while (follower.consumeBuildBlock()) {}
+        builder.addCommandTag("crossed_nomad.ground_pursuit_debug");
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        UUID builderId = builder.getUuid(), followerId = follower.getUuid(), targetId = player.getUuid();
+        int material = builder.getBuildBlocksAvailable();
+        BlockPos entry = c.getAbsolutePos(new BlockPos(5, 3, 7));
+        int upperY = c.getAbsolutePos(new BlockPos(6, 9, 7)).getY();
+        int wallX = c.getAbsolutePos(new BlockPos(6, 9, 7)).getX();
+        int minZ = c.getAbsolutePos(new BlockPos(6, 9, 4)).getZ();
+        int maxZ = c.getAbsolutePos(new BlockPos(6, 9, 13)).getZ();
+        double minX = c.getAbsolute(new Vec3d(18.5, 9, 7.5)).x;
+        double maxX = c.getAbsolute(new Vec3d(29.25, 9, 7.5)).x;
+        Vec3d[] previous = {builder.getPos(), follower.getPos(), player.getPos()};
+        double[] travel = {0.0D};
+        int[] direction = {1}, apronAt = {-1}, firstPaidAt = {-1}, firstLandingAt = {-1};
+        int[] upper = {-1, -1}, paid = {0}, qualifiedApproaches = {0}, usefulStairProofs = {0};
+        long[] previousProbe = {-1};
+        var paidCells = new java.util.HashSet<BlockPos>();
+        var landedCells = new java.util.HashSet<BlockPos>();
+        String[] latest = {"none"};
+
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            if (player.getX() >= maxX) direction[0] = -1;
+            else if (player.getX() <= minX) direction[0] = 1;
+            // Match the early terrace runner's approximately .27 block/tick
+            // forward travel, continuously from the first AI tick.
+            player.move(MovementType.SELF, new Vec3d(.275D * direction[0], -.08D, 0));
+            double runnerStep = player.getPos().distanceTo(previous[2]);
+            c.assertTrue(player.isAlive() && player.getUuid().equals(targetId) && player.isOnGround()
+                            && runnerStep >= .20D && runnerStep <= .276D,
+                    "runner must remain the same physically moving supported Survival target");
+            travel[0] += runnerStep;
+            previous[2] = player.getPos();
+
+            var actors = List.of(builder, follower);
+            for (int i = 0; i < actors.size(); i++) {
+                var mob = actors.get(i);
+                c.assertTrue(mob.isAlive() && mob.getUuid().equals(i == 0 ? builderId : followerId)
+                                && mob.getTarget() == player, "original actor/target identity changed: " + i);
+                c.assertTrue(mob.getPos().distanceTo(previous[i]) <= 1.15D,
+                        "nonphysical actor displacement: " + i);
+                c.assertTrue(!c.getWorld().getBlockCollisions(mob, mob.getBoundingBox().contract(.015D))
+                                .iterator().hasNext(), "actor intersects terrain: " + i);
+                previous[i] = mob.getPos();
+                if (mob.isOnGround() && mob.getBlockY() >= upperY && mob.getBlockX() >= wallX
+                        && mob.getBlockZ() >= minZ && mob.getBlockZ() <= maxZ && upper[i] < 0) upper[i] = tick;
+            }
+            c.assertTrue(follower.getBuildBlocksAvailable() == 0, "original follower must remain material-empty");
+
+            int spent = material - builder.getBuildBlocksAvailable();
+            if (spent != paid[0]) {
+                paidCells.clear();
+                for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) for (int y = 2; y <= 9; y++) {
+                    BlockPos cell = c.getAbsolutePos(new BlockPos(x, y, z));
+                    if (c.getWorld().getBlockState(cell).isOf(Blocks.COBBLESTONE)) paidCells.add(cell);
+                }
+                c.assertTrue(paidCells.size() == spent, "actual support count must match paid material");
+                paid[0] = spent;
+                if (spent > 0 && firstPaidAt[0] < 0) firstPaidAt[0] = tick;
+            }
+            if (builder.isOnGround() && paidCells.contains(builder.getBlockPos().down())) {
+                landedCells.add(builder.getBlockPos().down());
+                if (firstLandingAt[0] < 0) firstLandingAt[0] = tick;
+            }
+            boolean onNaturalApron = builder.isOnGround() && builder.getBlockX() == entry.getX()
+                    && builder.getBlockY() == entry.getY() && builder.getBlockZ() >= minZ
+                    && builder.getBlockZ() <= maxZ && c.getWorld().getBlockState(builder.getBlockPos().down()).isOf(Blocks.STONE);
+            if (onNaturalApron && apronAt[0] < 0) apronAt[0] = tick;
+
+            // Observe only at new admitted native probes. Neither query
+            // issues a navigation command, reserves a claim, or changes a block.
+            var goal = builder.getTraversalGoal();
+            long probes = goal.getFreshProbeCount();
+            if (probes > 0 && probes != previousProbe[0] && builder.isOnGround()
+                    && firstLandingAt[0] < 0) {
+                previousProbe[0] = probes;
+                Path approach = com.branrod.crossednomad.util.CrossedNaturalPathProbe
+                        .findFreshPathTo(builder, entry, 0);
+                boolean safeApproach = approach != null && approach.reachesTarget()
+                        && approach.getEnd() != null && approach.getEnd().getBlockPos().equals(entry)
+                        && CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(builder, approach, 3);
+                if (safeApproach) qualifiedApproaches[0]++;
+                Path targetPath = com.branrod.crossednomad.util.CrossedNaturalPathProbe
+                        .findFreshPathTo(builder, player, 1);
+                BlockPos end = targetPath == null || targetPath.getEnd() == null
+                        ? null : targetPath.getEnd().getBlockPos();
+                boolean safePartial = end != null && !targetPath.reachesTarget() && !targetPath.isFinished()
+                        && CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(builder, targetPath, 3);
+                boolean proof = onNaturalApron && safePartial
+                        && inspectTerraceStairProof(builder, player, end);
+                if (proof) usefulStairProofs[0]++;
+                latest[0] = "tick=" + tick + " actor=" + builder.getPos() + " runner=" + player.getPos()
+                        + " apron=" + onNaturalApron + " nativeEntry=" + safeApproach
+                        + " nativePartial=" + safePartial + " nativeEnd=" + end
+                        + " completeStairProof=" + proof + " goal=" + goal.getDebugStateKey();
+                CrossedNomad.LOGGER.info("W11_TERRACE_EARLY_PROBE {}", latest[0]);
+            }
+            if (tick % 20 == 0) CrossedNomad.LOGGER.info(
+                    "W11_TERRACE_EARLY_TRACE tick={} builder={} follower={} runner={} apron={} paid={} landings={} upper={} state={}",
+                    tick, builder.getPos(), follower.getPos(), player.getPos(), apronAt[0], paid[0],
+                    landedCells, java.util.Arrays.toString(upper), goal.getDebugStateKey());
+            if (upper[0] >= 0 && upper[1] >= 0 && builder.squaredDistanceTo(player) <= 100.0D) {
+                c.assertTrue(paid[0] > 0 && landedCells.size() >= 2,
+                        "real paid supports and repeated grounded paid landings are required");
+                c.assertTrue(travel[0] > 5.0D, "runner must have moved continuously during ascent");
+                CrossedNomad.LOGGER.info(
+                        "W11_TERRACE_EARLY_PASS apron={} firstPaid={} firstLanding={} approaches={} proofs={} upper={} paid={} travel={}",
+                        apronAt[0], firstPaidAt[0], firstLandingAt[0], qualifiedApproaches[0],
+                        usefulStairProofs[0], java.util.Arrays.toString(upper), paid[0], travel[0]);
+                builder.discard(); follower.discard(); player.discard(); c.complete();
+                return;
+            }
+            if (tick >= 600) c.throwGameTestException(
+                    "W11_TERRACE_EARLY_RED apron=" + apronAt[0] + " firstPaid=" + firstPaidAt[0]
+                    + " firstLanding=" + firstLandingAt[0] + " nativeApproaches=" + qualifiedApproaches[0]
+                    + " nativeStairProofs=" + usefulStairProofs[0] + " paid=" + paid[0]
+                    + " paidLandings=" + landedCells + " upper=" + java.util.Arrays.toString(upper)
+                    + " builder=" + builder.getPos() + " follower=" + follower.getPos()
+                    + " runner=" + player.getPos() + " lastEarlyProbe=" + latest[0]
+                    + " current=" + goal.getDebugStateKey());
+        });
+    }
+
+    private static boolean inspectTerraceStairProof(NamedCrewCrossedEntity builder,
+            PlayerEntity player, BlockPos nativeEnd) {
+        // Existing package-private read-only certificate; its detour witness
+        // is the actual native endpoint above, never a manufactured path.
+        try {
+            var method = Class.forName("com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner")
+                    .getDeclaredMethod("certifyFrontWallTopOut", com.branrod.crossednomad.entity.Crossed.class,
+                            BlockPos.class, BlockPos.class, java.util.Set.class, double.class,
+                            net.minecraft.util.math.Direction.class, net.minecraft.util.math.Direction.class);
+            method.setAccessible(true);
+            var result = (java.util.Optional<?>) method.invoke(null, builder, player.getBlockPos(), nativeEnd,
+                    java.util.Set.of(), 2.25D, null, null);
+            if (result.isEmpty()) return false;
+            var actionsMethod = result.get().getClass().getDeclaredMethod("actions");
+            actionsMethod.setAccessible(true);
+            for (Object action : (java.util.List<?>) actionsMethod.invoke(result.get())) {
+                var typeMethod = action.getClass().getDeclaredMethod("type");
+                typeMethod.setAccessible(true);
+                if ("PLACE_STEP".equals(String.valueOf(typeMethod.invoke(action)))) return true;
+            }
+            return false;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot observe terrace certificate", e);
+        }
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
