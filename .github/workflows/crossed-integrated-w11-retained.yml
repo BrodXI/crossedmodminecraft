@@ -1,0 +1,29 @@
+name: Crossed integrated retained W11 audit
+on:
+  push:
+    branches: [diag/nomad-integrated-w11-retained-20261210]
+    paths: ['tools/cloud64/audit_integrated_w11.py', '.github/workflows/crossed-integrated-w11-retained.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48637014662'
+          github-token: ${{ github.token }}
+          name: crossed-resume-w11-10
+          path: retained
+      - name: Verify all recorded frames and inspect ascent exposure and JFR
+        run: python3 -u tools/cloud64/audit_integrated_w11.py retained
