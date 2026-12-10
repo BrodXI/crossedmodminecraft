@@ -765,6 +765,156 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         return supports.toString();
     }
 
+    /**
+     * An ordinary source-reaching native path crosses a one-block tread
+     * before the first paid pillar. Moving the same player while the actor
+     * is physically airborne must not revoke the still-owned unpaid action.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_airborne_owned_pillar_source_drift",
+            tickLimit = 420, required = true)
+    public void namedRetainsPendingPillarAcrossAirborneNativeSourceApproach(TestContext c) {
+        for (int x = 0; x < 32; x++) for (int z = 0; z < 16; z++) {
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
+            for (int y = 2; y < 16; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        // Adapt the existing owned-pillar-source shaft fixture with an actual
+        // raised tread. The protected roof prevents direct ascent before the
+        // shaft. No actor movement, plan, path, claim or support is injected.
+        for (int x = 3; x <= 14; x++) {
+            for (int z = 5; z <= 9; z++) {
+                c.setBlockState(new BlockPos(x, 2, z), Blocks.STONE);
+                if (x >= 7) c.setBlockState(new BlockPos(x, 3, z), Blocks.STONE);
+                if (x != 8 || z != 7)
+                    c.setBlockState(new BlockPos(x, x >= 6 ? 6 : 5, z), Blocks.BEDROCK);
+            }
+            for (int y = 2; y <= 8; y++) {
+                c.setBlockState(new BlockPos(x, y, 4), Blocks.BEDROCK);
+                c.setBlockState(new BlockPos(x, y, 10), Blocks.BEDROCK);
+            }
+        }
+        for (int x = 7; x <= 14; x++) for (int z = 5; z <= 11; z++)
+            c.setBlockState(new BlockPos(x, 8, z),
+                    Blocks.OAK_LEAVES.getDefaultState().with(net.minecraft.block.LeavesBlock.PERSISTENT, true));
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(11.5, 9, 6.98)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity actor = spawn(c, new BlockPos(4, 3, 7), player);
+        actor.addCommandTag("crossed_nomad.terrain_debug");
+        UUID actorId = actor.getUuid(), playerId = player.getUuid();
+        int material = actor.getBuildBlocksAvailable();
+        var goal = actor.getTraversalGoal();
+        BlockPos[] pillar = {null};
+        BlockPos[] plannedTarget = {null};
+        Object[] originalAction = {null};
+        long[] originalPlannedAt = {Long.MIN_VALUE};
+        int[] airAt = {-1};
+        boolean[] qualifiedAirDrift = {false};
+        Vec3d[] previous = {actor.getPos(), player.getPos()};
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            String state = goal.getDebugStateKey();
+            c.assertTrue(actor.isAlive() && actor.getUuid().equals(actorId)
+                    && player.isAlive() && player.getUuid().equals(playerId)
+                    && actor.getTarget() == player && player.isOnGround(),
+                    "same live original actors and supported target required");
+            c.assertTrue(actor.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "nonphysical actor movement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(actor,
+                    actor.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "actor intersects solid terrain");
+            Object action = readAirPillarField(goal, "pendingAction");
+            boolean leased = Boolean.TRUE.equals(readAirPillarField(goal, "plannedRouteReserved"));
+            boolean ownsApproach = Boolean.TRUE.equals(readAirPillarField(goal, "ownedTaskApproach"));
+            long plannedAt = (Long) readAirPillarField(goal, "pendingActionPlannedAt");
+            Path path = actor.getNavigation().getCurrentPath();
+            if (originalAction[0] == null && action != null && leased && ownsApproach
+                    && !goal.isConstructionActive()
+                    && "PILLAR_UP".equals(String.valueOf(readAirPillarAccessor(action, "type")))) {
+                BlockPos pos = (BlockPos) readAirPillarAccessor(action, "sourcePos");
+                c.assertTrue(path != null && !path.isFinished() && path.reachesTarget()
+                        && path.getEnd() != null && path.getEnd().getBlockPos().equals(pos)
+                        && pos.equals(readAirPillarAccessor(action, "blockPos"))
+                        && pos.up().equals(readAirPillarAccessor(action, "standPos"))
+                        && c.getWorld().getBlockState(pos).isAir(),
+                        "fixture needs actual owned source-reaching unpaid pillar path");
+                originalAction[0] = action;
+                originalPlannedAt[0] = plannedAt;
+                pillar[0] = pos;
+                plannedTarget[0] = player.getBlockPos().toImmutable();
+                CrossedNomad.LOGGER.info("W11_AIR_PILLAR_RESERVED tick={} actor={} source={} target={} state={}",
+                        tick, actor.getPos(), pos, player.getPos(), state);
+            }
+            if (originalAction[0] != null) {
+                boolean paid = c.getWorld().getBlockState(pillar[0]).isOf(Blocks.COBBLESTONE);
+                double drift = player.getBlockPos().getSquaredDistance(plannedTarget[0]);
+                boolean sameAction = originalAction[0].equals(action) && originalPlannedAt[0] == plannedAt;
+                if (!paid && airAt[0] < 0 && !actor.isOnGround() && !goal.isConstructionActive()
+                        && sameAction && leased && ownsApproach
+                        && Math.abs(actor.getY() - Math.rint(actor.getY())) > .1D
+                        && actor.getBlockPos().getSquaredDistance(pillar[0]) <= 16.0D
+                        && path != null && !path.isFinished() && path.reachesTarget()
+                        && path.getEnd() != null && path.getEnd().getBlockPos().equals(pillar[0])) {
+                    airAt[0] = tick;
+                    CrossedNomad.LOGGER.info("W11_AIR_PILLAR_TAKEOFF tick={} actor={} source={} state={}",
+                            tick, actor.getPos(), pillar[0], state);
+                }
+                if (airAt[0] >= 0) {
+                    if (drift >= 4.0D && !paid && !actor.isOnGround() && !goal.isConstructionActive()) {
+                        qualifiedAirDrift[0] = true;
+                        c.assertTrue(leased && sameAction && ownsApproach,
+                                "W11_AIR_PILLAR_RED: unpaid owned pillar canceled during airborne same-player drift "
+                                + "tick=" + tick + " driftSquared=" + drift + " actor=" + actor.getPos()
+                                + " source=" + pillar[0] + " " + state);
+                    }
+                    if (!paid) {
+                        c.assertTrue(actor.getBuildBlocksAvailable() == material,
+                                "unpaid source approach may not spend material");
+                    }
+                    if (paid && actor.isOnGround() && actor.getBlockPos().down().equals(pillar[0])) {
+                        c.assertTrue(qualifiedAirDrift[0],
+                                "W11_AIR_PILLAR_FIXTURE_INVALID: no real airborne two-cell drift before payment");
+                        c.assertTrue(actor.getBuildBlocksAvailable() == material - 1,
+                                "exact one support must be paid");
+                        CrossedNomad.LOGGER.info("W11_AIR_PILLAR_PASS tick={} airborneAt={} source={} state={}",
+                                tick, airAt[0], pillar[0], state);
+                        actor.discard(); player.discard(); c.complete(); return;
+                    }
+                    if (tick - airAt[0] < 6) {
+                        player.move(MovementType.SELF, new Vec3d(0, -.08D, .36D));
+                        double movement = player.getPos().distanceTo(previous[1]);
+                        c.assertTrue(movement >= .28D && movement <= .36D + 1.0E-6
+                                && player.getBlockY() == plannedTarget[0].getY(),
+                                "runner must move physically on original elevated crown");
+                        previous[1] = player.getPos();
+                    }
+                    CrossedNomad.LOGGER.info("W11_AIR_PILLAR_TRACE tick={} actor={} ground={} drift={} same={} lease={} owns={} state={}",
+                            tick, actor.getPos(), actor.isOnGround(), drift, sameAction, leased, ownsApproach, state);
+                }
+            }
+            previous[0] = actor.getPos();
+            if (tick >= 380) c.throwGameTestException(
+                    "W11_AIR_PILLAR_FIXTURE_INVALID: no qualified airborne approach; source=" + pillar[0]
+                    + " airborneAt=" + airAt[0] + " actor=" + actor.getPos() + " " + state);
+        });
+    }
+
+    private static Object readAirPillarField(Object owner, String name) {
+        try {
+            var field = owner.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(owner);
+        } catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+    }
+
+    private static Object readAirPillarAccessor(Object owner, String name) {
+        try {
+            var method = owner.getClass().getDeclaredMethod(name);
+            method.setAccessible(true);
+            return method.invoke(owner);
+        } catch (ReflectiveOperationException exception) { throw new AssertionError(exception); }
+    }
+
     private static NamedCrewCrossedEntity spawn(TestContext c, BlockPos pos, PlayerEntity player) {
         NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, pos);
         GameTestEntityAccess.restoreDefaultGoals(mob);
