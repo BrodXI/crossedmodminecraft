@@ -977,6 +977,9 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         Vec3d[] previous = {builder.getPos(), follower.getPos(), runner.getPos()};
         int[] direction = {1}, armedAt = {-1}, foreignAt = {-1}, spent = {0}, builderUpper = {-1};
         long[] oldRequest = {-1}, foreignRevision = {-1};
+        int[] constructionStartsAtArm = {-1}, breachStartsAtArm = {-1};
+        String[] missingWitness = {"no autonomous waypoint"};
+        var interruptionTerrain = new java.util.HashMap<BlockPos, net.minecraft.block.BlockState>();
         Path[] oldPath = {null}, foreignPath = {null};
         BlockPos[] removed = {null}, foreignDestination = {null};
         PlayerEntity[] replacement = {null};
@@ -1050,47 +1053,86 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                     builderContacts.add(builder.getBlockPos().down());
                 Object waypoint = readTerraceReceipt(goal, "completedStairApproach");
                 if (waypoint == null) {
-                    if (tick >= 600) c.throwGameTestException("INVALID_TERRACE_INTERRUPTION no autonomous waypoint " + reason);
+                    if (tick >= 600) c.throwGameTestException("INVALID_TERRACE_INTERRUPTION no qualifying autonomous waypoint "
+                            + reason + " lastPredicates=" + missingWitness[0]);
                     return;
                 }
                 var top = (com.branrod.crossednomad.util.CrossedTerrainCoordinator.CompletedStairTop)
                         readTerraceReceipt(waypoint, "top");
                 Path path = (Path)readTerraceReceipt(waypoint, "path");
                 long revision = (Long)readTerraceReceipt(waypoint, "request");
-                // Do not remove a block under either actor. Wait for the
-                // actual builder to clear the crown, while the follower's
-                // independently certified unfinished route is still owned.
+                // Qualify every receipt independently. Some transient snapshots
+                // arrive before the builder has cleared the crown or native
+                // navigation has exposed the issued request. Never intervene
+                // until all physical and ownership predicates are true.
                 BlockPos loss = reason.equals("crown") ? top.stand().down() : top.support();
+                var missing = new java.util.ArrayList<String>();
                 if (builder.getPos().squaredDistanceTo(Vec3d.ofCenter(loss)) < 4.0D
-                        || follower.getPos().squaredDistanceTo(Vec3d.ofCenter(loss)) < 16.0D) return;
-                c.assertTrue(builderUpper[0] >= 0 && spent[0] >= 2 && builderContacts.containsAll(paid)
-                                && paid.contains(top.support())
-                                && c.getWorld().getBlockState(top.support()).isOf(Blocks.COBBLESTONE)
-                                && follower.isOnGround() && goal.getObjective().target() == runner
-                                && readTerraceReceipt(readTerraceReceipt(waypoint, "objective"), "target") == runner
-                                && path != null && path == follower.getNavigation().getCurrentPath()
-                                && path == readTerraceReceipt(goal, "ownedPath")
-                                && revision == (Long)readTerraceReceipt(goal, "ownedRequest")
-                                && revision == request.crossedNomad$getRequestRevision()
-                                && path.reachesTarget() && !path.isFinished() && path.getEnd() != null
-                                && path.getEnd().getBlockPos().equals(top.stand())
-                                && path.getLength() > 2
-                                && path.getNode(path.getLength() - 2).getBlockPos().equals(top.support().up())
-                                && CrossedNavigationHelper.isEntireTerrainSafePath(follower, path, follower.getMaximumPlannedDrop())
-                                && readTerraceReceipt(goal, "pendingAction") == null
-                                && !(Boolean)readTerraceReceipt(goal, "plannedRouteReserved")
-                                && "USABLE".equals(String.valueOf(readTerraceReceipt(goal, "lastProbe")))
-                                && goal.getConstructionStarts() == 0 && goal.getBreachStarts() == 0,
-                        "INVALID_TERRACE_INTERRUPTION not a live owned paid-stair waypoint " + reason);
+                        || follower.getPos().squaredDistanceTo(Vec3d.ofCenter(loss)) < 16.0D)
+                    missing.add("actors-not-clear");
+                if (builderUpper[0] < 0) missing.add("builder-not-upper");
+                if (spent[0] < 2 || !builderContacts.containsAll(paid)) missing.add("builder-paid-contacts");
+                if (!paid.contains(top.support()) || !c.getWorld().getBlockState(top.support()).isOf(Blocks.COBBLESTONE))
+                    missing.add("live-paid-top");
+                if (!follower.isOnGround() || !NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, follower))
+                    missing.add("follower-ground-support");
+                if (goal.getObjective() == null || goal.getObjective().target() != runner
+                        || readTerraceReceipt(readTerraceReceipt(waypoint, "objective"), "target") != runner)
+                    missing.add("same-live-objective");
+                if (path == null || path != follower.getNavigation().getCurrentPath()) missing.add("live-path-identity");
+                if (path != readTerraceReceipt(goal, "ownedPath")) missing.add("owned-path-identity");
+                if (revision != (Long)readTerraceReceipt(goal, "ownedRequest")
+                        || revision != request.crossedNomad$getRequestRevision()) missing.add("request-ownership");
+                if (path == null || !path.reachesTarget() || path.isFinished() || path.getEnd() == null
+                        || !path.getEnd().getBlockPos().equals(top.stand())) missing.add("complete-unfinished-exit");
+                if (path == null || path.getLength() <= 2
+                        || !path.getNode(path.getLength() - 2).getBlockPos().equals(top.support().up()))
+                    missing.add("paid-top-path-contact");
+                if (path == null || !CrossedNavigationHelper.isEntireTerrainSafePath(
+                        follower, path, follower.getMaximumPlannedDrop())) missing.add("entire-route-safety");
+                if (readTerraceReceipt(goal, "pendingAction") != null
+                        || (Boolean)readTerraceReceipt(goal, "plannedRouteReserved")
+                        || goal.hasTerrainAccessPrivilege() || goal.isConstructionActive() || goal.isBreachActive())
+                    missing.add("active-terrain-authority");
+                if (!"USABLE".equals(String.valueOf(readTerraceReceipt(goal, "lastProbe"))))
+                    missing.add("usable-not-failed-probe");
+                if (goal.getBreachStarts() != 0) missing.add("historical-breach");
+                // A construction service START is not a placement. The original
+                // corrected positive has one failed historical start while the
+                // follower stays empty and all live cobble is paid by the builder.
+                // Keep exact lifetime material conservation; freeze the start
+                // counter at intervention so no NEW service may start afterwards.
+                String missingNow = missing.toString();
+                if (!missingNow.equals(missingWitness[0])) {
+                    missingWitness[0] = missingNow;
+                    CrossedNomad.LOGGER.info("W11_TERRACE_INTERRUPT_PREDICATES reason={} tick={} missing={} request={} liveRequest={} builderUpper={} paid={} builderContacts={} starts={} breaches={} material={} probe={} pending={} reserved={}",
+                            reason, tick, missingNow, revision, request.crossedNomad$getRequestRevision(),
+                            builderUpper[0], spent[0], builderContacts.size(), goal.getConstructionStarts(), goal.getBreachStarts(),
+                            follower.getBuildBlocksAvailable(), readTerraceReceipt(goal, "lastProbe"),
+                            readTerraceReceipt(goal, "pendingAction"), readTerraceReceipt(goal, "plannedRouteReserved"));
+                }
+                if (!missing.isEmpty()) {
+                    if (tick >= 600) c.throwGameTestException(
+                            "INVALID_TERRACE_INTERRUPTION missing physical predicates " + reason + " " + missingNow);
+                    return;
+                }
                 oldPath[0] = path; oldRequest[0] = revision; armedAt[0] = tick;
-                CrossedNomad.LOGGER.info("W11_TERRACE_INTERRUPT_WITNESS reason={} tick={} id={} target={} request={} paid={} support={} exit={} nodes={} actor={} builderUpper={}",
-                        reason, tick, followerId, runnerId, revision, spent[0], top.support(), top.stand(), path.getLength(), follower.getPos(), builderUpper[0]);
+                constructionStartsAtArm[0] = goal.getConstructionStarts();
+                breachStartsAtArm[0] = goal.getBreachStarts();
+                for (int x = 1; x <= 30; x++) for (int z = 1; z <= 14; z++) for (int y = 0; y <= 12; y++) {
+                    BlockPos cell = c.getAbsolutePos(new BlockPos(x, y, z));
+                    interruptionTerrain.put(cell, c.getWorld().getBlockState(cell));
+                }
+                CrossedNomad.LOGGER.info("W11_TERRACE_INTERRUPT_WITNESS reason={} tick={} id={} target={} request={} paid={} support={} exit={} nodes={} actor={} builderUpper={} historicalStarts={} material={}",
+                        reason, tick, followerId, runnerId, revision, spent[0], top.support(), top.stand(),
+                        path.getLength(), follower.getPos(), builderUpper[0], constructionStartsAtArm[0], follower.getBuildBlocksAvailable());
                 switch (reason) {
                     case "support", "crown" -> {
                         removed[0] = loss;
                         c.assertTrue(c.getWorld().getBlockState(loss).isSolidBlock(c.getWorld(), loss),
                                 "INVALID_TERRACE_INTERRUPTION loss cell was not solid");
                         c.getWorld().setBlockState(loss, Blocks.AIR.getDefaultState());
+                        interruptionTerrain.put(loss, Blocks.AIR.getDefaultState());
                         c.assertTrue(c.getWorld().getBlockState(loss).isAir(),
                                 "INVALID_TERRACE_INTERRUPTION loss did not occur");
                     }
@@ -1128,10 +1170,13 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
             c.assertTrue(readTerraceReceipt(goal, "completedStairApproach") == null
                             && follower.getNavigation().getCurrentPath() != oldPath[0],
                     "RED_TERRACE_INTERRUPTION stale waypoint " + reason);
-            c.assertTrue(goal.getConstructionStarts() == 0 && goal.getBreachStarts() == 0
+            c.assertTrue(goal.getConstructionStarts() == constructionStartsAtArm[0]
+                            && goal.getBreachStarts() == breachStartsAtArm[0]
                             && follower.getBuildBlocksAvailable() == 0
-                            && builder.getBuildBlocksAvailable() == initialMaterial - spent[0],
-                    "RED_TERRACE_INTERRUPTION mutation after interruption " + reason);
+                            && builder.getBuildBlocksAvailable() == initialMaterial - spent[0]
+                            && !goal.isConstructionActive() && !goal.isBreachActive()
+                            && !goal.hasTerrainAccessPrivilege(),
+                    "RED_TERRACE_INTERRUPTION new terrain service or spend after interruption " + reason);
             if (removed[0] != null) c.assertTrue(c.getWorld().getBlockState(removed[0]).isAir(),
                     "RED_TERRACE_INTERRUPTION lost cell was rebuilt " + reason);
             if (reason.equals("owner")) {
@@ -1141,6 +1186,10 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         "RED_TERRACE_INTERRUPTION foreign exact request displaced");
             }
             if (tick < interventionAt + 10) return;
+            for (var cell : interruptionTerrain.entrySet()) {
+                c.assertTrue(c.getWorld().getBlockState(cell.getKey()).equals(cell.getValue()),
+                        "RED_TERRACE_INTERRUPTION unexpected terrain mutation " + reason + " " + cell.getKey());
+            }
             if (reason.equals("owner")) c.assertTrue(follower.getPos().squaredDistanceTo(foreignStart[0]) > .04D,
                     "INVALID_TERRACE_INTERRUPTION no physical foreign movement");
             c.assertTrue(follower.isOnGround() && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c, follower),
