@@ -410,6 +410,41 @@ public final class CrossedTraversalGoal extends Goal {
 		return result;
 	}
 
+    // Opt-in, synchronous test observer. Read only; never participates in a decision.
+    private java.util.function.Consumer<Map<String, Object>> p43OwnedApproachObserver;
+
+    public void p43ObserveOwnedApproach(java.util.function.Consumer<Map<String, Object>> observer) {
+        this.p43OwnedApproachObserver = observer;
+    }
+
+    private void p43OwnedApproachEvent(String kind, TerrainPlan plan, TraversalObjective next) {
+        if (this.p43OwnedApproachObserver == null) return;
+        Path live = this.mob.getNavigation().getCurrentPath();
+        Map<String,Object> receipt = new HashMap<>();
+        receipt.put("kind",kind);
+        receipt.put("tick",this.mob.getWorld().getTime());
+        receipt.put("actor",this.mob.getPos());
+        receipt.put("action",this.pendingAction);
+        receipt.put("plan",plan);
+        receipt.put("planAt",this.pendingActionPlannedAt);
+        receipt.put("planned",this.pendingConstructionObjective);
+        receipt.put("next",next);
+        receipt.put("lease",this.plannedRouteReserved);
+        receipt.put("expiry",this.taskExpiresAt);
+        receipt.put("path",live);
+        receipt.put("owned",this.ownedTaskApproach && this.ownedPath==live
+            && this.mob.getNavigation() instanceof CrossedNavigationRequest request
+            && request.crossedNomad$getRequestRevision()==this.ownedRequest);
+        receipt.put("request",this.ownedRequest);
+        receipt.put("node",live==null?-1:live.getCurrentNodeIndex());
+        receipt.put("freshAt",this.lastFreshProbeAt);
+        receipt.put("probe",this.lastProbe.name());
+        receipt.put("active",this.construction.isActive());
+        receipt.put("ground",this.mob.isOnGround());
+        receipt.put("terrain",Map.copyOf(this.taskTerrain));
+        this.p43OwnedApproachObserver.accept(java.util.Collections.unmodifiableMap(receipt));
+    }
+
 	private void p43RecordSchedulerTrace(String event) {
 		CrossedNomad.LOGGER.info("P43_SCHED_TRACE {}", event);
 		if (this.p43SchedulerTraceEvents.size() >= 8192) {
@@ -878,6 +913,7 @@ public final class CrossedTraversalGoal extends Goal {
 							this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 						}
 				if (changed) { this.objectiveAnchor = next; }
+                if (this.pendingAction != null) p43OwnedApproachEvent("DRIFT_CANCEL",null,next);
 				cancelTerrainTask("objective-changed-or-target-drift");
 					this.construction.resetFailures();
 					this.breach.resetFailures();
@@ -2977,6 +3013,7 @@ public final class CrossedTraversalGoal extends Goal {
 				this.breachEnclosure = this.pendingBreachObjective == null ? null
 						: CrossedBreachEnclosure.prove(this.mob, action, this.objective.position());
 				this.taskExpiresAt = now + PressureSettings.getTerrainPlanTimeoutTicks();
+                p43OwnedApproachEvent("RESERVED",plan,this.objective);
 			// A new exact task gets one prompt source-path admission, then an installed
 			// approach returns to the normal objective-probe cadence.
 			this.nextProbeAt = Math.min(this.nextProbeAt, now + 1L);
