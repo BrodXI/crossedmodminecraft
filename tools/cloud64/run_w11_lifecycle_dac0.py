@@ -186,6 +186,57 @@ def patches():
     g=once(g,'\t\t\tthis.lastTerrainCancellationAt = now;',
         '''\t\t\tthis.lastTerrainCancellationAt = now;
             W11PerfTelemetry.lifecycle(this.mob,"CANCEL","reason="+reason+"|action="+this.pendingAction);''')
+    g=once(g,"\t\t\t\t\tthis.postStepSpurProbeReservedAt = potentialSpurProbe ? now : Long.MIN_VALUE;",
+        '''                W11PerfTelemetry.lifecycle(this.mob,"PARTIAL_ASSESSED",
+                    "complete="+complete+"|liveComplete="+liveComplete+"|usefulPartial="+usefulPartial
+                    +"|exhaustedFrontier="+exhaustedFrontier+"|arrived="+this.arrived
+                    +"|freshEnd="+(fresh==null||fresh.getEnd()==null?"none":fresh.getEnd().getBlockPos())
+                    +"|remainingNodes="+(fresh==null?-1:fresh.getLength()-fresh.getCurrentNodeIndex()));
+\t\t\t\t\tthis.postStepSpurProbeReservedAt = potentialSpurProbe ? now : Long.MIN_VALUE;''')
+    g=once(g,"\t\t\t\tif (v3Selection == V3Selection.STARTED) { return; }",
+        '''                W11PerfTelemetry.lifecycle(this.mob,"V3_SELECTION","selection="+v3Selection+"|deferForTerrain="+deferV3ForTerrain);
+\t\t\t\tif (v3Selection == V3Selection.STARTED) { return; }''')
+    g=once(g,'W11PerfTelemetry.lifecycle(this.mob,"PROBE_CLASSIFIED","result="+this.lastProbe);',
+        '''W11PerfTelemetry.lifecycle(this.mob,"PROBE_CLASSIFIED","result="+this.lastProbe
+                        +"|complete="+complete+"|liveComplete="+liveComplete+"|usefulPartial="+usefulPartial
+                        +"|exhaustedFrontier="+exhaustedFrontier+"|continuationPartial="+continuationPartial
+                        +"|sharedRouteConflict="+sharedRouteConflict+"|detourEnd="+detourEnd
+                        +"|frontPlan="+W11PerfTelemetry.planId(frontWallPlan));''')
+    g=once(g,'\t\t\t\t\tBlockPos observedLowerEnd = fresh.getEnd().getBlockPos();',
+        '''\t\t\t\t\tBlockPos observedLowerEnd = fresh.getEnd().getBlockPos();
+                    W11PerfTelemetry.lifecycle(this.mob,"EXHAUSTED_CROWD_CANDIDATE","lowerEnd="+observedLowerEnd);''')
+    g=once(g,'\t\t\t\tcancelTerrainTask("shared-route-failed-probe-yield");',
+        '''                W11PerfTelemetry.lifecycle(this.mob,"SHARED_ROUTE_YIELD","frontPlan="+W11PerfTelemetry.planId(frontWallPlan));
+\t\t\t\tcancelTerrainTask("shared-route-failed-probe-yield");''')
+    g=once(g,'\t\t\t\t\tif (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {',
+        '''                    W11PerfTelemetry.lifecycle(this.mob,"TERRAIN_ENTRY_GATE","complete="+complete
+                        +"|confirmed="+this.escalation.isConfirmed()+"|pending="+this.pendingAction
+                        +"|frontPlan="+W11PerfTelemetry.planId(frontWallPlan));
+\t\t\t\t\tif (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {''')
+    # Trace actual outcomes of the original cheap front-wall gates, without
+    # re-evaluating any geometry/crowd/policy/search predicate.
+    begin=g.index("\tprivate TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd,\n")
+    end=g.index("\tprivate record FrontWallCertification",begin)
+    front=g[begin:end]
+    front=once(front,"\t\t\treturn null;\n\t\t}\n\t\tBlockPos start",
+        '''            W11PerfTelemetry.lifecycle(this.mob,"FRONT_GATE_REJECT","stage=prerequisite|detour="+detourEnd
+                +"|requiredFace="+requiredFace+"|requiredSide="+requiredSide);
+\t\t\treturn null;
+\t\t}
+\t\tBlockPos start''')
+    front=once(front,"|| rise > this.mob.getBuildBlocksAvailable()) { return null; }",
+        '''|| rise > this.mob.getBuildBlocksAvailable()) {
+            W11PerfTelemetry.lifecycle(this.mob,"FRONT_GATE_REJECT","stage=rise|rise="+rise+"|detour="+detourEnd);
+            return null;
+        }''')
+    front=once(front,"if (!face) { return null; }",
+        '''if (!face) {
+            W11PerfTelemetry.lifecycle(this.mob,"FRONT_GATE_REJECT","stage=face|rise="+rise+"|detour="+detourEnd);
+            return null;
+        }
+        W11PerfTelemetry.lifecycle(this.mob,"FRONT_GATE_PASSED","rise="+rise+"|detour="+detourEnd
+            +"|requiredFace="+requiredFace+"|requiredSide="+requiredSide);''')
+    g=g[:begin]+front+g[end:]
     paths[w.GOAL]=g
     service=w.AI/"CrossedConstructionService.java"
     paths[service]=once(service.read_text(encoding="utf8"),
