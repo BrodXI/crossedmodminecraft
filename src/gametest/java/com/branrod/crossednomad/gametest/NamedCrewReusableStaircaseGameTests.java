@@ -457,6 +457,112 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         });
     }
 
+    /** A seven-rise shared stair must remain eligible at its first real paid landing
+     * when the live runner's lateral progress is below the fresh-stair ranking gate. */
+    @GameTest(templateName = ARENA, batchId = "p43_paid_stair_seven_rise_lateral_continuation",
+            tickLimit = 240, required = true)
+    public void namedRecertifiesSevenRiseSharedStairAfterMovingRunnerLateralDrift(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 2; z <= 13; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+            for (int y = 2; y <= 12; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.AIR);
+        }
+        for (int x = 6; x <= 30; x++) for (int z = 6; z <= 13; z++)
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5, 9, 9.05)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(5, 2, 6), player);
+        NamedCrewCrossedEntity follower = spawn(c, new BlockPos(3, 2, 6), player);
+        // As in the existing seven-rise fixture, isolate proof from crowd-body
+        // collisions while keeping a real, nearby, same-player co-pursuer.
+        follower.setAiDisabled(true);
+        emptyMaterial(follower);
+        UUID builderId = builder.getUuid(), followerId = follower.getUuid();
+        int material = builder.getBuildBlocksAvailable();
+        BlockPos first = c.getAbsolutePos(new BlockPos(5, 2, 7));
+        BlockPos second = c.getAbsolutePos(new BlockPos(5, 3, 8));
+        BlockPos initialTarget = player.getBlockPos().toImmutable();
+        BlockPos targetAfter = c.getAbsolutePos(new BlockPos(20, 9, 8));
+        Vec3d[] previous = {builder.getPos(), player.getPos()};
+        boolean[] moved = {false};
+        c.runAtEveryTick(() -> {
+            int tick = (int) c.getTick();
+            var goal = builder.getTraversalGoal();
+            c.assertTrue(builder.isAlive() && builder.getUuid().equals(builderId)
+                    && follower.isAlive() && follower.getUuid().equals(followerId)
+                    && builder.getTarget() == player && follower.getTarget() == player
+                    && player.isAlive(), "original actor and target identities changed");
+            c.assertTrue(builder.getPos().distanceTo(previous[0]) <= 1.15D,
+                    "nonphysical builder displacement");
+            c.assertTrue(!c.getWorld().getBlockCollisions(builder,
+                    builder.getBoundingBox().contract(.015D)).iterator().hasNext(),
+                    "builder intersects terrain");
+            previous[0] = builder.getPos();
+            boolean paid = c.getWorld().getBlockState(first).isOf(Blocks.COBBLESTONE);
+            if (paid && !moved[0]) {
+                // Only after a real debit, move the SAME grounded runner one
+                // cell across the crown. The pending/landing action is physical.
+                player.move(MovementType.SELF, new Vec3d(0, -.08D, -.55D));
+                c.assertTrue(player.getBlockPos().equals(targetAfter)
+                        && player.getPos().distanceTo(previous[1]) >= .5D
+                        && player.getPos().distanceTo(previous[1]) <= .6D,
+                        "fixture requires a real bounded runner movement");
+                moved[0] = true;
+            }
+            previous[1] = player.getPos();
+            c.assertTrue(player.isOnGround(), "runner left the solid crown");
+            if (tick % 5 == 0) CrossedNomad.LOGGER.info(
+                    "P43_STAIR_SEVEN_CONT_TRACE tick={} actor={} target={} paid={} state={}",
+                    tick, builder.getPos(), player.getPos(), paid, goal.getDebugStateKey());
+
+            Object witness = readStairFixtureField(goal, "frontWallStair");
+            if (paid && moved[0] && witness != null
+                    && Boolean.TRUE.equals(callStairFixtureMethod(witness, "completed"))
+                    && builder.isOnGround() && builder.getBlockPos().equals(first.up())) {
+                c.assertTrue(builder.getBuildBlocksAvailable() == material - 1
+                        && c.getWorld().getBlockState(second).isAir(),
+                        "fixture requires exactly one real paid rise before recertification");
+                var original = (com.branrod.crossednomad.entity.ai.TraversalObjective)
+                        callStairFixtureMethod(witness, "objective");
+                var face = (net.minecraft.util.math.Direction) callStairFixtureMethod(witness, "face");
+                var side = (net.minecraft.util.math.Direction) callStairFixtureMethod(witness, "side");
+                var detour = (BlockPos) callStairFixtureMethod(witness, "detourEnd");
+                c.assertTrue(original.position().equals(initialTarget)
+                        && face == net.minecraft.util.math.Direction.EAST
+                        && side == net.minecraft.util.math.Direction.SOUTH,
+                        "fixture must retain its real initial shared staircase certificate");
+                c.assertTrue(player.getBlockPos().getY() - builder.getBlockY() == 6
+                        && player.getBlockPos().getZ() - builder.getBlockZ() == 1,
+                        "five remaining rises must be below the fresh-stair lateral threshold of two");
+                var next = new com.branrod.crossednomad.entity.ai.TraversalObjective(
+                        original.kind(), original.token(), original.dimension(), player.getBlockPos(),
+                        player, original.speed(), original.arrivalDistanceSquared(),
+                        original.destructiveEntryAllowed(), original.advisoryActionPos());
+                // This is the production pinned certificate owner, independently
+                // of Goal probe/admission timing. No witness or plan is injected.
+                Object pinned = inspectStairFixtureCertificate(builder, next, detour, face, side);
+                CrossedNomad.LOGGER.info(
+                        "P43_STAIR_SEVEN_CONT_PROOF tick={} first={} expectedNext={} selected={} runner={} detour={}",
+                        tick, first, second, firstStairFixtureMutation(pinned), player.getPos(), detour);
+                c.assertTrue(second.equals(firstStairFixtureMutation(pinned)),
+                        "P43_STAIR_SEVEN_CONT_RED: pinned paid staircase rejected at first grounded rise");
+                c.assertTrue(builder.getBuildBlocksAvailable() == material - 1
+                        && c.getWorld().getBlockState(second).isAir(),
+                        "read-only recertification must not mutate or spend material");
+                builder.discard();
+                follower.discard();
+                player.discard();
+                c.complete();
+            }
+            if (tick >= 200) c.throwGameTestException(
+                    "P43_STAIR_SEVEN_CONT_FIXTURE_INVALID: no completed first paid landing: "
+                    + builder.getPos() + " runner=" + player.getPos() + " " + goal.getDebugStateKey());
+        });
+    }
+
     /** A real loaded shared rise must count as MOVE without payment. */
     @GameTest(templateName = ARENA, batchId = "p43_mixed_shared_stair_certificate",
             tickLimit = 40, required = true)
