@@ -154,6 +154,63 @@ public final class NamedCrewOccupiedCachePhysicalGameTests implements FabricGame
         });
     }
 
+    @GameTest(templateName = ARENA, batchId = "p43_occupied_primitive_key_equivalence",
+            tickLimit = 40, required = true)
+    public void primitiveOccupancyKeysPreserveMixedWorldSnapshotAcrossMapGrowth(TestContext c) {
+        flat(c);
+        NamedCrewCrossedEntity actor = actor(c, new BlockPos(3, 2, 6));
+        java.util.List<BlockPos> cells = new java.util.ArrayList<>();
+        java.util.List<FallingBlockEntity> blockers = new java.util.ArrayList<>();
+        for (int x = 5; x <= 14; x++) {
+            for (int z = 3; z <= 9; z++) {
+                BlockPos local = new BlockPos(x, 2, z);
+                cells.add(c.getAbsolutePos(local));
+                if ((x + z) % 3 == 0) {
+                    blockers.add(realFallingSand(c, local));
+                }
+            }
+        }
+        Object mixedView = view(actor);
+        java.util.Map<Long, Boolean> boxedReference = new java.util.HashMap<>();
+        try {
+            Method uncached = mixedView.getClass().getDeclaredMethod("computeOccupied", BlockPos.class);
+            uncached.setAccessible(true);
+            var field = mixedView.getClass().getDeclaredField("occupancyCache");
+            field.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            var cache = (it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<Boolean>) field.get(mixedView);
+            int positives = 0;
+            for (BlockPos cell : cells) {
+                boolean expected = (boolean) uncached.invoke(mixedView, cell);
+                if (expected) positives++;
+                boxedReference.put(cell.asLong(), expected);
+                c.assertTrue(occupied(mixedView, cell) == expected,
+                        "primitive-key cold miss differs from real uncached occupancy " + cell);
+                c.assertTrue(cache.get((Object) Long.valueOf(cell.asLong())) == Boolean.valueOf(expected),
+                        "primitive insert differs from original boxed lookup " + cell);
+            }
+            c.assertTrue(positives > 0 && positives < cells.size() && cache.size() == cells.size(),
+                    "mixed real occupancy and distinct key growth must be witnessed");
+            blockers.forEach(FallingBlockEntity::discard);
+            Object fresh = view(actor);
+            for (int i = cells.size() - 1; i >= 0; i--) {
+                BlockPos cell = cells.get(i);
+                BlockPos equalPosition = new BlockPos(cell.getX(), cell.getY(), cell.getZ());
+                c.assertTrue(occupied(mixedView, equalPosition) == boxedReference.get(cell.asLong()),
+                        "same search changed cached occupancy after blocker removal " + cell);
+                c.assertTrue(!occupied(fresh, equalPosition),
+                        "fresh search inherited stale occupied key " + cell);
+            }
+            com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                    "OCCUPANCY_PRIMITIVE_EQUIVALENCE cells={} positive={} negative={} cachedSize={}",
+                    cells.size(), positives, cells.size() - positives, cache.size());
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Cannot compare actual occupancy cache against original boxed lookup", e);
+        }
+        actor.discard();
+        c.complete();
+    }
+
     private static void flat(TestContext c) {
         for (int x = 1; x <= 14; x++) {
             for (int z = 3; z <= 9; z++) {
