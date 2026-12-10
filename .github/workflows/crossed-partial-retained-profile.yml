@@ -1,0 +1,30 @@
+name: Crossed retained lower-partial production profile
+on:
+  push:
+    branches: [diag/nomad-partial-retained-profile-20261209]
+    paths: ['.github/workflows/crossed-partial-retained-profile.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48461871363'
+          github-token: ${{ github.token }}
+          name: crossed-resume-w11-9
+          path: retained
+      - name: Verify exact source and raw hashes and profile first 480 production ticks
+        run: python3 -u tools/cloud64/profile_retained_w11.py retained 597691d4aef8e4c60072740132bcb56479ac8dc5 lower-partial
