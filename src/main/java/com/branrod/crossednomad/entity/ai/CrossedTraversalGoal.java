@@ -37,6 +37,7 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
@@ -209,6 +210,12 @@ public final class CrossedTraversalGoal extends Goal {
 	private long probeDeniedUntil;
 	private TraversalObjective objectiveAnchor;
 	private Vec3d progressPosition;
+	// Recenter only a real, overlapping support witnessed by a rejected fresh
+	// native route. This is a local reversible MOVE, never a path or mutation permit.
+	private record SupportedTreadCenter(TraversalObjective objective, BlockPos stand,
+			long request, long deadline) {}
+	private SupportedTreadCenter supportedTreadCenter;
+	private long nextSupportedTreadCenterAt;
 	private long nextProbeAt;
 	private long freshProbeCount;
 	// A blocked actor's already scheduled observation, never a cached path or
@@ -552,6 +559,8 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void start() {
+		clearSupportedTreadCenter();
+		this.nextSupportedTreadCenterAt = 0L;
 		clearBlockedProbeCadence();
 		this.swimDetour = null;
 		this.swimExitWitness = null;
@@ -577,6 +586,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void stop() {
+		clearSupportedTreadCenter();
 		clearBlockedProbeCadence();
 		this.frontWallStair = null;
 		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
@@ -705,6 +715,7 @@ public final class CrossedTraversalGoal extends Goal {
 				this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 			}
 			if (tickFrontWallStairReplayCenter(next, now)) { return; }
+			if (tickSupportedTreadCenter(next, now)) { return; }
 		if (this.villageDisruption.isActive()) {
 			if (next.kind() != TraversalObjective.Kind.VILLAGE_DISRUPTION) {
 				this.villageDisruption.cancel();
@@ -1057,6 +1068,10 @@ public final class CrossedTraversalGoal extends Goal {
 							this.elevatedPartialStallWatch.clear();
 							this.elevatedPartialObjective = null;
 						}
+			if (!complete && !liveComplete && !this.arrived
+					&& tryStartSupportedTreadCenter(world, next, fresh, now)) {
+				return;
+			}
 			// The target can be beyond vanilla's finite search horizon while a trapped
 			// breacher has a newly opened *nearby* exit. Ask vanilla about the local exit
 			// only if no safe complete target path exists; this never authorizes mutation.
@@ -5278,6 +5293,127 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (!commitParkourReplay(world, link, now, true)) { return false; }
 		this.activeCompletedStepReplay = true;
+		return true;
+	}
+
+	/**
+	 * A native reaching route can start on a dry BLOCKED tread while the actor's
+	 * floored feet cell is unsupported. The normal safety rejection is correct:
+	 * first physically settle on the already-overlapped support, then search
+	 * again from the actual centered stand. No rejected Path is ever installed.
+	 */
+	private boolean tryStartSupportedTreadCenter(ServerWorld world, TraversalObjective next,
+			Path fresh, long now) {
+		if (now < this.nextSupportedTreadCenterAt || this.lastFreshProbeAt != now
+				|| fresh == null || !fresh.reachesTarget() || fresh.getLength() < 2
+				|| fresh.getCurrentNodeIndex() != 0 || fresh.getNode(0).type != PathNodeType.BLOCKED
+				|| this.mob.getNavigation().getCurrentPath() != null
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| this.ownedPath != null && request.crossedNomad$getRequestRevision() != this.ownedRequest) {
+			return false;
+		}
+		BlockPos stand = fresh.getNode(0).getBlockPos();
+		BlockPos feet = this.mob.getBlockPos();
+		if (stand.equals(feet) || stand.getY() != feet.getY()
+				|| Math.abs(stand.getX() - feet.getX()) + Math.abs(stand.getZ() - feet.getZ()) != 1
+				|| !world.isChunkLoaded(new ChunkPos(feet).toLong())
+				|| !world.getBlockState(feet.down()).isAir()
+				|| !supportedTreadCenterEligible(next) || !certifySupportedTreadCenter(world, stand)) {
+			return false;
+		}
+		stopOwnedPath();
+		this.supportedTreadCenter = new SupportedTreadCenter(next, stand.toImmutable(),
+				request.crossedNomad$getRequestRevision(), now + 16L);
+		this.nextSupportedTreadCenterAt = now + 40L;
+		// The admitted search remains counted but is not a mutation authorization.
+		this.lastProbe = TraversalEscalation.Probe.UNKNOWN;
+		resetEscalationEvidence();
+		clearBlockedProbeCadence();
+		return tickSupportedTreadCenter(next, now);
+	}
+
+	private boolean supportedTreadCenterEligible(TraversalObjective next) {
+		return next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.isValidLiveTarget(player) && player.getBlockPos().equals(next.position())
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.mob.hurtTime == 0 && this.pendingAction == null
+				&& !this.construction.isActive() && !this.breach.isActive() && !this.opening.isActive()
+				&& !this.waterExit.isActive() && !this.villageDisruption.isActive()
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive()
+				&& !this.movementKit.isActive() && this.v3Route == null && this.pillarClearance == null
+				&& this.terminalEdgeHoldStand == null && !this.ownedTaskApproach
+				&& !this.ownedRangedReposition;
+	}
+
+	private boolean certifySupportedTreadCenter(ServerWorld world, BlockPos stand) {
+		Vec3d center = Vec3d.ofBottomCenter(stand);
+		Box footprint = this.mob.getBoundingBox();
+		if (Math.abs(this.mob.getY() - center.y) > 0.05D
+				|| this.mob.getPos().squaredDistanceTo(center) > 1.0D
+				|| !world.isChunkLoaded(new ChunkPos(stand).toLong())
+				|| !world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				|| !world.getBlockState(stand.down()).isFullCube(world, stand.down())
+				|| !isSafeParkourStand(world, stand) || !overlapsOriginalTerminalSupport(world, stand)) {
+			return false;
+		}
+		// The full-cube top already intersects the real footprint; a straight
+		// segment into its own center can only increase that overlap. Check the
+		// entire swept body and its loaded columns, not the nominal feet cell.
+		Box swept = footprint.contract(0.01D).stretch(center.x - this.mob.getX(),
+				0.0D, center.z - this.mob.getZ());
+		for (int cx = MathHelper.floor(swept.minX) >> 4; cx <= MathHelper.floor(swept.maxX) >> 4; cx++) {
+			for (int cz = MathHelper.floor(swept.minZ) >> 4; cz <= MathHelper.floor(swept.maxZ) >> 4; cz++) {
+				if (!world.isChunkLoaded(ChunkPos.toLong(cx, cz))) { return false; }
+			}
+		}
+		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext();
+	}
+
+	private boolean ownsSupportedTreadCenter(SupportedTreadCenter center) {
+		return center != null && this.mob.getNavigation().getCurrentPath() == null
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == center.request();
+	}
+
+	private void clearSupportedTreadCenter() {
+		SupportedTreadCenter center = this.supportedTreadCenter;
+		this.supportedTreadCenter = null;
+		if (ownsSupportedTreadCenter(center)
+				&& this.mob.getMoveControl() instanceof MoveControlAccessor move) {
+			Vec3d aim = Vec3d.ofBottomCenter(center.stand());
+			if (move.crossedNomad$getTargetX() == aim.x && move.crossedNomad$getTargetY() == aim.y
+					&& move.crossedNomad$getTargetZ() == aim.z) {
+				stopParkourRunUpMotion();
+			}
+		}
+	}
+
+	private boolean tickSupportedTreadCenter(TraversalObjective next, long now) {
+		SupportedTreadCenter center = this.supportedTreadCenter;
+		if (center == null) { return false; }
+		if (!ownsSupportedTreadCenter(center) || now >= center.deadline()
+				|| !supportedTreadCenterEligible(next)
+				|| !sameRetainedPillarObjective(center.objective(), next)
+				|| center.objective().position().getSquaredDistance(next.position()) > 4.0D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !certifySupportedTreadCenter(world, center.stand())) {
+			clearSupportedTreadCenter();
+			return false;
+		}
+		this.objective = next;
+		Vec3d aim = Vec3d.ofBottomCenter(center.stand());
+		if (this.mob.getBlockPos().equals(center.stand())
+				&& this.mob.getPos().squaredDistanceTo(aim) <= 0.25D * 0.25D) {
+			clearSupportedTreadCenter();
+			this.nextProbeAt = 0L;
+			return true;
+		}
+		// Use the ordinary collision-limited MOVE controller, including its
+		// existing last-chance physical edge fence. No position writes.
+		stopParkourRunUpMotion();
+		this.mob.getMoveControl().moveTo(aim.x, aim.y, aim.z, 0.8D);
 		return true;
 	}
 
