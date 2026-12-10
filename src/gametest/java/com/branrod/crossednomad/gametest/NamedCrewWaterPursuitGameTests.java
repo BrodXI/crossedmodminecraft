@@ -457,8 +457,8 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
      * source-water depths and full-block shore remain unchanged. No forced actor
      * commands, obstacle injections, alternate routes or production timeouts.
      */
-    @GameTest(templateName = ARENA, batchId = "named_water_dry_bank_settling", tickLimit = 220, required = true)
-    public void namedDryBankSettlesAfterFullFootprintClearsLip(TestContext c) {
+    @GameTest(templateName = ARENA, batchId = "named_water_dry_bank_ready_settling", tickLimit = 600, required = true)
+    public void namedReadyDryBankSettlesAfterFullFootprintClearsLip(TestContext c) {
         // The test server chooses a random world spawn millions of blocks away.
         // Pin this diagnostic alone to the historical original lip coordinates.
         // No global server settings or original tests are changed.
@@ -533,6 +533,13 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         int budget = named.getBuildBlocksAvailable();
         Vec3d[] previous = {named.getPos()}, previousRunner = {runner.getPos()};
         Vec3d[] priorVelocity = {named.getVelocity()};
+        // Predeclared independent setup and physical clocks. Loaded blocks alone
+        // are NOT evidence that a far-away entity is actually ticking.
+        final int readinessDeadline = 360, physicalDeadline = 200;
+        Vec3d initialRunnerPosition = runner.getPos();
+        int[] setupTicks = {0}, previousAge = {named.age}, readyStreak = {0};
+        long[] previousWorldTick = {world.getTime()};
+        boolean[] ready = {false};
         int[] elapsed = {0}, qualifiedAt = {-1}, lifted = {0}, consecutiveLift = {0}, maxConsecutive = {0};
         boolean[] actualSwim = {false}, runnerLeft = {false}, previousQualified = {false};
         Object[] qualifiedPlan = {null};
@@ -540,19 +547,57 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
         double[] runnerTravel = {0}, qualifiedRunnerTravel = {0};
         c.runAtEveryTick(() -> {
             try {
+                int ageDelta = named.age - previousAge[0];
+                long worldDelta = world.getTime() - previousWorldTick[0];
+                previousAge[0] = named.age;
+                previousWorldTick[0] = world.getTime();
+                boolean loadedActor = world.getEntity(named.getUuid()) == named
+                        && world.isChunkLoaded(new net.minecraft.util.math.ChunkPos(named.getBlockPos()).toLong());
+                boolean sameTarget = named.getTarget() == runner && named.isAlive() && runner.isAlive()
+                        && !runner.isCreative() && !runner.isSpectator();
+                var readyObjective = named.getTraversalGoal().getObjective();
+                boolean livePursuit = readyObjective != null && readyObjective.target() == runner
+                        && GameTestEntityAccess.runningMoveGoals(named).contains(named.getTraversalGoal());
+                if (!ready[0]) {
+                    int setup = ++setupTicks[0];
+                    double actorStep = named.getPos().distanceTo(previous[0]);
+                    verifyMotion(c, named, previous, budget);
+                    c.assertTrue(sameTarget && runner.getPos().squaredDistanceTo(initialRunnerPosition) < 1e-10,
+                            "DRY_SETTLE_INVALID runner/target changed before readiness");
+                    boolean actualTick = loadedActor && ageDelta == 1 && worldDelta == 1
+                            && livePursuit && named.isTouchingWater() && control.isSwimPursuitActive()
+                            && actorStep > .005;
+                    readyStreak[0] = actualTick ? readyStreak[0] + 1 : 0;
+                    if (setup == 1 || setup % 20 == 0 || ageDelta != 0 || readyStreak[0] > 0) {
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_SETTLE_READINESS setup={} world={} age={} ageDelta={} worldDelta={} loadedEntity={} livePursuit={} wet={} swim={} actorStep={} streak={} actor={} runner={}",
+                                setup,world.getTime(),named.age,ageDelta,worldDelta,loadedActor,livePursuit,
+                                named.isTouchingWater(),control.isSwimPursuitActive(),actorStep,readyStreak[0],
+                                named.getPos(),runner.getPos());
+                    }
+                    if (readyStreak[0] >= 2) {
+                        ready[0] = true;
+                        actualSwim[0] = true;
+                        priorVelocity[0] = named.getVelocity();
+                        com.branrod.crossednomad.CrossedNomad.LOGGER.info(
+                                "DRY_SETTLE_READY setup={} world={} age={} actor={} runner={} physicalDeadline={}",
+                                setup,world.getTime(),named.age,named.getPos(),runner.getPos(),physicalDeadline);
+                        // First actual runner movement occurs on the next callback.
+                        return;
+                    }
+                    c.assertTrue(setup < readinessDeadline,
+                            "DRY_SETTLE_INVALID setup never established actual entity ticks and autonomous swim");
+                    return;
+                }
+                c.assertTrue(loadedActor && ageDelta == 1 && worldDelta == 1 && sameTarget,
+                        "DRY_SETTLE_INVALID actual entity ticking or target identity lost after readiness");
                 int t = ++elapsed[0];
                 Vec3d r = runner.getPos().subtract(originVector);
                 Vec3d n = named.getPos().subtract(originVector);
-                // Genuine collision-limited runner displacement, same established
-                // Survival mock-player method as the existing water fixtures.
-                // Begin swimming pursuit before the target crosses the shallow ramp.
-                if (actualSwim[0] || t >= 12) {
-                    double dx = r.x < 14.5 ? .23 : r.x < 29.25 ? .32 : -.22;
-                    double dy = r.x < 14.5 && r.y < 6.05 ? .14 : r.x >= 14.5 ? -.08 : 0;
-                    runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
-                } else {
-                    runner.move(MovementType.SELF, new Vec3d(.025, 0, 0));
-                }
+                // Identical collision-limited runner movement after actual readiness.
+                double dx = r.x < 14.5 ? .23 : r.x < 29.25 ? .32 : -.22;
+                double dy = r.x < 14.5 && r.y < 6.05 ? .14 : r.x >= 14.5 ? -.08 : 0;
+                runner.move(MovementType.SELF, new Vec3d(dx, dy, 0));
                 double runnerStep = runner.getPos().distanceTo(previousRunner[0]);
                 runnerTravel[0] += runnerStep;
                 previousRunner[0] = runner.getPos();
@@ -564,7 +609,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                 boolean wet = named.isTouchingWater();
                 boolean swim = control.isSwimPursuitActive();
                 actualSwim[0] |= wet && swim;
-                runnerLeft[0] |= r.x >= 14.5 && r.y >= 5.95
+                runnerLeft[0] |= r.x >= 14.5 && r.y >= 5.95 && runner.isOnGround()
                         && !c.getWorld().getFluidState(runner.getBlockPos()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
 
                 var goal = named.getTraversalGoal();
@@ -611,7 +656,7 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                             claim = (Integer) shallowLipRead(executor,"claimedActionIndex") == index
                                     && (Boolean) shallowLipCall(executor,"isValid",new Class<?>[]{long.class},world.getTime());
                             qualified = fullSupport && descentClear && sweep && claim && !named.horizontalCollision
-                                    && !named.isOnGround() && actualSwim[0] && runnerLeft[0];
+                                    && !named.isOnGround() && actualSwim[0] && runnerLeft[0] && livePursuit;
                             if (qualified && qualifiedAt[0] < 0) {
                                 qualifiedAt[0] = t;
                                 qualifiedPlan[0] = plan;
@@ -656,10 +701,12 @@ public final class NamedCrewWaterPursuitGameTests implements FabricGameTest {
                             + " invalid=" + shallowLipRead(executor,"lastInvalidation")
                             + " stand=" + qualifiedStand[0] + " actor=" + n;
                     com.branrod.crossednomad.CrossedNomad.LOGGER.info("DRY_SETTLE_LANDED {}",evidence);
+                    c.assertTrue(lifted[0] <= 1 || maxConsecutive[0] >= 3,
+                            "DRY_SETTLE_INVALID renewed lift was not a sustained physical span: " + evidence);
                     c.assertTrue(lifted[0] <= 1, "DRY_SETTLE_RED renewed positive lift after full dry support: " + evidence);
                     named.discard(); runner.discard(); releaseChunks.run(); c.complete();
                 }
-                if (t == 200) {
+                if (t == physicalDeadline) {
                     c.assertTrue(false, "DRY_SETTLE_INVALID no qualified grounded landing: " + qualifiedAt[0]);
                 }
             } catch (RuntimeException | Error failure) {
