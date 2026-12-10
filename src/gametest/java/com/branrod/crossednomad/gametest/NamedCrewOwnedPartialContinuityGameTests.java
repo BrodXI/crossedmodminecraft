@@ -49,6 +49,173 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
         runPhysicalReissue(c, true);
     }
 
+    /**
+     * A physically enclosed pursuer receives only real vanilla observations of
+     * a same-height runner. Ordinary cell crossings must not restart the ten
+     * tick clock; a real reversal, identity swap and changed local obstruction
+     * are independent reasons to reconsider immediately.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_blocked_live_runner_probe_cadence",
+            tickLimit = 120, required = true)
+    public void blockedNamedKeepsProbeCadenceUntilRealPursuitChange(TestContext c) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        BlockPos actorStand = new BlockPos(8, 2, 7);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) { continue; }
+                for (int y = 2; y <= 5; y++) {
+                    c.setBlockState(new BlockPos(8 + dx, y, 7 + dz), Blocks.BEDROCK);
+                }
+            }
+        }
+        c.setBlockState(actorStand.up(2), Blocks.BEDROCK);
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(14.5, 2, 3.5)), 0, 0);
+        runner.setOnGround(true);
+        runner.setInvulnerable(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, actorStand);
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.refreshPositionAndAngles(c.getAbsolute(new Vec3d(8.5, 2, 7.5)), -90, 0);
+        named.setOnGround(true);
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(runner);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        NavigationProbeCounter counter = (NavigationProbeCounter) named.getNavigation();
+        Vec3d forward = c.getAbsolute(new Vec3d(0, 0, 0.30D))
+                .subtract(c.getAbsolute(Vec3d.ZERO));
+        long initialGoalCount = goal.getFreshProbeCount();
+        int initialNativeCount = counter.crossedNomad$getPathSearchCount();
+        long[] lastCount = {initialGoalCount};
+        int[] lastNative = {initialNativeCount};
+        long[] lastProbeTick = {-1L}, phaseAt = {-1L};
+        int[] phase = {0}, gaps = {0}, minimumGap = {Integer.MAX_VALUE}, crossings = {0};
+        BlockPos[] previousRunner = {runner.getBlockPos()};
+        Vec3d start = named.getPos();
+        double[] travel = {0};
+        PlayerEntity[] target = {runner};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            PlayerEntity player = target[0];
+            c.assertTrue(named.isAlive() && !named.isRemoved() && player.isAlive()
+                            && named.getTarget() == player && named.isValidLiveTarget(player),
+                    "original physical actor and current live Survival target are required");
+            c.assertTrue(player.isOnGround() && Math.abs(player.getY() - start.y) < 0.10D,
+                    "runner must stay on the same physical height");
+            if (phase[0] < 3) {
+                c.assertTrue(named.getBlockPos().equals(c.getAbsolutePos(actorStand))
+                                && named.getPos().distanceTo(start) < 0.45D,
+                        "unbreachable enclosure must actually keep the Named stationary: tick="
+                                + tick + " actor=" + named.getPos() + " start=" + start
+                                + " grounded=" + named.isOnGround());
+                c.assertTrue(NamedCrewBuiltStepHeightRetentionGameTests.field(goal, "pendingAction") == null,
+                        "routine cadence case must not contain an exact pending action");
+            }
+            long count = goal.getFreshProbeCount();
+            int nativeCount = counter.crossedNomad$getPathSearchCount();
+            boolean probed = count > lastCount[0];
+            if (probed) {
+                c.assertTrue(count == lastCount[0] + 1 && nativeCount > lastNative[0],
+                        "each counted Goal observation must include a real vanilla path attempt");
+                if (phase[0] == 0 && lastProbeTick[0] >= 0L && tick > 4L) {
+                    int gap = (int) (tick - lastProbeTick[0]);
+                    gaps[0]++;
+                    minimumGap[0] = Math.min(minimumGap[0], gap);
+                }
+                lastProbeTick[0] = tick;
+            }
+            lastCount[0] = count;
+            lastNative[0] = nativeCount;
+
+            if (phase[0] == 0) {
+                // Move continuously for at least six real cell transitions,
+                // then schedule a reversal just AFTER an admitted observation.
+                if (tick >= 24L && probed) {
+                    c.assertTrue(crossings[0] >= 6 && travel[0] >= 6.5D && gaps[0] >= 2,
+                            "fixture must actually exercise repeated routine target drift and fresh probes");
+                    c.assertTrue(minimumGap[0] >= 10,
+                            "routine same-height target cell drift restarted the scheduled ten-tick probe: min="
+                                    + minimumGap[0] + " gaps=" + gaps[0] + " crossings=" + crossings[0]);
+                    CrossedNomad.LOGGER.info("BLOCKED_TARGET_CADENCE_ROUTINE tick={} goalSearches={} nativeAttempts={} minGap={} crossings={} travel={}",
+                            tick, count - initialGoalCount, nativeCount - initialNativeCount,
+                            minimumGap[0], crossings[0], travel[0]);
+                    phase[0] = 1;
+                    phaseAt[0] = tick;
+                    player.move(MovementType.SELF, forward.multiply(-1).add(0, -0.08D, 0));
+                    return;
+                }
+                c.assertTrue(tick < 36L, "routine runner failed to obtain scheduled probes");
+                Vec3d previous = player.getPos();
+                player.move(MovementType.SELF, forward.add(0, -0.08D, 0));
+                travel[0] += player.getPos().distanceTo(previous);
+                if (!player.getBlockPos().equals(previousRunner[0])) {
+                    crossings[0]++;
+                    previousRunner[0] = player.getBlockPos();
+                }
+                return;
+            }
+            if (phase[0] == 1) {
+                if (!probed) {
+                    c.assertTrue(tick - phaseAt[0] <= 2L, "real reversal did not promptly re-probe");
+                    player.move(MovementType.SELF, forward.multiply(-1).add(0, -0.08D, 0));
+                    return;
+                }
+                c.assertTrue(tick - phaseAt[0] <= 2L,
+                        "real reversal must not inherit the old scheduled probe deadline");
+                PlayerEntity replacement = c.createMockPlayer(GameMode.SURVIVAL);
+                replacement.refreshPositionAndAngles(player.getPos(), 0, 0);
+                replacement.setOnGround(true);
+                replacement.setInvulnerable(true);
+                c.assertTrue(replacement != player && !replacement.getUuid().equals(player.getUuid()),
+                        "replacement must be a genuinely different target");
+                named.setTarget(replacement);
+                target[0] = replacement;
+                phase[0] = 2;
+                phaseAt[0] = tick;
+                return;
+            }
+            if (phase[0] == 2) {
+                if (!probed) {
+                    c.assertTrue(tick - phaseAt[0] <= 2L, "new target inherited the old deadline");
+                    return;
+                }
+                c.assertTrue(tick - phaseAt[0] <= 2L && goal.getObjective().target() == player,
+                        "new target identity requires a real fresh observation");
+                // Open the actual near-side obstruction immediately after a
+                // fresh observation, without moving the target or actor.
+                c.setBlockState(actorStand.east(), Blocks.AIR);
+                c.setBlockState(actorStand.east().up(), Blocks.AIR);
+                c.setBlockState(actorStand.east().up(2), Blocks.AIR);
+                phase[0] = 3;
+                phaseAt[0] = tick;
+                return;
+            }
+            if (phase[0] == 3) {
+                if (!probed) {
+                    c.assertTrue(tick - phaseAt[0] <= 2L,
+                            "changed local geometry inherited the old deadline");
+                    return;
+                }
+                c.assertTrue(tick - phaseAt[0] <= 2L, "opened obstruction must trigger prompt fresh probe");
+                phase[0] = 4;
+                phaseAt[0] = tick;
+            }
+            if (phase[0] == 4) {
+                if (named.getPos().distanceTo(start) >= 0.60D) {
+                    c.assertTrue(named.isOnGround(), "reacquired route must move on real support");
+                    CrossedNomad.LOGGER.info("BLOCKED_TARGET_CADENCE_OK minGap={} routineGaps={} crossings={} travel={} goalSearches={} nativeAttempts={} reversal=true identity=true localOpening=true",
+                            minimumGap[0], gaps[0], crossings[0], travel[0],
+                            count - initialGoalCount, nativeCount - initialNativeCount);
+                    named.discard();
+                    c.complete();
+                    return;
+                }
+                c.assertTrue(tick - phaseAt[0] < 35L, "real opened route did not move the actor");
+            }
+        });
+    }
+
     private static void runPhysicalReissue(TestContext c, boolean verticalJumpPhase) {
         for (int x = 1; x <= 30; x++) {
             for (int z = 2; z <= 13; z++) {

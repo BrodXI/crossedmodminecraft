@@ -211,6 +211,18 @@ public final class CrossedTraversalGoal extends Goal {
 	private Vec3d progressPosition;
 	private long nextProbeAt;
 	private long freshProbeCount;
+	// A blocked actor's already scheduled observation, never a cached path or
+	// permission to mutate. The geometry witness is only an early-wakeup trigger.
+	private TraversalObjective cadenceObservedObjective;
+	private Vec3d cadenceObservedPosition;
+	private long cadenceObservedAt = Long.MIN_VALUE;
+	private long cadenceObservedTargetRevision = Long.MIN_VALUE;
+	private double cadenceCourseX, cadenceCourseZ;
+	private TraversalObjective cadenceProbeObjective;
+	private Vec3d cadenceProbeTargetPosition;
+	private BlockPos cadenceProbeStand, cadenceTerrainMin, cadenceTerrainMax;
+	private long cadenceTerrainRevision;
+	private BlockState[] cadenceTerrainStates;
 	private BlockPos frontWallWitnessStand;
 	private TraversalObjective frontWallWitnessObjective;
 	private BlockPos frontWallWitnessEnd;
@@ -531,6 +543,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void start() {
+		clearBlockedProbeCadence();
 		this.swimDetour = null;
 		this.swimExitWitness = null;
 		this.exhaustedFrontierWatch.clear();
@@ -555,6 +568,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void stop() {
+		clearBlockedProbeCadence();
 		this.frontWallStair = null;
 		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 		clearPillarClearance();
@@ -753,6 +767,9 @@ public final class CrossedTraversalGoal extends Goal {
 					&& next.dimension().equals(this.objective.dimension())
 					&& java.util.Objects.equals(next.advisoryActionPos(), this.objective.advisoryActionPos())
 					&& next.destructiveEntryAllowed() == this.objective.destructiveEntryAllowed();
+				// Ordinary coordinate drift is still a new destination snapshot.
+				// Only the blocked actor's existing probe deadline may survive it.
+				boolean keepBlockedProbeDeadline = observeBlockedProbeCadence(next, now);
 				// Phase 1B: same-player one-block zigzags do not evict an owned, still-usable
 				// complete walking route. The immutable committed target/course sets a bounded
 				// switching cost; meaningful reversals, obstructions and identity changes replan.
@@ -806,7 +823,7 @@ public final class CrossedTraversalGoal extends Goal {
 					this.failedTerrainPlanAttempts = 0;
 					if (!retainPursuitFailureEvidence) { resetEscalationEvidence(); }
 					this.progressPosition = this.mob.getPos();
-			this.nextProbeAt = 0L;
+			if (!keepBlockedProbeDeadline) { this.nextProbeAt = 0L; }
 			this.arrived = false;
 			clearPathSafetyCertification();
 			resetCrowdPassageState();
@@ -1022,6 +1039,7 @@ public final class CrossedTraversalGoal extends Goal {
 			if (recoveringStalledPursuit) { this.stalledPursuitRecoveries++; }
 			this.arrived = isArrived(next);
 					boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);
+					rememberBlockedProbeCadence(world, next, complete || liveComplete || this.arrived);
 						if (complete) {
 							this.elevatedPartialStallWatch.clear();
 							this.elevatedPartialObjective = null;
@@ -7345,6 +7363,144 @@ public final class CrossedTraversalGoal extends Goal {
 						this.mob.getBlockPos(), live.getEnd().getBlockPos(),
 						this.objective.position(), next.position(), now, this.nextProbeAt,
 						live.getLength() - live.getCurrentNodeIndex());
+	}
+
+	/**
+	 * A bounded scheduling-only commitment for stationary Named with no active
+	 * unfinished navigation. Ordinary same-height runner motion does not make
+	 * the already scheduled vanilla probe due earlier. All task, route, safety
+	 * and fresh mutation-evidence decisions remain in their existing owners.
+	 */
+	private boolean observeBlockedProbeCadence(TraversalObjective next, long now) {
+		if (!eligibleBlockedProbeCadence(next) || !(this.mob.getWorld() instanceof ServerWorld world)) {
+			clearBlockedProbeCadence();
+			return false;
+		}
+		Vec3d position = next.target().getPos();
+		long revision = this.mob.getTraversalTargetRevision();
+		boolean sameObservation = sameCadenceAuthority(this.cadenceObservedObjective, next)
+				&& this.cadenceObservedTargetRevision == revision
+				&& this.cadenceObservedPosition != null;
+		boolean contiguous = sameObservation && this.cadenceObservedAt == now - 1L;
+		boolean abrupt = !contiguous;
+		if (contiguous) {
+			double dx = position.x - this.cadenceObservedPosition.x;
+			double dz = position.z - this.cadenceObservedPosition.z;
+			double lengthSquared = dx * dx + dz * dz;
+			double courseLengthSquared = this.cadenceCourseX * this.cadenceCourseX
+					+ this.cadenceCourseZ * this.cadenceCourseZ;
+			abrupt = lengthSquared > 1.0D
+					|| Math.abs(position.y - this.cadenceObservedPosition.y) > 0.25D
+					|| lengthSquared >= 0.0009D && courseLengthSquared >= 0.0009D
+							&& dx * this.cadenceCourseX + dz * this.cadenceCourseZ < 0.0D;
+			if (lengthSquared >= 0.0009D) {
+				this.cadenceCourseX = dx;
+				this.cadenceCourseZ = dz;
+			}
+		} else {
+			this.cadenceCourseX = this.cadenceCourseZ = 0.0D;
+		}
+		this.cadenceObservedObjective = next;
+		this.cadenceObservedPosition = position;
+		this.cadenceObservedAt = now;
+		this.cadenceObservedTargetRevision = revision;
+
+		if (this.cadenceProbeObjective == null || now >= this.nextProbeAt) { return false; }
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (!this.mob.getBlockPos().equals(this.cadenceProbeStand)
+				|| live != null && !live.isFinished()) {
+			// A path may have been installed after the observation. Do not
+			// change its schedule, even on a turn, outside the blocked scope.
+			this.cadenceProbeObjective = null;
+			return false;
+		}
+		if (!sameCadenceAuthority(this.cadenceProbeObjective, next)
+				|| abrupt || this.cadenceProbeObjective.position().getY() != next.position().getY()
+				|| position.squaredDistanceTo(this.cadenceProbeTargetPosition) > 16.0D) {
+			this.nextProbeAt = 0L;
+			this.cadenceProbeObjective = null;
+			return false;
+		}
+		if (blockedCadenceGeometryChanged(world)) {
+			this.nextProbeAt = 0L;
+			this.cadenceProbeObjective = null;
+			return false;
+		}
+		return true;
+	}
+
+	private boolean eligibleBlockedProbeCadence(TraversalObjective next) {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& next.position().equals(player.getBlockPos())
+				&& this.pendingAction == null && !this.waterExit.isActive()
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive()
+				&& !this.movementKit.isActive() && this.v3Route == null
+				&& !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& !this.arrived;
+	}
+
+	private static boolean sameCadenceAuthority(TraversalObjective previous, TraversalObjective next) {
+		return sameRetainedPillarObjective(previous, next)
+				&& Double.compare(previous.speed(), next.speed()) == 0
+				&& Double.compare(previous.arrivalDistanceSquared(), next.arrivalDistanceSquared()) == 0;
+	}
+
+	private void rememberBlockedProbeCadence(ServerWorld world, TraversalObjective next, boolean complete) {
+		this.cadenceProbeObjective = null;
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (complete || !eligibleBlockedProbeCadence(next) || live != null && !live.isFinished()) {
+			return;
+		}
+		BlockPos stand = this.mob.getBlockPos().toImmutable();
+		BlockPos min = stand.add(-1, -1, -1);
+		BlockPos max = stand.add(1, 2, 1);
+		if (!blockedCadenceRegionLoaded(world, min, max)) { return; }
+		if (this.cadenceTerrainStates == null) { this.cadenceTerrainStates = new BlockState[36]; }
+		int i = 0;
+		for (BlockPos pos : BlockPos.iterate(min, max)) {
+			this.cadenceTerrainStates[i++] = world.getBlockState(pos);
+		}
+		this.cadenceProbeStand = stand;
+		this.cadenceTerrainMin = min;
+		this.cadenceTerrainMax = max;
+		this.cadenceTerrainRevision = ParkourTerrainRevision.revision(world, min, max);
+		this.cadenceProbeTargetPosition = next.target().getPos();
+		this.cadenceProbeObjective = next;
+	}
+
+	private boolean blockedCadenceGeometryChanged(ServerWorld world) {
+		BlockPos min = this.cadenceTerrainMin, max = this.cadenceTerrainMax;
+		if (!blockedCadenceRegionLoaded(world, min, max)) { return true; }
+		long revision = ParkourTerrainRevision.revision(world, min, max);
+		if (revision == this.cadenceTerrainRevision) { return false; }
+		// The existing revision tracker is section-granular. Compare only the
+		// actual local body/support cells when it changes, so unrelated block
+		// edits elsewhere in a section do not spuriously restart this clock.
+		int i = 0;
+		for (BlockPos pos : BlockPos.iterate(min, max)) {
+			if (!this.cadenceTerrainStates[i++].equals(world.getBlockState(pos))) { return true; }
+		}
+		this.cadenceTerrainRevision = revision;
+		return false;
+	}
+
+	private static boolean blockedCadenceRegionLoaded(ServerWorld world, BlockPos min, BlockPos max) {
+		for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
+			for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) {
+				if (!world.isChunkLoaded(ChunkPos.toLong(x, z))) { return false; }
+			}
+		}
+		return true;
+	}
+
+	private void clearBlockedProbeCadence() {
+		this.cadenceObservedObjective = this.cadenceProbeObjective = null;
+		this.cadenceObservedPosition = this.cadenceProbeTargetPosition = null;
+		this.cadenceObservedAt = this.cadenceObservedTargetRevision = Long.MIN_VALUE;
+		this.cadenceCourseX = this.cadenceCourseZ = 0.0D;
 	}
 
 	private boolean acquireProbe(ServerWorld world, long now, int cost, boolean invalidated) {
