@@ -219,6 +219,10 @@ public final class CrossedTraversalGoal extends Goal {
 			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed,
 			boolean needsSourceRecertification) {}
 	private FrontWallStairWitness frontWallStair;
+	// Original proof and deadline stay immutable. This separate observation is
+	// only evidence that the same runner has remained on a supported crown.
+	private BlockPos frontWallStairObservedTarget;
+	private long frontWallStairObservedAt = Long.MIN_VALUE;
 	private final CrossedTerrainAdmissionPreference terrainAdmissionPreference =
 			new CrossedTerrainAdmissionPreference(2L * PROBE_INTERVAL);
 	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
@@ -606,6 +610,7 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		observeFrontWallStairTarget(this.mob.getWorld().getTime());
 		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
@@ -2394,6 +2399,116 @@ public final class CrossedTraversalGoal extends Goal {
 		return new FrontWallCertification(true, plan);
 	}
 
+
+	/**
+	 * A certificate already paid for a particular monotonic staircase. The
+	 * lateral ranking used to choose a NEW shape must not invalidate an aligned
+	 * shared shape merely because the runner advances along the wall normal.
+	 * Preserve the original projection floor, never admit a worse lateral course.
+	 */
+	static boolean frontWallStepProjectionStillRelevant(BlockPos source, BlockPos planned,
+			BlockPos current, Direction side, int rise) {
+		if (source == null || planned == null || current == null || side == null
+				|| !side.getAxis().isHorizontal() || rise < 2) { return false; }
+		long original = ((long) planned.getX() - source.getX()) * side.getOffsetX()
+				+ ((long) planned.getZ() - source.getZ()) * side.getOffsetZ();
+		long live = ((long) current.getX() - source.getX()) * side.getOffsetX()
+				+ ((long) current.getZ() - source.getZ()) * side.getOffsetZ();
+		return live >= Math.min((long) rise - 1L, original);
+	}
+
+	/** No teleport, new target, air/water transition or missed tick can extend the
+	 * original seven-block drift bound. Observe even during atomic step landing;
+	 * this never changes its executor, objective or fixed expiry. */
+	private void observeFrontWallStairTarget(long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		BlockPos previous = this.frontWallStairObservedTarget;
+		if (w == null || previous == null) {
+			this.frontWallStairObservedTarget = null;
+			return;
+		}
+		if (now > w.expiresAt() || now < this.frontWallStairObservedAt
+				|| now - this.frontWallStairObservedAt > 1L
+				|| !(w.objective().target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.isOnGround() || player.isInFluid() || player.hasVehicle()
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) {
+			this.frontWallStairObservedTarget = null;
+			return;
+		}
+		BlockPos current = player.getBlockPos();
+		BlockPos original = w.objective().position();
+		BlockPos source = w.action().sourcePos();
+		long horizon = Math.min(128L, 4L * PressureSettings.getTerrainHorizontalPlanRadius());
+		long dx = Math.abs((long) current.getX() - source.getX());
+		long dz = Math.abs((long) current.getZ() - source.getZ());
+		if (current.getY() != original.getY() || w.face() == null
+				|| dx + dz > horizon
+				|| !CrossedTerrainPlanner.crossesFrontWallPlane(source, current, w.face())
+				|| !isContinuousFrontWallCrownCell(world, previous, current)
+				// Beyond the original bound, require a real, loaded, full-supported
+				// corridor between the old certified crown target and the live one.
+				// No world/cache writes, no route installation and no expiry renewal.
+				|| original.getSquaredDistance(current) > 49.0D
+						&& !hasFrontWallCrownConnection(world, original, current, horizon)) {
+			this.frontWallStairObservedTarget = null;
+			return;
+		}
+		this.frontWallStairObservedTarget = current.toImmutable();
+		this.frontWallStairObservedAt = now;
+	}
+
+	static boolean frontWallCrownCellTransition(BlockPos previous, BlockPos current) {
+		return previous != null && current != null && previous.getY() == current.getY()
+				&& Math.abs((long) previous.getX() - current.getX()) <= 1L
+				&& Math.abs((long) previous.getZ() - current.getZ()) <= 1L;
+	}
+
+	private static boolean isFrontWallCrownCell(ServerWorld world, BlockPos stand) {
+		return world.isChunkLoaded(new ChunkPos(stand).toLong())
+				&& CrossedNavigationHelper.isValidGroundPos(world, stand)
+				&& world.getBlockState(stand.down()).isSolidBlock(world, stand.down());
+	}
+
+	private static boolean isContinuousFrontWallCrownCell(ServerWorld world,
+			BlockPos previous, BlockPos current) {
+		if (!frontWallCrownCellTransition(previous, current)
+				|| !isFrontWallCrownCell(world, previous)
+				|| !isFrontWallCrownCell(world, current)) { return false; }
+		// Require both cardinal corner cells on a diagonal. No corner clipping.
+		return previous.getX() == current.getX() || previous.getZ() == current.getZ()
+				|| isFrontWallCrownCell(world, new BlockPos(previous.getX(), current.getY(), current.getZ()))
+						&& isFrontWallCrownCell(world, new BlockPos(current.getX(), current.getY(), previous.getZ()));
+	}
+
+	private static boolean hasFrontWallCrownConnection(ServerWorld world, BlockPos from,
+			BlockPos to, long horizon) {
+		if (from.getY() != to.getY()
+				|| Math.abs((long) from.getX() - to.getX()) + Math.abs((long) from.getZ() - to.getZ()) > horizon
+				|| !isFrontWallCrownCell(world, from)) { return false; }
+		// The existing certificate uses axis-ordered supported crown approaches.
+		// Recheck a bounded real connection without an additional A* search.
+		for (boolean xFirst : new boolean[] {true, false}) {
+			BlockPos cursor = from;
+			boolean clear = true;
+			while (!cursor.equals(to)) {
+				boolean x = cursor.getX() != to.getX()
+						&& (xFirst || cursor.getZ() == to.getZ());
+				cursor = x ? cursor.add(Integer.compare(to.getX(), cursor.getX()), 0, 0)
+						: cursor.add(0, 0, Integer.compare(to.getZ(), cursor.getZ()));
+				if (!isFrontWallCrownCell(world, cursor)) { clear = false; break; }
+			}
+			if (clear) { return true; }
+		}
+		return false;
+	}
+
+	private boolean frontWallStairTargetStillObserved(FrontWallStairWitness w, BlockPos current, long now) {
+		return w.objective().position().getSquaredDistance(current) <= 49.0D
+				|| this.frontWallStairObservedAt == now
+						&& current.equals(this.frontWallStairObservedTarget);
+	}
+
 	private boolean liveFrontWallStair(TraversalObjective next, long now) {
 		FrontWallStairWitness w = this.frontWallStair;
 		if (w == null || now > w.expiresAt() || next == null
@@ -2401,7 +2516,7 @@ public final class CrossedTraversalGoal extends Goal {
 				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
 				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
 				|| !sameRetainedPillarObjective(w.objective(), next)
-				|| w.objective().position().getSquaredDistance(next.position()) > 49.0D
+				|| !frontWallStairTargetStillObserved(w, next.position(), now)
 				|| next.position().getY() != w.objective().position().getY()
 				|| this.mob.isInFluid() || this.mob.hasVehicle()
 				|| !(this.mob.getWorld() instanceof ServerWorld world)
@@ -2493,7 +2608,7 @@ public final class CrossedTraversalGoal extends Goal {
 		if (w == null || !w.completed() || now > w.expiresAt()
 				|| w.objective().target() != player || this.mob.getTarget() != player
 				|| !this.mob.isValidLiveTarget(player) || !sameRetainedPillarObjective(w.objective(), this.objective)
-				|| w.objective().position().getSquaredDistance(player.getBlockPos()) > 49.0D
+				|| !frontWallStairTargetStillObserved(w, player.getBlockPos(), now)
 				|| player.getBlockPos().getY() != w.objective().position().getY()
 				|| !w.action().sourcePos().equals(link.launch()) || !w.action().standPos().equals(link.landing())
 				|| !link.landing().equals(actualGroundedStand) || !this.mob.isOnGround()
@@ -2558,6 +2673,8 @@ public final class CrossedTraversalGoal extends Goal {
 		this.frontWallStair = new FrontWallStairWitness(this.objective, detour.toImmutable(), face, side,
 				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false,
 				!plan.start().equals(action.sourcePos()));
+		this.frontWallStairObservedTarget = this.objective.position();
+		this.frontWallStairObservedAt = now;
 	}
 
 	private void planTerrain(ServerWorld world, long now) {
@@ -3067,9 +3184,8 @@ public final class CrossedTraversalGoal extends Goal {
 			BlockPos source = w.action().sourcePos();
 			BlockPos target = next.position();
 			int rise = target.getY() - source.getY();
-			long sideDistance = ((long) target.getX() - source.getX()) * w.side().getOffsetX()
-					+ ((long) target.getZ() - source.getZ()) * w.side().getOffsetZ();
-			return rise >= 2 && sideDistance >= rise - 1
+			return rise >= 2 && frontWallStepProjectionStillRelevant(source,
+					w.objective().position(), target, w.side(), rise)
 					&& CrossedTerrainPlanner.crossesFrontWallPlane(source, target, w.face())
 					&& terrainContextValid(now);
 		}
