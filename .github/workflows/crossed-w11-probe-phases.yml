@@ -1,0 +1,49 @@
+name: Crossed W11 native probe phase diagnostic
+on:
+  push:
+    branches: [diag/nomad-probe-phases-20261209]
+    paths: ['tools/cloud64/run_w11_probe_phases.py', '.github/workflows/crossed-w11-probe-phases.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CROSSED64_CANDIDATE: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify exact source and diagnostic isolation
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "SOURCE_EXACT_SHA=$(git rev-parse HEAD)"
+          git diff --exit-code e56b3e15c313c55fa2d34a42dc00a4bab35d88dc HEAD -- src build.gradle settings.gradle gradle.properties gradle gradlew tools/cloud64/run_w11.py tools/cloud64/w11
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check locked observer, fixture, instrumentation anchors and existing harness tests
+        run: |
+          python3 tools/cloud64/run_w11.py --verify-only
+          python3 tools/cloud64/run_w11_probe_phases.py --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+      - name: Observe unchanged W11 physical chase (not a performance or pursuit qualification)
+        run: |
+          chmod +x gradlew
+          python3 -u tools/cloud64/run_w11_probe_phases.py
+      - name: Preserve raw search phase records, profiles and physical evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-w11-native-probe-phases
+          path: |
+            build/cloud64/**
+            run/w11-probe-phases.tsv
+            run/logs/latest.log
+            !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
