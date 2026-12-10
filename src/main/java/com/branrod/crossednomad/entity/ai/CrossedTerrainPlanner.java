@@ -6357,12 +6357,12 @@ final class CrossedTerrainPlanner {
 			int minY = Math.min(minimum.getY(), maximum.getY());
 			int minZ = Math.min(minimum.getZ(), maximum.getZ());
 			int width = Math.max(minimum.getX(), maximum.getX()) - minX + 1;
-			int height = Math.max(minimum.getY(), maximum.getY()) - minY + 1;
+			int sizeY = Math.max(minimum.getY(), maximum.getY()) - minY + 1;
 			int depth = Math.max(minimum.getZ(), maximum.getZ()) - minZ + 1;
-			int volume = width * height * depth;
+			int volume = width * sizeY * depth;
 			BlockPos.Mutable pos = new BlockPos.Mutable();
 			for (int index = 0; index != volume; index++) {
-				setSweepCursor(pos, index, width, height, minX, minY, minZ);
+				setSweepCursor(pos, index, width, sizeY, minX, minY, minZ);
 				if (!isLoaded(pos)) {
 					return false;
 				}
@@ -6785,12 +6785,12 @@ final class CrossedTerrainPlanner {
 			int minY = Math.min(minimum.getY(), maximum.getY());
 			int minZ = Math.min(minimum.getZ(), maximum.getZ());
 			int width = Math.max(minimum.getX(), maximum.getX()) - minX + 1;
-			int height = Math.max(minimum.getY(), maximum.getY()) - minY + 1;
+			int sizeY = Math.max(minimum.getY(), maximum.getY()) - minY + 1;
 			int depth = Math.max(minimum.getZ(), maximum.getZ()) - minZ + 1;
-			int volume = width * height * depth;
+			int volume = width * sizeY * depth;
 			BlockPos.Mutable pos = new BlockPos.Mutable();
 			for (int index = 0; index != volume; index++) {
-				setSweepCursor(pos, index, width, height, minX, minY, minZ);
+				setSweepCursor(pos, index, width, sizeY, minX, minY, minZ);
 				long key = pos.asLong();
 				if (containsPacked(broken, key)) {
 					continue;
