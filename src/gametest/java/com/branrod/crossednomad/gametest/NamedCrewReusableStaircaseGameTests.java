@@ -1351,6 +1351,249 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         c.complete();
     }
 
+    /**
+     * Observe an independently equipped follower on a real paid stair, not an
+     * injected pending action. A missing qualifying approach is INVALID.
+     */
+    @GameTest(templateName = ARENA, batchId = "p43_owned_paid_stair_approach",
+            tickLimit = 690, required = true)
+    public void namedEquippedFollowerRetainsUsefulOwnedPaidStairApproach(TestContext c) {
+        for(int x=1;x<=30;x++)for(int z=1;z<=14;z++){
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for(int y=2;y<=10;y++)c.setBlockState(new BlockPos(x,y,z),Blocks.AIR);
+        }
+        for(int x=6;x<=30;x++)for(int z=6;z<=13;z++)for(int y=2;y<=8;y++)
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
+        runner.setInvulnerable(true);runner.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),runner);
+        UUID builderId=builder.getUuid(),runnerId=runner.getUuid();
+        int initialBuilder=builder.getBuildBlocksAvailable();
+        int upperY=c.getAbsolutePos(new BlockPos(6,9,12)).getY();
+        int wallX=c.getAbsolutePos(new BlockPos(6,9,12)).getX();
+        var paid=new java.util.HashSet<BlockPos>();
+        var builderContacts=new java.util.HashSet<BlockPos>();
+        var followerContacts=new java.util.HashSet<BlockPos>();
+        NamedCrewCrossedEntity[] follower={null};
+        UUID[] followerId={null};
+        int[] initialFollower={-1},direction={1},reversals={0},reserved={0},approachFrames={0},qualified={0},nativeWins={0};
+        Vec3d[] previous={builder.getPos(),runner.getPos(),null};
+        double[] travel={0};
+        double minX=c.getAbsolute(new Vec3d(18.5,9,12.5)).x;
+        double maxX=c.getAbsolute(new Vec3d(29.25,9,12.5)).x;
+        Object[] plan={null},action={null};
+        long[] planAt={Long.MIN_VALUE},request={Long.MIN_VALUE},leaseSeq={Long.MIN_VALUE};
+        int[] reserveReversal={-1},firstIndex={-1},lastIndex={-1},candidateAt={-1},candidateMaterial={-1};
+        net.minecraft.entity.ai.pathing.Path[] approach={null};
+        Vec3d[] approachStart={null};
+        BlockPos[] candidateTarget={null};
+        boolean[] candidatePaid={false};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            c.assertTrue(builder.isAlive()&&builder.getUuid().equals(builderId)&&builder.getTarget()==runner
+                    &&runner.isAlive()&&runner.getUuid().equals(runnerId)&&runner.isOnGround()
+                    &&builder.getPos().distanceTo(previous[0])<=1.15
+                    &&!c.getWorld().getBlockCollisions(builder,builder.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "OWNED_STAIR_FIXTURE_INVALID builder/runner physics");
+            previous[0]=builder.getPos();
+            for(int i=0;i<6;i++){
+                BlockPos support=c.getAbsolutePos(new BlockPos(5,2+i,7+i));
+                if(c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE)){
+                    if(follower[0]==null)paid.add(support);
+                    if(paid.contains(support)&&builder.isOnGround()&&builder.getBlockPos().equals(support.up()))
+                        builderContacts.add(support);
+                }
+            }
+            if(follower[0]==null && builderContacts.size()>=3){
+                c.assertTrue(initialBuilder-builder.getBuildBlocksAvailable()==paid.size(),
+                        "OWNED_STAIR_FIXTURE_INVALID paid prefix debit mismatch");
+                follower[0]=spawn(c,new BlockPos(4,2,5),runner);
+                var mob=follower[0];followerId[0]=mob.getUuid();initialFollower[0]=mob.getBuildBlocksAvailable();
+                c.assertTrue(initialFollower[0]>0&&!mob.isAiDisabled(),"OWNED_STAIR_FIXTURE_INVALID equipped follower");
+                previous[2]=mob.getPos();
+                var goal=mob.getTraversalGoal();
+                goal.p43EnableGameTestEvents();
+                goal.p43ObserveOwnedApproach(event->{
+                    String kind=(String)event.get("kind");
+                    if("RESERVED".equals(kind)){
+                        plan[0]=event.get("plan");action[0]=event.get("action");planAt[0]=(Long)event.get("planAt");
+                        reserveReversal[0]=reversals[0];approach[0]=null;firstIndex[0]=-1;lastIndex[0]=-1;
+                        leaseSeq[0]=Long.MIN_VALUE;approachStart[0]=null;reserved[0]++;
+                        CrossedNomad.LOGGER.info("OWNED_STAIR_RESERVED tick={} action={} plan={} actor={} target={}",
+                                c.getTick(),action[0],plan[0],mob.getPos(),runner.getPos());
+                        return;
+                    }
+                    var path=(net.minecraft.entity.ai.pathing.Path)event.get("path");
+                    var next=(com.branrod.crossednomad.entity.ai.TraversalObjective)event.get("next");
+                    var planned=(com.branrod.crossednomad.entity.ai.TraversalObjective)event.get("planned");
+                    Object liveLease=ownedStairFixtureLease(c,mob);
+                    boolean same=action[0]!=null&&action[0].equals(event.get("action"))
+                            &&planAt[0]==(Long)event.get("planAt");
+                    boolean liveOwn=same&&liveLease!=null
+                            &&mob.getUuid().equals(callStairFixtureMethod(liveLease,"owner"))
+                            &&planned!=null&&next!=null&&planned.target()==runner&&next.target()==runner
+                            &&java.util.Objects.equals(next.token(),callStairFixtureMethod(liveLease,"objectiveToken"))
+                            &&callStairFixtureMethod(action[0],"blockPos").equals(callStairFixtureMethod(liveLease,"actionBlock"))
+                            &&callStairFixtureMethod(action[0],"standPos").equals(callStairFixtureMethod(liveLease,"standCell"))
+                            &&leaseSeq[0]==(Long)callStairFixtureMethod(liveLease,"sequence")
+                            &&(Long)callStairFixtureMethod(liveLease,"expiresAt")>=(Long)event.get("tick");
+                    boolean progressing=path!=null&&path==approach[0]&&path.reachesTarget()&&!path.isFinished()
+                            &&path.getEnd()!=null&&callStairFixtureMethod(action[0],"sourcePos").equals(path.getEnd().getBlockPos())
+                            &&request[0]==(Long)event.get("request")&&Boolean.TRUE.equals(event.get("owned"))
+                            &&firstIndex[0]>=0&&path.getCurrentNodeIndex()>firstIndex[0]
+                            &&approachStart[0]!=null&&mob.getPos().distanceTo(approachStart[0])>.25;
+                    boolean terrainSame=((java.util.Map<?,?>)event.get("terrain")).entrySet().stream()
+                            .allMatch(e->c.getWorld().getBlockState((BlockPos)e.getKey()).equals(e.getValue()));
+                    boolean proof=liveOwn&&progressing&&terrainSame&&Boolean.TRUE.equals(event.get("ground"))
+                            &&!Boolean.TRUE.equals(event.get("active"))&&Boolean.TRUE.equals(event.get("lease"))
+                            &&(Long)event.get("expiry")>=(Long)event.get("tick")
+                            &&reserveReversal[0]==reversals[0]
+                            &&planned.position().getY()==next.position().getY()
+                            &&next.position().equals(runner.getBlockPos())
+                            &&planned.position().getSquaredDistance(next.position())>2
+                            &&"FAILED".equals(event.get("probe"))
+                            &&!followerContacts.isEmpty()&&builderContacts.size()>=3
+                            &&com.branrod.crossednomad.util.CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(
+                                    mob,path,mob.getMaximumPlannedDrop())
+                            &&ownedStairFixtureUsefulContinuation(c,plan[0],action[0],next.position(),upperY);
+                    CrossedNomad.LOGGER.info("OWNED_STAIR_CANCEL tick={} same={} liveOwn={} progressing={} terrainSame={} proof={} path={} index={} first={} request={} action={} planned={} next={} lease={}",
+                            c.getTick(),same,liveOwn,progressing,terrainSame,proof,path,
+                            path==null?-1:path.getCurrentNodeIndex(),firstIndex[0],event.get("request"),action[0],planned,next,liveLease);
+                    if(proof&&candidateAt[0]<0){
+                        candidateAt[0]=(int)c.getTick();candidateTarget[0]=next.position();
+                        candidateMaterial[0]=mob.getBuildBlocksAvailable();qualified[0]++;
+                    }
+                });
+            }
+            if(follower[0]!=null){
+                var mob=follower[0];var goal=mob.getTraversalGoal();
+                c.assertTrue(mob.isAlive()&&mob.getUuid().equals(followerId[0])&&mob.getTarget()==runner
+                        &&!mob.isAiDisabled()&&mob.getPos().distanceTo(previous[2])<=1.15
+                        &&!c.getWorld().getBlockCollisions(mob,mob.getBoundingBox().contract(.015)).iterator().hasNext(),
+                        "OWNED_STAIR_FIXTURE_INVALID follower physics");
+                previous[2]=mob.getPos();
+                if(mob.isOnGround()&&paid.contains(mob.getBlockPos().down())
+                        &&c.getWorld().getBlockState(mob.getBlockPos().down()).isOf(Blocks.COBBLESTONE))
+                    followerContacts.add(mob.getBlockPos().down());
+                var live=mob.getNavigation().getCurrentPath();
+                Object pending=readStairFixtureField(goal,"pendingAction");
+                long revision=(Long)readStairFixtureField(goal,"ownedRequest");
+                Object route=ownedStairFixtureLease(c,mob);
+                if(pending!=null&&pending.equals(action[0])&&live!=null&&live.reachesTarget()&&!live.isFinished()
+                        &&Boolean.TRUE.equals(readStairFixtureField(goal,"ownedTaskApproach"))
+                        &&live==readStairFixtureField(goal,"ownedPath")
+                        &&mob.getNavigation() instanceof com.branrod.crossednomad.util.CrossedNavigationRequest n
+                        &&n.crossedNomad$getRequestRevision()==revision&&route!=null
+                        &&callStairFixtureMethod(pending,"blockPos").equals(callStairFixtureMethod(route,"actionBlock"))){
+                    approachFrames[0]++;
+                    if(approach[0]!=live||request[0]!=revision){
+                        approach[0]=live;request[0]=revision;firstIndex[0]=live.getCurrentNodeIndex();
+                        approachStart[0]=mob.getPos();leaseSeq[0]=(Long)callStairFixtureMethod(route,"sequence");
+                    }
+                    lastIndex[0]=live.getCurrentNodeIndex();
+                }
+                for(var e:goal.p43DrainGameTestEvents())if("RESULT".equals(e.get("type")))
+                    CrossedNomad.LOGGER.info("OWNED_STAIR_ACTUAL_PLAN tick={} event={}",tick,e);
+                long fresh=(Long)readStairFixtureField(goal,"lastFreshProbeAt");
+                long now=c.getWorld().getTime();
+                String probe=String.valueOf(readStairFixtureField(goal,"lastProbe"));
+                if(fresh==now&&"USABLE".equals(probe)&&live!=null&&live.reachesTarget()
+                        &&live.getEnd()!=null&&live.getEnd().getBlockPos().getY()>=upperY)nativeWins[0]++;
+                if(candidateAt[0]>=0&&tick-candidateAt[0]<=2&&fresh==now
+                        &&runner.getBlockPos().equals(candidateTarget[0])&&"FAILED".equals(probe)
+                        &&mob.getBuildBlocksAvailable()==candidateMaterial[0]
+                        &&(pending==null||!pending.equals(action[0]))){
+                    CrossedNomad.LOGGER.info("OWNED_STAIR_QUALIFIED_RED tick={} cancellation={} proof={} fresh={} contacts={} request={} initialIndex={} lastIndex={}",
+                            tick,candidateAt[0],qualified[0],fresh,followerContacts,request[0],firstIndex[0],lastIndex[0]);
+                    c.throwGameTestException("OWNED_STAIR_RED: still-useful live owned supported source approach abandoned before actual failed native probe");
+                }
+                if(tick%20==0||candidateAt[0]>=0&&tick-candidateAt[0]<3)
+                    CrossedNomad.LOGGER.info("OWNED_STAIR_TRACE tick={} builder={} follower={} runner={} paid={} builderContacts={} followerContacts={} reservations={} approachFrames={} nativeWins={} qualified={} state={}",
+                            tick,builder.getPos(),mob.getPos(),runner.getPos(),paid.size(),builderContacts.size(),
+                            followerContacts.size(),reserved[0],approachFrames[0],nativeWins[0],qualified[0],goal.getDebugStateKey());
+                if(onDeck(mob,upperY,wallX)&&onDeck(builder,upperY,wallX)){
+                    CrossedNomad.LOGGER.info("OWNED_STAIR_NATIVE_OR_EXISTING_PASS tick={} paidContacts={} reservations={} approachFrames={} nativeWins={} qualified={}",
+                            tick,followerContacts.size(),reserved[0],approachFrames[0],nativeWins[0],qualified[0]);
+                    c.throwGameTestException("OWNED_STAIR_FIXTURE_INVALID no qualified abandonment; both reached crown");
+                }
+            }
+            if(runner.getX()>=maxX&&direction[0]>0){direction[0]=-1;reversals[0]++;}
+            if(runner.getX()<=minX&&direction[0]<0){direction[0]=1;reversals[0]++;}
+            runner.move(MovementType.SELF,new Vec3d(direction[0]*.275,-.08,0));
+            double step=runner.getPos().distanceTo(previous[1]);
+            c.assertTrue(step>=.20&&step<=.276&&runner.isOnGround(),"OWNED_STAIR_FIXTURE_INVALID runner motion");
+            travel[0]+=step;previous[1]=runner.getPos();
+            if(tick>=650)c.throwGameTestException("OWNED_STAIR_FIXTURE_INVALID no qualified abandonment; builderContacts="
+                    +builderContacts.size()+" followerContacts="+followerContacts.size()+" reservations="+reserved[0]
+                    +" approachFrames="+approachFrames[0]+" nativeWins="+nativeWins[0]+" qualified="+qualified[0]);
+        });
+    }
+
+    /** Read the existing live lease without cleanup, acquisition or refresh. */
+    private static Object ownedStairFixtureLease(TestContext c, NamedCrewCrossedEntity actor) {
+        try {
+            var field=com.branrod.crossednomad.util.CrossedTerrainCoordinator.class.getDeclaredField("SERVER_STATES");
+            field.setAccessible(true);
+            Object server=((java.util.Map<?,?>)field.get(null)).get(c.getWorld().getServer());
+            if(server==null)return null;
+            Object dimension=callStairFixtureMethod(server,"findDimension",
+                    new Class<?>[]{net.minecraft.registry.RegistryKey.class},c.getWorld().getRegistryKey());
+            return dimension==null?null:callStairFixtureMethod(dimension,"route",new Class<?>[]{UUID.class},actor.getUuid());
+        } catch(ReflectiveOperationException ex){throw new IllegalStateException("Cannot observe existing route lease",ex);}
+    }
+
+    private static boolean ownedStairFixtureUsefulContinuation(TestContext c,Object plan,Object action,
+            BlockPos target,int upperY) {
+        if(plan==null||action==null||!Boolean.TRUE.equals(callStairFixtureMethod(plan,"reachesGoal")))return false;
+        String type=String.valueOf(callStairFixtureMethod(action,"type"));
+        if(!type.equals("PILLAR_UP")&&!type.equals("PLACE_STEP"))return false;
+        BlockPos source=(BlockPos)callStairFixtureMethod(action,"sourcePos"),
+                block=(BlockPos)callStairFixtureMethod(action,"blockPos"),
+                stand=(BlockPos)callStairFixtureMethod(action,"standPos");
+        if(!stand.equals(block.up())||stand.getY()!=source.getY()+1||stand.getY()>=upperY
+                ||!c.getWorld().getBlockState(block).isAir()
+                ||!c.getWorld().getBlockState(source.down()).isSolidBlock(c.getWorld(),source.down()))return false;
+        if(type.equals("PLACE_STEP")&&((long)(target.getX()-source.getX())*(block.getX()-source.getX())
+                +(long)(target.getZ()-source.getZ())*(block.getZ()-source.getZ()))<=0)return false;
+        boolean after=false;int mutations=0,moves=0;
+        BlockPos last=stand;
+        for(Object a:(List<?>)callStairFixtureMethod(plan,"actions")){
+            String k=String.valueOf(callStairFixtureMethod(a,"type"));
+            if(!k.equals("MOVE")){
+                if(!a.equals(action))return false;
+                mutations++;after=true;continue;
+            }
+            if(!after)continue;
+            BlockPos dest=(BlockPos)callStairFixtureMethod(a,"standPos");
+            if(!dest.equals(stand)&&!ownedStairFixtureClearStand(c,dest))return false;
+            if(Math.abs(dest.getY()-last.getY())>1||Math.abs(dest.getX()-last.getX())>1
+                    ||Math.abs(dest.getZ()-last.getZ())>1)return false;
+            moves++;last=dest;
+        }
+        if(mutations!=1||moves==0||last.getY()!=upperY||target.getY()!=upperY
+                ||Math.abs(last.getX()-target.getX())+Math.abs(last.getZ()-target.getZ())>8)return false;
+        // A live, short, already-supported crown continuation to the moving target;
+        // inspect cells, never ask a planner or fabricate a path.
+        BlockPos cell=last;
+        while(cell.getX()!=target.getX()){
+            cell=cell.add(Integer.signum(target.getX()-cell.getX()),0,0);
+            if(!ownedStairFixtureClearStand(c,cell))return false;
+        }
+        while(cell.getZ()!=target.getZ()){
+            cell=cell.add(0,0,Integer.signum(target.getZ()-cell.getZ()));
+            if(!ownedStairFixtureClearStand(c,cell))return false;
+        }
+        return true;
+    }
+
+    private static boolean ownedStairFixtureClearStand(TestContext c,BlockPos stand) {
+        return c.getWorld().isChunkLoaded(new net.minecraft.util.math.ChunkPos(stand).toLong())
+                &&c.getWorld().getBlockState(stand.down()).isSolidBlock(c.getWorld(),stand.down())
+                &&c.getWorld().getBlockState(stand).isAir()&&c.getWorld().getBlockState(stand.up()).isAir();
+    }
+
     private static Object readStairFixtureField(Object owner, String name) {
         try {
             var field = owner.getClass().getDeclaredField(name);
