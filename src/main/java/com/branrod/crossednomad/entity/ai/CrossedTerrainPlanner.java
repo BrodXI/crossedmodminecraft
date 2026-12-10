@@ -6025,13 +6025,13 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public boolean occupied(BlockPos feetPos) {
-			Long key = feetPos.asLong();
+			long key = feetPos.asLong();
 			Boolean cached = this.occupancyCache.get(key);
 			if (cached != null) {
 				return cached;
 			}
 			boolean occupied = computeOccupied(feetPos);
-			this.occupancyCache.put(key.longValue(), Boolean.valueOf(occupied));
+			this.occupancyCache.put(key, Boolean.valueOf(occupied));
 			return occupied;
 		}
 
