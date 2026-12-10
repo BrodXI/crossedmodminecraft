@@ -1,0 +1,31 @@
+name: Retained native position allocation bytecode audit
+on:
+  push:
+    branches: [diag/nomad-native-position-bytecode-worker6-20261210]
+    paths: ['.github/workflows/retained-native-position-bytecode.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read exact existing disassembly (no compilation or simulation)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16455454854/zip" > "$RUNNER_TEMP/native.zip"
+          printf '%s  %s\n' a0d54588556d035e733d85c9e3169f924bfdf6ff206324e08666dca9d45d8566 "$RUNNER_TEMP/native.zip" | sha256sum -c
+          unzip -p "$RUNNER_TEMP/native.zip" LandPathNodeMaker.javap.txt > "$RUNNER_TEMP/LandPathNodeMaker.javap.txt"
+          printf '%s  %s\n' c1d348f9cdb3b0ee2457795e5baa60cfcfd2e112011db9be3e8a9f682fccd4c0 "$RUNNER_TEMP/LandPathNodeMaker.javap.txt" | sha256sum -c
+          python3 - "$RUNNER_TEMP/LandPathNodeMaker.javap.txt" <<'PY'
+          import re,sys
+          s=open(sys.argv[1]).read()
+          methods=re.split(r'(?=^  (?:public|protected|private) .+\([^\n]*\);$)',s,flags=re.M)
+          for method in methods:
+              if re.match(r'^  (?:public|protected|private) [^\n]*(?:getPathNode|getFeetY|getSuccessors|getJumpOnTopNode|getNodeType)\(',method):
+                  print(method.rstrip())
+          print("RETAINED_POSITION_BYTECODE_VERIFIED",flush=True)
+          PY
