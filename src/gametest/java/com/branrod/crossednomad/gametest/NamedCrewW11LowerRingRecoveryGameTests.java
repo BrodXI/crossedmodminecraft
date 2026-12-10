@@ -904,6 +904,7 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         }
         NamedCrewCrossedEntity front = spawn(c, new BlockPos(8, 2, 6), player);
         NamedCrewCrossedEntity rear = spawn(c, new BlockPos(7, 2, 6), player);
+        if (reason.equals("geometry")) rear.addCommandTag("crossed_nomad.crowd_gate_diagnostic");
         var ids = List.of(front.getUuid(), rear.getUuid());
         var goal = rear.getTraversalGoal();
         var request = (com.branrod.crossednomad.util.CrossedNavigationRequest) rear.getNavigation();
