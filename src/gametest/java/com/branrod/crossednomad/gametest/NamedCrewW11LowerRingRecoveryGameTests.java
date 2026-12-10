@@ -504,6 +504,13 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         int[] maxRemoved={0}, partialFrames={0};
         int[] maxX={7};
         boolean[] pocket={false};
+        java.util.Map<String,Integer> phaseTicks=new java.util.TreeMap<>();
+        java.util.Map<String,Long> phaseProbes=new java.util.TreeMap<>();
+        long[] priorProbes={0L};
+        int[] lastCleared={0}, lastActionTicks={-1};
+        Object goal=mob.getTraversalGoal();
+        Object breach=traceRead(goal,"breach");
+        Object executor=traceRead(breach,"executor");
         c.runAtEveryTick(()->{
             int tick=(int)c.getTick();
             player.move(MovementType.SELF,new Vec3d(tick%80<40?0.055:-0.055,-0.08,0));
@@ -523,15 +530,39 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
             int removed=0;
             for(BlockPos head:heads)if(c.getWorld().getBlockState(head).isAir())removed++;
             maxRemoved[0]=Math.max(maxRemoved[0],removed);
+            int actionTicks=(Integer)traceRead(executor,"actionTicks");
+            int required=(Integer)traceRead(executor,"requiredActionTicks");
+            int warmup=(Integer)traceRead(executor,"actionWarmupTicks");
+            long recoveryUntil=(Long)traceRead(mob,"terrainBreakRecoveryUntil");
+            boolean active=traceRead(executor,"plan")!=null;
+            Object pending=traceRead(goal,"pendingAction");
+            String phase=recoveryUntil>c.getWorld().getTime()?"mandatory-recovery":
+                    active?(required<=0?"active-preinitialization":actionTicks<=warmup?"warmup":"mining"):
+                    pending!=null?"pending-approach":"route-or-replan";
+            long probes=mob.getTraversalGoal().getFreshProbeCount();
+            phaseTicks.merge(phase,1,Integer::sum);
+            phaseProbes.merge(phase,probes-priorProbes[0],Long::sum);
+            priorProbes[0]=probes;
+            if(removed!=lastCleared[0]||actionTicks<lastActionTicks[0]||tick%50==0){
+                CrossedNomad.LOGGER.info("POCKET_PHASE tick={} removed={} phase={} actionTicks={}/{} warmup={} recoveryUntil={} pending={} pos={} probes={} tier={} effectiveBreakTicks={} executorDecision={}",
+                        tick,removed,phase,actionTicks,required,warmup,recoveryUntil,pending,
+                        c.getRelative(mob.getPos()),probes,
+                        pending==null?"none":traceRead(pending,"breakTier"),
+                        pending==null?-1:mob.getEffectiveBlockBreakTicks((com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier)traceRead(pending,"breakTier")),
+                        traceRead(executor,"lastDecision"));
+            }
+            lastCleared[0]=removed;lastActionTicks[0]=actionTicks;
             if(tick%100==0)CrossedNomad.LOGGER.info("TERRACE_POCKET_TRACE tick={} x={} z={} removed={} partialFrames={} goal={}",tick,localX,localZ,removed,partialFrames[0],mob.getTraversalGoal().getDebugStateKey());
             if(mob.isOnGround()&&localX>=20&&localZ==8&&mob.distanceTo(player)<=6.0){
                 c.assertTrue(pocket[0]&&maxRemoved[0]==heads.size()&&runnerTravel[0]>=3
                         && mob.getTraversalGoal().getBreachStarts()>0,
                         "INVALID_TERRACE_POCKET_SUCCESS");
+                CrossedNomad.LOGGER.info("POCKET_PHASE_SUMMARY ticks={} probes={}",phaseTicks,phaseProbes);
                 CrossedNomad.LOGGER.info("TERRACE_POCKET_PASS tick={} cleared={} runnerTravel={} partialFrames={}",tick,maxRemoved[0],runnerTravel[0],partialFrames[0]);
                 mob.discard();player.discard();c.complete();return;
             }
             if(tick>=1580){
+                CrossedNomad.LOGGER.info("POCKET_PHASE_SUMMARY ticks={} probes={}",phaseTicks,phaseProbes);
                 c.assertTrue(pocket[0]&&runnerTravel[0]>=3&&mob.getTraversalGoal().getFreshProbeCount()>2,
                         "INVALID_TERRACE_POCKET_WITNESS x="+maxX[0]+" travel="+runnerTravel[0]);
                 c.throwGameTestException("TERRACE_POCKET_RED x="+localX+" z="+localZ
@@ -539,6 +570,15 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                         +" runnerTravel="+runnerTravel[0]+" goal="+mob.getTraversalGoal().getDebugStateKey());
             }
         });
+    }
+
+    private static Object traceRead(Object target,String field){
+        for(Class<?> type=target.getClass();type!=null;type=type.getSuperclass()){
+            try{
+                var f=type.getDeclaredField(field);f.setAccessible(true);return f.get(target);
+            }catch(NoSuchFieldException ignored){}catch(ReflectiveOperationException e){throw new AssertionError(e);}
+        }
+        throw new AssertionError("Missing diagnostic field "+field);
     }
 
     private static String lowerCobble(TestContext c) {
