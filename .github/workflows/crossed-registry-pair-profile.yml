@@ -1,0 +1,49 @@
+name: Crossed retained registry pair profile
+on:
+  push:
+    branches: [diag/nomad-registry-pair-profile-20261209]
+    paths: ['.github/workflows/crossed-registry-pair-profile.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48464713143'
+          github-token: ${{ github.token }}
+          name: crossed-w11-pair-196
+          path: evidence/AB
+      - uses: actions/download-artifact@v4
+        with:
+          repository: BrodXI/crossedmodminecraft
+          run-id: '48464716313'
+          github-token: ${{ github.token }}
+          name: crossed-w11-pair-197
+          path: evidence/BA
+      - name: Recompute raw same-host metrics and stream exact measured-window JFRs
+        shell: bash
+        run: |
+          set -euo pipefail
+          control=597691d4aef8e4c60072740132bcb56479ac8dc5
+          candidate=a30b21de5652e0b2b5a7216b0aaeb27342d6178b
+          for order in AB BA; do
+            mapfile -t receipts < <(find "evidence/$order" -name pair-summary.json -type f)
+            test "${#receipts[@]}" = 1
+            root="$(dirname "${receipts[0]}")"
+            python3 -u tools/cloud64/compare_w11_pair.py "$root" "$control" "$candidate" "$order"
+            python3 -u tools/cloud64/profile_retained_w11.py "$root/control" "$control" "$order-control"
+            python3 -u tools/cloud64/profile_retained_w11.py "$root/candidate" "$candidate" "$order-candidate"
+          done
