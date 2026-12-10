@@ -216,6 +216,101 @@ public final class NamedCrewOwnedPartialContinuityGameTests implements FabricGam
         });
     }
 
+    /**
+     * Reproduce the profiled short-gap searches while the original actor is
+     * already making physical progress on a certified lower native suffix.
+     * No synthetic paths, mutation, navigation lease, or scheduler admission.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_progressing_lower_partial_probe_cadence",
+            tickLimit = 120, required = true)
+    public void progressingOwnedLowerPartialDoesNotRestartProbeClock(TestContext c) {
+        NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
+        for (int x = 22; x <= 29; x++) for (int z = 2; z <= 13; z++) {
+            for (int y = 2; y <= 8; y++) c.setBlockState(new BlockPos(x,y,z), Blocks.BEDROCK);
+        }
+        for (int x = 1; x <= 30; x++) for (int y = 2; y <= 10; y++) {
+            c.setBlockState(new BlockPos(x,y,1), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,y,14), Blocks.BEDROCK);
+        }
+        for (int z = 2; z <= 13; z++) for (int y = 2; y <= 10; y++) {
+            c.setBlockState(new BlockPos(1,y,z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(30,y,z), Blocks.BEDROCK);
+        }
+        PlayerEntity runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(27.5,9,3.5)),0,0);
+        runner.setOnGround(true);
+        runner.setInvulnerable(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,new BlockPos(3,2,7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.refreshBuildBlockBudget();
+        named.setTarget(runner);
+        CrossedTraversalGoal goal=named.getTraversalGoal();
+        CrossedNavigationRequest request=(CrossedNavigationRequest)named.getNavigation();
+        NavigationProbeCounter nativeCounter=(NavigationProbeCounter)named.getNavigation();
+        Vec3d forward=c.getAbsolute(new Vec3d(0,0,0.30D)).subtract(c.getAbsolute(Vec3d.ZERO));
+        Vec3d start=named.getPos();
+        Vec3d[] previousActor={start};
+        Vec3d[] previousRunner={runner.getPos()};
+        BlockPos[] lastTargetCell={runner.getBlockPos()};
+        long[] previousCount={goal.getFreshProbeCount()}, lastProbe={-1};
+        int[] previousNative={nativeCounter.crossedNomad$getPathSearchCount()};
+        int[] ownedFrames={0}, gaps={0}, minGap={Integer.MAX_VALUE}, crossings={0};
+        double[] travel={0};
+        boolean[] priorOwned={false};
+        c.runAtEveryTick(() -> {
+            long tick=c.getTick();
+            c.assertTrue(named.isAlive() && runner.isAlive() && named.getTarget()==runner
+                    && runner.isOnGround() && named.getPos().distanceTo(previousActor[0])<=1.15
+                    && !c.getWorld().getBlockCollisions(named,named.getBoundingBox().contract(0.015)).iterator().hasNext(),
+                    "INVALID_LOWER_CADENCE_PHYSICS tick="+tick);
+            Path live=named.getNavigation().getCurrentPath();
+            boolean owned=live!=null && !live.isFinished() && !live.reachesTarget()
+                    && live.getEnd()!=null && goalPath(goal)==live
+                    && goalOwnedRequest(goal)==request.crossedNomad$getRequestRevision()
+                    && (boolean)invokeGoal(goal,"isSafe",new Class<?>[]{Path.class},live)
+                    && (int)invokeGoal(goal,"highestRemainingPathNodeY",new Class<?>[]{Path.class},live)<runner.getBlockPos().getY();
+            if(owned) ownedFrames[0]++;
+            long count=goal.getFreshProbeCount();
+            int actual=nativeCounter.crossedNomad$getPathSearchCount();
+            if(count>previousCount[0]){
+                c.assertTrue(actual>previousNative[0],"fresh Goal probe must correspond to actual vanilla attempt");
+                if(priorOwned[0] && owned && lastProbe[0]>=0 && tick>=5){
+                    gaps[0]++;
+                    minGap[0]=Math.min(minGap[0],(int)(tick-lastProbe[0]));
+                }
+                lastProbe[0]=tick;
+            }
+            previousCount[0]=count;
+            previousNative[0]=actual;
+            priorOwned[0]=owned;
+            previousActor[0]=named.getPos();
+            if(tick==26){
+                c.assertTrue(ownedFrames[0]>=12 && gaps[0]>=2 && crossings[0]>=6
+                        && travel[0]>=6.5 && named.getPos().distanceTo(start)>=3.0
+                        && goal.getConstructionStarts()==0 && goal.getBreachStarts()==0,
+                        "INVALID_LOWER_CADENCE_WITNESS owned="+ownedFrames[0]+" gaps="+gaps[0]+" crossings="+crossings[0]
+                            +" travel="+travel[0]+" actorTravel="+named.getPos().distanceTo(start));
+                c.assertTrue(minGap[0]>=10,"LOWER_PARTIAL_CADENCE_RED minGap="+minGap[0]+" gaps="+gaps[0]
+                        +" owned="+ownedFrames[0]+" crossings="+crossings[0]+" actual="+actual);
+                CrossedNomad.LOGGER.info("LOWER_PARTIAL_CADENCE_PASS minGap={} gaps={} owned={} crossings={} actual={}",
+                        minGap[0],gaps[0],ownedFrames[0],crossings[0],actual);
+                named.discard();
+                runner.discard();
+                c.complete();
+                return;
+            }
+            runner.move(MovementType.SELF,forward.add(0,-0.08D,0));
+            travel[0]+=runner.getPos().distanceTo(previousRunner[0]);
+            previousRunner[0]=runner.getPos();
+            if(!runner.getBlockPos().equals(lastTargetCell[0])){
+                crossings[0]++;
+                lastTargetCell[0]=runner.getBlockPos();
+            }
+        });
+    }
+
     private static void runPhysicalReissue(TestContext c, boolean verticalJumpPhase) {
         for (int x = 1; x <= 30; x++) {
             for (int z = 2; z <= 13; z++) {
