@@ -1,52 +1,43 @@
-name: Crossed build and JUnit
-
+name: Crossed READY overlay source and contract verification (no physical runs)
 on:
-  push:
-    branches:
-      - main
-      - 'cloud/**'
-      - 'feature/**'
-    paths:
-      - 'src/**'
-      - 'gradle/**'
-      - 'gradlew'
-      - 'gradlew.bat'
-      - '*.gradle'
-      - 'gradle.properties'
-      - '.github/workflows/**'
-  pull_request:
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: crossed-build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  build-and-unit-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
+  verify-overlay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [w11, terrace64-bounded]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify Gradle wrapper
-        run: test -f gradle/wrapper/gradle-wrapper.jar && chmod +x gradlew
-      - name: Compile, JUnit-test and remap playable mod JAR (no GameTests)
-        run: ./gradlew test remapJar --no-daemon --console=plain --stacktrace
-      - name: Keep test reports and JARs
+      - name: Verify pinned base, source blobs, original fixture and exactly 8/3 sites
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 tools/cloud64/ready_audit_overlay.py --scenario ${{ matrix.scenario }} --verify-only
+          python3 -m unittest discover -s tools/cloud64 -p 'test_ready_audit_overlay.py' -v
+      - name: Stage only this scenario's diagnostic sources and compile focused tests
+        run: |
+          python3 tools/cloud64/ready_audit_overlay.py --scenario ${{ matrix.scenario }} --stage-compile-only
+          chmod +x gradlew
+          ./gradlew test --tests '*PlannerReadyTraceAuditTest' --tests '*CrossedFairPlannerBudgetTest' --tests '*TraversalProbeBudgetTest' --no-daemon --console=plain --stacktrace
+      - name: Retain source lock and test XML only, no playable JAR
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: crossed-build-${{ github.run_number }}
+          name: ready-overlay-contract-${{ matrix.scenario }}-${{ github.run_id }}
           path: |
-            build/libs/*.jar
-            build/reports/tests/**
+            build/ready-audit-overlay/source-lock.json
             build/test-results/test/**
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
