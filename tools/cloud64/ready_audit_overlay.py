@@ -43,7 +43,7 @@ QUALIFIED_BLOBS = {GOAL:"e9fea2d93ec29f9a272a8dc14a4d6cb20df4d989",
                    AUDIT:"67636cd23c8ee854d2a5f53a08fe321f4c2c4049",
                    REPLAY:"9c3fecb9173df5d9e2909a94cd7cb47056e1eb9e",
                    TEST+"PlannerReadyTraceAuditTest.java":"833737533cac5e87b080dfdfe503e4743798b51f"}
-SCOPE_BLOB = "62e5ef05cd1d61de953cbfa121d1352b39bcc20f"
+SCOPE_BLOB = "33321f43b8dd236aff75dc4bbe5b83a028246899"
 PLAN = r"tryAcquirePlannerSlot\(world(?:,\s*PlannerSite\.[A-Z0-9_]+)?\)"
 PROBE = r"acquireProbe\(world,\s*now,\s*([A-Za-z0-9_]+|\d+),\s*(?:invalidated|false)\)"
 check, once = w11.check, w11.once
@@ -77,19 +77,24 @@ def verify_base():
 def patches(scenario):
     checked=verify_base()
     original, sites=(w11.patches() if scenario=="w11" else terrace.patches())
+    if scenario=="terrace64-bounded":
+        fixture=terrace.original()
+        compile(terrace.stage_fixture(fixture),"terrace64_bounded_fixture.py","exec")
+        check('Tags:["V7M{number}"],PersistenceRequired:1b' in fixture and "NoAI:1b" not in fixture,
+              "Expected live original terrace summon source")
     check(sites["planner_callsites"]==8 and sites["probe_callsites"]==3,"Expected 8/3 original callsites")
     paths=dict(original)
     goal=locked(QUALIFIED,GOAL,QUALIFIED_BLOBS[GOAL])
     # Scope only existing actual acquisition entry points. Keep exact old call
     # expressions for the original harness's independent 8/3 accounting.
     goal=once(goal, "String traceContext = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED)",
-              "if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.acceptCaller(this.mob);\n\t\tString traceContext = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED && CrossedPlannerReadyAudit.capturing())")
+              "if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.acceptCaller(this.mob, serverTick, site.name());\n\t\tString traceContext = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED && CrossedPlannerReadyAudit.capturing())")
     goal=once(goal, "TraceSink traceSink = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED)",
               "TraceSink traceSink = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED && CrossedPlannerReadyAudit.capturing())")
     goal=once(goal, "if (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED) {\n\t\t\t\t\tbudget.revoke",
               "if (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED && CrossedPlannerReadyAudit.capturing()) {\n\t\t\t\t\tbudget.revoke")
     goal=once(goal, "boolean admitted = acquireProbe(\n",
-              "if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.acceptCaller(this.mob);\n\t\tboolean admitted = acquireProbe(\n")
+              "if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.acceptCaller(this.mob, sharedServerTick, \"SHARED_PROBE_BUDGET\");\n\t\tboolean admitted = acquireProbe(\n")
     goal=once(goal, 'if (CrossedPlannerReadyAudit.ENABLED) {\n\t\t\tCrossedPlannerReadyAudit.record("PROBE",',
               'if (CrossedPlannerReadyAudit.ENABLED && CrossedPlannerReadyAudit.capturing()) {\n\t\t\tCrossedPlannerReadyAudit.record("PROBE",')
     goal,np=re.subn(PLAN,lambda m:"W11PerfTelemetry.plan(this.mob, world.getServer().getOverworld().getTime(), "+m[0]+")",goal)
@@ -128,6 +133,7 @@ def patches(scenario):
 
 TRACE="P43_READY_TRACE "
 SCOPE="P43_READY_SCOPE "
+CALL="P43_READY_CALL "
 def fields(raw):
     result={}
     for part in raw.strip().split():
@@ -141,17 +147,22 @@ def audit_scope(lines,ticks,identities,source):
     check(len(identities)==64 and [int(r["slot"]) for r in identities]==list(range(64)),"Missing original64 slots")
     census=[str(uuid.UUID(r["uuid"])) for r in identities]
     check(len(set(census))==64,"Duplicate original64 UUID")
+    original_slots={u:i for i,u in enumerate(census)}
     counts={u:[0,0,0,0] for u in census}
-    entity_ids={}
-    entity_uuids={}
+    caller_slots={}; entity_ids={}; entity_uuids={}
+    foreign_counts={}; first_foreign=None; first_foreign_seen=False
+    pending_call=None; call_order=0
+    global_totals=[0,0,0,0]; prewindow_totals=[0,0,0,0]
     check(len(ticks)>=480,"Missing measured frame")
     expected=ticks[:480]
     tick_ids=[int(t["tick"]) for t in expected]
     check(tick_ids==list(range(tick_ids[0],tick_ids[0]+480)),"Nonconsecutive physical ticks")
     order=0; frames=0; started=False; window=False; ended=False
     frame_rows=[]; prewindow=None
+    def accumulate(totals,values):
+        for i,v in enumerate(values): totals[i]+=v
     for line in lines:
-        marker=TRACE if TRACE in line else SCOPE if SCOPE in line else None
+        marker=TRACE if TRACE in line else SCOPE if SCOPE in line else CALL if CALL in line else None
         if marker is None: continue
         row=fields(line.split(marker,1)[1]); kind=row["kind"]
         check(not ended,"Event after sealed window")
@@ -160,52 +171,87 @@ def audit_scope(lines,ticks,identities,source):
             started=True; continue
         check(started,"Missing START")
         if marker==TRACE and kind=="INVALID": raise RuntimeError("Capture invalid: "+row.get("reason","unknown"))
+        if marker==CALL and kind=="ACTUAL":
+            check(pending_call is None and frames<480,"Overlapping actual entry")
+            call_order+=1
+            check(int(row["callOrder"])==call_order and int(row["afterOrder"])==order,"Caller order mismatch")
+            u=str(uuid.UUID(row["uuid"])); eid=int(row["entityId"]); slot=int(row["slot"])
+            check(u==row["uuid"] and slot==original_slots.get(u,-1),"Actual entry/census slot mismatch")
+            check(row["named"] in ("true","false") and int(row["slotCount"])==(1 if slot>=0 else 0)
+                  and (slot<0 or row["named"]=="true"),"Invalid caller classification")
+            check(row["tagsTruncated"] in ("true","false") and int(row["tagCount"])>=0
+                  and row["type"] and row["javaClass"] and row["tags"],"Missing caller metadata")
+            check(row["provenance"]==("ACTUAL_PROBE_ENTRY" if row["site"]=="SHARED_PROBE_BUDGET" else "ACTUAL_PLANNER_ENTRY"),
+                  "Unexpected caller provenance")
+            check(caller_slots.setdefault(u,slot)==slot and entity_ids.setdefault(u,eid)==eid
+                  and entity_uuids.setdefault(eid,u)==u,"Actor ID/slot changed/reused")
+            if slot<0 and first_foreign is None: first_foreign=dict(row,phase="MEASURED" if window else "PREWINDOW")
+            pending_call=row; continue
+        if marker==SCOPE and kind=="FIRST_FOREIGN":
+            check(first_foreign is not None and not first_foreign_seen and pending_call is not None
+                  and {k:v for k,v in row.items() if k!="kind"}=={k:v for k,v in pending_call.items() if k!="kind"}
+                  and int(row["slot"])<0,"Foreign first caller receipt mismatch")
+            first_foreign_seen=True; continue
         if marker==SCOPE and kind=="WINDOW":
-            check(not window and int(row["afterOrder"])==order and row["uuids"].split(",")==census,"Original census mismatch")
+            check(not window and pending_call is None and int(row["afterOrder"])==order and row["uuids"].split(",")==census,"Original census mismatch")
             window=True; prewindow=order; continue
         if marker==SCOPE and kind=="FRAME":
-            check(window and frames<480 and int(row["index"])==frames and int(row["afterOrder"])==order,
+            check(window and pending_call is None and frames<480 and int(row["index"])==frames and int(row["afterOrder"])==order,
                   "Frame boundary mismatch")
             t=expected[frames]; tick=int(t["tick"])
             check(int(row["tick"])==tick and int(t["named_count"])==64 and int(t["bad_identity"])==0
                   and t["survival"]=="true","Physical frame identity/time failed")
             totals=[0,0,0,0]
-            for event in frame_rows:
+            for event,values in frame_rows:
                 check(int(event["tick"])==tick,"Trace row outside original tick")
-                values=[0,0,0,0]
-                if event["kind"]=="PROBE":
-                    check(event["admitted"] in ("true","false"),"Invalid probe outcome")
-                    cost=int(event["cost"])
-                    check(1<=cost<=32,"Invalid probe cost")
-                    values=[0,0,1,cost if event["admitted"]=="true" else 0]
-                elif event["event"] in ("REAL_REQUEST_ADMITTED","REAL_REQUEST_DENIED"):
-                    values=[1,int(event["event"]=="REAL_REQUEST_ADMITTED"),0,0]
-                for i,v in enumerate(values):
-                    totals[i]+=v; counts[event["uuid"]][i]+=v
+                accumulate(totals,values)
+                if event["uuid"] in counts: accumulate(counts[event["uuid"]],values)
+                elif any(values): accumulate(foreign_counts.setdefault(event["uuid"],[0,0,0,0]),values)
             check(totals==[int(t[k]) for k in ("planner_calls","planner_admits","probe_calls","probe_units")],
-                  "8/3 original acquisition accounting mismatch at frame "+str(frames))
+                  "Global 8/3 acquisition accounting mismatch at frame "+str(frames))
             check(totals[1]<=4 and totals[3]<=32,"4/32 cap exceeded")
+            accumulate(global_totals,totals)
             frames+=1; frame_rows=[]; continue
         if marker==TRACE and kind=="END":
-            check(window and frames==480 and not frame_rows and row["source"]==source
+            check(window and pending_call is None and frames==480 and not frame_rows and row["source"]==source
                   and int(row["events"])==order,"Invalid END")
             ended=True; continue
         check(marker==TRACE and kind in ("PLANNER","PROBE") and frames<480,"Unexpected trace event")
         order+=1
         check(int(row["auditOrder"])==order,"Trace gap/reorder")
         u=str(uuid.UUID(row["uuid"])); eid=int(row["entityId"])
-        check(u==row["uuid"] and u in counts,"Foreign identity in trace")
-        check(entity_ids.setdefault(u,eid)==eid and entity_uuids.setdefault(eid,u)==u,"Actor ID changed/reused")
-        if window: frame_rows.append(row)
+        check(u==row["uuid"] and entity_ids.get(u)==eid and entity_uuids.get(eid)==u,"Unbound trace actor")
+        values=[0,0,0,0]
+        if kind=="PROBE":
+            check(row["admitted"] in ("true","false"),"Invalid probe outcome")
+            cost=int(row["cost"])
+            check(1<=cost<=32,"Invalid probe cost")
+            values=[0,0,1,cost if row["admitted"]=="true" else 0]
+        elif row["event"] in ("REAL_REQUEST_ADMITTED","REAL_REQUEST_DENIED"):
+            values=[1,int(row["event"]=="REAL_REQUEST_ADMITTED"),0,0]
+        if any(values):
+            check(pending_call is not None and all(row[k]==pending_call[k] for k in ("uuid","entityId","tick","site")),
+                  "Real outcome missing/mismatched actual entry")
+            pending_call=None
+        if window: frame_rows.append((row,values))
+        else: accumulate(prewindow_totals,values)
     check(started and window and ended and frames==480 and order>0,"Incomplete capture")
+    check((first_foreign is not None)==first_foreign_seen,"Missing first foreign caller receipt")
     for r in identities:
         actual=counts[r["uuid"]]
         expect=[int(r[k]) for k in ("requests","admitted","probe_calls","probe_units")]
         check(actual==expect and int(r["denied"])==actual[0]-actual[1],"Original actor accounting mismatch slot "+r["slot"])
-    return {"scope_verified":True,"source":source,"events":order,"prewindow_events":prewindow,
-            "frames":frames,"original64_uuids":census,
-            "planner_requests":sum(v[0] for v in counts.values()),"planner_admissions":sum(v[1] for v in counts.values()),
-            "probe_requests":sum(v[2] for v in counts.values()),"probe_units":sum(v[3] for v in counts.values())}
+    keys=("planner_requests","planner_admissions","probe_requests","probe_units")
+    original_totals=[sum(v[i] for v in counts.values()) for i in range(4)]
+    foreign_totals=[sum(v[i] for v in foreign_counts.values()) for i in range(4)]
+    check(global_totals==[a+b for a,b in zip(original_totals,foreign_totals)],"Global/original/foreign reconciliation failed")
+    return {"scope_verified":True,"source":source,"events":order,"actual_entries":call_order,
+            "prewindow_events":prewindow,"frames":frames,"original64_uuids":census,
+            "first_foreign":first_foreign,"foreign_measured_by_uuid":foreign_counts,
+            "prewindow_totals":dict(zip(keys,prewindow_totals)),
+            "global_measured_totals":dict(zip(keys,global_totals)),
+            "foreign_measured_totals":dict(zip(keys,foreign_totals)),
+            **dict(zip(keys,original_totals))}
 
 def hosted():
     check(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
