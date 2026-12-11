@@ -411,6 +411,8 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void p43RecordSchedulerTrace(String event) {
+		if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.record("PLANNER", event);
+		if (!this.p43SchedulerTraceEnabled) return;
 		CrossedNomad.LOGGER.info("P43_SCHED_TRACE {}", event);
 		if (this.p43SchedulerTraceEvents.size() >= 8192) {
 			throw new IllegalStateException("P43_INFRA_INVALID: real-request trace buffer overflow");
@@ -8282,9 +8284,16 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean acquireProbe(ServerWorld world, long now, int cost, boolean invalidated) {
 		long sharedServerTick = world.getServer().getOverworld().getTime();
-		return acquireProbe(
+		boolean admitted = acquireProbe(
 				PROBE_BUDGETS.computeIfAbsent(world.getServer(), ignored -> new TraversalProbeBudget(MAX_PROBES_PER_SERVER_TICK)),
 				this.mob.getId(), now, sharedServerTick, cost, invalidated);
+		if (CrossedPlannerReadyAudit.ENABLED) {
+			CrossedPlannerReadyAudit.record("PROBE", "tick=" + sharedServerTick
+					+ " entityId=" + this.mob.getId() + " uuid=" + this.mob.getUuid()
+					+ " site=SHARED_PROBE_BUDGET cost=" + cost + " invalidated=" + invalidated
+					+ " admitted=" + admitted);
+		}
+		return admitted;
 	}
 
 	static boolean acquireProbe(
@@ -8619,9 +8628,9 @@ public final class CrossedTraversalGoal extends Goal {
 					? CrossedFairPlannerBudget.Readiness.REVOKED
 					: goal.plannerTicketReadiness(site, authority);
 		};
-		String traceContext = this.p43SchedulerTraceEnabled
+		String traceContext = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED)
 				? p43SchedulerTraceContext(site) : null;
-		CrossedFairPlannerBudget.TraceSink traceSink = this.p43SchedulerTraceEnabled
+		CrossedFairPlannerBudget.TraceSink traceSink = (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED)
 				? this::p43RecordSchedulerTrace : null;
 		final boolean admitted;
 		synchronized (CrossedTraversalGoal.class) {
@@ -8731,7 +8740,7 @@ public final class CrossedTraversalGoal extends Goal {
 			CrossedFairPlannerBudget budget = PLANNER_BUDGETS.get(world.getServer());
 			if (budget != null) {
 				var actor = new CrossedFairPlannerBudget.ActorKey(this.mob.getId(), this.mob.getUuid());
-				if (this.p43SchedulerTraceEnabled) {
+				if (this.p43SchedulerTraceEnabled || CrossedPlannerReadyAudit.ENABLED) {
 					budget.revoke(actor, world.getServer().getOverworld().getTime(), "GOAL_STOP",
 							p43SchedulerTraceContext(null),
 							this::p43RecordSchedulerTrace);
@@ -8743,6 +8752,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	public static synchronized void clearPlannerBudget() {
+		if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.budgetCleared();
 		PLANNER_BUDGETS.clear();
 	}
 }

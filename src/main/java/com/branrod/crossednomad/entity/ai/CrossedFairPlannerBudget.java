@@ -131,12 +131,14 @@ final class CrossedFairPlannerBudget {
 
         if (this.used >= this.capacity) {
             int usedBefore = this.used;
-            addDenied(caller, authority, eligibility, now, site, context);
+            Ticket denied = addDenied(caller, authority, eligibility, now, site, context);
             if (observer != null) {
                 trace(observer, "REAL_REQUEST_DENIED", now, caller, site, authority, context,
                         "reason=HARD_CAP usedBefore=" + usedBefore + " usedAfter=" + used
                                 + " priorityHolds=0 readySnapshot="
-                                + readyThisTick.size() + " tickets=" + pending.size() + prior);
+                                + readyThisTick.size() + " tickets=" + pending.size() + prior
+                                + " postTicketSequence=" + denied.sequence
+                                + " postFirstDenied=" + denied.firstDeniedTick);
             }
             return false;
         }
@@ -176,13 +178,14 @@ final class CrossedFairPlannerBudget {
         }
 
         if (earlierReady >= remaining) {
-            addDenied(caller, authority, eligibility, now, site, context);
+            Ticket denied = addDenied(caller, authority, eligibility, now, site, context);
             if (observer != null) {
                 trace(observer, "REAL_REQUEST_DENIED", now, caller, site, authority, context,
                         "reason=PRIORITY_HOLD usedBefore=" + usedBefore + " usedAfter=" + used
                                 + " priorityHolds=" + earlierReady
                                 + " readySnapshot=" + readyThisTick.size() + " tickets="
-                                + pending.size() + prior);
+                                + pending.size() + prior + " postTicketSequence=" + denied.sequence
+                                + " postFirstDenied=" + denied.firstDeniedTick);
             }
             return false;
         }
@@ -231,18 +234,20 @@ final class CrossedFairPlannerBudget {
     int used() { return used; }
     int waiting() { return pending.size(); }
 
-    private void addDenied(ActorKey actor, Object authority, Eligibility eligibility,
+    private Ticket addDenied(ActorKey actor, Object authority, Eligibility eligibility,
             long now, String site, String context) {
         Ticket ticket = pending.get(actor);
-        if (ticket == null) pending.put(actor,
-                new Ticket(authority, eligibility, now, nextSequence++, site, context));
-        else {
+        if (ticket == null) {
+            ticket = new Ticket(authority, eligibility, now, nextSequence++, site, context);
+            pending.put(actor, ticket);
+        } else {
             ticket.authority = authority;
             ticket.eligibility = eligibility;
             ticket.lastRequestTick = now;
             ticket.site = site;
             ticket.context = context;
         }
+        return ticket;
     }
 
     private void beginTick(long now, TraceSink observer) {
@@ -285,6 +290,8 @@ final class CrossedFairPlannerBudget {
                     trace(observer, "TICKET_SNAPSHOT", now, entry.getKey(), ticket.site,
                             ticket.authority, ticket.context,
                             ticketDetail(ticket, now) + " observedReadiness=" + state
+                                    + " protectedCandidate=" + (state == Readiness.READY
+                                        && readyThisTick.size() < MAX_READY_TICKETS_PER_REQUEST)
                                     + " reason=EXISTING_CALLBACK_NO_REAL_REQUEST");
                 }
                 if (state == Readiness.REVOKED) {

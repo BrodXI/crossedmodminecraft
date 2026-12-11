@@ -8,6 +8,7 @@ import com.branrod.crossednomad.command.CrossedNomadCommands;
 import com.branrod.crossednomad.config.ConfigManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
+import com.branrod.crossednomad.entity.ai.CrossedPlannerReadyAudit;
 import com.branrod.crossednomad.entity.ai.PlayerMovementRecorderService;
 import com.branrod.crossednomad.network.ModNetworking;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
@@ -56,7 +57,11 @@ public final class CrossedNomad implements ModInitializer {
 		PlayerMovementRecorderService.register();
 		ModNetworking.registerServer();
 		CrossedNomadCommands.register();
+		if (CrossedPlannerReadyAudit.ENABLED) {
+			ServerLifecycleEvents.SERVER_STARTED.register(server -> CrossedPlannerReadyAudit.start());
+		}
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			if (CrossedPlannerReadyAudit.ENABLED) CrossedPlannerReadyAudit.end();
 			CrossedTerrainCoordinator.clear(server);
 			CrossedTraversalGoal.clearPlannerBudget();
 		});
