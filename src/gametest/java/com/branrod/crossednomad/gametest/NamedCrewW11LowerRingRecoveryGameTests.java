@@ -2304,6 +2304,150 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /** Independent beyond-local-horizon staged excavation and protected-turn control. */
+    @GameTest(templateName = ARENA, batchId = "w11_beyond_local_two_turn",
+            tickLimit = 940, required = true)
+    public void namedProvesTwoTurnBeyondLocalSearchRadius(TestContext c) {
+        runBeyondLocalTwoTurnExcavation(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "w11_beyond_local_two_turn_sealed",
+            tickLimit = 330, required = true)
+    public void namedRejectsFacadeWhenBeyondLocalTurnIsSealed(TestContext c) {
+        runBeyondLocalTwoTurnExcavation(c, true);
+    }
+
+    private void runBeyondLocalTwoTurnExcavation(TestContext c, boolean sealed) {
+        int radius=com.branrod.crossednomad.pressure.PressureSettings.getTerrainHorizontalPlanRadius();
+        c.assertTrue(radius==20,"INVALID_BEYOND_LOCAL_TURN_CONFIG radius="+radius);
+        // At first source x4 the entire local search stops at x24.  The first
+        // real turn is x25; the same-Manhattan continuation remains in the
+        // existing rolling proof horizon. Both axis-only orderings hit bedrock.
+        c.assertTrue(25-4>radius,"INVALID_BEYOND_LOCAL_TURN_HORIZON");
+        for (int x=1; x<=30; x++) for (int z=1; z<=13; z++) {
+            c.setBlockState(new BlockPos(x,1,z),Blocks.BEDROCK);
+            for (int y=2; y<=10; y++) c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        for (int x=3; x<=25; x++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(x,y,3),Blocks.AIR);
+        for (int z=3; z<=8; z++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(25,y,z),Blocks.AIR);
+        for (int x=25; x<=29; x++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(x,y,8),Blocks.AIR);
+        BlockPos[] heads = {c.getAbsolutePos(new BlockPos(5,3,3)),
+                c.getAbsolutePos(new BlockPos(6,3,3))};
+        c.setBlockState(new BlockPos(5,3,3),Blocks.STONE);
+        c.setBlockState(new BlockPos(6,3,3),Blocks.STONE);
+        if (sealed) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(25,y,5),Blocks.BEDROCK);
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(26.2,2,8.5)),0,0);
+        player.setInvulnerable(true); player.setOnGround(true);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(3,2,3),player);
+        mob.addCommandTag("crossed_nomad.terrain_debug");
+        var goal=mob.getTraversalGoal();
+        goal.p43EnableGameTestEvents();
+        Object executor=cornerReplayRead(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"breach"),"executor",false);
+        UUID id=mob.getUuid(), runnerId=player.getUuid();
+        int material=mob.getBuildBlocksAvailable();
+        Vec3d[] previous={mob.getPos(),player.getPos()};
+        double[] travel={0};
+        int[] removed={0}, attempts={0}, accepted={0}, rejected={0}, priorProgress={-1}, priorTotal={-1};
+        BlockPos[] priorBlock={null};
+        boolean[] pocket={false}, turned={false};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            player.move(MovementType.SELF,new Vec3d(tick%80<40?.055D:-.055D,-.08D,0));
+            double step=player.getPos().distanceTo(previous[1]); travel[0]+=step;
+            c.assertTrue(mob.isAlive() && mob.getUuid().equals(id) && mob.getTarget()==player
+                            && player.isAlive() && player.getUuid().equals(runnerId)
+                            && mob.isValidLiveTarget(player) && player.isOnGround()
+                            && step>=.05D && step<=.06D
+                            && mob.getPos().distanceTo(previous[0])<=1.15D
+                            && !c.getWorld().getBlockCollisions(mob,mob.getBoundingBox().contract(.015D)).iterator().hasNext()
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,player)
+                            && mob.getBuildBlocksAvailable()==material,
+                    "INVALID_BEYOND_LOCAL_TURN_PHYSICS sealed="+sealed+" tick="+tick);
+            previous[0]=mob.getPos();previous[1]=player.getPos();
+            int localX=mob.getBlockX()-c.getAbsolutePos(BlockPos.ORIGIN).getX();
+            int localZ=mob.getBlockZ()-c.getAbsolutePos(BlockPos.ORIGIN).getZ();
+            pocket[0]|=localX>=4 && localZ==3 && mob.isOnGround();
+            turned[0]|=localX==25 && localZ>=5 && mob.isOnGround();
+            boolean failed="FAILED".equals(String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastProbe")));
+            long fresh=(Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastFreshProbeAt");
+            for (var e:goal.p43DrainGameTestEvents()) {
+                if ("RESULT".equals(e.get("type")) && "TERRAIN_BREAK".equals(e.get("site"))) {
+                    if (failed && ((Number)e.get("serverTick")).longValue()==fresh) {
+                        attempts[0]++;
+                        if ("ACTION".equals(e.get("outcome"))) {
+                            if (removed[0]==0) c.assertTrue(localX==4 && localZ==3
+                                            && 25-localX>radius && player.isOnGround(),
+                                    "INVALID_BEYOND_LOCAL_TURN_FIRST_PLAN_SOURCE x="+localX+" z="+localZ);
+                            accepted[0]++;
+                        }
+                        else if ("NO_ACTION".equals(e.get("outcome"))) rejected[0]++;
+                        CrossedNomad.LOGGER.info("BEYOND_LOCAL_TURN_PLAN sealed={} tick={} fresh={} event={}",sealed,tick,fresh,e);
+                    }
+                }
+            }
+            Object action=NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"pendingAction");
+            int progress=(Integer)cornerReplayRead(executor,"actionTicks",false);
+            int total=(Integer)cornerReplayRead(executor,"requiredActionTicks",false);
+            int warmup=(Integer)cornerReplayRead(executor,"actionWarmupTicks",false);
+            long executorTick=(Long)cornerReplayRead(executor,"lastTerrainTickAt",false);
+            int nowRemoved=0;
+            for (BlockPos head:heads) if (c.getWorld().getBlockState(head).isAir()) nowRemoved++;
+            if (nowRemoved>removed[0]) {
+                c.assertTrue(!sealed && nowRemoved==removed[0]+1 && priorBlock[0]!=null
+                                && priorBlock[0].equals(heads[removed[0]])
+                                && c.getWorld().getBlockState(priorBlock[0]).isAir()
+                                && priorTotal[0]>0 && priorProgress[0]==priorTotal[0]-1
+                                && failed && fresh==executorTick && accepted[0]>0
+                                && mob.isOnGround() && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                        "BEYOND_LOCAL_TURN_RED unauthorized or truncated actual excavation sealed="+sealed+" tick="+tick);
+                removed[0]=nowRemoved;
+                CrossedNomad.LOGGER.info("BEYOND_LOCAL_TURN_COMMIT tick={} head={} removed={} duration={} fresh={} material={}",
+                        tick,priorBlock[0],removed[0],priorTotal[0],fresh,material);
+            }
+            if (action!=null && goal.getDebugSummary().startsWith("terrain BREAK/BREAKING") && total>0
+                    && failed && fresh==executorTick) {
+                BlockPos block=NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"blockPos");
+                c.assertTrue(!sealed && removed[0]<heads.length && block.equals(heads[removed[0]])
+                                && total==warmup+mob.getEffectiveBlockBreakTicks(
+                                        com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier.MEDIUM),
+                        "BEYOND_LOCAL_TURN_RED unrelated obstruction or altered duration");
+                priorBlock[0]=block;priorProgress[0]=progress;priorTotal[0]=total;
+            }
+            if (sealed) c.assertTrue(removed[0]==0 && goal.getBreachStarts()==0
+                            && goal.getConstructionStarts()==0 && accepted[0]==0,
+                    "BEYOND_LOCAL_TURN_SEALED_RED blind facade work");
+            if (!sealed && mob.isOnGround() && localX>=25 && localZ==8 && mob.distanceTo(player)<=6D) {
+                c.assertTrue(pocket[0] && turned[0] && removed[0]==heads.length && travel[0]>=3
+                                && goal.getBreachStarts()>=heads.length && accepted[0]>0
+                                && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                        "INVALID_BEYOND_LOCAL_TURN_SUCCESS");
+                CrossedNomad.LOGGER.info("BEYOND_LOCAL_TURN_PASS tick={} removed={} accepted={} attempts={} starts={} travel={}",
+                        tick,removed[0],accepted[0],attempts[0],goal.getBreachStarts(),travel[0]);
+                mob.discard();player.discard();c.complete();return;
+            }
+            if (tick%50==0) CrossedNomad.LOGGER.info("BEYOND_LOCAL_TURN_TRACE sealed={} tick={} removed={} pos={} attempts={} accepted={} rejected={} state={}",
+                    sealed,tick,removed[0],c.getRelative(mob.getPos()),attempts[0],accepted[0],rejected[0],goal.getDebugStateKey());
+            if (tick>=(sealed?300:900)) {
+                c.assertTrue(pocket[0] && travel[0]>=3 && goal.getFreshProbeCount()>2 && attempts[0]>0,
+                        "INVALID_BEYOND_LOCAL_TURN_WITNESS sealed="+sealed+" attempts="+attempts[0]);
+                if (sealed) {
+                    c.assertTrue(rejected[0]>0 && removed[0]==0 && accepted[0]==0,
+                            "INVALID_BEYOND_LOCAL_TURN_SEALED missing denied continuation");
+                    CrossedNomad.LOGGER.info("BEYOND_LOCAL_TURN_SEALED_PASS tick={} attempts={} rejected={} removed={}",tick,attempts[0],rejected[0],removed[0]);
+                    mob.discard();player.discard();c.complete();return;
+                }
+                c.throwGameTestException("BEYOND_LOCAL_TURN_RED actual compulsory corridor removed="+removed[0]
+                        +" accepted="+accepted[0]+" rejected="+rejected[0]+" starts="+goal.getBreachStarts()
+                        +" x="+localX+" z="+localZ+" travel="+travel[0]);
+            }
+        });
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {
