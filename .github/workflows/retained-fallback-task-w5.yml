@@ -1,0 +1,116 @@
+name: Retained fallback task and planner callback attribution
+on:
+  push:
+    branches: [diag/nomad-retained-fallback-task-20261210-w5]
+    paths: ['.github/workflows/retained-fallback-task-w5.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Read only exact retained profiles, no physical rerun
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = b13a0de9ad53c8890dbb8ffe09b70a1e8c8ceeab
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/retained-fallback-task-w5.yml
+          mkdir -p evidence
+          cat > "$RUNNER_TEMP/ModTaskProfile.java" <<'JAVA'
+          import java.nio.file.Path;
+          import java.util.*;
+          import jdk.jfr.consumer.*;
+          public class ModTaskProfile {
+              static String name(RecordedFrame f){return f.getMethod().getType().getName()+"."+f.getMethod().getName();}
+              static String site(RecordedFrame f){return name(f).replaceAll("(?<=\\$\\$Lambda)\\.0x[0-9a-fA-F]+","._generated")+":"+f.getLineNumber()+"@"+f.getBytecodeIndex();}
+              static void add(Map<String,Long> m,String k,long n){m.merge(k,n,Long::sum);}
+              static boolean mod(String s){return s.startsWith("com.branrod.crossednomad.");}
+              static boolean targeted(String s){return mod(s)&&(s.contains("CrossedTerrainPlanner")||s.contains("CrossedTraversalGoal")||s.contains("CrossedObjectiveProviders")||s.contains("CrossedTerrainActionExecutor")||s.contains("CrossedFairPlannerBudget")||s.contains("TraversalProbeBudget"));}
+              public static void main(String[] args)throws Exception{
+                  long start=Long.parseLong(args[1]),end=Long.parseLong(args[2]),cpu=0,alloc=0,weight=0,selectedCpu=0,selectedAlloc=0;
+                  Map<String,Long> c=new HashMap<>(),a=new HashMap<>(),n=new HashMap<>(),owners=new HashMap<>(),ownerWeights=new HashMap<>();
+                  try(var r=new RecordingFile(Path.of(args[0]))){
+                      while(r.hasMoreEvents()){
+                          var e=r.readEvent();String t=e.getEventType().getName();
+                          boolean execution=t.equals("jdk.ExecutionSample");
+                          if(!execution&&!t.equals("jdk.ObjectAllocationSample"))continue;
+                          long time=e.getStartTime().toEpochMilli();if(time<start||time>end)continue;
+                          var thread=e.getThread(execution?"sampledThread":"eventThread");
+                          if(thread==null||!thread.getJavaName().equals("Server thread"))continue;
+                          var trace=e.getStackTrace();if(trace==null)continue;
+                          var frames=trace.getFrames().stream().filter(f->f.getMethod()!=null&&f.getMethod().getType()!=null).toList();if(frames.isEmpty())continue;
+                          var names=frames.stream().map(ModTaskProfile::name).toList();
+                          String owner=names.stream().filter(ModTaskProfile::mod).findFirst().orElse("other");
+                          long w=execution?1:e.getLong("weight");if(w<0)continue;
+                          if(execution)cpu++;else{alloc++;weight+=w;}
+                          if(names.stream().anyMatch(s->s.contains("CrossedNaturalPathProbe")||s.contains("PathNodeNavigator")||s.contains("LandPathNodeMaker")))continue;
+                          if(!names.stream().anyMatch(ModTaskProfile::targeted))continue;
+                          String stack=String.join(" <- ",frames.stream().limit(20).map(ModTaskProfile::site).toList());
+                          if(execution){selectedCpu++;add(c,owner+"\t"+stack,1);add(owners,owner,1);}
+                          else{
+                              selectedAlloc++;var cls=e.getClass("objectClass");String type=cls==null?"unknown":cls.getName().replaceAll("(?<=\\$\\$Lambda)\\.0x[0-9a-fA-F]+","._generated");
+                              String k=type+"\t"+owner+"\t"+stack;add(a,k,w);add(n,k,1);add(ownerWeights,owner,w);
+                          }
+                      }
+                  }
+                  System.out.println("CENSUS cpu="+cpu+" alloc="+alloc+" weight="+weight+" selectedCpu="+selectedCpu+" selectedAlloc="+selectedAlloc);
+                  owners.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed()).forEach(x->System.out.println("CPU_OWNER\t"+x.getValue()+"\t"+x.getKey()));
+                  ownerWeights.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed()).forEach(x->System.out.println("ALLOC_OWNER\t"+x.getValue()+"\t"+x.getKey()));
+                  c.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed()).forEach(x->System.out.println("CPU_STACK\t"+x.getValue()+"\t"+x.getKey()));
+                  a.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed()).forEach(x->System.out.println("ALLOC_STACK\t"+x.getValue()+"\t"+n.get(x.getKey())+"\t"+x.getKey()));
+              }
+          }
+          JAVA
+          for order in AB BA; do
+            if [[ "$order" == AB ]]; then
+              id=16473571236; run=48682869132; digest=70dee56555d7455df94971b56ce6cf2d48638bcc23cc710501c2ea9e103b9c70
+            else
+              id=16472807628; run=48682898223; digest=97da7c24ea415fec1afc4149fd8a4626a721e52e705ab98a544a0354a3363fe0
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "evidence/$order-metadata.json"
+            jq -e --arg digest "sha256:$digest" --argjson run "$run" '.workflow_run.id==$run and .workflow_run.head_sha=="646ddd8dedd05ce304ad910d77bc0c324f0a5e06" and .digest==$digest and .expired==false' "evidence/$order-metadata.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$order.zip"
+            printf '%s  %s\n' "$digest" "$RUNNER_TEMP/$order.zip" | sha256sum --check
+            unzip -q "$RUNNER_TEMP/$order.zip" -d "$RUNNER_TEMP/$order"
+            for arm in control candidate; do
+              root="$(dirname "$(find "$RUNNER_TEMP/$order" -path "*/$arm/w11-measured-verdict.json" -print -quit)")"
+              read -r first last < <(python3 - "$root" "$arm" <<'PY'
+          import csv,hashlib,json,pathlib,sys
+          root=pathlib.Path(sys.argv[1])
+          m=json.loads((root/"w11-measured-verdict.json").read_text())
+          f=json.loads((root/"w11-verdict.json").read_text())
+          expected="1e36c26131c765c26db819bb1b6b635fd57fb735" if sys.argv[2]=="control" else "646ddd8dedd05ce304ad910d77bc0c324f0a5e06"
+          assert m["source_lock"]["unmodified_source"]["commit"]==expected
+          assert m["source_lock"]["actual_fixture_sha256"]=="afe2e45676f8e57f1162439219ceb7dd56dcc68d052e99872ec8e82ddf4df5bc"
+          assert f==dict(m,shutdown_qualified=True) and m["fixture_qualified"]
+          assert m["ticks"]==480 and m["actor_tick_denominator"]==30720 and m["planner_peak"]<=4 and m["probe_peak"]<=32
+          for name,digest in dict(m["raw_sha256"],**{"server.jfr":m["jfr_sha256"]}).items():
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest()==digest,name
+          with (root/"w11-ticks.csv").open() as stream: rows=list(csv.DictReader(stream))
+          assert len(rows)==m["retained_frames"]>=480
+          print(int(rows[0]["epoch_ms"])-round(int(rows[0]["work_ns"])/1e6),int(rows[479]["epoch_ms"]))
+          PY
+          )
+              java "$RUNNER_TEMP/ModTaskProfile.java" "$root/server.jfr" "$first" "$last" > "evidence/$order-$arm.tsv"
+              echo "MOD_TASK_PROFILE $order $arm"
+              awk -F '\t' '/^CENSUS/ {print} $1=="CPU_OWNER"&&++c<=15 {print} $1=="ALLOC_OWNER"&&++a<=15 {print} $1=="CPU_STACK"&&++s<=12 {print} $1=="ALLOC_STACK"&&++w<=12 {print}' "evidence/$order-$arm.tsv"
+              grep -E '^(CPU_STACK|ALLOC_STACK).*([Ff]allback|[Ss]napshot|[Vv]alidat|[Cc]allback|taskTerrain|[Cc]apture|[Cc]ontext)' "evidence/$order-$arm.tsv" | head -40 || true
+            done
+          done
+          echo RETAINED_MOD_TASK_PROFILES_OK
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retained-mod-task-profiles-w5
+          path: evidence/
+          retention-days: 7
