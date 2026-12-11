@@ -113,7 +113,7 @@ jobs:
           elif [ "${{ inputs.scenario }}" = natural-steep ]; then
             python3 -u tools/cloud64/run_steep.py
           elif [[ "${{ inputs.scenario }}" == natural-* ]]; then
-            python3 -u tools/cloud64/run_natural.py --scenario "${{ inputs.scenario }}"
+            python3 -u tools/cloud64/natural/diagnostics/natural_observer.py --scenario "${{ inputs.scenario }}"
           else
             python3 -u tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}"
           fi
