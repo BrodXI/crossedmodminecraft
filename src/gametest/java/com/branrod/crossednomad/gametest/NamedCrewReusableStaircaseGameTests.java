@@ -1371,10 +1371,12 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                 if(hard) follower[0].setAiDisabled(true);
                 followerId[0]=follower[0].getUuid();
                 Vec3d before=follower[0].getPos();
-                follower[0].move(MovementType.SELF,new Vec3d(.75,-.08,0));
+                follower[0].move(MovementType.SELF,new Vec3d(.28,-.08,0));
                 previous[2]=follower[0].getPos();
-                c.assertTrue(follower[0].getPos().distanceTo(before)<=.8
+                c.assertTrue(follower[0].getPos().distanceTo(before)<=.35
                                 &&follower[0].isOnGround()&&follower[0].getBoundingBox().intersects(box)
+                                // Edge of the support cell, not the future raised stand body.
+                                &&follower[0].getBoundingBox().maxX<support.getX()+.2D
                                 &&!follower[0].getBoundingBox().intersects(builder.getBoundingBox())
                                 &&!follower[0].getTraversalGoal().hasPendingConstruction(),
                         "INVALID_LATE_STEP_ENTRY");
