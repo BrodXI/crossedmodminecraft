@@ -1,0 +1,48 @@
+name: W8 physical plateau transition witness
+on:
+  push:
+    branches: [witness/terrace-transition-w8-20261210]
+    paths:
+      - 'src/gametest/**'
+      - 'src/main/**'
+      - '.github/workflows/plateau-transition-w8.yml'
+permissions:
+  contents: read
+concurrency:
+  group: w8-plateau-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  physical:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify exact original base and additive registration
+        run: |
+          git fetch --no-tags --depth=1 origin 1e36c26131c765c26db819bb1b6b635fd57fb735
+          git diff --stat 1e36c26131c765c26db819bb1b6b635fd57fb735 HEAD
+          python3 tools/verify_cloud_test_registration.py
+          chmod +x gradlew
+      - name: Run three real focused GameTests
+        run: |
+          python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.entity.ai.NamedCrewPlateauTransitionGameTests"]; p.write_text(json.dumps(d))'
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - name: Preserve physical receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plateau-transition-w8-${{ github.run_id }}
+          path: |
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/logs/**
+            build/ci-physical/**
+          if-no-files-found: warn
+          retention-days: 7
