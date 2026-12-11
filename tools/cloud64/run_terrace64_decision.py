@@ -17,6 +17,7 @@ import run_terrace64_bounded as bounded
 import run_w11 as w11
 
 BASE = "1e36c26131c765c26db819bb1b6b635fd57fb735"
+BASE_PRODUCTION_TREE = "40ddcf4503a0c4c43bbaf1b0b4b53e3992a5af97"
 EXECUTOR = w11.AI / "CrossedTerrainActionExecutor.java"
 COORDINATOR = w11.ROOT / "src/main/java/com/branrod/crossednomad/util/CrossedTerrainCoordinator.java"
 TELEMETRY = w11.AI / "W11PerfTelemetry.java"
@@ -83,6 +84,23 @@ def instrument_goal(source):
         event("FRESH_NATIVE_CANDIDATE", '"tick=" + now + " target=" + next.position()'
               ' + " token=" + next.token() + " complete=" + complete'
               ' + " path=" + W11PerfTelemetry.terracePath(fresh)'))
+    source = before(source, 'cancelTerrainTask("shared-route-failed-probe-yield");',
+        event("FAILED_PROBE_SHARED_ROUTE_YIELD", '"tick=" + now + " target=" + next.position()'
+              ' + " token=" + next.token() + " plan=" + frontWallPlan'))
+    anchor = "&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {"
+    source = once(source, anchor, anchor + "\n" +
+        event("COMPLETED_STAIR_SELECTED", '"tick=" + now + " target=" + next.position()'
+              ' + " token=" + next.token() + " candidate=" + completedStairCandidate'
+              ' + " actualPath=" + W11PerfTelemetry.terracePath(this.mob.getNavigation().getCurrentPath())'))
+    anchor = "Path pathAfter) {\n\t\tif (!groundPursuitDebugEnabled(pursuit)) {"
+    source = once(source, anchor, "Path pathAfter) {\n" +
+        event("NATIVE_ADOPTED", '"tick=" + now + " reason=" + reason'
+              ' + " target=" + pursuit.position() + " token=" + pursuit.token()'
+              ' + " requestBefore=" + requestBefore'
+              ' + " requestAfter=" + groundPursuitDebugRequestRevision()'
+              ' + " pathBefore=" + W11PerfTelemetry.terracePath(pathBefore)'
+              ' + " actualPath=" + W11PerfTelemetry.terracePath(pathAfter)') +
+        "\n\t\tif (!groundPursuitDebugEnabled(pursuit)) {")
     return source
 
 
@@ -225,7 +243,7 @@ def source_verifier(expected_commit, measured):
     result = w11.verify_checked_out_source()
     check(result["commit"] == expected_commit, "Expected exact committed source mismatch")
     if measured:
-        baseline = subprocess.check_output(["git", "rev-parse", BASE + ":src/main"], cwd=w11.ROOT, text=True).strip()
+        baseline = BASE_PRODUCTION_TREE
         current = subprocess.check_output(["git", "rev-parse", "HEAD:src/main"], cwd=w11.ROOT, text=True).strip()
         check(current != baseline, "Unchanged original production tree: no diagnostic physical rerun")
         result["baseline_production_tree"] = baseline
