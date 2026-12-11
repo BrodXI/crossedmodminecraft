@@ -1,0 +1,39 @@
+name: Retained current W11 trajectories and JFR audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Exact retained original physical artifact audit only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p retained evidence
+          id=16478926859
+          digest=505ccdfc7fe6e74e1dbc6eebf08e64c65a8a50967aad8f9d7582f6400fbccf3b
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > evidence/artifact.json
+          jq -e --arg digest "sha256:$digest" '.id==16478926859 and .workflow_run.id==48695149427 and .workflow_run.head_sha=="a688d27f496a9bb71baccf5054e6602198b49167" and .digest==$digest and .name=="crossed-64-w11-219" and .expired==false' evidence/artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/w11.zip"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/w11.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/w11.zip" -d retained
+          python3 -u tools/cloud64/audit_current_w11_retained.py retained evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: a688-w11-retained-audit
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
