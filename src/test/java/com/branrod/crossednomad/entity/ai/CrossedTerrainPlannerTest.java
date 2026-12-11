@@ -2762,7 +2762,13 @@ final class CrossedTerrainPlannerTest {
 			terrain.put(pos(x, 2, 0), WEAK);
 			terrain.put(pos(x, 3, 0), UNBREAKABLE);
 		}
-		Capabilities caps = breachOnly(16, 3, 512, 48);
+		// Production radius is at least four. With radius three the entire
+		// remaining Manhattan distance exceeds the rolling proof horizon,
+		// so even a correctly implemented turning proof cannot succeed.
+		assertTrue(CrossedTerrainPlanner.findPlan(terrain, start, objective,
+				breachOnly(16, 3, 512, 48)).isEmpty(),
+				"the same turn outside the unchanged proof horizon must remain rejected");
+		Capabilities caps = breachOnly(16, 4, 512, 48);
 		TerrainPlan stage = requirePlan(terrain, start, objective, caps);
 		assertTrue(stage.breaks() > 0 && !stage.reachesGoal());
 		assertTrue(stage.actions().stream().filter(action -> action.type() == ActionType.BREAK)
