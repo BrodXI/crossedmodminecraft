@@ -1,43 +1,42 @@
-name: Crossed READY overlay source and contract verification (no physical runs)
+name: Crossed combined W11 route and READY diagnostic (not acceptance)
 on:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  verify-overlay:
+  combined-w11:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        scenario: [w11, terrace64-bounded]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Verify pinned base, source blobs, original fixture and exactly 8/3 sites
+      - name: Verify exact composed observer and original 8/3 acquisition sites
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 tools/cloud64/ready_audit_overlay.py --scenario ${{ matrix.scenario }} --verify-only
+          python3 tools/cloud64/run_w11_route_ready.py --verify-only
           python3 -m unittest discover -s tools/cloud64 -p 'test_ready_audit_overlay.py' -v
-      - name: Stage only this scenario's diagnostic sources and compile focused tests
+      - name: Original geometry diagnostic only with exact lifecycle, route and READY receipts
+        env:
+          CROSSED_W11_APPROVED: ${{ github.sha }}
         run: |
-          python3 tools/cloud64/ready_audit_overlay.py --scenario ${{ matrix.scenario }} --stage-compile-only
           chmod +x gradlew
-          ./gradlew test --tests '*PlannerReadyTraceAuditTest' --tests '*CrossedFairPlannerBudgetTest' --tests '*TraversalProbeBudgetTest' --no-daemon --console=plain --stacktrace
-      - name: Retain source lock and test XML only, no playable JAR
+          python3 -u tools/cloud64/run_w11_route_ready.py --physical
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: ready-overlay-contract-${{ matrix.scenario }}-${{ github.run_id }}
+          name: w11-route-ready-diagnostic-${{ github.run_id }}
           path: |
-            build/ready-audit-overlay/source-lock.json
-            build/test-results/test/**
-          if-no-files-found: error
+            build/cloud64/**
+            run/logs/latest.log
+            run/debug/**
+            !build/cloud64/**/server.properties
+            !build/cloud64/**/world/**
+          if-no-files-found: warn
           retention-days: 7
