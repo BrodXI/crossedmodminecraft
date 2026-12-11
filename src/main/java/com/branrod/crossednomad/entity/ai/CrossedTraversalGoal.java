@@ -2537,7 +2537,7 @@ public final class CrossedTraversalGoal extends Goal {
 				next.arrivalDistanceSquared(), committedPillarBaseY(world));
 		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
-				next.arrivalDistanceSquared(), requiredFace, requiredSide, recertifyRaisedSource).orElse(null);
+				next.arrivalDistanceSquared(), requiredFace, requiredSide, recertifyRaisedSource, next.token()).orElse(null);
 		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
 				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
 		return new FrontWallCertification(true, plan);

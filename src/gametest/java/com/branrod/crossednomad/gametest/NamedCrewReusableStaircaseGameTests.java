@@ -1288,6 +1288,140 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         });
     }
 
+    /** Same autonomous dual-stair geometry as the qualified RED; require real reservation and paid landing. */
+    @GameTest(templateName = ARENA, batchId = "p43_dual_aligned_stair_owner_edge", tickLimit = 100, required = true)
+    public void namedAlignedDualStairAtLiveOwnerEdge(TestContext c) {
+        for (int x=1;x<=31;x++) for (int z=1;z<=14;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for (int y=2;y<=9;y++) c.setBlockState(new BlockPos(x,y,z),Blocks.AIR);
+        }
+        // Both full stair sides fit along the same SOUTH face. The right
+        // edge is close enough to permit a genuine lower native detour.
+        for(int x=2;x<=26;x++)for(int z=6;z<=13;z++)
+            for(int y=2;y<=5;y++)c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(22.5,6,12.5)),0,0);
+        player.setInvulnerable(true);player.setOnGround(true);
+        NamedCrewCrossedEntity owner=spawn(c,new BlockPos(3,2,5),player);
+        owner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(3.85,2,5.5)),0,0);
+        owner.setOnGround(true);
+        owner.addCommandTag("crossed_nomad.terrain_debug");
+        UUID ownerId=owner.getUuid(), targetId=player.getUuid();
+        BlockPos ownerBlock=c.getAbsolutePos(new BlockPos(4,2,5));
+        int ownerMaterial=owner.getBuildBlocksAvailable();
+        NamedCrewCrossedEntity[] candidate={null},crowd={null};
+        UUID[] candidateId={null};
+        BlockPos source=c.getAbsolutePos(new BlockPos(22,2,5));
+        BlockPos preferred=c.getAbsolutePos(new BlockPos(21,2,5));
+        BlockPos alternate=c.getAbsolutePos(new BlockPos(23,2,5));
+        int[] materials={-1};Object[] priorLease={null};
+        Vec3d[] previous={owner.getPos(),player.getPos(),null};
+        boolean[] observedOwner={false}, selected={false};
+        int[] selectedAt={-1};
+        double[] travel={0};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            c.assertTrue(owner.isAlive()&&owner.getUuid().equals(ownerId)&&owner.getTarget()==player
+                    &&player.isAlive()&&player.getUuid().equals(targetId)&&player.isOnGround()
+                    &&owner.getPos().distanceTo(previous[0])<=1.15
+                    &&!c.getWorld().getBlockCollisions(owner,owner.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "DUAL_STAIR_INVALID owner identity or physics");
+            previous[0]=owner.getPos();
+            Object lease=actualYieldLease(c,owner);
+            Object ownerAction=readStairFixtureField(owner.getTraversalGoal(),"pendingAction");
+            if(candidate[0]==null&&tick>=5){
+                int radius=Math.max(6,Math.min(48,owner.getEffectiveBreachCoordinationRange()*2));
+                c.assertTrue(radius==18,"DUAL_STAIR_INVALID unexpected native radius "+radius);
+                candidate[0]=spawn(c,new BlockPos(22,2,5),player);
+                candidate[0].addCommandTag("crossed_nomad.terrain_debug");
+                candidate[0].getTraversalGoal().p43EnableGameTestEvents();
+                candidateId[0]=candidate[0].getUuid();materials[0]=candidate[0].getBuildBlocksAvailable();
+                previous[2]=candidate[0].getPos();
+                // A live same-target participant on natural ground, not an
+                // artificial flag or reservation. It starts away from both
+                // actual stair support corridors and runs default goals.
+                crowd[0]=spawn(c,new BlockPos(25,2,2),player);
+            }
+            if(lease!=null&&ownerAction!=null
+                    &&Boolean.TRUE.equals(readStairFixtureField(owner.getTraversalGoal(),"plannedRouteReserved"))
+                    &&"PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(ownerAction,"type")))
+                    &&ownerBlock.equals(callStairFixtureMethod(ownerAction,"blockPos"))
+                    &&ownerBlock.equals(callStairFixtureMethod(lease,"actionBlock"))
+                    &&c.getWorld().getBlockState(ownerBlock).isAir()&&owner.getBuildBlocksAvailable()==ownerMaterial){
+                observedOwner[0]=true;
+            }
+            if(candidate[0]!=null){
+                var actor=candidate[0];var goal=actor.getTraversalGoal();
+                c.assertTrue(actor.isAlive()&&actor.getUuid().equals(candidateId[0])&&actor.getTarget()==player
+                        &&actor.getPos().distanceTo(previous[2])<=1.15
+                        &&!c.getWorld().getBlockCollisions(actor,actor.getBoundingBox().contract(.015)).iterator().hasNext(),
+                        "DUAL_STAIR_INVALID candidate identity or physics");
+                previous[2]=actor.getPos();
+                var events=goal.p43DrainGameTestEvents();
+                if (!selected[0] && observedOwner[0] && lease!=null && sameYieldLease(lease,priorLease[0])
+                        && ownerBlock.equals(callStairFixtureMethod(lease,"actionBlock"))) {
+                    var results=events.stream().filter(event->"RESULT".equals(event.get("type"))
+                            &&"FRONT_WALL".equals(event.get("site"))
+                            &&alternate.toShortString().equals(event.get("firstBlock"))).toList();
+                    for(var result:results) {
+                        long admissions=events.stream().filter(event->"ADMITTED".equals(event.get("type"))
+                                &&"FRONT_WALL".equals(event.get("site"))
+                                &&result.get("serverTick").equals(event.get("serverTick"))).count();
+                        Object pending=readStairFixtureField(goal,"pendingAction");
+                        Object candidateLease=actualYieldLease(c,actor);
+                        if(pending==null||candidateLease==null||!alternate.equals(callStairFixtureMethod(pending,"blockPos"))
+                                ||!goal.getDebugStateKey().contains("probe=FAILED")
+                                ||!goal.isEscalationConfirmed())continue;
+                        c.assertTrue(admissions==1&&((Number)result.get("expandedNodes")).intValue()<=128
+                                &&source.toShortString().equals(result.get("firstSource"))
+                                &&"PLACE_STEP".equals(result.get("firstType"))
+                                &&result.get("serverTick").equals(readStairFixtureField(goal,"lastFreshProbeAt"))
+                                &&source.equals(actor.getBlockPos())&&actor.isOnGround()
+                                &&source.getX()==player.getBlockX()
+                                &&targetId.equals(callStairFixtureMethod(candidateLease,"objectiveToken"))
+                                &&candidateId[0].equals(callStairFixtureMethod(candidateLease,"owner"))
+                                &&alternate.equals(callStairFixtureMethod(candidateLease,"actionBlock"))
+                                &&Boolean.TRUE.equals(readStairFixtureField(goal,"plannedRouteReserved")),
+                                "DUAL_STAIR_INVALID missing admitted alternate, actual reservation or fresh FAILED");
+                        c.assertTrue(crowd[0].isAlive()&&!crowd[0].isAiDisabled()&&crowd[0].getTarget()==player
+                                &&actor.getBoundingBox().expand(8).intersects(crowd[0].getBoundingBox())
+                                &&c.getWorld().getBlockState(source.down()).isOf(Blocks.STONE)
+                                &&c.getWorld().getBlockState(preferred).isAir()
+                                &&c.getWorld().getBlockState(alternate).isAir()
+                                &&actor.getBuildBlocksAvailable()==materials[0]&&travel[0]>=.25,
+                                "DUAL_STAIR_INVALID missing live unpaid physical boundary");
+                        c.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(actor,player.getBlockPos(),targetId)
+                                &&!com.branrod.crossednomad.util.CrossedTerrainCoordinator.independentCertifiedStairStep(actor,source,preferred,preferred.up(),player.getBlockPos(),targetId)
+                                &&com.branrod.crossednomad.util.CrossedTerrainCoordinator.independentCertifiedStairStep(actor,source,alternate,alternate.up(),player.getBlockPos(),targetId)
+                                &&sameYieldLease(lease,actualYieldLease(c,owner))
+                                &&ownerId.equals(callStairFixtureMethod(lease,"owner")),
+                                "DUAL_STAIR_INVALID original ownership distinction missing");
+                        selected[0]=true;selectedAt[0]=tick;
+                        CrossedNomad.LOGGER.info("DUAL_STAIR_ALTERNATE_RESERVED tick={} ownerLease={} candidateLease={} result={}",tick,lease,candidateLease,result);
+                        break;
+                    }
+                }
+                if(selected[0]&&actor.isOnGround()&&actor.getBlockPos().equals(alternate.up())
+                        &&c.getWorld().getBlockState(alternate).isOf(Blocks.COBBLESTONE)) {
+                    c.assertTrue(actor.getBuildBlocksAvailable()==materials[0]-1
+                            &&c.getWorld().getBlockState(preferred).isAir(),
+                            "DUAL_STAIR_INVALID support was not paid or conflicting step placed");
+                    CrossedNomad.LOGGER.info("DUAL_STAIR_QUALIFIED_GREEN selection={} contact={} paid=1 support={}",selectedAt[0],tick,alternate);
+                    owner.discard();actor.discard();crowd[0].discard();player.discard();c.complete();
+                    return;
+                }
+            }
+            priorLease[0]=lease;
+            // Keep the same lateral cell; real continuous movement only along
+            // the wall normal. No target or actor teleport after spawn.
+            player.move(MovementType.SELF,new Vec3d(0,-.08,tick%20<10?.025:-.025));
+            travel[0]+=player.getPos().distanceTo(previous[1]);previous[1]=player.getPos();
+            if(tick%10==0)CrossedNomad.LOGGER.info("DUAL_STAIR_TRACE tick={} ownerLease={} owner={} candidate={} crowd={} target={}",tick,lease,owner.getTraversalGoal().getDebugStateKey(),candidate[0]==null?"not spawned":candidate[0].getTraversalGoal().getDebugStateKey(),crowd[0]==null?"none":crowd[0].getPos(),player.getPos());
+            if(tick>=80)c.throwGameTestException("DUAL_STAIR_RED no reserved alternate and paid grounded contact; selected="+selected[0]);
+        });
+    }
+
     /**
      * Separate real placement contention regression. A follower enters an already
      * initialized support during the last tick of the ordinary windup. It is not
