@@ -1,0 +1,37 @@
+name: Terrace decision observer W8 compile only
+on:
+  push:
+    branches:
+      - cloud/terrace-decision-observer-verification-w8-20261210
+    paths:
+      - .github/workflows/terrace-observer-static-w8.yml
+      - tools/cloud64/run_terrace64_decision.py
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify exact immutable fixture, source and instrumentation anchors
+        run: python3 tools/cloud64/run_terrace64_decision.py --verify-only --expected-commit "$GITHUB_SHA"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Compile ephemeral observer without running Minecraft
+        run: |
+          python3 - <<'PY'
+          import sys
+          sys.path.insert(0, "tools/cloud64")
+          import run_terrace64_decision as d
+          paths, sites = d.patches()
+          for p, text in paths.items():
+              p.write_text(text, encoding="utf8")
+          print("TERRACE_STATIC_STAGE", sites)
+          PY
+          chmod +x gradlew
+          ./gradlew compileJava --no-daemon --console=plain
+          git diff --check
