@@ -1,0 +1,97 @@
+name: Retained natural dark command application comparison
+on:
+  push:
+    branches: [diagnostic/natural-dark-a688-retained-20261210]
+    paths:
+      - '.github/workflows/crossed-natural-dark-retained.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retained-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare retained exact original, historical and instrumented dark artifacts only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c601642f30434232f8cd3de261b0a355c316f0a0
+          python3 - <<'PY'
+          import collections, hashlib, io, json, math, os, pathlib, re, subprocess, sys, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          cases={
+            "observed":(48696010504,16479716036,"db96083ce2849b32f475e992b773fe72ae517dd329a1b006f4572be96c5f3c47","c601642f30434232f8cd3de261b0a355c316f0a0","success"),
+            "failed":(48670277329,16465969164,"e2de3ee53198cf20a4f5e0c87602b402932755dd84f0eb60957d891b7f4af48a","dac0a355e1128323507b886e3915e614bbe4b547","failure"),
+            "historical":(48449288688,16354714103,"1e3d9ab995742885557eda178e923ecbfcdc50937e901ff26315585d6cca1d20","e56b3e15c313c55fa2d34a42dc00a4bab35d88dc","success")}
+          def emit(tag,x):print(tag,json.dumps(x,separators=(",",":")),flush=True)
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def api(path):return json.loads(subprocess.check_output(["gh","api",path]))
+          data={}
+          for name,(rid,aid,digest,commit,outcome) in cases.items():
+              run=api(f"repos/BrodXI/crossedmodminecraft/actions/runs/{rid}")
+              art=api(f"repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}")
+              assert run["head_sha"]==commit and run["conclusion"]==outcome and run["run_attempt"]==1
+              assert art["workflow_run"]["id"]==rid and art["digest"]=="sha256:"+digest
+              path=root/(name+".zip")
+              subprocess.run(["curl","--fail","--silent","--show-error","--location","-H","Authorization: Bearer "+os.environ["GH_TOKEN"],"-H","Accept: application/vnd.github+json",f"https://api.github.com/repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}/zip","-o",str(path)],check=True)
+              raw=path.read_bytes();assert sha(raw)==digest
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  members={n.rsplit("/",1)[-1]:z.read(n) for n in z.namelist() if not n.endswith("/")}
+              emit("ARCHIVE",{"case":name,"run":rid,"artifact":aid,"sha256":digest,"files":{n:{"bytes":len(b),"sha256":sha(b)} for n,b in members.items()}})
+              get=lambda n:json.loads(members[n])
+              record=get("natural-result.json");v=get("natural-verdict.json");ident=get("natural-identity.json")
+              assert v["route_sha256"]=="0d8bdbdffca69ce687a7e458fa9a6e3945e9ac9d2b1848e1dc91563b85ac194f"
+              assert v["seed"]==-90855147 and v["spawn"]==[-290.5,64.,-301.5]
+              assert v["driver_sha256"]=="f29d8ac1fde0d59be5d0e621ac11bcedfbd4656fa95d1ee8c6f178399064c385"
+              assert v["identity_observer_sha256"]=="d2bec2772382edd78eb8853030fa512775690abcfbd704b3eb7f0767ab410f92"
+              t=record["trial"]; samples=t["samples"]
+              assert len(samples)==t["sample_count"]
+              emit("CASE",{"case":name,"identity":ident,"fields":{k:t[k] for k in ("classification","actual_seconds","ticks","player_travel_blocks","mob_travel_blocks","leaf_occupancy_fraction","verified_trunk_transitions","verified_distinct_trunks","first_canopy_loss","fixture_failure","mspt")},"verdict":{k:v[k] for k in ("fixture_qualified","gates","near6","near10","eligible_samples","whole_chase_samples")}})
+              emit("EARLY_SAMPLES",{"case":name,"samples":[dict(i=i,**s) for i,s in enumerate(samples[:18])]})
+              emit("EARLY_ACTIONS",{"case":name,"actions":t["actions"][:8]})
+              first={}
+              for i,s in enumerate(samples):
+                  first.setdefault(s["waypoint"],dict(i=i,**s))
+              emit("WAYPOINT_FIRST",{"case":name,"first":{k:s for k,s in first.items() if k<=12},"max":max(first)})
+              data[name]=(members,record,v,ident,first)
+          m,r,v,ident,first=data["observed"]
+          assert v["fixture_qualified"] and all(v["gates"].values()) and v["active_source_files"]==284
+          assert r["route"]==data["failed"][1]["route"]==data["historical"][1]["route"]
+          lock=json.loads(m["canopy-overlay-lock.json"]);assert lock["production_parent"]=="a688d27f496a9bb71baccf5054e6602198b49167" and lock["qualified_hook_commit"]=="e5ea2048b71b29e9bdda1f6c58f20288baa2f802"
+          emit("OVERLAY_LOCK",lock)
+          sys.path.insert(0,"tools/cloud64/natural/diagnostics")
+          import canopy_input_receipt as client
+          client.BASE=lock["production_parent"];client.SOURCE=lock["active_source_tree_sha256"]
+          from correlate_receipts import correlate
+          c=json.loads(m["canopy-client-receipt.json"]);raw=m["canopy-server-receipt.tsv"].decode()
+          result=correlate(c,raw,ident);ret=json.loads(m["canopy-correlation.json"])
+          assert json.loads(json.dumps(result))=={k:ret[k] for k in result}
+          rows=[s.split("\t") for s in raw.splitlines()[1:-1]]
+          emit("RECEIPT",{"header":raw.splitlines()[0],"footer":raw.splitlines()[-1],"client_rows":len(c["rows"]),"command_counts":dict(collections.Counter(x["command"].split(" ",2)[-1].split(" ")[0] for x in result["commands"])),"ticks":len(result["motion_intervals"]),"first_tick":result["motion_intervals"][0][0],"last_tick":result["motion_intervals"][-1][0],"uuid":result["runner_uuid"]})
+          for line in m["natural-server.log"].decode(errors="replace").splitlines():
+              if any(x in line for x in ("CANOPY_RECEIPT_FIRST_REJECT","CANOPY_RECEIPT_FIRST_FAILURE","CANOPY_RECEIPT_IDENTITY_BOUND")):print("IDENTITY_GATE",line[:750])
+          # Join first 12 steering groups to actual server states. No inference that elapsed client time is server time.
+          commands=result["commands"]
+          look=[x for x in commands if " look " in x["command"]]
+          for x in look[:12]:
+              s=x["server_serial"];j=commands.index(x)
+              group=commands[max(0,j-1):j+2]
+              stop=group[0];fwd=group[-1]
+              end=fwd["server_serial"]
+              next_stop=next((q for q in commands[j+2:] if q["command"].endswith(" stop")),None)
+              serials=set(range(end,(next_stop["server_serial"] if next_stop else end+1)))
+              motion=[(tick,serial,rows[a],rows[b]) for tick,serial,a,b in result["motion_intervals"] if serial in serials]
+              emit("STEERING",{"look":x,"group":[[q["server_serial"],q["server_tick"],q["command"]] for q in group],"position_at_look":[float(a) for a in rows[x["enter_row"]][5:8]],"yaw_after":float(rows[x["exit_row"]][11]),"forward_after":float(rows[fwd["exit_row"]][18]),"motion":[{"tick":tick,"serial":serial,"start":[float(x) for x in a[5:8]],"end":[float(x) for x in b[5:8]],"ground":b[13],"horizontal_collision":b[14]} for tick,serial,a,b in motion]})
+          for s,t,i in result["grounded_takeoff_call_exits"]:
+              a,b=rows[i-1],rows[i]
+              assert a[3]=="takeoff_enter" and a[13]=="true" and b[3]=="takeoff_exit"
+              emit("JUMP",{"serial":s,"tick":t,"command":commands[s-1]["command"],"command_tick":commands[s-1]["server_tick"],"position":[float(x) for x in a[5:8]],"vy_before":float(a[9]),"vy_after":float(b[9])})
+          print("RETAINED_DARK_AUDIT_COMPLETE physical_replays=0")
+          PY
