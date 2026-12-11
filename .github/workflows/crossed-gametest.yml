@@ -28,6 +28,11 @@ on:
         required: false
         type: boolean
         default: false
+      terrace_first_certificate_focus:
+        description: 'Run only independent local first-certificate physical witness'
+        required: false
+        type: boolean
+        default: false
       water_focus:
         description: 'Run the Named water physical fixtures only'
         required: false
@@ -77,6 +82,9 @@ jobs:
           elif [ "${{ inputs.target_cadence_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewOwnedPartialContinuityGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED owned partial and target cadence only; not a full suite'
+          elif [ "${{ inputs.terrace_first_certificate_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewTerraceFirstCertificateGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED terrace first certificate physical only; not a full suite'
           elif [ "${{ inputs.water_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED water only; not a full suite'
