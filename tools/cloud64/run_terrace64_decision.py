@@ -87,11 +87,15 @@ def instrument_goal(source):
     source = before(source, 'cancelTerrainTask("shared-route-failed-probe-yield");',
         event("FAILED_PROBE_SHARED_ROUTE_YIELD", '"tick=" + now + " target=" + next.position()'
               ' + " token=" + next.token() + " plan=" + frontWallPlan'))
-    anchor = "&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {"
-    source = once(source, anchor, anchor + "\n" +
-        event("COMPLETED_STAIR_SELECTED", '"tick=" + now + " target=" + next.position()'
-              ' + " token=" + next.token() + " candidate=" + completedStairCandidate'
-              ' + " actualPath=" + W11PerfTelemetry.terracePath(this.mob.getNavigation().getCurrentPath())'))
+    for guard, reason in [
+        ("&& (this.mob.getBuildBlocksAvailable() == 0 || this.completedStairApproach != null)", "UNEQUIPPED_OR_OWNED"),
+        ("&& completedStairCandidate != null", "EQUIPPED"),
+    ]:
+        anchor = guard + "\n\t\t\t\t\t\t\t&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {"
+        source = once(source, anchor, anchor + "\n" +
+            event("COMPLETED_STAIR_SELECTED_" + reason, '"tick=" + now + " target=" + next.position()'
+                  ' + " token=" + next.token() + " candidate=" + completedStairCandidate'
+                  ' + " actualPath=" + W11PerfTelemetry.terracePath(this.mob.getNavigation().getCurrentPath())'))
     anchor = "Path pathAfter) {\n\t\tif (!groundPursuitDebugEnabled(pursuit)) {"
     source = once(source, anchor, "Path pathAfter) {\n" +
         event("NATIVE_ADOPTED", '"tick=" + now + " reason=" + reason'
