@@ -1977,8 +1977,33 @@ public final class CrossedTerrainCoordinator {
 
 		Set<UUID> nearbyOwners(BlockPos actionBlock, BlockPos standCell, int radius) {
 			LinkedHashSet<UUID> owners = new LinkedHashSet<>();
-			this.addNearbyOwners(owners, actionBlock, radius);
-			this.addNearbyOwners(owners, standCell, radius);
+			int firstMinX = Math.floorDiv(actionBlock.getX() - radius, ROUTE_BUCKET_SIZE);
+			int firstMaxX = Math.floorDiv(actionBlock.getX() + radius, ROUTE_BUCKET_SIZE);
+			int firstMinZ = Math.floorDiv(actionBlock.getZ() - radius, ROUTE_BUCKET_SIZE);
+			int firstMaxZ = Math.floorDiv(actionBlock.getZ() + radius, ROUTE_BUCKET_SIZE);
+			this.addNearbyOwners(owners, firstMinX, firstMaxX, firstMinZ, firstMaxZ);
+
+			int secondMinX = Math.floorDiv(standCell.getX() - radius, ROUTE_BUCKET_SIZE);
+			int secondMaxX = Math.floorDiv(standCell.getX() + radius, ROUTE_BUCKET_SIZE);
+			int secondMinZ = Math.floorDiv(standCell.getZ() - radius, ROUTE_BUCKET_SIZE);
+			int secondMaxZ = Math.floorDiv(standCell.getZ() + radius, ROUTE_BUCKET_SIZE);
+			int sharedMinX = Math.max(firstMinX, secondMinX);
+			int sharedMaxX = Math.min(firstMaxX, secondMaxX);
+			int sharedMinZ = Math.max(firstMinZ, secondMinZ);
+			int sharedMaxZ = Math.min(firstMaxZ, secondMaxZ);
+			if (sharedMinX > sharedMaxX || sharedMinZ > sharedMaxZ) {
+				this.addNearbyOwners(owners, secondMinX, secondMaxX, secondMinZ, secondMaxZ);
+			} else {
+				// Both passes read the same private index without callbacks or writes.
+				// Repeated buckets cannot contribute any new UUID. Preserve the
+				// second pass's original X-major/Z-minor first-occurrence order.
+				this.addNearbyOwners(owners, secondMinX, sharedMinX - 1, secondMinZ, secondMaxZ);
+				for (int x = sharedMinX; x <= sharedMaxX; x++) {
+					this.addNearbyOwners(owners, x, x, secondMinZ, sharedMinZ - 1);
+					this.addNearbyOwners(owners, x, x, sharedMaxZ + 1, secondMaxZ);
+				}
+				this.addNearbyOwners(owners, sharedMaxX + 1, secondMaxX, secondMinZ, secondMaxZ);
+			}
 			return Set.copyOf(owners);
 		}
 
@@ -2030,6 +2055,15 @@ public final class CrossedTerrainCoordinator {
 			int minBucketZ = Math.floorDiv(center.getZ() - radius, ROUTE_BUCKET_SIZE);
 			int maxBucketZ = Math.floorDiv(center.getZ() + radius, ROUTE_BUCKET_SIZE);
 
+			this.addNearbyOwners(owners, minBucketX, maxBucketX, minBucketZ, maxBucketZ);
+		}
+
+		private void addNearbyOwners(
+				Set<UUID> owners,
+				int minBucketX,
+				int maxBucketX,
+				int minBucketZ,
+				int maxBucketZ) {
 			for (int bucketX = minBucketX; bucketX <= maxBucketX; bucketX++) {
 				for (int bucketZ = minBucketZ; bucketZ <= maxBucketZ; bucketZ++) {
 					Map<UUID, Integer> bucketOwners = this.routeBuckets.get(new RouteBucket(bucketX, bucketZ));
