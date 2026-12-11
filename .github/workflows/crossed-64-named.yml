@@ -63,6 +63,9 @@ jobs:
       CROSSED64_CANDIDATE: ${{ inputs.candidate }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

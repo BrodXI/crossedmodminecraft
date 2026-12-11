@@ -41,7 +41,9 @@ def verify_checkout():
     require(Path(os.environ["GITHUB_WORKSPACE"]).resolve()==ROOT,"workspace")
     require(not os.environ.get("CROSSED64_CANDIDATE"),"no archived candidate substitution")
     require(git("rev-parse","HEAD")==os.environ["GITHUB_SHA"],"exact workflow commit")
-    require(git("rev-parse","HEAD^")==BASE,"exact qualified production parent")
+    subprocess.check_call(["git","merge-base","--is-ancestor",BASE,"HEAD"],cwd=ROOT)
+    allowed={".github/workflows/crossed-64-named.yml",*(str((HERE/name).relative_to(ROOT)) for name in BLOBS),str((HERE/"natural_observer.py").relative_to(ROOT)),str((HERE/"NATURAL_OBSERVER_SCOPE.md").relative_to(ROOT))}
+    require(set(git("diff","--name-only",BASE,"HEAD").splitlines())==allowed,"only diagnostic files differ from qualified candidate")
     require(git("rev-parse","HEAD:src")==SRC_TREE,"exact production source tree")
     # Verify raw working-tree bytes against exact committed blobs, not merely index or diff.
     for line in git("ls-tree","-r","HEAD","src","tools/cloud64","gradle","build.gradle","settings.gradle","gradle.properties","gradlew").splitlines():
