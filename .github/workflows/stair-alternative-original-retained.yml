@@ -1,0 +1,32 @@
+name: Retained original staircase-candidate workloads
+on:
+  push:
+    branches: [diag/nomad-stair-alternative-original-retained-20261211]
+    paths: ['.github/workflows/stair-alternative-original-retained.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Reconcile exact retained original W11 and terrace evidence without simulation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u tools/cloud64/audit_stair_alternative_original.py evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staircase-alternative-original-retained-receipts
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
