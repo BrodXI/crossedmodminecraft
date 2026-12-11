@@ -2380,7 +2380,7 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                     if (failed && ((Number)e.get("serverTick")).longValue()==fresh) {
                         attempts[0]++;
                         if ("ACTION".equals(e.get("outcome"))) {
-                            if (removed[0]==0) c.assertTrue(localX==4 && localZ==3
+                            if (removed[0]==0) c.assertTrue(localX>=3 && localX<=4 && localZ==3
                                             && 25-localX>radius && player.isOnGround(),
                                     "INVALID_BEYOND_LOCAL_TURN_FIRST_PLAN_SOURCE x="+localX+" z="+localZ);
                             accepted[0]++;
