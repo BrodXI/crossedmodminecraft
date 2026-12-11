@@ -138,19 +138,35 @@ public final class NamedCrewPlateauTransitionGameTests implements FabricGameTest
             observeAdmissions(c,mob,e,arm,origin);
             var objective = goal.getObjective();
             Object pending = read(goal, "pendingAction");
+            // PILLAR_UP is construction too. Use the read-only exact-lease
+            // predicate and raw owner records, never ownsClaim (it can arbitrate).
             if (pending instanceof CrossedTerrainPlanner.TerrainAction action
-                    && action.type().name().startsWith("PLACE_") && objective != null && objective.target() == player) {
+                    && CrossedConstructionService.isConstruction(action.type())
+                    && objective != null && objective.target() == player) {
                 BlockPos stand = CrossedTraversalGoal.reservationStand(action);
-                boolean claimed = CrossedTerrainCoordinator.ownsClaim(mob, action.blockPos(), stand,
-                        objective.position(), objective.token());
-                boolean committed = CrossedTerrainCoordinator.ownsCommitted(mob, action.blockPos(), stand, action.type());
-                if (claimed || committed) {
+                Map<?,?> servers = (Map<?,?>)readStatic(CrossedTerrainCoordinator.class,"SERVER_STATES");
+                Object server = servers.get(c.getWorld().getServer());
+                Object dimension = server == null ? null :
+                        ((Map<?,?>)read(server,"dimensions")).get(c.getWorld().getRegistryKey());
+                Object claim = dimension == null ? null :
+                        ((Map<?,?>)read(dimension,"claimsByOwner")).get(id);
+                Object route = dimension == null ? null :
+                        ((Map<?,?>)read(dimension,"routesByOwner")).get(id);
+                boolean exact = claim != null && route != null
+                        && id.equals(read(claim,"owner")) && id.equals(read(route,"owner"))
+                        && objective.token().equals(read(claim,"objectiveToken"))
+                        && objective.token().equals(read(route,"objectiveToken"))
+                        && action.blockPos().equals(read(claim,"actionBlock"))
+                        && stand.equals(read(claim,"standCell"))
+                        && action.type().name().equals(read(claim,"actionType"))
+                        && CrossedTerrainCoordinator.ownsCommitted(mob,action.blockPos(),stand,action.type());
+                if (exact) {
                     e.authorized.add(action.blockPos().toImmutable());
-                    if (e.firstAuthority < 0) {
-                        e.firstAuthority = tick;
-                        CrossedNomad.LOGGER.info("PLATEAU_AUTHORITY arm={} tick={} source={} block={} stand={} objective={} token={} claimed={} committed={}",
-                                arm,tick,action.sourcePos(),action.blockPos(),stand,objective.position(),objective.token(),claimed,committed);
-                    }
+                    if (e.firstAuthority < 0) e.firstAuthority = tick;
+                    if (((List<?>)read(route,"committedCells")).contains(action.blockPos())
+                            && e.committed.add(action.blockPos().toImmutable()))
+                        CrossedNomad.LOGGER.info("PLATEAU_AUTHORITY arm={} tick={} source={} block={} stand={} objective={} token={} exactLease=true recordedCommit=true",
+                                arm,tick,action.sourcePos(),action.blockPos(),stand,read(claim,"objective"),objective.token());
                 }
             }
 
@@ -335,7 +351,7 @@ public final class NamedCrewPlateauTransitionGameTests implements FabricGameTest
                 blockedInitialCertificates,lastMaterial=-1;
         boolean liveComplete,rechecked,firstPaidCertified;
         final Set<Integer> treads=new HashSet<>();
-        final Set<BlockPos> paid=new HashSet<>(),contacts=new HashSet<>(),authorized=new HashSet<>(),certifiedBlocks=new HashSet<>();
+        final Set<BlockPos> paid=new HashSet<>(),contacts=new HashSet<>(),authorized=new HashSet<>(),certifiedBlocks=new HashSet<>(),committed=new HashSet<>();
         final Set<String> admitted=new HashSet<>();
         final Map<Long,Integer> admissions=new HashMap<>();
         Evidence(Vec3d a,Vec3d p){lastMob=a;lastPlayer=p;}
