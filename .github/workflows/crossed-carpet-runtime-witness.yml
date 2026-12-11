@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -27,10 +27,43 @@ jobs:
       - name: Exact source and original driver lock
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          git diff --exit-code eeb68ddea2047f9eb18379ddeec1fa25ae3e36ab HEAD -- src build.gradle settings.gradle gradle.properties tools/cloud64/run_cloud64.py tools/cloud64/run_natural.py tools/cloud64/natural/forest tools/cloud64/natural/observe.py tools/cloud64/natural/rcon_client.py tools/cloud64/natural/diagnostics/java tools/cloud64/natural/diagnostics/canopy_input_receipt.py tools/cloud64/natural/diagnostics/correlate_receipts.py
+          test "$(git rev-parse HEAD^)" = 0092f9f32e7f50c6e7909f879bea6dec68e8e65a
+          git diff --exit-code 0092f9f32e7f50c6e7909f879bea6dec68e8e65a HEAD -- . ':(exclude)tools/cloud64/natural/diagnostics/java/Receipt.java' ':(exclude).github/workflows/crossed-carpet-runtime-witness.yml'
+          git diff --exit-code eeb68ddea2047f9eb18379ddeec1fa25ae3e36ab HEAD -- src build.gradle settings.gradle gradle.properties tools/cloud64/run_cloud64.py tools/cloud64/run_natural.py tools/cloud64/natural/forest tools/cloud64/natural/observe.py tools/cloud64/natural/rcon_client.py tools/cloud64/natural/diagnostics/java/Overlay.java tools/cloud64/natural/diagnostics/canopy_input_receipt.py tools/cloud64/natural/diagnostics/correlate_receipts.py
+          test "$(git rev-parse HEAD:tools/cloud64/natural/diagnostics/runtime_witness.py)" = "$(git rev-parse 0092f9f32e7f50c6e7909f879bea6dec68e8e65a:tools/cloud64/natural/diagnostics/runtime_witness.py)"
+          git diff --stat 0092f9f32e7f50c6e7909f879bea6dec68e8e65a HEAD
           chmod +x gradlew
       - name: Actual independent supported-floor Carpet command and jump witness
         run: python3 -u tools/cloud64/natural/diagnostics/runtime_witness.py
+      - name: Bounded retained identity and first failure evidence
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib, json
+          root=Path("build/canopy-runtime-witness")
+          for name in ("server-console.log","endpoint-receipt.json","client-receipt.json","server-receipt.tsv","verdict.json"):
+              p=root/name
+              if not p.is_file():continue
+              data=p.read_bytes()
+              print("WITNESS_FILE",name,len(data),hashlib.sha256(data).hexdigest())
+              if name=="server-console.log":
+                  for line in data.decode(errors="replace").splitlines():
+                      if any(x in line for x in ("CANOPY_RECEIPT_FIRST_REJECT","CANOPY_RECEIPT_FIRST_FAILURE","CANOPY_RECEIPT_IDENTITY_BOUND")):
+                          print("IDENTITY_GATE",line[:750])
+              elif name=="endpoint-receipt.json":
+                  print("WITNESS_ENDPOINTS",json.dumps(json.loads(data)))
+              elif name=="client-receipt.json":
+                  c=json.loads(data);print("CLIENT_CLOSED",c["closed"],"ROWS",len(c["rows"]))
+              elif name=="server-receipt.tsv":
+                  rows=data.decode().splitlines()
+                  if rows:print("SERVER_HEADER",repr(rows[0]),"SERVER_FOOTER",repr(rows[-1]),"ROWS",max(0,len(rows)-2))
+                  for row in rows[1:-1]:
+                      parts=row.split("\t")
+                      if len(parts)>4 and parts[3] in ("takeoff_enter","takeoff_exit"):
+                          print("ACTUAL_TAKEOFF",row)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
