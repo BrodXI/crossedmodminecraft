@@ -410,6 +410,48 @@ public final class CrossedTraversalGoal extends Goal {
 		return result;
 	}
 
+    /**
+     * Existing opt-in P43 diagnostic stream only. No coordinator lookup, safety
+     * recheck, new probe, lease refresh, timer or navigation mutation.
+     * Pair actor UUID + planAt + action + owned request to join lifecycle events.
+     */
+    private void p43SourceApproachReceipt(String outcome, Path observed, String detail) {
+        if (!this.p43GameTestTelemetryEnabled || !(this.mob.getWorld() instanceof ServerWorld world)) return;
+        Path live = this.mob.getNavigation().getCurrentPath();
+        long revision = this.mob.getNavigation() instanceof CrossedNavigationRequest request
+                ? request.crossedNomad$getRequestRevision() : Long.MIN_VALUE;
+        String snapshot = "actorUuid=" + this.mob.getUuid()
+                + "|worldTick=" + world.getTime() + "|position=" + this.mob.getPos()
+                + "|ground=" + this.mob.isOnGround()
+                + "|target=" + (this.mob.getTarget()==null ? "none" :
+                    this.mob.getTarget().getUuid()+":"+this.mob.getTarget().getPos())
+                + "|objective=" + this.objective + "|planned=" + this.pendingConstructionObjective
+                + "|planAt=" + this.pendingActionPlannedAt + "|action=" + this.pendingAction
+                + "|routeReserved=" + this.plannedRouteReserved + "|taskExpiry=" + this.taskExpiresAt
+                + "|frontWitness=" + this.frontWallStair
+                + "|ownedTaskApproach=" + this.ownedTaskApproach + "|ownedRequest=" + this.ownedRequest
+                + "|liveRequest=" + revision + "|ownedSamePath=" + (this.ownedPath!=null && live==this.ownedPath)
+                + "|certifiedSamePath=" + (this.certifiedSafePath!=null && live==this.certifiedSafePath)
+                + "|freshAt=" + this.lastFreshProbeAt + "|probe=" + this.lastProbe
+                + "|cancelAt=" + this.lastTerrainCancellationAt + "|cancel=" + this.lastTerrainCancellation
+                + "|live=" + p43SourcePathReceipt(live) + "|observed=" + p43SourcePathReceipt(observed)
+                + "|" + detail;
+        p43GameTestEvent(world,"APPROACH","SOURCE_APPROACH",p43GameTestKey("SOURCE_APPROACH"),
+                snapshot,outcome,0L,0L);
+    }
+
+    private static String p43SourcePathReceipt(Path path) {
+        if (path==null) return "none";
+        StringBuilder result = new StringBuilder().append(System.identityHashCode(path))
+                .append(':').append(path.getTarget()).append(':').append(path.reachesTarget())
+                .append(':').append(path.getCurrentNodeIndex()).append('/').append(path.getLength())
+                .append(':').append(path.isFinished()).append(':');
+        // Actual remaining nodes only, not a new route or geometric verdict.
+        for (int i=Math.max(0,path.getCurrentNodeIndex());i<path.getLength();i++)
+            result.append(path.getNode(i).getBlockPos()).append(';');
+        return result.toString();
+    }
+
 	private void p43RecordSchedulerTrace(String event) {
 		CrossedNomad.LOGGER.info("P43_SCHED_TRACE {}", event);
 		if (this.p43SchedulerTraceEvents.size() >= 8192) {
@@ -849,6 +891,16 @@ public final class CrossedTraversalGoal extends Goal {
 									&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
 									&& !retainPostStepSpur && !retainCompletedStair && !keepPartialWalk
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
+                        if (this.p43GameTestTelemetryEnabled && this.pendingAction!=null
+                                && CrossedConstructionService.isConstruction(this.pendingAction.type())
+                                && (changed || targetDrift || rejoinDrift)) {
+                            p43SourceApproachReceipt(invalidated ? "DRIFT_CANCEL" : "DRIFT_RETAIN",null,
+                                    "next="+next+"|changed="+changed+"|drift="+targetDrift
+                                    +"|retainConstruction="+retainConstruction+"|keepPartial="+keepPartialWalk
+                                    +"|retainGround="+retainGroundPursuit+"|holdForward="+holdForwardPursuit
+                                    +"|retainStep="+retainCompletedStep+"|retainSpur="+retainPostStepSpur
+                                    +"|retainCompletedStair="+retainCompletedStair);
+                        }
 						if (invalidated) {
 							// Only the queue's physical observation survives a small same-player
 							// coordinate drift. Ordinary path and escalation invalidation is unchanged.
@@ -1296,6 +1348,12 @@ public final class CrossedTraversalGoal extends Goal {
 					this.frontWallWitnessObjective = null;
 					this.frontWallWitnessEnd = null;
 				}
+                if (this.p43GameTestTelemetryEnabled && (this.pendingAction!=null
+                        && CrossedConstructionService.isConstruction(this.pendingAction.type())
+                        || this.lastTerrainCancellationAt!=Long.MIN_VALUE && now-this.lastTerrainCancellationAt<=2))
+                    p43SourceApproachReceipt("OBJECTIVE_PROBE",fresh,
+                            "next="+next+"|complete="+complete+"|liveComplete="+liveComplete
+                            +"|usefulPartial="+usefulPartial+"|exhaustedFrontier="+exhaustedFrontier);
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
@@ -2977,6 +3035,8 @@ public final class CrossedTraversalGoal extends Goal {
 				this.breachEnclosure = this.pendingBreachObjective == null ? null
 						: CrossedBreachEnclosure.prove(this.mob, action, this.objective.position());
 				this.taskExpiresAt = now + PressureSettings.getTerrainPlanTimeoutTicks();
+                if (this.p43GameTestTelemetryEnabled && CrossedConstructionService.isConstruction(action.type()))
+                    p43SourceApproachReceipt("RESERVED",null,"actualPlan="+plan);
 			// A new exact task gets one prompt source-path admission, then an installed
 			// approach returns to the normal objective-probe cadence.
 			this.nextProbeAt = Math.min(this.nextProbeAt, now + 1L);
@@ -3745,12 +3805,20 @@ public final class CrossedTraversalGoal extends Goal {
 		Path approach = CrossedNaturalPathProbe.findFreshPathTo(this.mob, this.pendingAction.sourcePos(), 0);
 		if (approach == null || approach.getEnd() == null || !approach.reachesTarget()
 				|| !approach.getEnd().getBlockPos().equals(this.pendingAction.sourcePos()) || !isSafe(approach)) {
+            if (this.p43GameTestTelemetryEnabled)
+                p43SourceApproachReceipt("SOURCE_PATH_UNUSABLE",approach,"actual original path check rejected");
 			cancelTerrainTask("exact-source-approach-unusable");
 			return;
 		}
+        if (this.p43GameTestTelemetryEnabled)
+            p43SourceApproachReceipt("SOURCE_PATH_SAFE",approach,"actual original safety check passed");
 		if (this.mob.getNavigation().startMovingAlong(approach, this.objective.speed())) {
 			rememberOwnedPath(0, true);
-		}
+            if (this.p43GameTestTelemetryEnabled)
+                p43SourceApproachReceipt("SOURCE_PATH_ISSUED",approach,"actual command accepted");
+		} else if (this.p43GameTestTelemetryEnabled) {
+            p43SourceApproachReceipt("SOURCE_PATH_COMMAND_REJECTED",approach,"actual command rejected");
+        }
 	}
 
 	/** A nearby source is not an arrived alternate staircase source. Keep the
@@ -3791,13 +3859,18 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean hasTaskApproach() {
 		Path live = this.mob.getNavigation().getCurrentPath();
-		return this.pendingAction != null && this.ownedTaskApproach
+        boolean verified = this.pendingAction != null && this.ownedTaskApproach
 				&& this.ownedPath != null
 				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
 				&& request.crossedNomad$getRequestRevision() == this.ownedRequest
 				&& live == this.ownedPath && !live.isFinished()
 				&& live.reachesTarget() && live.getEnd() != null
 				&& live.getEnd().getBlockPos().equals(this.pendingAction.sourcePos()) && isSafe(live);
+        if (this.p43GameTestTelemetryEnabled && this.pendingAction!=null
+                && CrossedConstructionService.isConstruction(this.pendingAction.type()))
+            p43SourceApproachReceipt(verified ? "OWNED_APPROACH_VERIFIED" : "OWNED_APPROACH_REJECTED",
+                    live,"actual hasTaskApproach result");
+        return verified;
 	}
 
 	private boolean mutationPermitted() {
@@ -3868,6 +3941,8 @@ public final class CrossedTraversalGoal extends Goal {
 			long now = this.mob.getWorld().getTime();
 			this.lastTerrainCancellation = reason;
 			this.lastTerrainCancellationAt = now;
+            if (this.p43GameTestTelemetryEnabled && CrossedConstructionService.isConstruction(this.pendingAction.type()))
+                p43SourceApproachReceipt("CANCEL",null,"reason="+reason);
 				if (this.mob.getCommandTags().contains("crossed_nomad.terrain_debug")) {
 					LivingEntity target = this.objective == null ? null : this.objective.target();
 						TraversalObjective plannedTask = this.pendingBreachObjective != null
