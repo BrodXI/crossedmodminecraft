@@ -19,6 +19,58 @@ import java.util.UUID;
 public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest {
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
 
+    private enum BucketAuditAction { PLACE_STEP }
+
+    @GameTest(templateName = ARENA, batchId = "p43_route_bucket_overlap_live_lease",
+            tickLimit = 40, required = true)
+    public void overlappingRouteBucketsPreserveLiveOwnerAndRelease(TestContext c) {
+        for (int x = 1; x <= 24; x++) for (int z = 3; z <= 9; z++) {
+            c.setBlockState(new BlockPos(x, 0, z), Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
+        }
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5, 2, 6.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity builder = spawn(c, new BlockPos(5, 2, 6), player);
+        NamedCrewCrossedEntity follower = spawn(c, new BlockPos(3, 2, 6), player);
+        BlockPos action = c.getAbsolutePos(new BlockPos(6, 2, 6));
+        BlockPos stand = action.up();
+        BlockPos objective = player.getBlockPos();
+        UUID token = player.getUuid();
+        int materials = builder.getBuildBlocksAvailable();
+        try {
+            c.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.tryReservePlannedRoute(
+                    builder, action, stand, objective, token, BucketAuditAction.PLACE_STEP),
+                    "real world-backed route lease must be acquired");
+            c.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                    follower, objective, token), "overlapping query must find exact live owner");
+            c.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                    builder, objective, token), "owner must not yield to itself");
+            c.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                    follower, objective, follower.getUuid()), "unrelated token must not inherit route");
+            com.branrod.crossednomad.util.CrossedTerrainCoordinator.releaseActiveRoute(builder);
+            c.assertTrue(!com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                    follower, objective, token), "released owner must disappear from both queried rectangles");
+            c.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.tryReservePlannedRoute(
+                    follower, action, stand, objective, token, BucketAuditAction.PLACE_STEP),
+                    "same footprint must be available to next real owner");
+            c.assertTrue(com.branrod.crossednomad.util.CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+                    builder, objective, token), "reacquired lease must identify new owner");
+            c.assertTrue(c.getWorld().getBlockState(action).isAir()
+                            && builder.getBuildBlocksAvailable() == materials,
+                    "index-only experiment must not mutate terrain or debit material");
+            CrossedNomad.LOGGER.info("ROUTE_BUCKET_LIVE_EQUIVALENCE sameOwner=true tokenIsolation=true released=true reacquired=true");
+        } finally {
+            com.branrod.crossednomad.util.CrossedTerrainCoordinator.releaseActiveRoute(builder);
+            com.branrod.crossednomad.util.CrossedTerrainCoordinator.releaseActiveRoute(follower);
+            builder.discard();
+            follower.discard();
+            player.discard();
+        }
+        c.complete();
+    }
+
     @GameTest(templateName = ARENA, batchId = "p43_reusable_staircase_builder_followers", tickLimit = 940, required = true)
     public void namedBuildsSevenRiseStaircaseAndOriginalFollowersReuseIt(TestContext c) {
         for (int x=1;x<=30;x++) for (int z=2;z<=13;z++) {
