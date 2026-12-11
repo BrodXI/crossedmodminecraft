@@ -1,0 +1,78 @@
+name: Retained original birch 4d5f failure audit
+on:
+  push:
+    branches: [diagnostic/natural-birch-4d5f-retained-20261211]
+    paths:
+      - '.github/workflows/crossed-natural-birch-4d5f-retained.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retained-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact failed archive and inspect preserved evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 4d5f0039cc11d9525f4ecb789237c751c9ea3b13
+          test "$(git rev-parse HEAD:src)" = e2bc5b43037748324ef5fa0a7bdca7e19a9f7cea
+          python3 - <<'PY'
+          import hashlib, io, json, os, pathlib, re, subprocess, zipfile
+          def emit(tag,x): print(tag,json.dumps(x,separators=(",",":")),flush=True)
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          def api(path): return json.loads(subprocess.check_output(["gh","api",path]))
+          rid=48821330936;aid=16544006151;digest="2e065c42edc971324adff3a3a160b398c72ef512154f92072dd0a4005fb1ca5d"
+          run=api(f"repos/BrodXI/crossedmodminecraft/actions/runs/{rid}")
+          art=api(f"repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}")
+          assert run["head_sha"]=="4d5f0039cc11d9525f4ecb789237c751c9ea3b13" and run["run_attempt"]==1 and run["conclusion"]=="failure"
+          assert art["workflow_run"]["id"]==rid and art["workflow_run"]["head_sha"]==run["head_sha"] and art["digest"]=="sha256:"+digest and art["size_in_bytes"]==9302
+          path=pathlib.Path(os.environ["RUNNER_TEMP"])/"birch.zip"
+          subprocess.run(["curl","--fail","--silent","--show-error","--location","-H","Authorization: Bearer "+os.environ["GH_TOKEN"],"-H","Accept: application/vnd.github+json",f"https://api.github.com/repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}/zip","-o",str(path)],check=True)
+          raw=path.read_bytes();assert sha(raw)==digest and len(raw)==9302
+          with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              members={n:z.read(n) for n in z.namelist() if not n.endswith("/")}
+          emit("ARCHIVE",{"run":rid,"artifact":aid,"sha256":digest,"files":{n:{"bytes":len(b),"sha256":sha(b)} for n,b in members.items()}})
+          m={n.rsplit("/",1)[-1]:b for n,b in members.items()}
+          lock=json.loads(m["natural-source-lock.json"])
+          assert lock["commit"]==run["head_sha"] and lock["seed"]==7451921 and lock["case"]=="birch" and lock["spawn"]==[-341.5,64.,-349.5]
+          assert lock["route_sha256"]=="763b1305c53c24c7cd79c8f5e86200b1fe14c3ef608773464106138050765e6a"
+          assert lock["carpet_sha256"]=="079fc8a4e073eb24b010ffcc588e59f93b984143e17d8ef19fbb0b6aff0f19d9"
+          src=pathlib.Path("src")
+          tree=hashlib.sha256();files=[p for p in sorted(src.rglob("*")) if p.is_file()]
+          for p in files:tree.update(p.as_posix().encode()+b"\0"+hashlib.sha256(p.read_bytes()).digest())
+          assert len(files)==lock["active_source_files"]==284 and tree.hexdigest()==lock["active_source_tree_sha256"]
+          assets=pathlib.Path("tools/cloud64/natural")
+          for n,h in lock["helper_hashes"].items():assert sha((assets/n).read_bytes())==h
+          assert sha((assets/"observe.py").read_bytes())==lock["identity_observer_sha256"]=="d2bec2772382edd78eb8853030fa512775690abcfbd704b3eb7f0767ab410f92"
+          assert sha(pathlib.Path("tools/cloud64/run_natural.py").read_bytes())==lock["driver_sha256"]=="f29d8ac1fde0d59be5d0e621ac11bcedfbd4656fa95d1ee8c6f178399064c385"
+          emit("SOURCE_LOCK",lock)
+          for n in ("natural-identity.json","natural-result.json","natural-verdict.json"):
+              if n not in m:emit("MISSING",n);continue
+              obj=json.loads(m[n])
+              if n=="natural-result.json":
+                  t=obj.get("trial",{})
+                  emit("PHYSICAL",{"top_keys":list(obj),"route_sha256":sha(json.dumps([(p["x"],p["z"],p["feet_y"],tuple(p["trunk"])) for p in obj.get("route",[])]).encode()),"trial":{k:v for k,v in t.items() if k not in ("samples","actions","landings","transitions")},"samples_count":len(t.get("samples",[])),"first_samples":t.get("samples",[])[:4],"last_samples":t.get("samples",[])[-8:]})
+              else:emit("JSON_MEMBER",{"name":n,"value":obj})
+          def safe(line):
+              return not re.search(r"(?i)password|bearer\s|authorization:|gh[pousr]_[a-zA-Z0-9]+|github_pat_",line)
+          for n in ("natural-fixture.log","natural-server.log","latest.log"):
+              if n not in m:emit("MISSING",n);continue
+              lines=m[n].decode(errors="replace").splitlines()
+              emit("LOG_CENSUS",{"name":n,"lines":len(lines)})
+              if n=="natural-fixture.log":
+                  for i,line in enumerate(lines):
+                      if safe(line):emit("FIXTURE_LINE",{"line":i+1,"text":line[:2000]})
+              else:
+                  for i,line in enumerate(lines):
+                      if safe(line) and (i<12 or i>=len(lines)-55 or re.search(r"(?i)exception|error|fatal|crash|Stopping server|Saving worlds|saved all|FSC2Runner|FSC2Mob|can't keep up|shutdown|Preparing spawn area|Done \(",line)):
+                          emit("SERVER_LINE",{"name":n,"line":i+1,"text":line[:1500]})
+          print("RETAINED_BIRCH_4D5F_COMPLETE physical_replays=0",flush=True)
+          PY
