@@ -37,6 +37,7 @@
       "com.branrod.crossednomad.gametest.NamedCrewGroundPursuit30GameTests",
       "com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewWaterPostExitObservationGameTests",
+      "com.branrod.crossednomad.gametest.NamedCrewMultiWaterBankObservationGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewOwnedPartialContinuityGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewCanopyPursuit30GameTests",
       "com.branrod.crossednomad.gametest.NamedCrewBuiltStepHeightRetentionGameTests",
