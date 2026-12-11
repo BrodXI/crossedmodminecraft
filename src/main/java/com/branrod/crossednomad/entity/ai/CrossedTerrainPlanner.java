@@ -2185,7 +2185,7 @@ final class CrossedTerrainPlanner {
 			return false;
 		}
 
-		List<TerrainAction> actions = new ArrayList<>(6);
+		TerrainAction overheadAction = null;
 		Set<Long> placed = current.placed();
 		Set<Long> broken = current.broken();
 		Set<Long> opened = current.opened();
@@ -2224,22 +2224,22 @@ final class CrossedTerrainPlanner {
 					if (companion != null) {
 						opened = copyAndAdd(opened, companion.asLong());
 					}
-					actions.add(new TerrainAction(
+					overheadAction = new TerrainAction(
 							ActionType.OPEN,
 							sourceOverhead.toImmutable(),
 							current.feet().toImmutable(),
 							stand.toImmutable(),
-							BreakTier.NONE));
+							BreakTier.NONE);
 					transitionCost += OPEN_COST;
 				} else {
 					broken = copyAndBreak(terrain, broken, sourceOverhead);
 					breaks++;
-					actions.add(new TerrainAction(
+					overheadAction = new TerrainAction(
 							ActionType.BREAK,
 							sourceOverhead.toImmutable(),
 							current.feet().toImmutable(),
 							stand.toImmutable(),
-							overhead.breakTier()));
+							overhead.breakTier());
 					transitionCost += breakCost(overhead.breakTier());
 				}
 			}
@@ -2300,14 +2300,6 @@ final class CrossedTerrainPlanner {
 			return false;
 		}
 
-		actions.addAll(column.actions());
-		if (placementAction != null) {
-			// Clear a blocked destination from the current safe source before
-			// placing its support. The virtual overlay already includes the support
-			// for route validation, but the executor cannot safely place underneath
-			// an occupied feet/head column.
-			actions.add(placementAction);
-		}
 		transitionCost += column.cost();
 		broken = column.broken();
 		opened = column.opened();
@@ -2327,12 +2319,30 @@ final class CrossedTerrainPlanner {
 		BlockPos movementBlock = deepDrop
 				? new BlockPos(stand.getX(), current.feet().getY(), stand.getZ())
 				: stand;
-		actions.add(new TerrainAction(
+		TerrainAction movementAction = new TerrainAction(
 				deepDrop ? ActionType.DROP_DOWN : ActionType.MOVE,
 				movementBlock.toImmutable(),
 				current.feet().toImmutable(),
 				stand.toImmutable(),
-				BreakTier.NONE));
+				BreakTier.NONE);
+		// The column's actions are already immutable. Do not allocate a mutable
+		// list for rejected clearance checks or the ordinary single-move edge.
+		// Retain exact overhead, head/feet clearance, support, movement order.
+		List<TerrainAction> actions;
+		if (overheadAction == null && column.actions().isEmpty() && placementAction == null) {
+			actions = List.of(movementAction);
+		} else {
+			List<TerrainAction> combined = new ArrayList<>(6);
+			if (overheadAction != null) {
+				combined.add(overheadAction);
+			}
+			combined.addAll(column.actions());
+			if (placementAction != null) {
+				combined.add(placementAction);
+			}
+			combined.add(movementAction);
+			actions = List.copyOf(combined);
+		}
 
 		if (containsForbiddenAction(actions, forbiddenActions)) {
 			return false;
@@ -2349,7 +2359,7 @@ final class CrossedTerrainPlanner {
 		Node next = new Node(
 				stand.toImmutable(),
 				current,
-				List.copyOf(actions),
+				actions,
 				placed,
 				broken,
 				opened,
