@@ -28,6 +28,11 @@ on:
         required: false
         type: boolean
         default: false
+      overhead_diagonal_focus:
+        description: 'Independent initialized overhead diagonal observation and controls'
+        required: false
+        type: boolean
+        default: false
       water_focus:
         description: 'Run the Named water physical fixtures only'
         required: false
@@ -77,6 +82,9 @@ jobs:
           elif [ "${{ inputs.target_cadence_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewOwnedPartialContinuityGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED owned partial and target cadence only; not a full suite'
+          elif [ "${{ inputs.overhead_diagonal_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewOverheadDiagonalObservationGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED independent overhead diagonal only; not a full suite'
           elif [ "${{ inputs.water_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED water only; not a full suite'
