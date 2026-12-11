@@ -1,0 +1,117 @@
+name: Retained natural birch command application comparison
+on:
+  push:
+    branches: [diagnostic/natural-birch-a688-retained-20261211]
+    paths:
+      - '.github/workflows/crossed-natural-birch-retained.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retained-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare exact retained birch archives without replay
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = c601642f30434232f8cd3de261b0a355c316f0a0
+          python3 - <<'PY'
+          import collections, hashlib, io, json, math, os, pathlib, subprocess, sys, zipfile
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          cases={
+            "observed":(48812655995,16535439121,"67691c6ba0c614c72d69149640d60f971c7bbeaa8f15a977cc56c9af66dd1a02","c601642f30434232f8cd3de261b0a355c316f0a0","success"),
+            "failed":(48670281884,16465669459,"b95dae49ca000f2ed46c698f700e3aaeebafdbd906984379d820c545e3c7ac45","dac0a355e1128323507b886e3915e614bbe4b547","failure")}
+          def emit(tag,x):print(tag,json.dumps(x,separators=(",",":")),flush=True)
+          def sha(b):return hashlib.sha256(b).hexdigest()
+          def api(path):return json.loads(subprocess.check_output(["gh","api",path]))
+          data={}
+          for name,(rid,aid,digest,commit,outcome) in cases.items():
+              run=api(f"repos/BrodXI/crossedmodminecraft/actions/runs/{rid}")
+              art=api(f"repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}")
+              assert run["head_sha"]==commit and run["conclusion"]==outcome and run["run_attempt"]==1
+              assert art["workflow_run"]["id"]==rid and art["digest"]=="sha256:"+digest
+              path=root/(name+".zip")
+              subprocess.run(["curl","--fail","--silent","--show-error","--location","-H","Authorization: Bearer "+os.environ["GH_TOKEN"],"-H","Accept: application/vnd.github+json",f"https://api.github.com/repos/BrodXI/crossedmodminecraft/actions/artifacts/{aid}/zip","-o",str(path)],check=True)
+              raw=path.read_bytes();assert sha(raw)==digest
+              with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                  members={n.rsplit("/",1)[-1]:z.read(n) for n in z.namelist() if not n.endswith("/")}
+              emit("ARCHIVE",{"case":name,"run":rid,"artifact":aid,"sha256":digest,"files":{n:{"bytes":len(b),"sha256":sha(b)} for n,b in members.items()}})
+              get=lambda n:json.loads(members[n])
+              record=get("natural-result.json");v=get("natural-verdict.json");ident=get("natural-identity.json")
+              assert v["route_sha256"]=="763b1305c53c24c7cd79c8f5e86200b1fe14c3ef608773464106138050765e6a"
+              assert v["seed"]==7451921 and v["spawn"]==[-341.5,64.,-349.5]
+              assert v["driver_sha256"]=="f29d8ac1fde0d59be5d0e621ac11bcedfbd4656fa95d1ee8c6f178399064c385"
+              assert v["identity_observer_sha256"]=="d2bec2772382edd78eb8853030fa512775690abcfbd704b3eb7f0767ab410f92"
+              t=record["trial"]; samples=t["samples"]
+              assert len(samples)==t["sample_count"]
+              emit("CASE",{"case":name,"identity":ident,"fields":{k:t[k] for k in ("classification","actual_seconds","ticks","player_travel_blocks","mob_travel_blocks","leaf_occupancy_fraction","verified_trunk_transitions","verified_distinct_trunks","first_canopy_loss","fixture_failure","mspt")},"verdict":{k:v[k] for k in ("fixture_qualified","gates","near6","near10","eligible_samples","whole_chase_samples")}})
+              emit("EARLY_SAMPLES",{"case":name,"samples":[dict(i=i,**s) for i,s in enumerate(samples[:18])]})
+              emit("EARLY_ACTIONS",{"case":name,"actions":t["actions"][:12]})
+              emit("GAP",{"case":name,"challenge":t["gap_challenge"],"events":t["gap_crossing_events"],"count":t["verified_unsupported_air_gap_crossings"]})
+              emit("WAYPOINT32_SAMPLES",{"case":name,"samples":[dict(i=i,**s) for i,s in enumerate(samples) if 30<=s["waypoint"]<=34]})
+              emit("FIRST_GAP_SAMPLES",{"case":name,"samples":[dict(i=i,**s) for i,s in enumerate(samples) if 10<=s["waypoint"]<=14]})
+              first={}
+              for i,s in enumerate(samples):first.setdefault(s["waypoint"],dict(i=i,**s))
+              emit("WAYPOINT_FIRST",{"case":name,"first":{k:s for k,s in first.items() if k<=12},"max":max(first)})
+              data[name]=(members,record,v,ident,first)
+          m,r,v,ident,first=data["observed"]
+          assert v["fixture_qualified"] and all(v["gates"].values()) and v["active_source_files"]==284
+          assert r["route"]==data["failed"][1]["route"]
+          assert v["helper_hashes"]==data["failed"][2]["helper_hashes"]
+          lock=json.loads(m["canopy-overlay-lock.json"]);assert lock["production_parent"]=="a688d27f496a9bb71baccf5054e6602198b49167" and lock["qualified_hook_commit"]=="e5ea2048b71b29e9bdda1f6c58f20288baa2f802"
+          emit("OVERLAY_LOCK",lock)
+          sys.path.insert(0,"tools/cloud64/natural/diagnostics")
+          import canopy_input_receipt as client
+          client.BASE=lock["production_parent"];client.SOURCE=lock["active_source_tree_sha256"]
+          from correlate_receipts import correlate
+          c=json.loads(m["canopy-client-receipt.json"]);raw=m["canopy-server-receipt.tsv"].decode()
+          result=correlate(c,raw,ident);ret=json.loads(m["canopy-correlation.json"])
+          assert json.loads(json.dumps(result))=={k:ret[k] for k in result}
+          rows=[s.split("\t") for s in raw.splitlines()[1:-1]]
+          emit("RECEIPT",{"header":raw.splitlines()[0],"footer":raw.splitlines()[-1],"client_rows":len(c["rows"]),"command_counts":dict(collections.Counter(x["command"].split(" ",2)[-1].split(" ")[0] for x in result["commands"])),"ticks":len(result["motion_intervals"]),"first_tick":result["motion_intervals"][0][0],"last_tick":result["motion_intervals"][-1][0],"uuid":result["runner_uuid"]})
+          for line in m["natural-server.log"].decode(errors="replace").splitlines():
+              if any(x in line for x in ("CANOPY_RECEIPT_FIRST_REJECT","CANOPY_RECEIPT_FIRST_FAILURE","CANOPY_RECEIPT_IDENTITY_BOUND")):print("IDENTITY_GATE",line[:750])
+          commands=result["commands"]
+          # Link each original sample to its exact client Pos response and following commands.
+          # RCON observations are not server ticks. Matching position is observational, not a causal clock alignment.
+          import re
+          samples=r["trial"]["samples"]
+          posrows=[]
+          for row in c["rows"]:
+              if row["command"]=="data get entity FSC2Runner Pos":
+                  vals=re.findall(r"([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)d\b",row["reply"] or "")
+                  if len(vals)==3:posrows.append((row["sequence"],tuple(map(float,vals))))
+          cursor=0
+          matched=[]
+          for i,s in enumerate(samples):
+              p=tuple(s["runner"])
+              while cursor<len(posrows) and posrows[cursor][1]!=p:cursor+=1
+              assert cursor<len(posrows),("sample position absent",i,p)
+              matched.append(posrows[cursor][0]);cursor+=1
+          emit("SAMPLE_LINK_CENSUS",{"samples":len(samples),"matched":len(matched),"position_responses":len(posrows)})
+          for i,s in enumerate(samples):
+              if not (i<8 or 10<=s["waypoint"]<=14 or 30<=s["waypoint"]<=34):continue
+              start=matched[i];end=matched[i+1] if i+1<len(matched) else len(c["rows"])
+              group=[q for q in commands if start<q["client_sequence"]<end]
+              serials={q["server_serial"] for q in group}
+              motion=[(tick,serial,rows[a],rows[b]) for tick,serial,a,b in result["motion_intervals"] if serial in serials]
+              emit("SAMPLE_STEERING",{"sample":i,"t":s["t"],"waypoint":s["waypoint"],"runner":s["runner"],"ground":s["grounded"],"leaf":s["on_leaf"],"pos_sequence":start,"group":[{"serial":q["server_serial"],"tick":q["server_tick"],"command":q["command"],"pack_forward":rows[q["exit_row"]][18],"pack_sprint":rows[q["exit_row"]][20]} for q in group],"motion":[{"tick":tick,"serial":serial,"start":[float(x) for x in a[5:8]],"end":[float(x) for x in b[5:8]],"ground":b[13],"horizontal_collision":b[14]} for tick,serial,a,b in motion]})
+          # Actual gap-local takeoff, airborne midpoint and landing: use measured positions, not command ACK.
+          for tick,serial,a,b in result["motion_intervals"]:
+              p=[float(x) for x in rows[b][5:8]]
+              if -353.9<=p[0]<=-350.1 and -357.8<=p[2]<=-356.2 and 71.5<=p[1]<=74:
+                  emit("GAP_MOTION",{"tick":tick,"serial":serial,"position":p,"ground":rows[b][13],"velocity_y":float(rows[b][9]),"mid_air":math.floor(p[0])==-352 and math.floor(p[2])==-357 and rows[b][13]=="false"})
+          for s,t,i in result["grounded_takeoff_call_exits"]:
+              a,b=rows[i-1],rows[i]
+              assert a[3]=="takeoff_enter" and a[13]=="true" and b[3]=="takeoff_exit"
+              emit("JUMP",{"serial":s,"tick":t,"command":commands[s-1]["command"],"command_tick":commands[s-1]["server_tick"],"position":[float(x) for x in a[5:8]],"vy_before":float(a[9]),"vy_after":float(b[9])})
+          print("RETAINED_BIRCH_AUDIT_COMPLETE physical_replays=0")
+          PY
