@@ -3240,12 +3240,89 @@ public final class CrossedTraversalGoal extends Goal {
 		// needs a fresh FAILED permit and its original expected state to commit.
 		TraversalObjective previous = this.objective;
 		return sameRetainedPillarObjective(planned, previous)
-				&& continuouslyRelevantOverheadBreachDestination(planned.position(), previous.position(),
+				&& (continuouslyRelevantOverheadBreachDestination(planned.position(), previous.position(),
 						next.position(), this.pendingAction)
+					|| isAdjacentOverheadDiagonalTransition(planned.position(), previous.position(),
+						next.position(), this.pendingAction)
+						&& supportedAdjacentOverheadDiagonal(planned, previous, next))
 				&& player.isOnGround() && !player.isInFluid() && !player.hasVehicle()
 				&& this.mob.getWorld() instanceof ServerWorld world
 				&& CrossedNavigationHelper.isValidGroundPos(world, previous.position())
 				&& CrossedNavigationHelper.isValidGroundPos(world, next.position());
+	}
+
+	/**
+	 * Only the one-cell seam of two adjacent octants in the original
+	 * nonzero quadrant. Do not roll the reservation or accept further
+	 * off-sector drift. A previously accepted seam cell may remain occupied
+	 * while the same initialized overhead work finishes.
+	 */
+	static boolean isAdjacentOverheadDiagonalTransition(BlockPos planned, BlockPos previous,
+			BlockPos current, TerrainAction action) {
+		if (!overheadBreachDestinationCompatible(planned, previous, action)
+				|| !overheadBreachDestinationCompatible(planned, current, action)
+				|| previous.getSquaredDistance(current) != 1.0D
+				|| planned.getSquaredDistance(current) <= 16.0D) {
+			return false;
+		}
+		BlockPos source = action.sourcePos();
+		return sameNonzeroQuadrantNearDiagonal(source, planned, previous)
+				&& sameNonzeroQuadrantNearDiagonal(source, planned, current)
+				&& sameOverheadAscentSector(source, planned, previous)
+						!= sameOverheadAscentSector(source, planned, current);
+	}
+
+	private static boolean sameNonzeroQuadrantNearDiagonal(BlockPos source, BlockPos planned, BlockPos cell) {
+		long px = (long) planned.getX() - source.getX(), pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) cell.getX() - source.getX(), cz = (long) cell.getZ() - source.getZ();
+		return px != 0 && pz != 0 && Long.signum(px) == Long.signum(cx)
+				&& Long.signum(pz) == Long.signum(cz)
+				&& Math.abs(Math.abs(cx) - Math.abs(cz)) <= 1L;
+	}
+
+	private static boolean isRetainedOverheadDiagonalCell(TraversalObjective planned,
+			TraversalObjective current, TerrainAction action) {
+		return planned != null && current != null
+				&& overheadBreachDestinationCompatible(planned.position(), current.position(), action)
+				&& planned.position().getSquaredDistance(current.position()) > 16.0D
+				&& sameNonzeroQuadrantNearDiagonal(action.sourcePos(), planned.position(), current.position())
+				&& !sameOverheadAscentSector(action.sourcePos(), planned.position(), current.position());
+	}
+
+	private boolean supportedAdjacentOverheadDiagonal(TraversalObjective planned,
+			TraversalObjective previous, TraversalObjective next) {
+		TerrainAction action = this.pendingAction;
+		if (action == null || planned == null || previous == null || next == null
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(planned, previous) || !sameRetainedPillarObjective(planned, next)
+				|| !planned.destructiveEntryAllowed() || !next.destructiveEntryAllowed()
+				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !this.mob.getBlockPos().equals(action.sourcePos()) || !this.breach.atSource(action)
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !player.isOnGround() || player.isInFluid() || player.hasVehicle()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !CrossedNavigationHelper.isValidGroundPos(world, previous.position())
+				|| !CrossedNavigationHelper.isValidGroundPos(world, next.position())
+				|| !overlapsOriginalTerminalSupport(world, action.sourcePos())) {
+			return false;
+		}
+		BlockPos support = next.position().down();
+		if (support.getY() <= action.blockPos().getY()
+				|| !world.isChunkLoaded(new ChunkPos(support).toLong())) { return false; }
+		BlockState floor = world.getBlockState(support);
+		if (!floor.isFullCube(world, support) || !floor.getFluidState().isEmpty()
+				|| floor.getBlock() instanceof net.minecraft.block.FallingBlock
+				|| CrossedTerrainGeometry.isHazardous(floor)
+				|| Math.abs(player.getY() - next.position().getY()) > 0.05D
+				|| world.getBlockCollisions(player, player.getBoundingBox().contract(0.01D)).iterator().hasNext()
+				|| world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)).iterator().hasNext()) {
+			return false;
+		}
+		return floor.getCollisionShape(world, support).getBoundingBoxes().stream()
+				.anyMatch(box -> hasFootprintOverlapWithSupport(player.getBoundingBox(), support, box));
 	}
 
 	/**
@@ -3685,6 +3762,13 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.breach.activeBreakWindupTicks() > 0
 				&& isZeroVectorOverheadDestination(this.pendingBreachObjective, this.objective, this.pendingAction)
 				&& !canRetainSupportedZeroVectorOverhead(this.pendingBreachObjective, this.objective)) {
+			return false;
+		}
+		// A retained off-octant seam cell is not permission to keep mining
+		// after that live independent support or target disappears.
+		if (this.breach.activeBreakWindupTicks() > 0
+				&& isRetainedOverheadDiagonalCell(this.pendingBreachObjective, this.objective, this.pendingAction)
+				&& !supportedAdjacentOverheadDiagonal(this.pendingBreachObjective, this.objective, this.objective)) {
 			return false;
 		}
 		// While an inactive exact task is only approaching its source, no mutation can

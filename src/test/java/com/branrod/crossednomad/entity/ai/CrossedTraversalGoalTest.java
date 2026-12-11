@@ -530,6 +530,24 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void adjacentOverheadDiagonalSeamIsNotAFullQuadrantRelaxation() {
+		BlockPos source = new BlockPos(33, 77, -16);
+		TerrainAction roof = action(ActionType.BREAK, source.up(2), source, source.up());
+		BlockPos original = new BlockPos(74, 84, 0);
+		BlockPos tie = new BlockPos(49, 84, 0);
+		BlockPos across = tie.west();
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(original, tie, across, roof));
+		assertTrue(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, tie, across, roof));
+		assertTrue(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, across, tie, roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, across, across.west(), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, tie, tie.west(2), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, across, across.up(), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, source.up(7).south(), source.up(7).west(), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, tie, across,
+				action(ActionType.BREAK, source.east(), source, source.east())));
+	}
+
+	@Test
 	void constructionRetentionRequiresBoundedDriftThatStillAdvancesTowardTarget() {
 		BlockPos source = new BlockPos(2, 2, 3);
 		BlockPos stand = new BlockPos(3, 3, 3);

@@ -19,12 +19,18 @@ public final class NamedCrewOverheadDiagonalObservationGameTests implements Fabr
     private static final String ARENA = "crossed_nomad_gametest:large_empty";
     @GameTest(templateName = ARENA, batchId = "w11_overhead_diagonal_observation",
             tickLimit = 820, required = true)
-    public void observesInitializedOverheadCrossingBeyondLocalRadius(TestContext c) { run(c, false); }
+    public void observesInitializedOverheadCrossingBeyondLocalRadius(TestContext c) { run(c, false, "none"); }
 
     @GameTest(templateName = ARENA, batchId = "w11_overhead_diagonal_real_reversal", tickLimit = 300, required = true)
-    public void realReversalRetiresInitializedOverhead(TestContext c) { run(c, true); }
+    public void realReversalRetiresInitializedOverhead(TestContext c) { run(c, true, "none"); }
 
-    private void run(TestContext c, boolean reversal) {
+    @GameTest(templateName=ARENA,batchId="w11_diagonal_after_cross_support",tickLimit=300,required=true)
+    public void retainedDiagonalCancelsAfterSupportLoss(TestContext c) { run(c,false,"support"); }
+
+    @GameTest(templateName=ARENA,batchId="w11_diagonal_after_cross_target",tickLimit=300,required=true)
+    public void retainedDiagonalCancelsAfterTargetReplacement(TestContext c) { run(c,false,"target"); }
+
+    private void run(TestContext c, boolean reversal, String stale) {
         NamedCrewBuiltStepHeightRetentionGameTests.prepareArena(c);
         for (int x = 7; x <= 9; x++) for (int z = 6; z <= 8; z++) {
             if (x == 8 && z == 7) continue;
@@ -69,12 +75,33 @@ public final class NamedCrewOverheadDiagonalObservationGameTests implements Fabr
         double[] travel = {0};
         boolean[] newTargetFailed = {false}, reselected = {false}, nativeAfter = {false};
         BlockPos[] plannedPos = {null}, crossedPos = {null};
-        long[] crossClaim = {-1}, crossRoute = {-1};
+        long[] crossClaim = {-1}, crossRoute = {-1}, crossPlanExpiry = {-1}, crossActionExpiry = {-1};
+        int[] intervention={-1};
+        PlayerEntity[] replacement={null};
         int[] originalMaterial = {material};
         CrossedNomad.LOGGER.info("DIAGONAL_ID reversal={} actor={} player={} source={} block={}",reversal,actorId,playerId,source,obstruction);
         c.runAtEveryTick(() -> {
             int tick = (int)c.getTick();
             long now = c.getWorld().getTime();
+            if (intervention[0]>=0) {
+                player.move(MovementType.SELF,new Vec3d(0,-.08D,.025D));
+                if (replacement[0]!=null) replacement[0].move(MovementType.SELF,new Vec3d(0,-.08D,.025D));
+                c.assertTrue(actor.isAlive() && actor.getUuid().equals(actorId)
+                        && actor.getBuildBlocksAvailable()==material
+                        && c.getWorld().getBlockState(obstruction).isOf(Blocks.STONE),
+                        "DIAGONAL_STALE_RED unauthorized material or obstruction change");
+                if (tick>=intervention[0]+4) {
+                    int newGen=(Integer)cornerReplayRead(executor,"actionStateGeneration",false);
+                    Object newPlan=cornerReplayRead(executor,"plan",false);
+                    Object newAction=NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"pendingAction");
+                    c.assertTrue(newGen!=generation[0] && newPlan!=originalPlan[0] && newAction!=originalAction[0],
+                            "DIAGONAL_STALE_RED old seam mining survived "+stale);
+                    CrossedNomad.LOGGER.info("DIAGONAL_STALE_PASS reason={} cross={} intervention={} tick={} originalGeneration={} newGeneration={} material={}",
+                            stale,crossed[0],intervention[0],tick,generation[0],newGen,material);
+                    actor.discard();player.discard();if(replacement[0]!=null)replacement[0].discard();c.complete();
+                }
+                return;
+            }
             Vec3d localPlayer = c.getRelative(player.getPos());
             BlockPos beforePlayer = player.getBlockPos();
             double dx=0, dz=0;
@@ -177,6 +204,8 @@ public final class NamedCrewOverheadDiagonalObservationGameTests implements Fabr
                             "INVALID_DIAGONAL task snapshot changed");
                     crossClaim[0]=(Long)cornerReplayRead(claim,"sequence",true);
                     crossRoute[0]=(Long)cornerReplayRead(route,"sequence",true);
+                    crossPlanExpiry[0]=(Long)cornerReplayRead(executor,"planExpiresAt",false);
+                    crossActionExpiry[0]=(Long)cornerReplayRead(executor,"actionExpiresAt",false);
                     crossed[0]=tick;crossProgress[0]=progress;crossedPos[0]=next;
                     CrossedNomad.LOGGER.info("DIAGONAL_CROSS reversal={} tick={} world={} p={} previous={} next={} actor={} player={} progress={}/{} generation={} fresh={} executor={} claim={} route={} snapshot={} planExpiry={} actionExpiry={}",
                             reversal,tick,now,p,beforePlayer,next,actor.getPos(),player.getPos(),progress,total,gen,freshAt,executorTick,claim,route,snapshot,
@@ -193,8 +222,19 @@ public final class NamedCrewOverheadDiagonalObservationGameTests implements Fabr
                     if (crossed[0]>=0 && tick>crossed[0] && progress>crossProgress[0]
                             && retainedProgress[0]<0) {
                         retainedProgress[0]=progress;
-                        CrossedNomad.LOGGER.info("DIAGONAL_OVERHEAD_RETAIN tick={} generation={} progress={}/{} fresh={} executor={}",
-                                tick,gen,progress,total,freshAt,executorTick);
+                        Object claim=ledger(c,actor,"claimsByOwner"), route=ledger(c,actor,"routesByOwner");
+                        Object token=cornerReplayRead(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"pendingBreachObjective"),"token",true);
+                        c.assertTrue(claim!=null && route!=null
+                                && receiptMatches(claim,actorId,plannedPos[0],token,obstruction,source,now)
+                                && receiptMatches(route,actorId,plannedPos[0],token,obstruction,source,now)
+                                && crossClaim[0]==(Long)cornerReplayRead(claim,"sequence",true)
+                                && crossRoute[0]==(Long)cornerReplayRead(route,"sequence",true)
+                                && crossPlanExpiry[0]==(Long)cornerReplayRead(executor,"planExpiresAt",false)
+                                && crossActionExpiry[0]==(Long)cornerReplayRead(executor,"actionExpiresAt",false)
+                                && objective!=null && objective.position().equals(crossedPos[0]),
+                                "DIAGONAL_OVERHEAD_RED original ownership/expiry changed across seam");
+                        CrossedNomad.LOGGER.info("DIAGONAL_OVERHEAD_RETAIN tick={} generation={} progress={}/{} fresh={} executor={} claim={} route={} originalPlanExpiry={} originalActionExpiry={}",
+                                tick,gen,progress,total,freshAt,executorTick,claim,route,crossPlanExpiry[0],crossActionExpiry[0]);
                     }
                 }
                 String reason=String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastTerrainCancellation"));
@@ -209,6 +249,29 @@ public final class NamedCrewOverheadDiagonalObservationGameTests implements Fabr
                 }
                 if (canceled[0]>=0 && exact && plan!=originalPlan[0] && progress>warm
                         && failed && freshAt==executorTick) reselected[0]=true;
+            }
+            if (!stale.equals("none") && crossed[0]>=0 && tick>=crossed[0]+2) {
+                c.assertTrue(retainedProgress[0]>crossProgress[0] && action==originalAction[0] && plan==originalPlan[0]
+                        && gen==generation[0] && exact && failed && freshAt==executorTick
+                        && objective!=null && objective.position().equals(player.getBlockPos())
+                        && objective.position().equals(crossedPos[0]),
+                        "INVALID_DIAGONAL_STALE missing retained seam witness "+stale);
+                intervention[0]=tick;
+                if(stale.equals("support")) {
+                    BlockPos floor=player.getBlockPos().down();
+                    c.assertTrue(floor.getY()>obstruction.getY() && c.getWorld().getBlockState(floor).isOf(Blocks.BEDROCK),
+                            "INVALID_DIAGONAL_STALE missing independent support");
+                    c.getWorld().setBlockState(floor,Blocks.AIR.getDefaultState());
+                } else {
+                    replacement[0]=c.createMockPlayer(GameMode.SURVIVAL);
+                    replacement[0].refreshPositionAndAngles(c.getAbsolute(new Vec3d(5.5,7,10.5)),0,0);
+                    replacement[0].setInvulnerable(true);replacement[0].setOnGround(true);
+                    c.assertTrue(!replacement[0].getUuid().equals(playerId),"INVALID_DIAGONAL_STALE replacement identity");
+                    actor.setTarget(replacement[0]);
+                }
+                CrossedNomad.LOGGER.info("DIAGONAL_STALE_INTERVENE reason={} tick={} generation={} progress={} fresh={} target={}",
+                        stale,tick,gen,progress,freshAt,player.getBlockPos());
+                return;
             }
             if (reversal && crossed[0]>=0 && tick>=crossed[0]+4) {
                 c.assertTrue(canceled[0]>=0 && action!=originalAction[0] && plan!=originalPlan[0]
