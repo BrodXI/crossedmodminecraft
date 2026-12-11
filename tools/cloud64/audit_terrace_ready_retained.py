@@ -56,8 +56,19 @@ check(len(ids)==64 and len(ticks)==480 and len(actors)==30720,"Original identity
 requesters=[r for r in ids if int(r["requests"])>0]
 admitted=[r for r in requesters if int(r["admitted"])>0]
 missing=[r for r in requesters if int(r["admitted"])==0]
+# Source-defined scopes differ: W11PerfTelemetry increments global counters
+# before slot(actor) rejection; per-identity counts include tagged originals only.
+# Preserve both exact totals and discrepancies. This is NOT a passing READY census.
+accounting={}
 for k,col in (("requests","planner_calls"),("admitted","planner_admits"),("probe_calls","probe_calls"),("probe_units","probe_units")):
-    check(sum(int(r[k]) for r in ids)==sum(int(t[col]) for t in ticks),"Independent measured per-slot accounting "+k)
+    original=sum(int(r[k]) for r in ids)
+    global_total=sum(int(t[col]) for t in ticks)
+    accounting[k]=dict(original=original,global_total=global_total,difference=global_total-original,equal=original==global_total)
+emit("TERRACE_ACCOUNTING_SCOPE",accounting)
+check(all(v["difference"]>=0 for v in accounting.values()),"Original counts exceed global counts")
+check(not all(v["equal"] for v in accounting.values()),"Expected observed scope mismatch absent")
+(out/"accounting-scope.json").write_text(json.dumps(accounting,indent=2))
+
 emit("TERRACE_RETAINED_PHYSICAL",dict(source=SOURCE,base=BASE,hashes=EXPECTED,fixture=lock["actual_fixture_sha256"],checks=v["physical_checks"],frames=len(ticks),actors=len(ids),actor_ticks=len(actors),requesters=len(requesters),admitted=len(admitted),missing=missing,never_requested=[int(r["slot"]) for r in ids if int(r["requests"])==0],planner_peak=v["planner_peak"],probe_peak=v["probe_peak"],near6=v["near6_pairs"],near10=v["near10_pairs"],upper=v["upper_ground_pairs"],phases=v["actor_phase_pairs"],runner_phases=v["runner_phase_ticks"],tps=v["tps"],diagnostic_only=True))
 # The original parser deliberately fails closed. Do not filter out the invalid row
 # or assert a scheduler replay success on this capture.
