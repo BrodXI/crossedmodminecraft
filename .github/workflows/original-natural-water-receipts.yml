@@ -1,0 +1,32 @@
+name: Retained original natural and water acceptance
+on:
+  push:
+    branches: [diag/nomad-original-natural-water-receipts-20261211]
+    paths: ['.github/workflows/original-natural-water-receipts.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Verify existing original evidence and actual physical gates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u tools/cloud64/audit_original_natural_water.py evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-natural-water-retained
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
