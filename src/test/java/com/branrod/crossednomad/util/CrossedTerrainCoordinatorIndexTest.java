@@ -138,6 +138,62 @@ final class CrossedTerrainCoordinatorIndexTest {
 	}
 
 	@Test
+	void pairedRouteQueryMatchesUnchangedOrderedTwoPassReferenceAcrossLifecycle() {
+		var index = new CrossedTerrainCoordinator.RouteOwnerIndex();
+		var random = new java.util.Random(420491L);
+		var owners = new java.util.ArrayList<UUID>();
+		var routes = new java.util.ArrayList<List<BlockPos>>();
+		for (int i = 0; i < 96; i++) {
+			UUID owner = new UUID(random.nextLong(), random.nextLong());
+			var cells = new java.util.ArrayList<BlockPos>();
+			int x = random.nextInt(193) - 96, z = random.nextInt(193) - 96;
+			for (int j = 0; j < 9; j++) {
+				cells.add(new BlockPos(x + j % 3, 64 + j, z + j / 3));
+			}
+			owners.add(owner);
+			routes.add(List.copyOf(cells));
+			index.add(owner, cells);
+		}
+		for (int phase = 0; phase < 3; phase++) {
+			for (int i = 0; i < 768; i++) {
+				int x = random.nextInt(241) - 120, z = random.nextInt(241) - 120;
+				BlockPos first = new BlockPos(x, 64, z);
+				BlockPos second = switch (i % 6) {
+					case 0 -> first.up();
+					case 1 -> first.add(1, 0, 0);
+					case 2 -> first.add(32, 0, -32);
+					case 3 -> first.add(-16, 0, 16);
+					case 4 -> first.add(128, 0, 128);
+					default -> new BlockPos(random.nextInt(241) - 120, 92, random.nextInt(241) - 120);
+				};
+				int radius = new int[] {0, 1, 6, 16, 48}[i % 5];
+				// The collection overload still uses the original two full scans.
+				assertEquals(List.copyOf(index.nearbyOwners(List.of(first, second), radius)),
+						List.copyOf(index.nearbyOwners(first, second, radius)));
+				assertEquals(List.copyOf(index.nearbyOwners(List.of(second, first), radius)),
+						List.copyOf(index.nearbyOwners(second, first, radius)));
+			}
+			for (int i = 0; i < owners.size(); i++) {
+				if (phase == 0) {
+					index.remove(owners.get(i), routes.get(i).subList(0, 4));
+				} else if (phase == 1) {
+					index.remove(owners.get(i), routes.get(i).subList(4, 9));
+				}
+			}
+		}
+		assertTrue(index.isEmpty());
+		for (int x : new int[] {Integer.MIN_VALUE, Integer.MIN_VALUE + 48,
+				Integer.MAX_VALUE - 48, Integer.MAX_VALUE}) {
+			BlockPos first = new BlockPos(x, 64, x);
+			BlockPos second = new BlockPos(0, 64, 0);
+			assertEquals(index.nearbyOwners(List.of(first, second), 48),
+					index.nearbyOwners(first, second, 48));
+			assertEquals(index.nearbyOwners(List.of(second, first), 48),
+					index.nearbyOwners(second, first, 48));
+		}
+	}
+
+	@Test
 	void routeIndexRetainsOwnerUntilEveryCellInTheSameBucketIsRemoved() {
 		CrossedTerrainCoordinator.RouteOwnerIndex index = new CrossedTerrainCoordinator.RouteOwnerIndex();
 		UUID owner = UUID.randomUUID();
