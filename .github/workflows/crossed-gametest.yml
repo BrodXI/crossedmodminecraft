@@ -28,6 +28,11 @@ on:
         required: false
         type: boolean
         default: false
+      water_postexit_focus:
+        description: 'Run only the independent post-exit physical observation and dry control'
+        required: false
+        type: boolean
+        default: false
       water_focus:
         description: 'Run the Named water physical fixtures only'
         required: false
@@ -77,6 +82,9 @@ jobs:
           elif [ "${{ inputs.target_cadence_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewOwnedPartialContinuityGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED owned partial and target cadence only; not a full suite'
+          elif [ "${{ inputs.water_postexit_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPostExitObservationGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED independent post-exit observation only; not a full suite'
           elif [ "${{ inputs.water_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
             echo 'FOCUSED water only; not a full suite'
