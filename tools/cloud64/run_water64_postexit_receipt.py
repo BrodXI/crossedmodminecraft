@@ -19,6 +19,12 @@ import run_w11 as w
 
 BASE = "1e36c26131c765c26db819bb1b6b635fd57fb735"
 WATER_BASE = "dac0a355e1128323507b886e3915e614bbe4b547"
+# Remote Git tree identities of src/main at the two verified baseline commits.
+# Literal tree IDs also work in a depth-one hosted checkout.
+BASE_PRODUCTION_TREES = frozenset({
+    "40ddcf4503a0c4c43bbaf1b0b4b53e3992a5af97",
+    "7e952430b599ead40c6d94bf15159dd626ba6dbc",
+})
 STATE_COL = "water_state_b64"
 EVENT_COL = "water_events_b64"
 EXECUTOR = w.AI / "CrossedTerrainActionExecutor.java"
@@ -220,7 +226,7 @@ def verify_future_head(expected):
     receipt = v2.verify_source()
     w.check(receipt["commit"] == expected, "Future source head differs from explicitly authorized SHA")
     current = source_tree(expected)
-    w.check(current not in {source_tree(BASE), source_tree(WATER_BASE)},
+    w.check(current not in BASE_PRODUCTION_TREES,
             "Refusing an unchanged baseline production tree; requires a future materially improved candidate")
     return receipt
 
