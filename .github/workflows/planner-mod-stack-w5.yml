@@ -1,0 +1,64 @@
+name: Retained mod planner and coordinator allocation sites
+on:
+  push:
+    branches: [diag/nomad-planner-mod-stack-20261210-w5]
+    paths: ['.github/workflows/planner-mod-stack-w5.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and aggregate exact retained class by stack profile only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1e36c26131c765c26db819bb1b6b635fd57fb735
+          git diff --exit-code 111e21e267ebbc0fc7ee3d6cf658498205e3c7fc HEAD -- src/main/java/com/branrod/crossednomad/entity/ai/CrossedTerrainPlanner.java src/main/java/com/branrod/crossednomad/util/CrossedTerrainCoordinator.java src/main/java/com/branrod/crossednomad/entity/ai/CrossedFairPlannerBudget.java
+          mkdir -p evidence retained
+          id=16466230061
+          digest=d736950d353684652defaef5f741967d5c3fe789d946d67778e9b60b9a33fb17
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > evidence/artifact.json
+          jq -e --arg digest "sha256:$digest" '.id==16466230061 and .workflow_run.id==48666831669 and .workflow_run.head_sha=="00638944de2a3731d06612c8b2f095a0a546d4ac" and .digest==$digest and .expired==false' evidence/artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/profile.zip"
+          printf '%s  %s\n' "$digest" "$RUNNER_TEMP/profile.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/profile.zip" -d retained
+          python3 -u - <<'PY' | tee evidence/mod-sites.txt
+          import collections, pathlib
+          files=list(pathlib.Path("retained").rglob("profile.tsv"))
+          assert len(files)==1,files
+          lines=files[0].read_text().splitlines()
+          weights=collections.Counter()
+          totals=collections.Counter()
+          targeted=[]
+          for line in lines:
+              fields=line.split("\t")
+              if fields[0]=="TYPE_TOTAL": totals[fields[1]]=int(fields[2])
+              if fields[0]!="TYPE_STACK":continue
+              typ,weight,count=fields[1],int(fields[2]),int(fields[3])
+              stack="\t".join(fields[4:])
+              weights[typ]+=weight
+              if any(x in stack for x in ("CrossedTerrainPlanner","CrossedTerrainCoordinator","CrossedFairPlannerBudget","TraversalProbeBudget")):
+                  targeted.append((weight,count,typ,stack))
+          assert totals==weights and totals
+          for weight,count,typ,stack in sorted(targeted,reverse=True)[:45]:
+              print("MOD_STACK",weight,count,typ,stack,sep="\t")
+          for target in ("RouteOwnerIndex.addNearbyOwners","fallbackMetadata","fairFallbackVerificationOrder","constructionBranchProgress","CrossedTerrainPlanner.stateKey","CrossedFairPlannerBudget","TraversalProbeBudget"):
+              rows=[r for r in targeted if target in r[3]]
+              print("MOD_TARGET",target,"weight",sum(r[0] for r in rows),"count",sum(r[1] for r in rows),"distinct",len(rows))
+              for weight,count,typ,stack in sorted(rows,reverse=True)[:20]:
+                  print("TARGET_STACK",weight,count,typ,stack,sep="\t")
+          print("RETAINED_MOD_STACK_OK total_weight",sum(totals.values()))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retained-mod-stack-w5
+          path: evidence/
+          retention-days: 7
