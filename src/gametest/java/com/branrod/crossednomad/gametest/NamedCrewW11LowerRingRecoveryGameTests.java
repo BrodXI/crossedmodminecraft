@@ -2448,6 +2448,203 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /**
+     * Diagnostic only: the actual final head of the historical corridor,
+     * with preceding heads already clear in this independent arena.
+     * No injected navigation, velocity, actor movement or mutation.
+     */
+    @GameTest(templateName = ARENA, batchId = "w11_final_head_elbow_motion_audit",
+            tickLimit = 660, required = true)
+    public void namedMeasuresActualFinalHeadAndGroundedElbowExit(TestContext c) {
+        auditMappedElbowBytecode();
+        for (int x=1; x<=30; x++) for (int z=1; z<=13; z++) {
+            c.setBlockState(new BlockPos(x,1,z),Blocks.BEDROCK);
+            for (int y=2; y<=10; y++) c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        }
+        for (int x=3; x<=17; x++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(x,y,3),Blocks.AIR);
+        for (int z=3; z<=8; z++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(17,y,z),Blocks.AIR);
+        for (int x=17; x<=28; x++) for (int y=2; y<=3; y++)
+            c.setBlockState(new BlockPos(x,y,8),Blocks.AIR);
+        c.setBlockState(new BlockPos(16,3,3),Blocks.STONE);
+        BlockPos head=c.getAbsolutePos(new BlockPos(16,3,3));
+        BlockPos source=c.getAbsolutePos(new BlockPos(15,2,3));
+        PlayerEntity player=c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(25.5,2,8.5)),0,0);
+        player.setInvulnerable(true); player.setOnGround(true);
+        NamedCrewCrossedEntity mob=spawn(c,new BlockPos(14,2,3),player);
+        mob.addCommandTag("crossed_nomad.final_elbow_audit");
+        var goal=mob.getTraversalGoal();
+        goal.p43EnableGameTestEvents();
+        Object executor=cornerReplayRead(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"breach"),"executor",false);
+        var request=(com.branrod.crossednomad.util.CrossedNavigationRequest)mob.getNavigation();
+        UUID actorId=mob.getUuid(), playerId=player.getUuid();
+        int material=mob.getBuildBlocksAvailable();
+        Vec3d[] previous={mob.getPos(),player.getPos()};
+        int[] start={-1},commit={-1},last={0},generation={-1},startsAtCommit={-1};
+        int[] admitted={0}, groundedFrames={0}, ownedFrames={0};
+        Object[] originalPlan={null},originalAction={null};
+        double[] travel={0},exitTravel={0},maxStep={0},maxVelocity={0};
+        Vec3d[] commitPosition={null};
+        boolean[] firstTurn={false};
+        CrossedNomad.LOGGER.info("ELBOW_AUDIT_ORIGIN actor={} player={} origin={} head={} source={} width={} height={} start={}",
+                actorId,playerId,c.getAbsolutePos(BlockPos.ORIGIN),head,source,mob.getWidth(),mob.getHeight(),mob.getPos());
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            long now=c.getWorld().getTime();
+            player.move(MovementType.SELF,new Vec3d(tick%80<40?.055D:-.055D,-.08D,0));
+            double runnerStep=player.getPos().distanceTo(previous[1]);
+            double actorStep=mob.getPos().distanceTo(previous[0]);
+            travel[0]+=runnerStep;
+            c.assertTrue(mob.isAlive() && mob.getUuid().equals(actorId) && mob.getTarget()==player
+                            && mob.isValidLiveTarget(player) && player.isAlive() && player.getUuid().equals(playerId)
+                            && player.isOnGround() && runnerStep>=.05D && runnerStep<=.06D
+                            && actorStep<=1.15D && mob.getBuildBlocksAvailable()==material
+                            && !c.getWorld().getBlockCollisions(mob,mob.getBoundingBox().contract(.015D)).iterator().hasNext()
+                            && !NamedCrewBuiltStepHeightRetentionGameTests.insideSolid(c,player),
+                    "INVALID_ELBOW_AUDIT physical continuity tick="+tick);
+            previous[0]=mob.getPos();previous[1]=player.getPos();
+            boolean failed="FAILED".equals(String.valueOf(NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastProbe")));
+            long fresh=(Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"lastFreshProbeAt");
+            for(var e:goal.p43DrainGameTestEvents()) {
+                if("RESULT".equals(e.get("type")) && "TERRAIN_BREAK".equals(e.get("site"))
+                        && "ACTION".equals(e.get("outcome")) && failed
+                        && ((Number)e.get("serverTick")).longValue()==fresh) {
+                    admitted[0]++;
+                    CrossedNomad.LOGGER.info("ELBOW_AUDIT_PLAN tick={} fresh={} event={}",tick,fresh,e);
+                }
+            }
+            Object action=NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"pendingAction");
+            Object plan=cornerReplayRead(executor,"plan",false);
+            int progress=(Integer)cornerReplayRead(executor,"actionTicks",false);
+            int total=(Integer)cornerReplayRead(executor,"requiredActionTicks",false);
+            int warmup=(Integer)cornerReplayRead(executor,"actionWarmupTicks",false);
+            int gen=(Integer)cornerReplayRead(executor,"actionStateGeneration",false);
+            long exec=(Long)cornerReplayRead(executor,"lastTerrainTickAt",false);
+            if (progress>0 && total>0 && commit[0]<0) {
+                c.assertTrue(action!=null && plan!=null && total==170 && warmup==30
+                                && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"blockPos").equals(head)
+                                && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"sourcePos").equals(source)
+                                && NamedCrewBuiltStepHeightRetentionGameTests.actionPos(action,"standPos").equals(head.down())
+                                && failed && fresh==exec && now-exec<=1 && admitted[0]>0
+                                && mob.isOnGround() && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                        "INVALID_ELBOW_AUDIT not original exact initialized action tick="+tick);
+                if(start[0]<0) {
+                    start[0]=tick;generation[0]=gen;originalAction[0]=action;originalPlan[0]=plan;
+                    CrossedNomad.LOGGER.info("ELBOW_AUDIT_START tick={} world={} actor={} progress={}/{} warmup={} generation={} fresh={} exec={}",
+                            tick,now,mob.getPos(),progress,total,warmup,gen,fresh,exec);
+                }
+                c.assertTrue(gen==generation[0] && action==originalAction[0] && plan==originalPlan[0]
+                                && progress==last[0]+1,
+                        "INVALID_ELBOW_AUDIT changed exact generation/progress tick="+tick);
+                last[0]=progress;
+            }
+            if(commit[0]<0 && c.getWorld().getBlockState(head).isAir()) {
+                c.assertTrue(start[0]>=0 && last[0]==169 && tick-start[0]==169
+                                && failed && fresh==exec && mob.isOnGround()
+                                && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                        "INVALID_ELBOW_AUDIT actual commit lacked exact 170 tick authority");
+                commit[0]=tick;commitPosition[0]=mob.getPos();startsAtCommit[0]=goal.getBreachStarts();
+                CrossedNomad.LOGGER.info("ELBOW_AUDIT_COMMIT tick={} world={} pos={} velocity={} generation={} prior={} fresh={} exec={} material={}",
+                        tick,now,mob.getPos(),mob.getVelocity(),generation[0],last[0],fresh,exec,material);
+            }
+            Path live=mob.getNavigation().getCurrentPath();
+            Object owned=NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"ownedPath");
+            long ownedRevision=(Long)NamedCrewBuiltStepHeightRetentionGameTests.field(goal,"ownedRequest");
+            boolean exactOwner=live!=null && live==owned && ownedRevision==request.crossedNomad$getRequestRevision();
+            int x=mob.getBlockX()-c.getAbsolutePos(BlockPos.ORIGIN).getX();
+            int z=mob.getBlockZ()-c.getAbsolutePos(BlockPos.ORIGIN).getZ();
+            if(commit[0]>=0) {
+                if(tick>commit[0])exitTravel[0]+=actorStep;
+                maxStep[0]=Math.max(maxStep[0],actorStep);
+                maxVelocity[0]=Math.max(maxVelocity[0],mob.getVelocity().horizontalLength());
+                if(mob.isOnGround())groundedFrames[0]++;
+                if(exactOwner)ownedFrames[0]++;
+                firstTurn[0]|=x==17 && z>=5 && mob.isOnGround();
+                c.assertTrue(c.getWorld().getBlockState(head).isAir() && goal.getBreachStarts()==startsAtCommit[0]
+                                && goal.getConstructionStarts()==0 && action==null && plan==null,
+                        "INVALID_ELBOW_AUDIT extra work after final head");
+            }
+            if(tick<30 || progress>=167 || commit[0]>=0) {
+                CrossedNomad.LOGGER.info("ELBOW_AUDIT_FRAME tick={} world={} pos={} velocity={} step={} grounded={} sprint={} fluid={} vehicle={} ownerGoals={} path={} reaches={} index={} request={} ownedRequest={} exactOwner={} attr={} speed={} effects={} fresh={} probe={}",
+                        tick,now,c.getRelative(mob.getPos()),mob.getVelocity(),actorStep,mob.isOnGround(),mob.isSprinting(),
+                        mob.isInFluid(),mob.hasVehicle(),GameTestEntityAccess.runningMoveGoals(mob).stream().map(g->g.getClass().getName()).toList(),
+                        live==null?"none":System.identityHashCode(live),live!=null&&live.reachesTarget(),
+                        live==null?-1:live.getCurrentNodeIndex(),request.crossedNomad$getRequestRevision(),ownedRevision,exactOwner,
+                        mob.getAttributeValue(net.minecraft.entity.attribute.EntityAttributes.GENERIC_MOVEMENT_SPEED),mob.getMovementSpeed(),
+                        mob.getStatusEffects(),fresh,goal.getDebugStateKey());
+            }
+            if(commit[0]>=0 && mob.isOnGround() && x>=20 && z==8 && mob.distanceTo(player)<=6.0D) {
+                c.assertTrue(firstTurn[0] && travel[0]>=3 && ownedFrames[0]>0
+                                && NamedCrewBuiltStepHeightRetentionGameTests.hasFootSupport(c,mob),
+                        "INVALID_ELBOW_AUDIT missing physical turn or owned exit");
+                CrossedNomad.LOGGER.info("ELBOW_AUDIT_PASS start={} commit={} exit={} elapsed={} commitPos={} finalPos={} exitTravel={} maxStep={} maxVelocity={} groundedFrames={} ownedFrames={} runnerTravel={} material={}",
+                        start[0],commit[0],tick,tick-commit[0],commitPosition[0],mob.getPos(),exitTravel[0],
+                        maxStep[0],maxVelocity[0],groundedFrames[0],ownedFrames[0],travel[0],material);
+                mob.discard();player.discard();c.complete();return;
+            }
+            if(tick>=620)c.throwGameTestException("INVALID_ELBOW_AUDIT missing actual final commit/exit start="+start[0]+" commit="+commit[0]);
+        });
+    }
+
+    /** javap the mapped class resources on the exact hosted Java21 runtime.
+     * Resource bytes are not claimed to be post-mixin class definitions.
+     * The opt-in travel/move observers below separately attest live execution.
+     */
+    private static void auditMappedElbowBytecode() {
+        if(Runtime.version().feature()!=21)throw new AssertionError("ELBOW_AUDIT requires Java21");
+        Class<?>[] classes={net.minecraft.entity.LivingEntity.class,net.minecraft.entity.mob.MobEntity.class,
+                net.minecraft.entity.ai.control.MoveControl.class,net.minecraft.entity.ai.pathing.EntityNavigation.class,
+                net.minecraft.entity.Entity.class,net.minecraft.block.Block.class};
+        java.util.Set<String> methods=java.util.Set.of("travel","applyMovementInput","getMovementSpeed",
+                "getOffGroundSpeed","getFrictionInfluencedSpeed","jump","tickMovement","tickNewAi",
+                "setMovementSpeed","setSprinting","pushAwayFrom","move","moveTo","strafeTo","tick",
+                "continueFollowingPath","updateVelocity","movementInputToVelocity","adjustMovementForCollisions",
+                "getVelocityMultiplier","getStepHeight","getSlipperiness","getJumpVelocity","getGravity","getFinalGravity");
+        for(Class<?> type:classes) {
+            String resource="/"+type.getName().replace('.','/')+".class";
+            java.nio.file.Path tmp=null;
+            try(var stream=type.getResourceAsStream(resource)) {
+                if(stream==null)throw new AssertionError("Missing mapped class "+resource);
+                byte[] bytes=stream.readAllBytes();
+                String hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes));
+                CrossedNomad.LOGGER.info("ELBOW_BYTECODE_CLASS name={} java={} bytes={} sha256={} resource={} codeSource={}",
+                        type.getName(),Runtime.version(),bytes.length,hash,type.getResource(resource),type.getProtectionDomain().getCodeSource());
+                tmp=java.nio.file.Files.createTempFile("crossed-elbow-", ".class");
+                java.nio.file.Files.write(tmp,bytes);
+                String javap=java.nio.file.Path.of(System.getProperty("java.home"),"bin","javap").toString();
+                Process process=new ProcessBuilder(javap,"-c","-p",tmp.toString()).redirectErrorStream(true).start();
+                String output=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                if(process.waitFor()!=0)throw new AssertionError("Mapped javap failed "+type.getName()+": "+output);
+                String header=null;
+                StringBuilder code=new StringBuilder();
+                java.util.Set<String> found=new java.util.TreeSet<>();
+                for(String line:output.split("\\R")) {
+                    if(line.startsWith("  ") && !line.startsWith("   ") && line.stripTrailing().endsWith(";")) {
+                        if(header!=null)CrossedNomad.LOGGER.info("ELBOW_BYTECODE_METHOD {} {}\n{}",type.getName(),header,code);
+                        header=null;code.setLength(0);
+                        for(String name:methods)if(line.contains(" "+name+"(")) {
+                            header=line.strip();found.add(name);break;
+                        }
+                    } else if(header!=null)code.append(line).append('\n');
+                }
+                if(header!=null)CrossedNomad.LOGGER.info("ELBOW_BYTECODE_METHOD {} {}\n{}",type.getName(),header,code);
+                CrossedNomad.LOGGER.info("ELBOW_BYTECODE_METHODS name={} found={}",type.getName(),found);
+                String essential=type==net.minecraft.entity.LivingEntity.class?"travel":
+                        type==net.minecraft.entity.mob.MobEntity.class?"setMovementSpeed":
+                        type==net.minecraft.entity.ai.control.MoveControl.class?"tick":
+                        type==net.minecraft.entity.ai.pathing.EntityNavigation.class?"tick":
+                        type==net.minecraft.entity.Entity.class?"move":"getSlipperiness";
+                if(!found.contains(essential))throw new AssertionError("Missing mapped bytecode method "+type.getName()+"."+essential);
+            } catch(Exception failure) {
+                throw new AssertionError("ELBOW_AUDIT bytecode resource failure "+type.getName(),failure);
+            } finally {
+                if(tmp!=null)try{java.nio.file.Files.deleteIfExists(tmp);}catch(java.io.IOException failure){throw new AssertionError(failure);}
+            }
+        }
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {

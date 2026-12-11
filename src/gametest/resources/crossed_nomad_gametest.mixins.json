@@ -7,7 +7,9 @@
     "CrossedGameTestMixin",
     "GameTestStateFailureCleanupMixin",
     "EquippedStairLedgerMixin",
-    "LateStepPlacementReceiptMixin"
+    "LateStepPlacementReceiptMixin",
+    "FinalElbowTravelAuditMixin",
+    "FinalElbowMoveAuditMixin"
   ],
   "injectors": {
     "defaultRequire": 1
