@@ -1288,6 +1288,170 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         });
     }
 
+    /**
+     * Separate real placement contention regression. A follower enters an already
+     * initialized support during the last tick of the ordinary windup. It is not
+     * a forced route, claim, permit or action: the builder must obtain all of those
+     * autonomously before the second physical body is introduced.
+     */
+    @GameTest(templateName = ARENA, batchId = "p43_late_step_clearable_body",
+            tickLimit = 180, required = true)
+    public void namedRetainsInitializedStepForBriefClearableCrewContention(TestContext c) {
+        runLateStepBody(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "p43_late_step_hard_body",
+            tickLimit = 120, required = true)
+    public void namedCannotPlaceInitializedStepThroughNonclearableBody(TestContext c) {
+        runLateStepBody(c, true);
+    }
+
+    private void runLateStepBody(TestContext c, boolean hard) {
+        for (int x=1;x<=30;x++) for (int z=2;z<=13;z++) {
+            c.setBlockState(new BlockPos(x,0,z),Blocks.BEDROCK);
+            c.setBlockState(new BlockPos(x,1,z),Blocks.STONE);
+            for(int y=2;y<=9;y++) c.setBlockState(new BlockPos(x,y,z),Blocks.AIR);
+        }
+        for(int x=6;x<=30;x++) for(int z=6;z<=13;z++) for(int y=2;y<=8;y++)
+            c.setBlockState(new BlockPos(x,y,z),Blocks.BEDROCK);
+        PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5,9,12.5)),0,0);
+        runner.setInvulnerable(true);runner.setOnGround(true);
+        NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),runner);
+        builder.addCommandTag("crossed_nomad.terrain_debug");
+        builder.addCommandTag(LateStepPlacementReceipt.TAG);
+        var goal=builder.getTraversalGoal();
+        Object executor=readStairFixtureField(readStairFixtureField(goal,"construction"),"executor");
+        UUID builderId=builder.getUuid(),runnerId=runner.getUuid();
+        LateStepPlacementReceipt.clear(builderId);
+        BlockPos support=c.getAbsolutePos(new BlockPos(5,2,7));
+        var box=new net.minecraft.util.math.Box(support);
+        int material=builder.getBuildBlocksAvailable();
+        NamedCrewCrossedEntity[] follower={null};
+        UUID[] followerId={null};
+        int[] introduced={-1}, generation={-1}, progressAtEntry={-1}, duration={-1}, waiting={0};
+        long[] sequence={-1};
+        Object[] selected={null};
+        boolean[] left={false}, sawLiveFailure={false}, committed={false};
+        Vec3d[] previous={builder.getPos(),runner.getPos(),null};
+        double[] travel={0};
+        c.runAtEveryTick(()->{
+            int tick=(int)c.getTick();
+            runner.move(MovementType.SELF,new Vec3d(tick%100<50?.055:-.055,-.08,0));
+            travel[0]+=runner.getPos().distanceTo(previous[1]);previous[1]=runner.getPos();
+            c.assertTrue(builder.isAlive()&&builder.getUuid().equals(builderId)&&builder.getTarget()==runner
+                            &&runner.isAlive()&&runner.getUuid().equals(runnerId)&&runner.isOnGround()
+                            &&builder.getPos().distanceTo(previous[0])<=1.15
+                            &&!c.getWorld().getBlockCollisions(builder,builder.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "INVALID_LATE_STEP_PHYSICS");
+            previous[0]=builder.getPos();
+            Object action=readStairFixtureField(goal,"pendingAction");
+            Object lease=actualYieldLease(c,builder);
+            int progress=(Integer)readStairFixtureField(executor,"actionTicks");
+            int total=(Integer)readStairFixtureField(executor,"requiredActionTicks");
+            int gen=(Integer)readStairFixtureField(executor,"actionStateGeneration");
+            int index=(Integer)readStairFixtureField(executor,"actionIndex");
+            long fresh=(Long)readStairFixtureField(goal,"lastFreshProbeAt");
+            long executed=(Long)readStairFixtureField(executor,"lastTerrainTickAt");
+            boolean failed="FAILED".equals(String.valueOf(readStairFixtureField(goal,"lastProbe")));
+            boolean exact=action!=null&&"PLACE_STEP".equals(String.valueOf(callStairFixtureMethod(action,"type")))
+                    &&support.equals(callStairFixtureMethod(action,"blockPos"));
+            if(introduced[0]<0 && exact && lease!=null && failed && fresh==executed
+                    && builder.isOnGround() && !builder.getBoundingBox().intersects(box)
+                    && (Integer)readStairFixtureField(executor,"initializedActionIndex")==index
+                    && (Integer)readStairFixtureField(executor,"claimedActionIndex")==index
+                    && total>1 && progress==total-1
+                    && c.getWorld().getBlockState(support).isAir()) {
+                c.assertTrue(support.equals(callStairFixtureMethod(lease,"actionBlock"))
+                                &&runnerId.equals(callStairFixtureMethod(lease,"objectiveToken"))
+                                &&builderId.equals(callStairFixtureMethod(lease,"owner")),
+                        "INVALID_LATE_STEP_LEASE");
+                selected[0]=action;sequence[0]=((Number)callStairFixtureMethod(lease,"sequence")).longValue();
+                generation[0]=gen;progressAtEntry[0]=progress;duration[0]=total;
+                follower[0]=spawn(c,new BlockPos(4,2,7),runner);
+                emptyMaterial(follower[0]);
+                if(hard) follower[0].setAiDisabled(true);
+                followerId[0]=follower[0].getUuid();
+                Vec3d before=follower[0].getPos();
+                follower[0].move(MovementType.SELF,new Vec3d(.28,-.08,0));
+                previous[2]=follower[0].getPos();
+                c.assertTrue(follower[0].getPos().distanceTo(before)<=.35
+                                &&follower[0].isOnGround()&&follower[0].getBoundingBox().intersects(box)
+                                // Edge of the support cell, not the future raised stand body.
+                                &&follower[0].getBoundingBox().maxX<support.getX()+.2D
+                                &&!follower[0].getBoundingBox().intersects(builder.getBoundingBox())
+                                &&!follower[0].getTraversalGoal().hasPendingConstruction(),
+                        "INVALID_LATE_STEP_ENTRY");
+                introduced[0]=tick;
+                CrossedNomad.LOGGER.info("LATE_STEP_ARM hard={} tick={} generation={} sequence={} progress={}/{} fresh={} actor={} follower={}",
+                        hard,tick,gen,sequence[0],progress,total,fresh,builderId,followerId[0]);
+                return;
+            }
+            if(introduced[0]<0) {
+                if(tick>=90)c.throwGameTestException("INVALID_LATE_STEP_NO_AUTONOMOUS_INITIALIZED_ACTION");
+                return;
+            }
+            var body=follower[0];
+            c.assertTrue(body.isAlive()&&body.getUuid().equals(followerId[0])&&body.getTarget()==runner
+                            &&body.getPos().distanceTo(previous[2])<=1.15&&body.getBuildBlocksAvailable()==0
+                            &&!c.getWorld().getBlockCollisions(body,body.getBoundingBox().contract(.015)).iterator().hasNext(),
+                    "INVALID_LATE_STEP_FOLLOWER_PHYSICS");
+            previous[2]=body.getPos();
+            boolean intersects=body.getBoundingBox().intersects(box);
+            boolean placed=c.getWorld().getBlockState(support).isOf(Blocks.COBBLESTONE);
+            boolean retained=exact && action.equals(selected[0]) && gen==generation[0]
+                    &&lease!=null&&sequence[0]==((Number)callStairFixtureMethod(lease,"sequence")).longValue();
+            String invalidation=String.valueOf(readStairFixtureField(executor,"lastInvalidation"));
+            long invalidatedAt=(Long)readStairFixtureField(executor,"lastInvalidationAt");
+            c.assertTrue(!intersects||!placed,"LATE_STEP_RED placed through real body");
+            var receipt=LateStepPlacementReceipt.latest(builderId);
+            boolean exactGate=receipt!=null&&receipt.matches(builderId,runnerId,support,
+                    generation[0],sequence[0],duration[0]);
+            boolean failedGate=exactGate&&receipt.stateAllowed()&&!receipt.finalAllowed()
+                    &&receipt.material()==material&&invalidatedAt==receipt.tick()
+                    &&"POLICY_CHANGED".equals(invalidation)&&!retained;
+            if(intersects) {
+                c.assertTrue(builder.getBuildBlocksAvailable()==material,"LATE_STEP_RED payment while occupied");
+                if(!hard && failedGate && receipt.clearableOnly(followerId[0])) {
+                    CrossedNomad.LOGGER.info("LATE_STEP_RED tick={} entered={} priorGeneration={} newGeneration={} priorSequence={} fresh={} invalidation={} progressAtEntry={}/{} actor={} follower={}",
+                            tick,introduced[0],generation[0],gen,sequence[0],fresh,invalidation,progressAtEntry[0],duration[0],builderId,followerId[0]);
+                    c.throwGameTestException("LATE_STEP_RED exact initialized claim abandoned for brief same-target grounded crew occupancy");
+                }
+                if(!hard&&retained&&failed&&fresh==executed
+                        &&(Long)readStairFixtureField(executor,"placementClearanceExpiresAt")>=executed)waiting[0]++;
+                if(hard&&failedGate&&!receipt.clearableOnly(followerId[0])
+                        &&receipt.bodies().stream().anyMatch(b -> b.id().equals(followerId[0])&&!b.enabled()))
+                    sawLiveFailure[0]=true;
+            } else if(!left[0]) {
+                left[0]=true;
+                CrossedNomad.LOGGER.info("LATE_STEP_VACATED hard={} tick={} entered={} wait={} retained={}",
+                        hard,tick,introduced[0],waiting[0],retained);
+            }
+            if(!hard && !committed[0] && placed) {
+                c.assertTrue(left[0]&&waiting[0]>0&&builder.getBuildBlocksAvailable()==material-1
+                                &&exactGate&&receipt.finalAllowed()&&receipt.stateAllowed()&&receipt.bodies().isEmpty()
+                                &&!receipt.ownOverlap()&&receipt.tick()==executed&&receipt.material()==material,
+                        "INVALID_LATE_STEP_SUCCESS missing actual retained wait/payment/permit");
+                committed[0]=true;
+                CrossedNomad.LOGGER.info("LATE_STEP_COMMIT tick={} generation={} fresh={} duration={} wait={}",
+                        tick,gen,fresh,duration[0],waiting[0]);
+            }
+            if(!hard&&committed[0]&&builder.isOnGround()&&builder.getBlockPos().equals(support.up())) {
+                c.assertTrue(travel[0]>=.25,"INVALID_LATE_STEP_RUNNER");
+                CrossedNomad.LOGGER.info("LATE_STEP_PASS tick={} entered={} wait={} travel={}",tick,introduced[0],waiting[0],travel[0]);
+                LateStepPlacementReceipt.clear(builderId);builder.discard();body.discard();runner.discard();c.complete();return;
+            }
+            if(hard&&tick-introduced[0]>=10) {
+                c.assertTrue(intersects&&sawLiveFailure[0]&&!placed&&builder.getBuildBlocksAvailable()==material,
+                        "INVALID_LATE_STEP_HARD_CONTROL");
+                CrossedNomad.LOGGER.info("LATE_STEP_HARD_PASS tick={} entered={}",tick,introduced[0]);
+                LateStepPlacementReceipt.clear(builderId);builder.discard();body.discard();runner.discard();c.complete();return;
+            }
+            if(tick-introduced[0]>=80)
+                c.throwGameTestException("INVALID_LATE_STEP_NO_QUALIFIED_OUTCOME waiting="+waiting[0]+" left="+left[0]+" retained="+retained+" invalidation="+invalidation);
+        });
+    }
+
     private static Object actualYieldLease(TestContext c, NamedCrewCrossedEntity actor) {
         try {
             var coordinator = Class.forName("com.branrod.crossednomad.util.CrossedTerrainCoordinator");
