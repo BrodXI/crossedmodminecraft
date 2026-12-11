@@ -28,6 +28,11 @@ on:
         required: false
         type: boolean
         default: false
+      water_postexit_receipt_compile:
+        description: 'Compile future-water decision observer only (no physical run)'
+        required: false
+        type: boolean
+        default: false
       water_postexit_focus:
         description: 'Run only the independent post-exit physical observation and dry control'
         required: false
@@ -64,11 +69,21 @@ jobs:
         run: python3 tools/restore_experimental_source.py "$CROSSED_CANDIDATE" --ci
       - name: Fail closed on missing, disabled, or unregistered Java/Fabric tests
         run: python3 tools/verify_cloud_test_registration.py
+      - name: Verify and compile opt-in water decision observer without Minecraft
+        if: inputs.water_postexit_receipt_compile
+        run: |
+          chmod +x gradlew
+          python3 -m unittest discover -s tools/cloud64 -p test_water64_postexit_receipt.py
+          python3 tools/cloud64/run_water64_postexit_receipt.py --verify-only
+          python3 tools/cloud64/run_water64_postexit_receipt.py --stage-only
+          ./gradlew compileJava --no-daemon --console=plain --stacktrace
       - name: Run Java 21 JUnit for the exact active source (including archived candidates)
+        if: ${{ !inputs.water_postexit_receipt_compile }}
         run: |
           chmod +x gradlew
           ./gradlew test --no-daemon --console=plain --stacktrace
       - name: Launch complete Fabric headless GameTests (Java 21)
+        if: ${{ !inputs.water_postexit_receipt_compile }}
         run: |
           if [ "${{ inputs.staircase_focus }}" = true ]; then
             python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
