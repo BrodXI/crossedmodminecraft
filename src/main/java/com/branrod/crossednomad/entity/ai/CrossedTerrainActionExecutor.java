@@ -270,6 +270,12 @@ final class CrossedTerrainActionExecutor {
 			yieldPlanForContention(now);
 			return true;
 		}
+		if (this.initializedActionIndex == this.actionIndex) {
+			// Preserve the completed windup during the existing bounded body wait.
+			this.actionExpiresAt = actionExpiryAfterObstaclePause(
+					this.actionExpiresAt, now, this.placementClearanceExpiresAt);
+			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
+		}
 		holdPositionForTerrainWait();
 		return true;
 	}
@@ -301,7 +307,6 @@ final class CrossedTerrainActionExecutor {
 		if (this.mode != Mode.CONSTRUCTION || this.plan == null
 				|| this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()
 				|| this.claimedActionIndex != this.actionIndex
-				|| this.initializedActionIndex == this.actionIndex
 				|| this.placementClearanceExpiresAt <= 0L || now > this.placementClearanceExpiresAt) {
 			return false;
 		}
@@ -1819,7 +1824,10 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		prepareWorldAction(action.blockPos());
-		this.actionTicks++;
+		// Once the exact step is ready, clearance is a wait, not extra windup.
+		if (this.placementClearanceExpiresAt <= 0L || this.actionTicks < this.requiredActionTicks) {
+			this.actionTicks++;
+		}
 
 		if (this.actionTicks == 1 || this.actionTicks % 5 == 0) {
 			this.mob.swingHand(Hand.MAIN_HAND);
@@ -1838,6 +1846,13 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 		if (!CrossedWorldModificationPolicy.canPlace(world, action.blockPos(), placement, this.mob)) {
+			// The exact final policy denied placement. Only a still-legal cell
+			// occupied exclusively by eligible crew can use the same bounded wait
+			// as preinitialization. A later tick must acquire a fresh permit and
+			// pass the full final placement policy before material or world changes.
+			if (waitForStepPlacementClearance(action, placement, now)) {
+				return;
+			}
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
