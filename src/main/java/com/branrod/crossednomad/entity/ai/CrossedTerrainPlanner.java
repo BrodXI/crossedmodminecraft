@@ -3316,9 +3316,8 @@ final class CrossedTerrainPlanner {
 			return false;
 		}
 
-		// Axis-ordered routes are intentionally sufficient here. Construction has
-		// broader detour proofs; excavation should not open one facade and then
-		// justify it with an unrelated distant route around the structure.
+		// Axis-ordered proofs retain priority. A bounded same-level monotonic turn
+		// may then prove a necessary tunnel, never an unrelated longer detour.
 		long dx = (long) objective.getX() - node.feet().getX();
 		long dz = (long) objective.getZ() - node.feet().getZ();
 		if (exceedsManhattanHorizon(dx, dz, horizon)) {
@@ -3428,6 +3427,34 @@ final class CrossedTerrainPlanner {
 				return true;
 			}
 		}
+
+        // The local stage need not reach a bend beyond its search radius. Prove
+        // the entire remaining same-level monotonic route before any excavation.
+        // Each split uses precisely the original Manhattan length; each cell is
+        // charged by the existing verifier to the same shared work allowance.
+        // No turn proof grants a new mutation, reach, drop or construction.
+        if (requiredRise == 0 && requiredDrop == 0
+                && node.feet().getY() == objective.getY()
+                && dx != 0L && dz != 0L && verificationBudget.hasRemaining()) {
+            for (boolean splitX : new boolean[]{true, false}) {
+                long length = Math.abs(splitX ? dx : dz);
+                long other = Math.abs(splitX ? dz : dx);
+                Direction axis = splitX ? (dx > 0 ? Direction.EAST : Direction.WEST)
+                        : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+                Direction cross = splitX ? (dz > 0 ? Direction.SOUTH : Direction.NORTH)
+                        : (dx > 0 ? Direction.EAST : Direction.WEST);
+                for (long split = length - 1; split > 0 && verificationBudget.hasRemaining(); split--) {
+                    List<Direction> route = new ArrayList<>((int) (length + other));
+                    appendSteps(route, axis, split, horizon);
+                    appendSteps(route, cross, other, horizon);
+                    appendSteps(route, axis, length - split, horizon);
+                    if (probeExcavationContinuation(terrain, node, objective, capabilities, route,
+                            0, false, forbiddenActions, verificationBudget)) {
+                        return true;
+                    }
+                }
+            }
+        }
 
 		return false;
 	}
