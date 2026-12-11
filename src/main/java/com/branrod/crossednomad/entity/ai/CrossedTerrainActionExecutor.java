@@ -100,6 +100,8 @@ final class CrossedTerrainActionExecutor {
 	private long dynamicObstacleWaitExpiresAt;
 	/** Bounded wait for idle same-target bodies to vacate a claimed PLACE_STEP cell. */
 	private long placementClearanceExpiresAt;
+	/** Identities observed eligible in the preceding initialized clearance check. */
+	private Set<UUID> initializedClearanceBodies = Set.of();
 	private long buildBudgetWaitExpiresAt;
 	private int actionTicks;
 	private int requiredActionTicks;
@@ -258,6 +260,7 @@ final class CrossedTerrainActionExecutor {
 						this.mob.getWorld(), action.blockPos(), placement, this.mob)
 				|| !onlyClearableCrewOccupy(new Box(action.blockPos()))) {
 			this.placementClearanceExpiresAt = 0L;
+			this.initializedClearanceBodies = Set.of();
 			return false;
 		}
 		if (this.mob.getBoundingBox().intersects(new Box(action.blockPos()))) {
@@ -291,12 +294,50 @@ final class CrossedTerrainActionExecutor {
 		if (bodies.isEmpty() || this.mob.getTarget() == null) {
 			return false;
 		}
+		boolean initialized = this.initializedActionIndex == this.actionIndex;
 		for (var body : bodies) {
 			if (!(body instanceof Crossed other) || other.getArchetype() != CrossedArchetype.NAMED_CREW
 					|| !other.isAlive() || other.isAiDisabled() || other.getTarget() != this.mob.getTarget()
-					|| !other.isOnGround() || other.hasVehicle() || other.isInFluid()
+					|| other.hasVehicle() || other.isInFluid()
 					|| other.getTraversalGoal().hasPendingConstruction()) {
 				return false;
+			}
+			// A real horizontal clearance step can transiently clear the vanilla
+			// grounded flag before the next gravity tick. Only retain an existing
+			// initialized wait for the same previously eligible body, and only
+			// with exact, loaded, solid support beneath its whole current footprint.
+			// This never sets onGround or grants movement/mutation authority.
+			if (!other.isOnGround() && !(initialized && this.placementClearanceExpiresAt > 0L
+					&& this.initializedClearanceBodies.contains(other.getUuid())
+					&& hasExactClearanceFloor(other))) {
+				return false;
+			}
+		}
+		if (initialized) {
+			Set<UUID> eligible = new LinkedHashSet<>();
+			for (var body : bodies) { eligible.add(body.getUuid()); }
+			this.initializedClearanceBodies = Set.copyOf(eligible);
+		}
+		return true;
+	}
+
+	private static boolean hasExactClearanceFloor(Crossed actor) {
+		Box body = actor.getBoundingBox();
+		int feetY = (int)Math.floor(body.minY);
+		if (body.minY != feetY) { return false; }
+		World world = actor.getWorld();
+		int minX = (int)Math.floor(body.minX + 0.000001D);
+		int maxX = (int)Math.floor(body.maxX - 0.000001D);
+		int minZ = (int)Math.floor(body.minZ + 0.000001D);
+		int maxZ = (int)Math.floor(body.maxZ - 0.000001D);
+		if (minX > maxX || minZ > maxZ) { return false; }
+		for (int x = minX; x <= maxX; x++) {
+			for (int z = minZ; z <= maxZ; z++) {
+				BlockPos floor = new BlockPos(x, feetY - 1, z);
+				if (!isLoaded(world, floor)) { return false; }
+				BlockState state = world.getBlockState(floor);
+				if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()
+						|| state.getCollisionShape(world, floor) != VoxelShapes.fullCube()) { return false; }
 			}
 		}
 		return true;
@@ -2960,6 +3001,7 @@ final class CrossedTerrainActionExecutor {
 		this.pillarPhase = PillarPhase.CENTERING;
 		this.pillarObstructionDeadline = 0L;
 		this.placementClearanceExpiresAt = 0L;
+		this.initializedClearanceBodies = Set.of();
 		this.openDropPhase = OpenDropPhase.CENTERING;
 		this.openDropDescentObserved = false;
 		this.committedFallDimension = null;
