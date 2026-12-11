@@ -46,7 +46,11 @@ w.verify_assets()
 check((p/"fixture"/"fixture.py").read_text()==bounded.stage_fixture(bounded.original()),"Original archived fixture changed")
 check(sha(p/"fixture"/"fixture.py")==lock["actual_fixture_sha256"],"Fixture digest mismatch")
 actual=bounded.summarize(p,p/"fixture")
-check(all(v[k]==value for k,value in actual.items()),"Recomputed physical verdict differs")
+# Match the original verdict JSON encoding, including tuple-valued runner positions.
+# Exact numeric and structural equality is still required; never discard a field.
+actual=json.loads(json.dumps(actual))
+differences=[k for k,value in actual.items() if k not in v or v[k]!=value]
+check(not differences,"Recomputed physical verdict differs: "+repr(differences))
 ticks,actors,ids=w.closed(p)
 check(len(ids)==64 and len(ticks)==480 and len(actors)==30720,"Original identity/measurement denominator")
 requesters=[r for r in ids if int(r["requests"])>0]
