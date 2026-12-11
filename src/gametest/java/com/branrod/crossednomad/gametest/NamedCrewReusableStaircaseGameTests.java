@@ -1446,7 +1446,8 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                             &&firstIndex[0]>=0&&path.getCurrentNodeIndex()>firstIndex[0]
                             &&approachStart[0]!=null&&mob.getPos().distanceTo(approachStart[0])>.25;
                     boolean terrainSame=((java.util.Map<?,?>)event.get("terrain")).entrySet().stream()
-                            .allMatch(e->c.getWorld().getBlockState((BlockPos)e.getKey()).equals(e.getValue()));
+                            .allMatch(e->c.getWorld().isChunkLoaded(new net.minecraft.util.math.ChunkPos((BlockPos)e.getKey()).toLong())
+                                &&c.getWorld().getBlockState((BlockPos)e.getKey()).equals(e.getValue()));
                     boolean proof=liveOwn&&progressing&&terrainSame&&Boolean.TRUE.equals(event.get("ground"))
                             &&!Boolean.TRUE.equals(event.get("active"))&&Boolean.TRUE.equals(event.get("lease"))
                             &&(Long)event.get("expiry")>=(Long)event.get("tick")
@@ -1503,6 +1504,7 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
                 long now=c.getWorld().getTime();
                 String probe=String.valueOf(readStairFixtureField(goal,"lastProbe"));
                 if(fresh==now&&"USABLE".equals(probe)&&live!=null&&live.reachesTarget()
+                        &&!Boolean.TRUE.equals(readStairFixtureField(goal,"ownedTaskApproach"))
                         &&live.getEnd()!=null&&live.getEnd().getBlockPos().getY()>=upperY)nativeWins[0]++;
                 if(candidateAt[0]>=0&&candidateCanceled[0]&&tick-candidateAt[0]<=2&&fresh==now
                         &&runner.getBlockPos().equals(candidateTarget[0])&&"FAILED".equals(probe)
