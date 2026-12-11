@@ -1023,13 +1023,22 @@ final class CrossedTerrainPlanner {
 				&& terrain.cell(start.down()).loaded()
 				&& paidView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
 		Boolean reusableCrowdDemand = null;
+		// Isolated GameTest witness only: continue the already admitted search
+		// within the original stairWork slice, without changing the first result.
+		boolean observeAlternatives = requiredFace == null && requiredSide == null
+				&& terrain instanceof WorldTerrainView w
+				&& w.mob.getCommandTags().contains("crossed_nomad.gametest_dual_stair");
+		TerrainPlan observedFirst = null;
+		Direction observedFace = null;
+		final int observedLimit = work.remaining();
 		for (Direction face : HORIZONTAL_DIRECTIONS) {
 			if (requiredFace != null && face != requiredFace
 					|| (long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
 					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
 			BlockPos wall = start.offset(face);
 			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
-			for (Direction side : sidesByLateralProgress(dx, dz)) {
+			sideLoop: for (Direction side : sidesByLateralProgress(dx, dz)) {
+				if (observedFirst != null && face != observedFace) { return Optional.of(observedFirst); }
 				// A paid, physically supported side staircase may safely overrun the
 				// player's lateral cell by at most two blocks, then return across
 				// the real upper crown. The complete prefix/upper route is certified
@@ -1133,10 +1142,17 @@ final class CrossedTerrainPlanner {
 				for (boolean xFirst : new boolean[] {true, false}) {
 					BlockPos cursor = entry;
 					if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
-						return Optional.of(reconstruct(landing, start, objective, work.totalUsed(), false));
+						TerrainPlan proved = reconstruct(landing, start, objective, work.totalUsed(), false);
+						if (!observeAlternatives) { return Optional.of(proved); }
+						((WorldTerrainView) terrain).mob.getTraversalGoal().p43ObserveDualStairProof(
+								proved, face, side, cursor, detourEnd, observedLimit, work.remaining(), observedFirst == null);
+						if (observedFirst != null) { return Optional.of(observedFirst); }
+						observedFirst = proved;
+						observedFace = face;
+						continue sideLoop;
 					}
 					for (Direction direction : axisOrderedRoute(tx, tz, xFirst, horizon)) {
-						if (!work.tryConsume()) { return Optional.empty(); }
+						if (!work.tryConsume()) { return Optional.ofNullable(observedFirst); }
 						BlockPos next = cursor.offset(direction);
 						Cell feet = terrain.cell(next), head = terrain.cell(next.up());
 						if (!solidWallCell(terrain.cell(next.down())) || !isClearLoadedCell(feet)
@@ -1146,13 +1162,20 @@ final class CrossedTerrainPlanner {
 								|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
 						cursor = next;
 						if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
-							return Optional.of(reconstruct(landing, start, objective, work.totalUsed(), false));
+							TerrainPlan proved = reconstruct(landing, start, objective, work.totalUsed(), false);
+						if (!observeAlternatives) { return Optional.of(proved); }
+						((WorldTerrainView) terrain).mob.getTraversalGoal().p43ObserveDualStairProof(
+								proved, face, side, cursor, detourEnd, observedLimit, work.remaining(), observedFirst == null);
+						if (observedFirst != null) { return Optional.of(observedFirst); }
+						observedFirst = proved;
+						observedFace = face;
+						continue sideLoop;
 						}
 					}
 				}
 			}
 		}
-		return Optional.empty();
+		return Optional.ofNullable(observedFirst);
 	}
 
 	/** Only a newly paid rise or a MOVE over real existing cobble can certify a stair step. */

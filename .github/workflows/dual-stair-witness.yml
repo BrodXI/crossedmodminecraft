@@ -1,0 +1,39 @@
+name: Dual aligned staircase certificate physical witness
+on:
+  push:
+    branches: [diag/nomad-w11-dual-stair-certificate-20261210]
+    paths: ['.github/workflows/dual-stair-witness.yml','src/main/java/com/branrod/crossednomad/entity/ai/CrossedTerrainPlanner.java','src/gametest/java/com/branrod/crossednomad/gametest/NamedCrewReusableStaircaseGameTests.java']
+permissions:
+  contents: read
+jobs:
+  focused:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate registration before focused physical run
+        run: python3 tools/verify_cloud_test_registration.py
+      - name: Java 21 JUnit and original staircase physical controls
+        run: |
+          chmod +x gradlew
+          ./gradlew test --no-daemon --console=plain --stacktrace
+          python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dual-stair-witness-focused
+          path: |
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/reports/**
+          retention-days: 7
+          if-no-files-found: warn

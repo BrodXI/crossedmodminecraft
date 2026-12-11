@@ -532,6 +532,32 @@ public final class CrossedTraversalGoal extends Goal {
 				+ "/" + world.isChunkLoaded(new ChunkPos(target).toLong());
 	}
 
+	/** Diagnostic-only, records the actual complete proof reached by the
+	 * same admitted search and original work slice. Never selects a plan. */
+	void p43ObserveDualStairProof(TerrainPlan plan, Direction face, Direction side, BlockPos crown,
+			BlockPos detour, int limit, int remaining, boolean first) {
+		if (!this.p43GameTestTelemetryEnabled
+				|| !this.mob.getCommandTags().contains("crossed_nomad.gametest_dual_stair")
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) { return; }
+		p43GameTestEvent(world, "DUAL_STAIR_PROOF", "FRONT_WALL", p43GameTestKey("FRONT_WALL"),
+				"OBSERVED_SINGLE_ADMISSION", "FULL_CROWN_PROOF", plan.expandedNodes(), 0L);
+		var receipt = new HashMap<String, Object>(this.p43GameTestEvents.getLast());
+		receipt.put("first", first);
+		receipt.put("face", face.name());
+		receipt.put("side", side.name());
+		receipt.put("plan", plan);
+		receipt.put("crown", crown.toImmutable());
+		receipt.put("detour", detour.toImmutable());
+		receipt.put("limit", limit);
+		receipt.put("remaining", remaining);
+		receipt.put("worldTick", world.getTime());
+		receipt.put("target", this.mob.getTarget().getUuid());
+		receipt.put("targetPos", this.mob.getTarget().getBlockPos());
+		receipt.put("source", this.mob.getBlockPos());
+		receipt.put("material", this.mob.getBuildBlocksAvailable());
+		this.p43GameTestEvents.set(this.p43GameTestEvents.size() - 1, Map.copyOf(receipt));
+	}
+
 	private void p43GameTestResult(ServerWorld world, String site, String snapshot,
 			TerrainPlan result, boolean actualMutation, long elapsedNanos) {
 		if (!this.p43GameTestTelemetryEnabled) return;
