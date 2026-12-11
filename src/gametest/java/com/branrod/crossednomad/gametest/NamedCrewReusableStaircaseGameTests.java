@@ -1319,9 +1319,11 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
         runner.setInvulnerable(true);runner.setOnGround(true);
         NamedCrewCrossedEntity builder=spawn(c,new BlockPos(5,2,6),runner);
         builder.addCommandTag("crossed_nomad.terrain_debug");
+        builder.addCommandTag(LateStepPlacementReceipt.TAG);
         var goal=builder.getTraversalGoal();
         Object executor=readStairFixtureField(readStairFixtureField(goal,"construction"),"executor");
         UUID builderId=builder.getUuid(),runnerId=runner.getUuid();
+        LateStepPlacementReceipt.clear(builderId);
         BlockPos support=c.getAbsolutePos(new BlockPos(5,2,7));
         var box=new net.minecraft.util.math.Box(support);
         int material=builder.getBuildBlocksAvailable();
@@ -1402,18 +1404,23 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             String invalidation=String.valueOf(readStairFixtureField(executor,"lastInvalidation"));
             long invalidatedAt=(Long)readStairFixtureField(executor,"lastInvalidationAt");
             c.assertTrue(!intersects||!placed,"LATE_STEP_RED placed through real body");
+            var receipt=LateStepPlacementReceipt.latest(builderId);
+            boolean exactGate=receipt!=null&&receipt.matches(builderId,runnerId,support,
+                    generation[0],sequence[0],duration[0]);
+            boolean failedGate=exactGate&&receipt.stateAllowed()&&!receipt.finalAllowed()
+                    &&receipt.material()==material&&invalidatedAt==receipt.tick()
+                    &&"POLICY_CHANGED".equals(invalidation)&&!retained;
             if(intersects) {
                 c.assertTrue(builder.getBuildBlocksAvailable()==material,"LATE_STEP_RED payment while occupied");
-                if(!hard && body.isOnGround()&&!body.hasVehicle()&&!body.isInFluid()
-                        &&!body.getTraversalGoal().hasPendingConstruction()&&!body.isAiDisabled()
-                        &&!builder.getBoundingBox().intersects(box)&&failed&&fresh==executed
-                        &&invalidatedAt==executed&&"POLICY_CHANGED".equals(invalidation)&&!retained) {
+                if(!hard && failedGate && receipt.clearableOnly(followerId[0])) {
                     CrossedNomad.LOGGER.info("LATE_STEP_RED tick={} entered={} priorGeneration={} newGeneration={} priorSequence={} fresh={} invalidation={} progressAtEntry={}/{} actor={} follower={}",
                             tick,introduced[0],generation[0],gen,sequence[0],fresh,invalidation,progressAtEntry[0],duration[0],builderId,followerId[0]);
                     c.throwGameTestException("LATE_STEP_RED exact initialized claim abandoned for brief same-target grounded crew occupancy");
                 }
-                if(!hard&&retained&&failed&&fresh==executed)waiting[0]++;
-                if(hard&&invalidatedAt==executed&&"POLICY_CHANGED".equals(invalidation)&&!retained)
+                if(!hard&&retained&&failed&&fresh==executed
+                        &&(Long)readStairFixtureField(executor,"placementClearanceExpiresAt")>=executed)waiting[0]++;
+                if(hard&&failedGate&&!receipt.clearableOnly(followerId[0])
+                        &&receipt.bodies().stream().anyMatch(b -> b.id().equals(followerId[0])&&!b.enabled()))
                     sawLiveFailure[0]=true;
             } else if(!left[0]) {
                 left[0]=true;
@@ -1422,7 +1429,8 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             }
             if(!hard && !committed[0] && placed) {
                 c.assertTrue(left[0]&&waiting[0]>0&&builder.getBuildBlocksAvailable()==material-1
-                                &&failed&&fresh==executed&&gen==generation[0],
+                                &&exactGate&&receipt.finalAllowed()&&receipt.stateAllowed()&&receipt.bodies().isEmpty()
+                                &&!receipt.ownOverlap()&&receipt.tick()==executed&&receipt.material()==material,
                         "INVALID_LATE_STEP_SUCCESS missing actual retained wait/payment/permit");
                 committed[0]=true;
                 CrossedNomad.LOGGER.info("LATE_STEP_COMMIT tick={} generation={} fresh={} duration={} wait={}",
@@ -1431,13 +1439,13 @@ public final class NamedCrewReusableStaircaseGameTests implements FabricGameTest
             if(!hard&&committed[0]&&builder.isOnGround()&&builder.getBlockPos().equals(support.up())) {
                 c.assertTrue(travel[0]>=.25,"INVALID_LATE_STEP_RUNNER");
                 CrossedNomad.LOGGER.info("LATE_STEP_PASS tick={} entered={} wait={} travel={}",tick,introduced[0],waiting[0],travel[0]);
-                builder.discard();body.discard();runner.discard();c.complete();return;
+                LateStepPlacementReceipt.clear(builderId);builder.discard();body.discard();runner.discard();c.complete();return;
             }
             if(hard&&tick-introduced[0]>=10) {
                 c.assertTrue(intersects&&sawLiveFailure[0]&&!placed&&builder.getBuildBlocksAvailable()==material,
                         "INVALID_LATE_STEP_HARD_CONTROL");
                 CrossedNomad.LOGGER.info("LATE_STEP_HARD_PASS tick={} entered={}",tick,introduced[0]);
-                builder.discard();body.discard();runner.discard();c.complete();return;
+                LateStepPlacementReceipt.clear(builderId);builder.discard();body.discard();runner.discard();c.complete();return;
             }
             if(tick-introduced[0]>=80)
                 c.throwGameTestException("INVALID_LATE_STEP_NO_QUALIFIED_OUTCOME waiting="+waiting[0]+" left="+left[0]+" retained="+retained+" invalidation="+invalidation);
