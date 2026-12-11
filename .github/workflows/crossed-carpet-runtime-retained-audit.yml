@@ -1,0 +1,60 @@
+name: Retained independent Carpet runtime receipt audit
+on:
+  push:
+    branches: [diagnostic/canopy-input-application-20261210]
+    paths:
+      - '.github/workflows/crossed-carpet-runtime-retained-audit.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retained-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact failed run and inspect retained bytes only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 20a8d65c398a4a45efbb601ef0947fe51e937983
+          gh api repos/BrodXI/crossedmodminecraft/actions/runs/48692055671 --jq '{head_sha,conclusion,run_attempt}' > "$RUNNER_TEMP/run.json"
+          gh api repos/BrodXI/crossedmodminecraft/actions/artifacts/16476737112 --jq '{id,digest,workflow_run,expired}' > "$RUNNER_TEMP/artifact.json"
+          curl --fail --silent --show-error --location -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' 'https://api.github.com/repos/BrodXI/crossedmodminecraft/actions/artifacts/16476737112/zip' -o "$RUNNER_TEMP/carpet.zip"
+          echo "eb12565fd1c25d7032a120e7e3ba2c1194a6a072426e0ea5f2407b56e8e8ef8f  $RUNNER_TEMP/carpet.zip" | sha256sum -c -
+          python3 - <<'PY'
+          import json, os, zipfile, hashlib, pathlib, re
+          root=pathlib.Path(os.environ["RUNNER_TEMP"])
+          run=json.loads((root/"run.json").read_text())
+          artifact=json.loads((root/"artifact.json").read_text())
+          assert run=={"head_sha":"20a8d65c398a4a45efbb601ef0947fe51e937983","conclusion":"failure","run_attempt":1},run
+          assert artifact["id"]==16476737112 and artifact["workflow_run"]["id"]==48692055671 and not artifact["expired"]
+          with zipfile.ZipFile(root/"carpet.zip") as z:
+              print("RETAINED_FILES",json.dumps({n:{"bytes":len(z.read(n)),"sha256":hashlib.sha256(z.read(n)).hexdigest()} for n in z.namelist() if not n.endswith("/")}))
+              def read(name):
+                  names=[n for n in z.namelist() if n.rsplit("/",1)[-1]==name]
+                  assert len(names)==1,(name,names)
+                  return z.read(names[0]).decode()
+              print("ENDPOINT",read("endpoint-receipt.json"))
+              rows=read("server-receipt.tsv").splitlines()
+              print("SERVER_HEADER",repr(rows[0]))
+              print("SERVER_FOOTER",repr(rows[-1]))
+              print("SERVER_ROW_COUNT",len(rows)-2)
+              for row in rows[1:9]+rows[max(9,len(rows)-9):-1]:
+                  print("SERVER_ROW",row)
+              c=json.loads(read("client-receipt.json"))
+              print("CLIENT_CLOSED",c["closed"],"ROWS",len(c["rows"]))
+              for row in c["rows"]:
+                  if row["command"] and row["command"].startswith("player "):
+                      print("CLIENT_COMMAND",json.dumps(row))
+              log=read("server-console.log")
+              for line in log.splitlines():
+                  if re.search(r'(?i)canopy|FSC2Runner|error|exception|carpet|shutdown|stopping server|BUILD SUCCESSFUL',line) and not re.search(r'(?i)password|token',line):
+                      print("SERVER_LOG",line[:500])
+          PY
