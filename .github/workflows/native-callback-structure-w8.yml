@@ -1,0 +1,74 @@
+name: Pinned transformed Fabric native callback structure W8
+on:
+  push:
+    branches: [diag/nomad-native-callback-structure-w8-20261211]
+    paths: ['.github/workflows/native-callback-structure-w8.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Lock exact protected production and existing test source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 4d5f0039cc11d9525f4ecb789237c751c9ea3b13
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/native-callback-structure-w8.yml
+          test "$(git rev-parse HEAD:src)" = e2bc5b43037748324ef5fa0a7bdca7e19a9f7cea
+          git diff --exit-code HEAD^ HEAD -- src build.gradle gradle.properties settings.gradle gradle
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json,pathlib
+          p=pathlib.Path("src/gametest/resources/fabric.mod.json")
+          d=json.loads(p.read_text())
+          cls="com.branrod.crossednomad.gametest.NamedCrewW11LowerRingRecoveryGameTests"
+          assert cls in d["entrypoints"]["fabric-gametest"]
+          d["entrypoints"]["fabric-gametest"]=[cls]
+          p.write_text(json.dumps(d))
+          PY
+      - name: Export actually transformed native classes in existing physical control
+        env:
+          JAVA_TOOL_OPTIONS: '-Dmixin.debug.export=true'
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace > evidence/physical.log 2>&1
+          grep -E 'NATIVE_REGISTRY_EQUIVALENCE|GAME TESTS COMPLETE|required tests failed' evidence/physical.log || true
+          grep -q 'NATIVE_REGISTRY_EQUIVALENCE' evidence/physical.log
+          for cls in net/minecraft/entity/ai/pathing/PathContext net/minecraft/entity/ai/pathing/LandPathNodeMaker net/fabricmc/fabric/api/registry/LandPathNodeTypesRegistry; do
+            mapfile -t paths < <(find "$GITHUB_WORKSPACE" -type f -path "*/.mixin.out/class/$cls.class")
+            test "${#paths[@]}" -eq 1
+            name="${cls##*/}"
+            javap -p -c -s "${paths[0]}" > "evidence/$name.javap.txt"
+            javap -p -v "${paths[0]}" > "evidence/$name.verbose.txt"
+            sha256sum "${paths[0]}" | tee -a evidence/class-sha256.txt
+          done
+          python3 - <<'PY'
+          import pathlib,re
+          for name in ("PathContext","LandPathNodeMaker","LandPathNodeTypesRegistry"):
+              s=pathlib.Path(f"evidence/{name}.javap.txt").read_text()
+              methods=re.split(r"(?=^  (?:public|private|protected) [^\n]*\([^\n]*\);$)",s,flags=re.M)
+              wanted={"PathContext":(" getNodeType(","onGetNodeType"),"LandPathNodeMaker":(" getCommonNodeType(","handler"),"LandPathNodeTypesRegistry":(" getPathNodeType("," getPathNodeTypeProvider(","crossedNomad$emptyRegistryFastPath")} [name]
+              for method in methods:
+                  if any(x in method.split("\n",1)[0] for x in wanted):
+                      print(method.rstrip())
+          PY
+          git diff --exit-code HEAD -- src/main
+          sha256sum evidence/*.javap.txt
+          echo W8_EXACT_TRANSFORMED_NATIVE_CALLBACK_PROOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: w8-exact-transformed-native-callback-proof
+          path: evidence/
+          retention-days: 7
