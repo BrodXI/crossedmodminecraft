@@ -2448,6 +2448,97 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
         });
     }
 
+    /** Real transformed neighbor hook: reentrant provider mutates the shared cursor,
+     * then native fallback must use that same object and a newly registered provider. */
+    @GameTest(templateName = ARENA, batchId = "w11_native_callback_cursor_identity",
+            tickLimit = 100, required = true)
+    @SuppressWarnings("unchecked")
+    public void nativeNeighborCallbackPreservesReentrantMutableCursor(TestContext c) throws Exception {
+        var outer = c.getAbsolutePos(new BlockPos(8,2,3));
+        var inner = c.getAbsolutePos(new BlockPos(10,2,3));
+        c.setBlockState(new BlockPos(8,2,3), Blocks.SHORT_GRASS);
+        c.setBlockState(new BlockPos(10,2,3), Blocks.GOLD_BLOCK);
+        var world = c.getWorld();
+        var outerState = world.getBlockState(outer);
+        var innerState = world.getBlockState(inner);
+        var runner = c.createMockPlayer(GameMode.SURVIVAL);
+        runner.refreshPositionAndAngles(c.getAbsolute(new Vec3d(13.5,2,3.5)),0,0);
+        runner.setOnGround(true);
+        var mob = spawn(c,new BlockPos(3,2,3),runner);
+        var registry = net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.class;
+        var field = registry.getDeclaredField("NODE_TYPES");
+        field.setAccessible(true);
+        var map = (java.util.Map<net.minecraft.block.Block,
+                net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.PathNodeTypeProvider>)field.get(null);
+        var oldOuter = map.get(Blocks.SHORT_GRASS);
+        var oldInner = map.get(Blocks.GOLD_BLOCK);
+        var trace = new java.util.ArrayList<String>();
+        BlockPos[] cursor = {null};
+        var context = new net.minecraft.entity.ai.pathing.PathContext(world,mob) {
+            @Override public net.minecraft.block.BlockState getBlockState(BlockPos pos) {
+                trace.add(pos.equals(outer) ? "outer-state" : pos.equals(inner) ? "inner-state" : "unexpected-state");
+                return super.getBlockState(pos);
+            }
+            @Override public net.minecraft.world.CollisionView getWorld() {
+                trace.add("world");
+                return super.getWorld();
+            }
+        };
+        try {
+            world.getPathNodeTypeCache().invalidate(inner);
+            net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.registerDynamic(Blocks.GOLD_BLOCK,
+                    (state,view,pos,neighbor)->{
+                        c.assertTrue(neighbor && state==innerState && view==world && pos==cursor[0]
+                                && pos.equals(inner),"nested callback changed state/view/cursor identity");
+                        trace.add("inner-neighbor");
+                        return PathNodeType.DANGER_OTHER;
+                    });
+            net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.registerDynamic(Blocks.SHORT_GRASS,
+                    (state,view,pos,neighbor)->{
+                        c.assertTrue(neighbor && state==outerState && view==world && pos.equals(outer),
+                                "outer callback changed state/view/cursor identity");
+                        cursor[0]=pos;
+                        trace.add("outer-neighbor");
+                        c.assertTrue(context.getNodeType(inner.getX(),inner.getY(),inner.getZ())==PathNodeType.DANGER_OTHER,
+                                "non-null nested override lost");
+                        c.assertTrue(pos.equals(inner),"nested call must mutate the same live cursor");
+                        net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.registerDynamic(Blocks.GOLD_BLOCK,
+                                (nextState,nextView,nextPos,nextNeighbor)->{
+                                    c.assertTrue(!nextNeighbor && nextState==innerState && nextView==world
+                                                    && nextPos==cursor[0] && nextPos.equals(inner),
+                                            "native direct fallback lost mutable cursor or replacement provider");
+                                    trace.add("inner-direct-replacement");
+                                    return PathNodeType.DAMAGE_OTHER;
+                                });
+                        net.fabricmc.fabric.api.registry.LandPathNodeTypesRegistry.register(Blocks.SHORT_GRASS,
+                                (nextState,nextNeighbor)->{
+                                    c.assertTrue(nextState==outerState && nextNeighbor,"replacement static callback mismatch");
+                                    trace.add("outer-static-replacement");
+                                    return PathNodeType.BLOCKED;
+                                });
+                        return null;
+                    });
+            c.assertTrue(context.getNodeType(outer.getX(),outer.getY(),outer.getZ())==PathNodeType.DAMAGE_OTHER,
+                    "null neighbor must fall through original native cache with mutated cursor");
+            c.assertTrue(trace.equals(List.of("outer-state","world","outer-neighbor",
+                    "inner-state","world","inner-neighbor","inner-direct-replacement")),
+                    "native callback count/order changed: "+trace);
+            c.assertTrue(context.getNodeType(outer.getX(),outer.getY(),outer.getZ())==PathNodeType.BLOCKED
+                    &&cursor[0].equals(outer),"live replacement or mutable cursor reset lost");
+            c.assertTrue(trace.equals(List.of("outer-state","world","outer-neighbor",
+                    "inner-state","world","inner-neighbor","inner-direct-replacement",
+                    "outer-state","world","outer-static-replacement")),"replacement callback order changed: "+trace);
+            CrossedNomad.LOGGER.info("W8_NATIVE_CALLBACK_CURSOR_EQUIVALENCE trace={}",trace);
+        } finally {
+            if(oldOuter==null)map.remove(Blocks.SHORT_GRASS);else map.put(Blocks.SHORT_GRASS,oldOuter);
+            if(oldInner==null)map.remove(Blocks.GOLD_BLOCK);else map.put(Blocks.GOLD_BLOCK,oldInner);
+            world.getPathNodeTypeCache().invalidate(inner);
+            world.getPathNodeTypeCache().invalidate(outer);
+            mob.discard();runner.discard();
+        }
+        c.complete();
+    }
+
     private static String lowerCobble(TestContext c) {
         var supports = new java.util.ArrayList<BlockPos>();
         for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) {

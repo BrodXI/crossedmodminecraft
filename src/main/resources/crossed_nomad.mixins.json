@@ -2,11 +2,13 @@
 	"required": true,
 	"package": "com.branrod.crossednomad.mixin",
 	"compatibilityLevel": "JAVA_21",
+	"plugin": "com.branrod.crossednomad.util.NativePathContextCallbackPlugin",
 	"mixins": [
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
 		"FabricLandPathRegistryLookupMixin",
 		"MoveControlAccessor",
+		"NativePathContextCallbackMixin",
 		"ServerWorldParkourTerrainRevisionMixin",
 		"VillagerEntityMixin"
 	],
