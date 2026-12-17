@@ -815,7 +815,54 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		BlockPos projected = BlockPos.ofFloored(
 				this.getX() + dx * probe, this.getY(), this.getZ() + dz * probe);
 		if (projected.getX() == current.getX() && projected.getZ() == current.getZ()) {
-			return false;
+			// A grounded body can still touch a neighboring block after its
+			// center is over air. A same-cell shove only needs a fresh check if
+			// the projection vacates a column the body currently straddles.
+			Box body = this.getBoundingBox();
+			double sx = dx * probe;
+			double sz = dz * probe;
+			int x = current.getX();
+			int z = current.getZ();
+			if (!(body.minX < x && body.minX + sx >= x
+					|| body.maxX > x + 1 && body.maxX + sx <= x + 1
+					|| body.minZ < z && body.minZ + sz >= z
+					|| body.maxZ > z + 1 && body.maxZ + sz <= z + 1)) {
+				return false;
+			}
+			// The stepping block can be stale after a live edit. Probe the actual
+			// feet plane (including half slabs), not the integer cell below it.
+			BlockPos under = BlockPos.ofFloored(this.getX(), body.minY - 1.0E-6D, this.getZ());
+			if (!world.isChunkLoaded(new ChunkPos(under).toLong())) {
+				return true;
+			}
+			BlockState center = world.getBlockState(under);
+			if (CrossedTerrainGeometry.isHazardous(center)) {
+				return true;
+			}
+			if (Math.abs(body.minY - (under.getY() + 1.0D)) < 1.0E-6D && center.isFullCube(world, under)) {
+				return false;
+			}
+			// A far bank can touch the projected box across a gap even though
+			// the first real impulse would drop this body. Require a live contact
+			// shared by both footprints, not just contact at the far endpoint.
+			double minX = body.minX + Math.max(0.0D, sx);
+			double maxX = body.maxX + Math.min(0.0D, sx);
+			double minZ = body.minZ + Math.max(0.0D, sz);
+			double maxZ = body.maxZ + Math.min(0.0D, sz);
+			if (minX >= maxX || minZ >= maxZ) {
+				return true;
+			}
+			Box contact = new Box(minX, body.minY - 1.0E-6D, minZ, maxX, body.minY, maxZ);
+			// Include the block-collision iterator's one-cell padding. A Named
+			// footprint centered in this cell reaches at most one cell either side.
+			for (int cx = (x - 2) >> 4; cx <= (x + 2) >> 4; cx++) {
+				for (int cz = (z - 2) >> 4; cz <= (z + 2) >> 4; cz++) {
+					if (!world.isChunkLoaded(ChunkPos.toLong(cx, cz))) {
+						return true;
+					}
+				}
+			}
+			return !world.getBlockCollisions(this, contact).iterator().hasNext();
 		}
 		BlockPos projectedFloor = projected.down();
 		if (!world.isChunkLoaded(new ChunkPos(projectedFloor).toLong())) {

@@ -2863,13 +2863,22 @@ final class CrossedTerrainActionExecutor {
 					standY,
 					this.mob.getBlockPos().getY(),
 					this.mob.getY())
-					&& squaredHorizontalDistanceToCenter(waypoint) <= 0.36D;
+					&& isDryShoreArrival(squaredHorizontalDistanceToCenter(waypoint),
+							this.mob.getBlockPos(), waypoint, isWaterAtCurrentFeet());
 		}
 		return isWaterWaypointReached(
 				waypoint.getY(),
 				this.mob.getBlockPos().getY(),
 				this.mob.getY(),
 				squaredHorizontalDistanceToCenter(waypoint));
+	}
+
+	// A 0.60 radius overlaps the adjacent water column. Keep steering there,
+	// but preserve a certified shore column even on a waterlogged support.
+	static boolean isDryShoreArrival(
+			double horizontalDistanceSquared, BlockPos actorFeet, BlockPos shore, boolean atWaterSource) {
+		return horizontalDistanceSquared <= 0.36D
+				&& (!atWaterSource || (actorFeet.getX() == shore.getX() && actorFeet.getZ() == shore.getZ()));
 	}
 
 	static boolean isWaterWaypointReached(

@@ -274,6 +274,202 @@ public final class NamedCrewMultiWaterBankObservationGameTests implements Fabric
         }catch(RuntimeException|Error failure){cleanup.run();throw failure;}
     }
 
+    /** Isolated actor at the recorded four-swimmer lip. Separate batches share the fixed ramp. */
+    @GameTest(templateName="crossed_nomad_gametest:large_empty", batchId="named_water_stalled_lip",
+            tickLimit=740, required=true)
+    public void namedRecoversFromObservedWaterSourceLip(TestContext c) {
+        runStandstillBank(c, true, false);
+    }
+
+    @GameTest(templateName="crossed_nomad_gametest:large_empty", batchId="named_water_dry_lip_control",
+            tickLimit=740, required=true)
+    public void namedPursuesFromActuallyDryBank(TestContext c) {
+        runStandstillBank(c, false, false);
+    }
+
+    @GameTest(templateName="crossed_nomad_gametest:large_empty", batchId="named_water_top_slab_control",
+            tickLimit=740, required=true)
+    public void namedLeavesCertifiedWaterloggedTopSlab(TestContext c) {
+        runStandstillBank(c, false, true);
+    }
+
+    private static boolean liveBankCheck(Object executor, String name, BlockPos destination, boolean arrival) {
+        try {
+            var method = arrival
+                    ? executor.getClass().getDeclaredMethod(name,BlockPos.class,boolean.class)
+                    : executor.getClass().getDeclaredMethod(name,BlockPos.class);
+            method.setAccessible(true);
+            return (Boolean)(arrival ? method.invoke(executor,destination,true) : method.invoke(executor,destination));
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("LIP_INVALID live bank check "+name,e);
+        }
+    }
+
+    private void runStandstillBank(TestContext c, boolean lip, boolean slab) {
+        var world=c.getWorld();
+        c.assertTrue(c.getAbsolute(Vec3d.ZERO).squaredDistanceTo(OFFSET)>128*128,
+                "MULTI_WATER_INVALID fixed arena overlaps ordinary tests");
+        var forced=new java.util.ArrayList<ChunkPos>();
+        var actors=new java.util.ArrayList<Actor>();
+        PlayerEntity runner=c.createMockPlayer(GameMode.SURVIVAL);
+        Runnable cleanup=()->{
+            for (Actor a:actors) a.named.discard();
+            runner.discard();
+            for (ChunkPos chunk:forced) world.setChunkForced(chunk.x,chunk.z,false);
+        };
+        try {
+            for(int x=12;x<=13;x++){
+                ChunkPos chunk=new ChunkPos(x,12);
+                if(!world.getForcedChunks().contains(chunk.toLong())){
+                    world.setChunkForced(chunk.x,chunk.z,true); forced.add(chunk);
+                }
+                world.getChunk(chunk.x,chunk.z);
+            }
+            UUID[] actorId={null};
+            boolean[] gate={false};
+            Vec3d start=OFFSET.add(lip?13.994443498873693:14.5,6,8.536386364600475);
+            int[] setup={0},elapsed={0},results={0},active={0},still={0};
+            long[] previousWorld={world.getTime()};
+            boolean[] east={false};
+            double[] runnerTravel={0};
+            c.runAtEveryTick(()->{
+                try {
+                    long now=world.getTime();
+                    if(actors.isEmpty()){
+                        boolean poolReady=world.isChunkLoaded(new ChunkPos(12,12).toLong());
+                        boolean bankReady=world.isChunkLoaded(new ChunkPos(13,12).toLong());
+                        if (!poolReady || !bankReady) {
+                            if(setup[0]==0||setup[0]%20==0) CrossedNomad.LOGGER.info(
+                                    "BANK_LIP_CHUNK_WAIT lip={} setup={} pool={} bank={}",lip,setup[0],poolReady,bankReady);
+                            c.assertTrue(++setup[0]<READY_LIMIT,"LIP_INVALID chunk readiness limit");
+                            return;
+                        }
+                        // Identical broad ramp profile to the existing solitary control.
+                        for(int x=0;x<32;x++) for(int z=0;z<16;z++) for(int y=0;y<16;y++)
+                            world.setBlockState(ORIGIN.add(x,y,z),Blocks.AIR.getDefaultState(),3);
+                        for(int x=1;x<=30;x++) for(int z=1;z<=14;z++){
+                            world.setBlockState(ORIGIN.add(x,1,z),Blocks.STONE.getDefaultState(),3);
+                            int bottom=x<=10?2:x==11?3:x==12?4:x==13?5:6;
+                            for(int y=2;y<=5;y++){
+                                boolean wall=x==1||z==1||z==14;
+                                world.setBlockState(ORIGIN.add(x,y,z),
+                                        (wall||y<bottom?Blocks.STONE:Blocks.WATER).getDefaultState(),3);
+                            }
+                        }
+                        var slabState=Blocks.STONE_SLAB.getDefaultState()
+                                .with(net.minecraft.state.property.Properties.SLAB_TYPE,net.minecraft.block.enums.SlabType.TOP)
+                                .with(net.minecraft.state.property.Properties.WATERLOGGED,true);
+                        if(slab)world.setBlockState(ORIGIN.add(14,5,8),slabState,3);
+                        runner.refreshPositionAndAngles(OFFSET.add(23.87999999999954,6,7.5),0,0);
+                        runner.setInvulnerable(true);
+                        NamedCrewCrossedEntity n=new NamedCrewCrossedEntity(ModEntities.NAMED_CREW_CROSSED,world);
+                        GameTestEntityAccess.restoreDefaultGoals(n);
+                        GameTestEntityAccess.clearTargetGoals(n);
+                        double startX=lip?13.994443498873693:14.5;
+                        n.refreshPositionAndAngles(OFFSET.add(startX,6,8.536386364600475),-90,0);
+                        n.setPersistent();
+                        n.refreshBuildBlockBudget();
+                        n.setTarget(runner);
+                        n.getTraversalGoal().p43EnableGameTestEvents();
+                        Actor a=new Actor(n);
+                        actors.add(a);
+                        c.assertTrue(world.spawnEntity(n),"LIP_INVALID spawn failed");
+                        actorId[0]=n.getUuid();
+                        Vec3d actual=n.getPos();
+                        var destination=ORIGIN.add(14,6,8);
+                        Object executor=read(read(n.getTraversalGoal(),"waterExit"),"executor");
+                        boolean source=(Boolean)call(executor,"isWaterAtCurrentFeet");
+                        boolean supported=fullStoneSupport(n);
+                        double distanceSquared=actual.squaredDistanceTo(Vec3d.ofBottomCenter(destination));
+                        boolean dryStone=world.getBlockState(destination.down()).isOf(Blocks.STONE);
+                        boolean sourceBlock=world.getBlockState(n.getBlockPos().down()).isOf(lip?Blocks.WATER:Blocks.STONE);
+                        boolean atRest=n.getVelocity().lengthSquared()<1e-8;
+                        boolean certified=liveBankCheck(executor,"isLiveStandStaticallySafe",destination,false);
+                        boolean waterWaypoint=liveBankCheck(executor,"isLiveWaterWaypointSafe",destination,false);
+                        boolean validSlab=world.getBlockState(destination.down()).equals(slabState)
+                                && world.getFluidState(destination.down()).isIn(net.minecraft.registry.tag.FluidTags.WATER)
+                                && world.getFluidState(destination).isEmpty()
+                                && n.getBlockPos().equals(destination);
+                        gate[0]=liveBankCheck(executor,"isAtWaterExitWaypoint",destination,true);
+                        String detail="lip="+lip+" slab="+slab+" certified="+certified+" waterWaypoint="+waterWaypoint
+                                +" arrived="+gate[0]+" validSlab="+validSlab+" actor="+actual.subtract(OFFSET)+" feet="+n.getBlockPos()
+                                +" source="+source+" fullStone="+supported+" d2="+distanceSquared
+                                +" dryStone="+dryStone+" sourceBlock="+sourceBlock+" rest="+atRest
+                                +" velocity="+n.getVelocity()+" floor="+world.getBlockState(n.getBlockPos().down())
+                                +" loaded="+world.isChunkLoaded(new ChunkPos(n.getBlockPos()).toLong())
+                                +" inBuildLimit="+world.isInBuildLimit(n.getBlockPos())
+                                +" inBorder="+world.getWorldBorder().contains(n.getBlockPos())+" setup="+setup[0];
+                        CrossedNomad.LOGGER.info("BANK_LIP_START {}",detail);
+                        c.assertTrue(actual.squaredDistanceTo(start)<1e-16 && distanceSquared<=.36 && atRest
+                                && certified && !waterWaypoint && (slab ? source && validSlab && !supported
+                                : source==lip && supported!=lip && dryStone && sourceBlock), "LIP_INVALID "+detail);
+                        previousWorld[0]=now;
+                        return;
+                    }
+                    Actor a=actors.get(0);
+                    NamedCrewCrossedEntity n=a.named;
+                    UUID id=actorId[0];
+                    Object executor=read(read(n.getTraversalGoal(),"waterExit"),"executor");
+                    boolean clock=now-previousWorld[0]==1;
+                    previousWorld[0]=now;
+                    Receipt q=observe(a,runner,world,now,clock,ledger(world).get(id));
+                    var goal=n.getTraversalGoal();
+                    for(var event:goal.p43DrainGameTestEvents()) {
+                        if ("RESULT".equals(event.get("type")) && "WATER_EXIT".equals(event.get("site"))
+                                && "ACTION".equals(event.get("outcome"))) results[0]++;
+                    }
+                    c.assertTrue(n.getUuid().equals(id)&&n.isAlive()&&runner.isAlive()
+                            &&q.step.length()<=1.1 && n.getBuildBlocksAvailable()==a.budget
+                            && !goal.isConstructionActive() && !goal.isBreachActive() && !goal.isOpeningActive()
+                            && !world.getBlockCollisions(n,n.getBoundingBox().contract(.015)).iterator().hasNext(),
+                            "LIP_INVALID identity, collision, position jump or mutation");
+                    if(elapsed[0]==0&&(!q.ticking||!q.live)){
+                        c.assertTrue(++setup[0]<READY_LIMIT,"LIP_INVALID no autonomous pursuit");
+                        return;
+                    }
+                    int t=++elapsed[0];
+                    c.assertTrue(q.ticking&&q.live,"LIP_INVALID actor tick or same target lost");
+                    Vec3d before=runner.getPos();
+                    double x=before.x-OFFSET.x;
+                    if(x>=28.5)east[0]=false;
+                    if(x<=20)east[0]=true;
+                    runner.move(MovementType.SELF,new Vec3d(east[0]?.32:-.22,-.08,0));
+                    Vec3d step=runner.getPos().subtract(before);
+                    c.assertTrue(step.length()<=1.1 && runner.isOnGround()
+                            && world.getFluidState(runner.getBlockPos()).isEmpty(),"LIP_INVALID runner");
+                    runnerTravel[0]+=Math.hypot(step.x,step.z);
+                    if(q.exit)active[0]++;
+                    if(q.ground&&!q.wet&&!q.swim&&!q.support&&q.position.distanceTo(start)<.01)still[0]++;
+                    if(q.support) {
+                        if(a.groundedAt<0)a.groundedAt=t;
+                        if(!q.exit&&a.settledAt<0)a.settledAt=t;
+                        if(a.settledAt>=0 && q.position.x-OFFSET.x>=16 && a.passageAt<0)a.passageAt=t;
+                        if(a.settledAt>=0 && q.nativePath && a.nativeAt<0)a.nativeAt=t;
+                    }
+                    if(a.settledAt>=0&&q.wet)a.rewet++;
+                    if(t<=12||t%50==0)CrossedNomad.LOGGER.info(
+                            "BANK_LIP_TICK lip={} t={} pos={} waterSource={} grounded={} support={} exit={} claim={} actionResults={} probes={} request={} invalidAt={}",
+                            lip,t,q.position.subtract(OFFSET),call(executor,"isWaterAtCurrentFeet"),
+                            q.ground,q.support,q.exit,q.claim,results[0],q.probeCount,q.request,q.invalidAt);
+                    if(t==PHYSICAL_LIMIT){
+                        CrossedNomad.LOGGER.info(
+                                "BANK_LIP_SUMMARY lip={} grounded={} settled={} passed={} native={} rewet={} actionResults={} active={} still={} probes={} runnerTravel={} pos={}",
+                                lip,a.groundedAt,a.settledAt,a.passageAt,a.nativeAt,a.rewet,
+                                results[0],active[0],still[0],q.probeCount,runnerTravel[0],q.position.subtract(OFFSET));
+                        CrossedNomad.LOGGER.info("BANK_GATE_SUMMARY lip={} slab={} arrived={} required={}",
+                                lip,slab,gate[0],!lip);
+                        c.assertTrue(runnerTravel[0]>=10,"LIP_INVALID inadequate target motion");
+                        c.assertTrue(gate[0]!=lip,"BANK_GATE_RED lip="+lip+" slab="+slab+" arrived="+gate[0]);
+                        c.assertTrue(a.groundedAt>=0&&a.settledAt>=a.groundedAt&&a.passageAt>=a.settledAt
+                                &&a.nativeAt>=a.settledAt&&a.rewet==0,
+                                "BANK_LIP_RED lip="+lip+" slab="+slab+" no fully supported dry passage and native continuation");
+                        cleanup.run();c.complete();
+                    }
+                } catch(RuntimeException|Error failure){cleanup.run();throw failure;}
+            });
+        } catch(RuntimeException|Error failure){cleanup.run();throw failure;}
+    }
+
     private static Receipt observe(Actor a,PlayerEntity runner,ServerWorld world,long now,boolean clock,Claim claim){
         var n=a.named;var goal=n.getTraversalGoal();
         var control=(CrossedGroundMoveControl)n.getMoveControl();
