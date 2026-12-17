@@ -12,6 +12,7 @@
       "com.branrod.crossednomad.gametest.VillagePressureGameTests",
       "com.branrod.crossednomad.gametest.VillagerConversionGameTests",
       "com.branrod.crossednomad.gametest.CrossedTraversalGameTests",
+      "com.branrod.crossednomad.gametest.CrossedV3RetargetGameTests",
       "com.branrod.crossednomad.gametest.CrossedTraversalParityGameTests",
       "com.branrod.crossednomad.gametest.RangedV2IntegrationGameTests",
       "com.branrod.crossednomad.gametest.PrePhase6LifecycleGameTests",

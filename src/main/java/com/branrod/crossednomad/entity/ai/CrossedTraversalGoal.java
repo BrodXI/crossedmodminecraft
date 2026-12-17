@@ -149,6 +149,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private int v3JumpClimbRouteStarts;
 	private int v3RouteEdgeIndex;
 	private java.util.UUID v3RouteTargetId;
+	private long v3RouteTargetRevision;
+	private ServerWorld v3RouteWorld;
 	private BlockPos v3RouteTargetStand;
 	/** Phase 4B: a certified *future* player stand distinct from the current target snapshot. */
 	private BlockPos v3RouteInterceptStand;
@@ -156,6 +158,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private long v3RouteExpiresAt;
 	private long v3RouteEdgeStartedAt;
 	private boolean v3RoutePhysicalActionStarted;
+	private boolean v3JumpArmed;
 	private boolean v3OwnedSprint;
 	private int v3RouteStalledTicks;
 	private Vec3d v3RouteLastPosition;
@@ -1728,6 +1731,8 @@ public final class CrossedTraversalGoal extends Goal {
 		if (jumpEdges >= 1L && hasClimb) { this.v3JumpClimbRouteStarts++; }
 		this.v3RouteEdgeIndex = 0;
 		this.v3RouteTargetId = player.getUuid();
+		this.v3RouteTargetRevision = this.mob.getTraversalTargetRevision();
+		this.v3RouteWorld = world;
 		this.v3RouteTargetStand = target;
 		this.v3RouteInterceptStand = planTarget.equals(target) ? null : planTarget;
 		this.v3RouteChosenAt = now;
@@ -1735,6 +1740,7 @@ public final class CrossedTraversalGoal extends Goal {
 				Math.min(300L, (long) Math.ceil(route.ticks() * 2.5D + 35.0D)));
 		this.v3RouteEdgeStartedAt = now;
 		this.v3RoutePhysicalActionStarted = false;
+		this.v3JumpArmed = false;
 		this.v3RouteStalledTicks = 0;
 		this.v3RouteLastPosition = this.mob.getPos();
 		this.arrived = false;
@@ -1746,6 +1752,13 @@ public final class CrossedTraversalGoal extends Goal {
 						route.ticks(), walkTicks, route.expanded(), route.checkedEdges(), this.v3RouteInterceptStand);
 		}
 		return tickV3Route(world, now) ? V3Selection.STARTED : V3Selection.SKIPPED;
+	}
+
+	/** Hard authority only. Same-player motion and visibility remain route-level decisions. */
+	private boolean hasV3TargetAuthority(ServerWorld world, PlayerEntity player, long now) {
+		return world == this.v3RouteWorld && now <= this.v3RouteExpiresAt
+				&& this.mob.getTraversalTargetRevision() == this.v3RouteTargetRevision
+				&& player.getUuid().equals(this.v3RouteTargetId);
 	}
 
 	/** One certified edge at a time: vanilla gravity/collision and existing jump/climb adapters. */
@@ -1773,8 +1786,8 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| !(this.mob.getTarget() instanceof PlayerEntity player)
-				|| !this.mob.isValidLiveTarget(player) || !player.getUuid().equals(this.v3RouteTargetId)
-				|| this.pendingAction != null || now > this.v3RouteExpiresAt || !interceptStillValid) {
+				|| !this.mob.isValidLiveTarget(player) || !hasV3TargetAuthority(world, player, now)
+				|| this.pendingAction != null || !interceptStillValid) {
 			clearV3Route();
 			return false;
 		}
@@ -1900,6 +1913,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.v3RouteEdgeIndex++;
 		this.v3RouteEdgeStartedAt = now;
 		this.v3RoutePhysicalActionStarted = false;
+		this.v3JumpArmed = false;
 		this.v3RouteStalledTicks = 0;
 		this.v3RouteLastPosition = this.mob.getPos();
 	}
@@ -1959,9 +1973,11 @@ public final class CrossedTraversalGoal extends Goal {
 		this.v3Route = null;
 		this.v3RouteEdgeIndex = 0;
 		this.v3RouteTargetId = null;
+		this.v3RouteWorld = null;
 		this.v3RouteTargetStand = null;
 		this.v3RouteInterceptStand = null;
 		this.v3RoutePhysicalActionStarted = false;
+		this.v3JumpArmed = false;
 		this.v3RouteStalledTicks = 0;
 		this.v3RouteLastPosition = null;
 	}
@@ -7071,6 +7087,22 @@ public final class CrossedTraversalGoal extends Goal {
 		boolean autonomous = this.activeParkourAutonomous;
 		boolean runningUp = this.parkourReplay.isRunningUp();
 		long now = world.getTime();
+		// Replay runs before tickV3Route and V3 does not own a legacy parkourRoute.
+		// RUN_UP can cross a fractional step. TAKEOFF may be a grounded heading
+		// adjustment or an already issued jump, even before the first AIRBORNE tick.
+		boolean staleV3 = this.v3RoutePhysicalActionStarted && !hasV3TargetAuthority(world, player, now);
+		if (staleV3 && !this.v3JumpArmed && (runningUp
+				|| this.mob.isOnGround() && this.parkourReplay.phase() == PlayerParkourReplay.Phase.TAKEOFF)) {
+			stopParkourRunUpMotion();
+			this.parkourReplay.reset();
+			this.activeParkourAutonomous = false;
+			this.activeParkourValidationOrigin = null;
+			clearV3Route();
+			resetEscalationEvidence();
+			this.nextProbeAt = 0L;
+			this.arrived = false;
+			return false;
+		}
 		if (autonomous && runningUp) {
 			BlockPos predictedTarget = this.parkourTargetMotion.predict(this.mob.getPos(), now);
 			if (predictedTarget == null) {
@@ -7152,7 +7184,9 @@ public final class CrossedTraversalGoal extends Goal {
 						this.recentlyGainedAt = now;
 					}
 				}
-			if (autonomous) {
+			// A stale flight still lands under live geometry/timeout checks, but
+			// that old hop is not a visit made in pursuit of the replacement player.
+			if (autonomous && !staleV3) {
 				this.lastCompletedAutonomousParkour = link;
 				if (player instanceof PlayerEntity) {
 					BlockPos pursuit = this.parkourTargetMotion.predict(this.mob.getPos(), world.getTime());
@@ -7296,6 +7330,8 @@ public final class CrossedTraversalGoal extends Goal {
 					this.mob.setVelocity(jump.preJumpVelocity());
 				}
 				this.mob.getJumpControl().setActive();
+				// A direct takeoff can arm inside commitAutonomousHop, before it returns.
+				if (this.v3Route != null) { this.v3JumpArmed = true; }
 			}
 			return true;
 		}
