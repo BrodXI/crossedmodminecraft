@@ -68,9 +68,29 @@ The existing cohesion loss still applies. After at least 120 ticks without a lea
 bash gradlew runGameTest -PpursuitBench=fight_flat,fight_hierarchy,assassin_flat,assassin_hierarchy -Pbench.replicas=5
 ```
 
+**Rough ground** (same fight, 5 per row, generated terrain):
+
+| Terrain | Crew | Damage taken | From the leader | Tightest open side | Ticks surrounded |
+| --- | --- | --- | --- | --- | --- |
+| Hills | Old flat crew | 362 | 33% | 211 degrees | 8.2 |
+| Hills | Hierarchy | 478 | 54% | 178 degrees | 40.6 |
+| Forest | Old flat crew | 359 | 46% | 244 degrees | 0 |
+| Forest | Hierarchy | 507 | 55% | 195 degrees | 20.4 |
+
+At least four of the five members got within four blocks of the player in every fight; ranged members often stay further out.
+
+**Server time with several crews** (one player, flat ground, each run alone in a fresh server, 3 runs per row):
+
+| Crews | Old flat crews, mean / 95th percentile | Hierarchy, mean / 95th percentile |
+| --- | --- | --- |
+| 4 (20 Named) | 4.2 / 12.3 ms | 4.5 / 10.7 ms |
+| 8 (40 Named) | 6.2 / 17.7 ms | 5.3 / 14.8 ms |
+
+Differences are within run-to-run noise. This is server time on a cloud machine, not client frame rate.
+
 ## Limits
 
 - The surround is an opening move. Knockback carries the player away from it and the crew then chases from one side again.
 - The scripted player does not dodge, block or retreat. No live client, Prism or multiplayer trial was run, and focus fire was only tested on the decision itself.
 - There is no planned attack order, reserve or swapping out of hurt members.
-- No crowd tick-time comparison was made for this change. A leader does one 32-block crew lookup every 10 ticks.
+- Server time was measured on flat ground only. A leader does one 32-block crew lookup every 10 ticks.

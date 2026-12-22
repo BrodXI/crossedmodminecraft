@@ -6,7 +6,7 @@ Branch `claude/stoic-bell-a721p1`. Every Named crew has a superior leader, follo
 
 - **JUnit:** 643/643. **GameTests:** 414/415 in three shards (133/133, 134/134, 147/148), with the same pre-existing failure as below.
 - **Switch:** `namedCrews.crewHierarchyEnabled=false` restores flat crews. `/crossednomad crew spawn` and `crew info` help local testing.
-- **Not done:** live-client play, multiplayer, crowd tick-time comparison, Prism deployment.
+- **Not done:** live-client play, multiplayer, Prism deployment. Hills, forest and 8-crew server time were checked in the benchmark.
 - **Next:** fight a spawned crew locally and judge the leader's strength and whether the surround reads well.
 
 ## 2026-12-22 - DIRECT PURSUIT STEERING, CLOUD-VALIDATED, NOT DEPLOYED

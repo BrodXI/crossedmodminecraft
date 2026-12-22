@@ -3,8 +3,10 @@ package com.branrod.crossednomad.bench;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 import com.branrod.crossednomad.config.ConfigManager;
@@ -13,6 +15,7 @@ import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.mojang.authlib.GameProfile;
 
 import io.netty.channel.embedded.EmbeddedChannel;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EquipmentSlot;
@@ -37,7 +40,9 @@ import net.minecraft.world.GameMode;
  * <p>A complete crew is spawned the natural way, 22 blocks from a connected Survival player in iron, and
  * nothing is assigned: production goals must notice, close and fight. The player swings a real iron sword
  * at vanilla cadence. Their health is topped up every tick so damage taken can be measured past a death.
- * {@code flat} runs the identical fight with the hierarchy switched off.</p>
+ * A name ending in {@code flat} runs the identical fight with the hierarchy switched off. {@code hills} and
+ * {@code forest} use generated terrain; {@code crews4} and {@code crews8} send that many crews at one player
+ * and should run alone, one replica at a time, when comparing tick times.</p>
  */
 public final class CrewSkirmishBenchmark implements FabricGameTest {
 	private static final String ARENA = "crossed_nomad_gametest:large_empty";
@@ -52,7 +57,9 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 	public Collection<TestFunction> skirmishes() {
 		List<TestFunction> functions = new ArrayList<>();
 		int slot = 0;
-		for (String name : List.of("fight_flat", "fight_hierarchy", "assassin_flat", "assassin_hierarchy")) {
+		for (String name : List.of("fight_flat", "fight_hierarchy", "assassin_flat", "assassin_hierarchy",
+				"hills_flat", "hills_hierarchy", "forest_flat", "forest_hierarchy",
+				"crews4_flat", "crews4_hierarchy", "crews8_flat", "crews8_hierarchy")) {
 			int index = slot++;
 			if (ONLY.isEmpty() || List.of(ONLY.split(",")).contains(name)) {
 				functions.add(new TestFunction("bench_" + name, "bench_" + name, ARENA, TICKS + WARMUP + 20, 0L, true,
@@ -62,7 +69,20 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 		return functions;
 	}
 
+	private static long tickStarted;
+	private static double lastTickMillis;
+	private static boolean timerInstalled;
+
+	private static synchronized void installTimer() {
+		if (!timerInstalled) {
+			timerInstalled = true;
+			ServerTickEvents.START_SERVER_TICK.register(server -> tickStarted = System.nanoTime());
+			ServerTickEvents.END_SERVER_TICK.register(server -> lastTickMillis = (System.nanoTime() - tickStarted) / 1.0e6D);
+		}
+	}
+
 	private static void run(TestContext context, String name, int slot) {
+		installTimer();
 		context.getWorld().getServer().setDifficulty(Difficulty.NORMAL, true);
 		ConfigManager.get().namedCrews.crewHierarchyEnabled = name.endsWith("hierarchy");
 		List<Fight> fights = new ArrayList<>();
@@ -106,13 +126,21 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 		private int openSamples;
 		private double tightest = 360.0D;
 		private int surroundedTicks;
+		private final BenchTerrain terrain;
+		private final Set<UUID> reached = new HashSet<>();
+		private final List<Double> millis = new ArrayList<>();
 
 		Fight(ServerWorld world, String name, int replica, BlockPos origin) {
 			this.world = world;
 			this.name = name;
 			this.replica = replica;
 			this.origin = origin;
-			for (int x = -HALF; x <= HALF; x++) {
+			this.terrain = name.startsWith("hills") ? new BenchTerrain(BenchTerrain.Kind.HILLS, 9000L + replica)
+					: name.startsWith("forest") ? new BenchTerrain(BenchTerrain.Kind.FOREST, 9000L + replica) : null;
+			if (this.terrain != null) {
+				this.terrain.build(world, corner());
+			}
+			for (int x = -HALF; x <= HALF && this.terrain == null; x++) {
 				for (int z = -HALF; z <= HALF; z++) {
 					world.setBlockState(origin.add(x, -1, z), Blocks.STONE.getDefaultState(), 2);
 					for (int y = 0; y < 5 && Math.max(Math.abs(x), Math.abs(z)) == HALF; y++) {
@@ -136,6 +164,19 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 			this.player.setOnGround(true);
 		}
 
+		private BlockPos corner() {
+			return this.origin.add(-40, 0, -BenchTerrain.WIDTH / 2);
+		}
+
+		/** Standing position at an offset from the player's start, on open ground of whatever terrain is used. */
+		private BlockPos stand(int dx, int dz) {
+			if (this.terrain == null) {
+				return this.origin.add(dx, 0, dz);
+			}
+			int[] at = this.terrain.nearestOpen(40 + dx, BenchTerrain.WIDTH / 2 + dz);
+			return corner().add(at[0], this.terrain.top[at[0]][at[1]], at[1]);
+		}
+
 		private void forceChunks(boolean forced) {
 			for (int x = -HALF - 16; x <= HALF + 16; x += 16) {
 				for (int z = -HALF - 16; z <= HALF + 16; z += 16) {
@@ -145,18 +186,26 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 		}
 
 		void spawn() {
-			this.player.networkHandler.requestTeleport(this.origin.getX() + 0.5D, this.origin.getY(), this.origin.getZ() + 0.5D, 0.0F, 0.0F);
+			BlockPos start = stand(0, 0);
+			this.player.networkHandler.requestTeleport(start.getX() + 0.5D, start.getY(), start.getZ() + 0.5D, 0.0F, 0.0F);
 			this.world.getChunkManager().updatePosition(this.player);
-			List<BlockPos> positions = new ArrayList<>();
-			for (int index = 0; index < CREW; index++) {
-				positions.add(this.origin.add(-22 + index / 3, 0, -2 + index % 3 * 2));
+			int crews = this.name.startsWith("crews") ? this.name.charAt(5) - '0' : 1;
+			this.crew = new ArrayList<>();
+			for (int group = 0; group < crews; group++) {
+				List<BlockPos> positions = new ArrayList<>();
+				for (int index = 0; index < CREW; index++) {
+					int across = -2 + index % 3 * 2;
+					positions.add(crews == 1 ? stand(-22 + index / 3, across)
+							: stand((group % 2 == 0 ? -1 : 1) * (20 - index / 3), across + (group / 2 - 1) * 9));
+				}
+				this.crew.addAll(NamedCrewCrossedEntity.spawnCrew(this.world, positions));
 			}
-			this.crew = NamedCrewCrossedEntity.spawnCrew(this.world, positions);
 			this.crew.forEach(Crossed::setPersistent);
 			this.leaderUuid = this.crew.stream().filter(Crossed::isCrewLeader).findFirst().orElseThrow().getUuid();
 		}
 
 		void tick(int tick) {
+			this.millis.add(lastTickMillis);
 			press();
 			this.player.playerTick();
 			float lost = this.player.getMaxHealth() - this.player.getHealth();
@@ -186,6 +235,7 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 				this.succeeded = tick;
 			}
 			List<NamedCrewCrossedEntity> near = alive.stream().filter(member -> member.squaredDistanceTo(this.player) < 16.0D).toList();
+			near.forEach(member -> this.reached.add(member.getUuid()));
 			if (this.contact < 0 && !near.isEmpty()) {
 				this.contact = tick;
 			}
@@ -234,17 +284,24 @@ public final class CrewSkirmishBenchmark implements FabricGameTest {
 			return widest;
 		}
 
+		private double percentile(double share) {
+			List<Double> sorted = this.millis.stream().sorted().toList();
+			return sorted.get((int) Math.min(sorted.size() - 1, sorted.size() * share));
+		}
+
 		void close() {
 			String grades = this.crew.stream().map(member -> member.getCrewRole() + ":" + member.getCrewStrength().label()
 					+ "/" + member.getCrewIntelligence().label()).reduce((a, b) -> a + " " + b).orElse("");
 			long alive = this.crew.stream().filter(member -> member.isAlive() && !member.isRemoved()).count();
 			System.out.printf(Locale.ROOT, "SKIRMISH,%s,%d,noticed=%d,contact=%d,killed=%d,hits=%d,damage=%.1f,leaderHits=%d,"
-					+ "leaderDamage=%.1f,openSide=%.0f,tightest=%.0f,surrounded=%d,crewLeft=%d,leaderDied=%d,succeeded=%d,ticking=%d,%s%n", this.name, this.replica,
+					+ "leaderDamage=%.1f,openSide=%.0f,tightest=%.0f,surrounded=%d,crewLeft=%d,leaderDied=%d,succeeded=%d,reached=%d,mspt=%.2f,p95=%.2f,max=%.1f,%s%n", this.name, this.replica,
 					this.noticed, this.contact, this.killed, this.hits, this.damage, this.leaderHits, this.leaderDamage,
-					this.openSamples == 0 ? 360.0D : this.openSide / this.openSamples, this.tightest, this.surroundedTicks, alive, this.leaderDied, this.succeeded, this.crew.get(0).age, grades);
+					this.openSamples == 0 ? 360.0D : this.openSide / this.openSamples, this.tightest, this.surroundedTicks, alive, this.leaderDied, this.succeeded, this.reached.size(),
+					this.millis.stream().mapToDouble(Double::doubleValue).average().orElse(0.0D), percentile(0.95D), percentile(1.0D), grades);
 			this.crew.forEach(Crossed::discard);
 			this.world.getServer().getPlayerManager().remove(this.player);
 			this.channel.finishAndReleaseAll();
+			if (this.terrain != null) { this.terrain.unforce(this.world, corner()); }
 			forceChunks(false);
 		}
 	}
