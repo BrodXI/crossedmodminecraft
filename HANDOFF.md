@@ -1,5 +1,16 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-22 - DIRECT PURSUIT STEERING FOR NAMED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Branch `claude/stoic-bell-a721p1`. Named now run straight at the player along a certified corridor, or string-pull a complete vanilla path, and time jumps before reaching ledges. Design, before/after table, rejected experiments and limits: `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **JUnit:** 639/639.
+- **GameTests:** 403/404, run as three shards (133/133, 134/134, 136/137). The one failure, `namedcrewfirstlowerhigherpartialgametests.physicalbuiltstandhaslowerfirsthigherpartialandindependentshortuproute`, also fails on the unmodified tree.
+- **RED evidence:** three of the four new `NamedCrewDirectPursuitGameTests` fail on the unmodified tree; the wall case is a guard that already held.
+- **Changed acceptance:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 intercept. Review this.
+- **Not done:** no Prism deployment, live-client acceptance, natural-world trial or real 64-Named server trial. This branch does not contain or supersede the p36/p43 candidates described below.
+- **Next:** play it locally, watching descents, ledges, treetops and dense crowds, before any deployment decision.
+
 ## 2026-11-09 09:23 EST - P43 PRIMITIVE CANDIDATE FULL 481 GREEN, 64-NAMED MATCHED CLIFF BENCHMARK RUNNING
 
 **New verified development gate, NOT a release:** exact-R4c-derived p43 immutable primitive overlay experiment at `build/pursuit43-r4c-primitive-overlays-20261109`, Goal **unchanged p41** SHA `0E2B91199516BDF2CC8AFCA753DE8FD1EE314CAF2D05C99F86DA00614D60F6A9`, changed `CrossedTerrainPlanner.java` SHA `68A496F5E39B1CD00F6F586979C1D660854D8CFAF980F3DD4B4EEF766419B563`, new isolated JUnit overlay test; **265/265 source files matched complete lock** `p43-primitive-source-lock-before-fulljunit-20261109.json` SHA `34C40F154F5B820EDF505262B074524FF79698A3071B952250BF75F20E7A1861`.

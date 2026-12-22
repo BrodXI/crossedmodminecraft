@@ -14,6 +14,8 @@ Planner/service classes decide what action is appropriate, but they do not creat
 
 Complete safe vanilla navigation is the authoritative default. Parkour or terrain modification should not replace a valid complete route merely because another option looks more direct.
 
+Named ground pursuit has one explicit exception: `CrossedPursuitSteering` may run straight at the player, or string-pull a complete vanilla path, but only along a line `CrossedGroundCorridor` has certified against live collision geometry. It never leads on partial paths, during construction, or for 40 ticks after a stall. `CrossedTraversalGoal` still owns MOVE. See `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
 When normal navigation cannot provide a complete safe continuation, the traversal layer may use additional evidence and fallbacks such as:
 
 1. demonstrated player parkour,
