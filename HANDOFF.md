@@ -1,5 +1,14 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-22 - NAMED CREW HIERARCHY, CLOUD-VALIDATED, NOT DEPLOYED
+
+Branch `claude/stoic-bell-a721p1`. Every Named crew has a superior leader, followers with individual strength and intelligence grades, short-lived leader orders, and succession after the leader dies. Design, numbers, evidence and limits: `docs/CREW_HIERARCHY_2026-12-22.md`.
+
+- **JUnit:** 643/643. **GameTests:** 414/415 in three shards (133/133, 134/134, 147/148), with the same pre-existing failure as below.
+- **Switch:** `namedCrews.crewHierarchyEnabled=false` restores flat crews. `/crossednomad crew spawn` and `crew info` help local testing.
+- **Not done:** live-client play, multiplayer, crowd tick-time comparison, Prism deployment.
+- **Next:** fight a spawned crew locally and judge the leader's strength and whether the surround reads well.
+
 ## 2026-12-22 - DIRECT PURSUIT STEERING, CLOUD-VALIDATED, NOT DEPLOYED
 
 Branch `claude/stoic-bell-a721p1`. All Crossed types now run straight at the player along a certified corridor, or string-pull a complete vanilla path, and time jumps before reaching ledges. Design, before/after table, rejected experiments and limits: `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.

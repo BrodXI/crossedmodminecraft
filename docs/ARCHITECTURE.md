@@ -10,6 +10,8 @@ This document records durable architectural constraints. For the latest mileston
 
 Planner/service classes decide what action is appropriate, but they do not create competing movement controllers. Any redesign of MOVE ownership is an explicit architecture change and requires regression coverage.
 
+Named crew leaders issue orders through `CrewCommand`, but orders are not movement. Flank and hold orders only bend or pause a straight approach that `CrossedPursuitSteering` has already certified. See `CREW_HIERARCHY_2026-12-22.md`.
+
 ## Decision hierarchy
 
 Complete safe vanilla navigation is the authoritative default. Parkour or terrain modification should not replace a valid complete route merely because another option looks more direct.

@@ -39,6 +39,16 @@ final class CrossedPursuitSteering {
 	record Command(double x, double z, CrossedGroundCorridor.Result local, double distance, boolean direct,
 			boolean precise) { }
 	private static final double CAREFUL_LEDGE_DISTANCE = 2.2D;
+	/** Inside this gap a member who can swing closes in; one still recovering keeps circling to its side. */
+	private static final double MIN_FLANK_GAP = 3.0D;
+	private static final double MIN_CIRCLING_GAP = 1.2D;
+	private static final double CIRCLING_RADIUS = 2.5D;
+	private static final double HOLD_GAP = 5.0D;
+	private static final double MAX_FLANK_GAP = 16.0D;
+	private static final double FLANK_DONE = Math.toRadians(22.0D);
+	private static final double FLANK_STEP = Math.toRadians(60.0D);
+	/** A quarry opening the gap faster than this is chased, not circled. */
+	private static final double FLANK_FLEE_SPEED = 0.08D;
 
 	private final Crossed mob;
 	private Mode mode = Mode.NONE;
@@ -46,6 +56,12 @@ final class CrossedPursuitSteering {
 	private double aimZ;
 	private boolean leading;
 	private boolean standingTarget;
+	/** Offset from the player that carries this member round to its ordered side. */
+	private double flankX;
+	private double flankZ;
+	private int flankStarts;
+	/** Standing still short of the player on the leader's order while flankers get into place. */
+	private boolean holding;
 	private long nextDirectCheck = Long.MIN_VALUE;
 	private long nextPathCheck = Long.MIN_VALUE;
 	private Path path;
@@ -66,6 +82,7 @@ final class CrossedPursuitSteering {
 		this.mode = Mode.NONE;
 		this.path = null;
 		this.leading = false;
+		clearFlank();
 		this.nextDirectCheck = Long.MIN_VALUE;
 		this.nextPathCheck = Long.MIN_VALUE;
 		this.suspendedUntil = Long.MIN_VALUE;
@@ -76,6 +93,10 @@ final class CrossedPursuitSteering {
 		endDirect(now);
 		this.suspendedUntil = now + SUSPEND_TICKS;
 	}
+
+	boolean isHolding() { return this.mode == Mode.DIRECT && this.holding; }
+
+	int flankStarts() { return this.flankStarts; }
 
 	int interceptStarts() { return this.interceptStarts; }
 
@@ -104,6 +125,8 @@ final class CrossedPursuitSteering {
 			return this.mode == Mode.DIRECT;
 		}
 		CrossedGroundCorridor.Terrain terrain = new CrossedGroundCorridor.WorldTerrain(world);
+		boolean wasFlanking = isFlanking();
+		clearFlank();
 		boolean clear = false;
 		boolean wasLeading = this.mode == Mode.DIRECT && this.leading;
 		if (gap > 3.0D && targetVelocity.horizontalLengthSquared() > 0.0025D) {
@@ -117,6 +140,14 @@ final class CrossedPursuitSteering {
 		if (!clear || holdsHigherGroundInReach(player, targetVelocity)) {
 			return endDirect(now);
 		}
+		if (flank(terrain, player, targetVelocity, gap)) {
+			aim(player, targetVelocity, groundSpeed, false);
+			if (!wasFlanking) { this.flankStarts++; }
+		} else if (gap <= HOLD_GAP && gap >= MIN_FLANK_GAP && this.mob.isHoldingApproach(player)
+				&& openingSpeed(player, targetVelocity, gap) <= FLANK_FLEE_SPEED) {
+			this.holding = true;
+			aim(player, targetVelocity, groundSpeed, false);
+		}
 		if (this.mode != Mode.DIRECT) {
 			this.directStarts++;
 		}
@@ -127,6 +158,51 @@ final class CrossedPursuitSteering {
 		this.path = null;
 		this.nextDirectCheck = now + FULL_CHECK_INTERVAL;
 		return true;
+	}
+
+	/**
+	 * Bends an already certified approach toward the side this member was ordered to take. The detour is
+	 * swept like any other heading; when it is not clear, or the quarry runs, the straight approach stands.
+	 */
+	private boolean flank(CrossedGroundCorridor.Terrain terrain, PlayerEntity player, Vec3d velocity, double gap) {
+		double ordered = this.mob.getCrewApproachBearing(player);
+		if (Double.isNaN(ordered) || gap < (this.mob.isRecoveringFromStrike() ? MIN_CIRCLING_GAP : MIN_FLANK_GAP) || gap > MAX_FLANK_GAP) {
+			return false;
+		}
+		double outX = (this.mob.getX() - player.getX()) / gap;
+		double outZ = (this.mob.getZ() - player.getZ()) / gap;
+		if (openingSpeed(player, velocity, gap) > FLANK_FLEE_SPEED) {
+			return false;
+		}
+		double own = Math.atan2(outZ, outX);
+		double turn = Math.IEEEremainder(ordered - own, Math.PI * 2.0D);
+		if (Math.abs(turn) < FLANK_DONE) {
+			return false;
+		}
+		double bearing = own + Math.max(-FLANK_STEP, Math.min(FLANK_STEP, turn));
+		double radius = Math.max(CIRCLING_RADIUS, gap * 0.85D);
+		double x = Math.cos(bearing) * radius;
+		double z = Math.sin(bearing) * radius;
+		CrossedGroundCorridor.Result detour = sweepWide(terrain, player.getX() + x, player.getZ() + z, MAX_DIRECT_DISTANCE);
+		if (!detour.complete() || Math.abs(detour.endFeet() - player.getY()) > 1.05D) {
+			return false;
+		}
+		this.flankX = x;
+		this.flankZ = z;
+		return true;
+	}
+
+	/** How fast the player is widening the gap to this member, blocks per tick. */
+	private double openingSpeed(PlayerEntity player, Vec3d velocity, double gap) {
+		return (velocity.x * (player.getX() - this.mob.getX()) + velocity.z * (player.getZ() - this.mob.getZ())) / gap;
+	}
+
+	private boolean isFlanking() { return this.flankX != 0.0D || this.flankZ != 0.0D; }
+
+	private void clearFlank() {
+		this.flankX = 0.0D;
+		this.flankZ = 0.0D;
+		this.holding = false;
 	}
 
 	/** Already able to hit a standing player from above: keep the height instead of dropping beside them. */
@@ -163,8 +239,13 @@ final class CrossedPursuitSteering {
 		this.standingTarget = velocity.horizontalLengthSquared() < 0.01D;
 		double ticks = lead ? interceptTicks(player.getX() - this.mob.getX(), player.getZ() - this.mob.getZ(),
 				velocity.x, velocity.z, groundSpeed) : 0.0D;
-		this.aimX = player.getX() + velocity.x * ticks;
-		this.aimZ = player.getZ() + velocity.z * ticks;
+		this.aimX = player.getX() + velocity.x * ticks + this.flankX;
+		this.aimZ = player.getZ() + velocity.z * ticks + this.flankZ;
+		if (this.holding) {
+			// Closer than the stopping distance, so the ordinary controller stands and faces the player.
+			this.aimX = this.mob.getX() + (player.getX() - this.mob.getX()) * 0.02D;
+			this.aimZ = this.mob.getZ() + (player.getZ() - this.mob.getZ()) * 0.02D;
+		}
 	}
 
 	/** First time a pursuer at {@code speed} can meet a target on its present course, bounded. */
@@ -278,7 +359,7 @@ final class CrossedPursuitSteering {
 
 	/** Close above a standing player the run ends in a hit from the ledge, not in a slide off it. */
 	private boolean easesTowardLowerTarget(CrossedGroundCorridor.Result local, double distance) {
-		return this.mode == Mode.DIRECT && !this.leading && distance < CAREFUL_LEDGE_DISTANCE
+		return this.mode == Mode.DIRECT && !this.leading && !isFlanking() && distance < CAREFUL_LEDGE_DISTANCE
 				&& this.standingTarget && this.mob.getY() - local.endFeet() > CrossedGroundCorridor.STEP_HEIGHT;
 	}
 

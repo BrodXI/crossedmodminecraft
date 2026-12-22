@@ -83,7 +83,6 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final long COMPLETED_STEP_CONTINUATION_TICKS = 40L;
 	// Probes fire almost every tick while a player runs. A search that found nothing from this
 	// stand is not repeated until Named moves, the pursuit target shifts, or this window passes.
-	private static final long FAILED_PARKOUR_PLAN_RETRY_TICKS = 10L;
 	private static final long FAILED_V3_EXECUTION_RETRY_TICKS = 10L;
 	private static final double FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED = 4.0D;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
@@ -640,6 +639,7 @@ public final class CrossedTraversalGoal extends Goal {
 							&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
 							&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest)
 					&& !this.arrived && this.pendingAction == null && !this.ownedRangedReposition
+					&& !this.pursuitSteering.isHolding()
 					&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
 					&& (!this.mob.isInAttackRange(player)
 							|| !CrossedNavigationHelper.isReadyForMelee(this.mob, player));
@@ -1130,6 +1130,9 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Straight chases that began by leading a moving player instead of running at where they are. */
 	public int getDirectInterceptStarts() { return this.pursuitSteering.interceptStarts(); }
+
+	/** Approaches bent to one side on a crew leader's surround order. */
+	public int getCrewFlankStarts() { return this.pursuitSteering.flankStarts(); }
 
 	public int getDirectPursuitStarts() { return this.pursuitSteering.directStarts(); }
 
@@ -3309,6 +3312,7 @@ public final class CrossedTraversalGoal extends Goal {
 		AutonomousParkourPlanner.View view = createAutonomousParkourView(world, now, probed);
 		this.autonomousParkourRoutePlans++;
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, currentTarget, now)
+				.withMaxHops(this.mob.getParkourPlanHops())
 				.withRejected(link -> isRejectedAutonomousParkour(link, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
 				.withDemonstratedStands(demonstratedParkourStands(now));
@@ -3567,6 +3571,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		this.autonomousParkourRoutePlans++;
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, pursuitTarget, now)
+				.withMaxHops(this.mob.getParkourPlanHops())
 				.withRejected(link -> isRejectedAutonomousParkour(link, now)
 						|| this.parkourCycleGuard.rejects(link, pursuitTargetId, pursuitTarget, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
@@ -4074,7 +4079,7 @@ public final class CrossedTraversalGoal extends Goal {
 			ServerWorld world, BlockPos launch, BlockPos target, long now, ParkourProbeBounds probed) {
 		this.failedParkourPlanLaunch = launch.toImmutable();
 		this.failedParkourPlanTarget = target.toImmutable();
-		this.failedParkourPlanUntil = now + FAILED_PARKOUR_PLAN_RETRY_TICKS;
+		this.failedParkourPlanUntil = now + this.mob.getParkourReplanTicks();
 		// Stand probes read the floor below; jump arcs and run-up bodies reach about three blocks above.
 		this.failedParkourPlanRegionMin = probed.min().add(-2, -1, -2);
 		this.failedParkourPlanRegionMax = probed.max().add(2, 4, 2);

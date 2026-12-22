@@ -123,6 +123,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	private long huntingPartyInvestigationCopiedExpiryCap = -1L;
 	private boolean huntingPartyInvestigationReached;
 	private boolean huntLeaderStatsApplied;
+	private long nextStrikeAt = Long.MIN_VALUE / 2L;
+	private static final int STRIKE_APPROACH_TICKS = 6;
 	private UUID rememberedPlayerTargetUuid;
 	private long rememberedPlayerTargetRevision;
 	private BlockPos lastKnownTargetPos;
@@ -1151,6 +1153,57 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	protected void onCrewRoleAssigned(CrewRole role) {
 	}
 
+	/** Takes over an existing crew: same markers and authority as a leader, no stats, healing or new weapons. */
+	protected void assumeCommand(UUID crewId) {
+		this.traversalEvidenceRevision++;
+		this.crewId = crewId;
+		this.crewLeaderUuid = this.getUuid();
+		this.crewRole = CrewRole.LEADER;
+		this.crossedRole = CrossedRole.HUNT_LEADER;
+		this.huntingPartyLeaderUuid = this.getUuid();
+		equipHuntLeaderMarker(this.getRandom());
+		onCrewRoleAssigned(this.crewRole);
+	}
+
+	public void noteStrike(long nextStrikeAt) {
+		this.nextStrikeAt = nextStrikeAt;
+	}
+
+	/** Has swung recently enough that repositioning costs no attack. */
+	public boolean isRecoveringFromStrike() {
+		return this.nextStrikeAt - this.getWorld().getTime() > STRIKE_APPROACH_TICKS;
+	}
+
+	/** Ticks between melee swings. */
+	public int getMeleeIntervalTicks() {
+		return 20;
+	}
+
+	/** True while a coordinated attacker should let a crewmate's hit run out before swinging. */
+	public boolean shouldHoldStrike(LivingEntity target) {
+		return false;
+	}
+
+	/** World bearing, in radians around the target, this member was told to close in from; NaN for none. */
+	public double getCrewApproachBearing(LivingEntity target) {
+		return Double.NaN;
+	}
+
+	/** True while this member was told to wait a few steps short of the target for its crewmates. */
+	public boolean isHoldingApproach(LivingEntity target) {
+		return false;
+	}
+
+	/** Longest jump chain this individual plans ahead, within the planner's own hard cap. */
+	public int getParkourPlanHops() {
+		return Integer.MAX_VALUE;
+	}
+
+	/** How long an unchanged failed jump plan is accepted before another look. */
+	public int getParkourReplanTicks() {
+		return 10;
+	}
+
 	public void makeConvertedVillagerCrossed() {
 		for (EquipmentSlot slot : EquipmentSlot.values()) {
 			this.equipStack(slot, ItemStack.EMPTY);
@@ -1435,7 +1488,6 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		applyHuntLeaderStats(extremePressure);
 		equipHuntLeaderGear(random, extremePressure);
 		this.rangedShotsRemaining = 0;
-		// TODO: Future milestone can add special leader replacement after cohesion loss.
 	}
 
 	public boolean isHuntLeader() {
@@ -1456,6 +1508,11 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			resetHuntingObjectiveCreditForIdentityChange();
 		}
 		this.huntingPartyId = huntingPartyId;
+	}
+
+	/** Player this actor's hunting party was sent after, or null. */
+	public UUID getHuntingPartyPlayerTargetUuid() {
+		return this.huntingPartyPlayerTargetUuid;
 	}
 
 	public UUID getHuntingPartyId() {
@@ -1677,7 +1734,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		}
 	}
 
-	private float getRangedInaccuracy() {
+	protected float getRangedInaccuracy() {
 		if (isDedicatedRangedRole()) {
 			return 10.0F;
 		}

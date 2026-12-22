@@ -1,10 +1,13 @@
 package com.branrod.crossednomad.command;
 
-import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.DisturbanceManager;
@@ -17,6 +20,7 @@ import com.branrod.crossednomad.pressure.TraceResidueManager;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -25,7 +29,9 @@ import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.Heightmap;
 
 public final class CrossedNomadCommands {
 	private CrossedNomadCommands() {
@@ -67,6 +73,15 @@ public final class CrossedNomadCommands {
 								.executes(context -> executeHuntCooldown(context.getSource())))
 						.then(CommandManager.literal("clearcooldown")
 								.executes(context -> executeHuntClearCooldown(context.getSource()))))
+				.then(CommandManager.literal("crew")
+						.requires(source -> source.hasPermissionLevel(2))
+						.then(CommandManager.literal("spawn")
+								.executes(context -> executeCrewSpawn(context.getSource(), 5))
+								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 8))
+										.executes(context -> executeCrewSpawn(context.getSource(),
+												IntegerArgumentType.getInteger(context, "size")))))
+						.then(CommandManager.literal("info")
+								.executes(context -> executeCrewInfo(context.getSource()))))
 				.then(CommandManager.literal("raid")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("start")
@@ -130,6 +145,48 @@ public final class CrossedNomadCommands {
 		}
 
 		return 1;
+	}
+
+	/** Puts one full crew on the surface about twenty blocks in front of the player. */
+	private static int executeCrewSpawn(ServerCommandSource source, int size) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		if (!PressureSettings.areDebugHuntCommandsEnabled()) {
+			return commandDisabled(source, "Hunt debug commands");
+		}
+		ServerWorld world = player.getServerWorld();
+		double yaw = Math.toRadians(player.getYaw());
+		double centerX = player.getX() - Math.sin(yaw) * 20.0D;
+		double centerZ = player.getZ() + Math.cos(yaw) * 20.0D;
+		List<BlockPos> positions = new ArrayList<>();
+		for (int index = 0; index < size; index++) {
+			double angle = Math.PI * 2.0D * index / size;
+			positions.add(world.getTopPosition(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, BlockPos.ofFloored(
+					centerX + Math.cos(angle) * 2.5D, player.getY(), centerZ + Math.sin(angle) * 2.5D)));
+		}
+		List<NamedCrewCrossedEntity> crew = NamedCrewCrossedEntity.spawnCrew(world, positions);
+		source.sendFeedback(() -> Text.literal("Spawned a Named crew of " + crew.size()), true);
+		crew.forEach(member -> sendCrewLine(source, member));
+		return crew.size();
+	}
+
+	private static int executeCrewInfo(ServerCommandSource source) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		List<NamedCrewCrossedEntity> crew = player.getServerWorld().getEntitiesByClass(NamedCrewCrossedEntity.class,
+				player.getBoundingBox().expand(64.0D), NamedCrewCrossedEntity::isAlive);
+		if (crew.isEmpty()) {
+			source.sendFeedback(() -> Text.literal("No Named Crossed within 64 blocks."), false);
+			return 0;
+		}
+		crew.stream().sorted(Comparator.comparing((NamedCrewCrossedEntity member) -> String.valueOf(member.getCrewId()))
+				.thenComparing(member -> !member.isCrewLeader())).forEach(member -> sendCrewLine(source, member));
+		return crew.size();
+	}
+
+	private static void sendCrewLine(ServerCommandSource source, NamedCrewCrossedEntity member) {
+		String crew = member.getCrewId() == null ? "no crew" : member.getNamedCrewName();
+		source.sendFeedback(() -> Text.literal((member.isCrewLeader() ? "* " : "- ") + crew + " | " + member.getCrewRole()
+				+ " | strength " + member.getCrewStrength().label() + " | intelligence " + member.getCrewIntelligence().label()
+				+ " | health " + format(member.getHealth()) + "/" + format(member.getMaxHealth())), false);
 	}
 
 	private static int executeDebugOn(ServerCommandSource source) throws CommandSyntaxException {

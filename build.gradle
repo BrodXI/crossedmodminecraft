@@ -47,7 +47,7 @@ tasks.named("processGametestResources").configure {
 				return line
 			}
 			filter { line -> line.contains('"fabric-gametest": [') && pursuitBench != null
-					? line + '"com.branrod.crossednomad.bench.PursuitBenchmark"' : line }
+					? line + '"com.branrod.crossednomad.bench.PursuitBenchmark","com.branrod.crossednomad.bench.CrewSkirmishBenchmark"' : line }
 		}
 		doLast {
 			def manifest = new File(destinationDir, "fabric.mod.json")
@@ -60,7 +60,7 @@ def gameTestRunDirectory = layout.buildDirectory.dir("run/gameTest")
 tasks.named("runGameTest").configure {
 	if (pursuitBench != null) {
 		systemProperty "crossed.bench.only", pursuitBench
-		["replicas", "seed", "out", "mob"].each { key ->
+		["replicas", "seed", "out", "mob", "skill"].each { key ->
 			def value = providers.gradleProperty("bench." + key).orNull
 			if (value != null) { systemProperty "crossed.bench." + key, value }
 		}

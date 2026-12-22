@@ -63,8 +63,10 @@ public final class CrossedTraversalMeleeGoal extends Goal {
 		}
 		this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
 		long now = this.mob.getWorld().getTime();
-		if (now >= this.nextAttackAt && CrossedNavigationHelper.isReadyForMelee(this.mob, target)) {
-			this.nextAttackAt = now + 20L;
+		if (now >= this.nextAttackAt && CrossedNavigationHelper.isReadyForMelee(this.mob, target)
+				&& !this.mob.shouldHoldStrike(target)) {
+			this.nextAttackAt = now + this.mob.getMeleeIntervalTicks();
+			this.mob.noteStrike(this.nextAttackAt);
 			this.mob.swingHand(Hand.MAIN_HAND);
 			this.mob.tryAttack(target);
 		}

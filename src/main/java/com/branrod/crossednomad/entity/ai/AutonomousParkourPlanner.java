@@ -104,7 +104,7 @@ final class AutonomousParkourPlanner {
 		List<Node> routes = new ArrayList<>();
 		List<Node> layer = search.expand(root, MAX_FIRST_HOP_CHECKS);
 		routes.addAll(layer);
-		for (int depth = 2; depth <= MAX_ROUTE_HOPS && !layer.isEmpty(); depth++) {
+		for (int depth = 2; depth <= request.maxHops() && !layer.isEmpty(); depth++) {
 			List<Node> next;
 			if (depth == 2) {
 				next = search.expandFirstHopFrontier(layer);
@@ -374,37 +374,45 @@ final class AutonomousParkourPlanner {
 			Predicate<PlayerParkourTrail.Link> rejected,
 			Predicate<PlayerParkourTrail.Link> discouraged,
 			Set<BlockPos> demonstratedStands,
-			boolean sprintJumps) {
+			boolean sprintJumps,
+			int maxHops) {
 		Request {
+			maxHops = Math.max(1, Math.min(MAX_ROUTE_HOPS, maxHops));
 			rejected = rejected == null ? ignored -> false : rejected;
 			discouraged = discouraged == null ? ignored -> false : discouraged;
 			demonstratedStands = demonstratedStands == null ? Set.of() : Set.copyOf(demonstratedStands);
 		}
 
 		static Request of(BlockPos launch, BlockPos target, long now) {
-			return new Request(launch, target, now, null, null, null, false);
+			return new Request(launch, target, now, null, null, null, false, MAX_ROUTE_HOPS);
 		}
 
 		Request withRejected(Predicate<PlayerParkourTrail.Link> value) {
 			return new Request(this.launch, this.target, this.now, value, this.discouraged, this.demonstratedStands,
-					this.sprintJumps);
+					this.sprintJumps, this.maxHops);
 		}
 
 		/** Soft preference: discouraged first hops are used only when no other eligible route exists. */
 		Request withDiscouraged(Predicate<PlayerParkourTrail.Link> value) {
 			return new Request(this.launch, this.target, this.now, this.rejected, value, this.demonstratedStands,
-					this.sprintJumps);
+					this.sprintJumps, this.maxHops);
 		}
 
 		Request withDemonstratedStands(Set<BlockPos> value) {
 			return new Request(this.launch, this.target, this.now, this.rejected, this.discouraged, value,
-					this.sprintJumps);
+					this.sprintJumps, this.maxHops);
 		}
 
 		/** Also consider SPRINT-band hops, which only an extended run-up may take. */
 		Request withSprintJumps() {
 			return new Request(this.launch, this.target, this.now, this.rejected, this.discouraged,
-					this.demonstratedStands, true);
+					this.demonstratedStands, true, this.maxHops);
+		}
+
+		/** Plans no further ahead than this; never beyond {@link #MAX_ROUTE_HOPS}. */
+		Request withMaxHops(int value) {
+			return new Request(this.launch, this.target, this.now, this.rejected, this.discouraged,
+					this.demonstratedStands, this.sprintJumps, value);
 		}
 	}
 

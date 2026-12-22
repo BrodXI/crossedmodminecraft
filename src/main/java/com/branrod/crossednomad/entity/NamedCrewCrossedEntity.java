@@ -10,15 +10,20 @@ import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
+import net.minecraft.entity.attribute.EntityAttributeModifier;
 import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.item.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
 import net.minecraft.world.ServerWorldAccess;
@@ -34,14 +39,26 @@ public class NamedCrewCrossedEntity extends Crossed {
 			CrewRole.BREACHER
 	};
 
+	private static final Identifier STRENGTH_HEALTH_ID = Identifier.of("crossed_nomad", "crew_strength_health");
+	private static final Identifier STRENGTH_DAMAGE_ID = Identifier.of("crossed_nomad", "crew_strength_damage");
+	private static final double BASE_MOVEMENT_SPEED = 0.30D;
+	/** Vanilla ignores an equal hit while a victim's regeneration timer is above this. */
+	private static final int HIT_IMMUNITY_TICKS = 10;
+
 	private boolean crewRoleLoadoutApplied;
+	private CrewSkill crewStrength = CrewSkill.UNRANKED;
+	private CrewSkill crewIntelligence = CrewSkill.UNRANKED;
+	private CrewCommand.Order crewOrder;
+	long nextFocusReviewTick;
+	long holdUntil;
+	long nextHoldTick;
 
 	public NamedCrewCrossedEntity(EntityType<? extends Crossed> entityType, World world) {
 		super(entityType, world, 16);
 	}
 
 	public static DefaultAttributeContainer.Builder createAttributes() {
-		return createCrossedAttributes(32.0D, 7.0D, 0.30D, 6.0D, 48.0D);
+		return createCrossedAttributes(32.0D, 7.0D, BASE_MOVEMENT_SPEED, 6.0D, 48.0D);
 	}
 
 	@Override
@@ -79,6 +96,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 			crewData.setLeader(this.getUuid());
 		} else {
 			assignCrewRole(crewData.crewId(), crewData.leaderUuid(), crewData.nextMemberRole());
+			rollCrewSkills(this.getRandom());
 		}
 
 		crewData.incrementMembers();
@@ -87,14 +105,209 @@ public class NamedCrewCrossedEntity extends Crossed {
 
 	@Override
 	protected double getMeleeSpeed() {
-		return this.getCrewRole() == CrewRole.RANGED ? 1.02D : 1.16D;
+		return crewPursuitSpeed(this.getCrewRole() == CrewRole.RANGED ? 1.02D : 1.16D);
 	}
 
 	@Override
 	protected double getOpenGroundSprintPursuitSpeed() {
 		// Both Named roles can pace a sustained sprint, while RANGED stays slightly
 		// more measured than the other crew roles.
-		return this.getCrewRole() == CrewRole.RANGED ? 1.25D : 1.27D;
+		return crewPursuitSpeed(this.getCrewRole() == CrewRole.RANGED ? 1.25D : 1.27D);
+	}
+
+	/**
+	 * Ranked followers give up a little pace so the leader stays the best pursuer. A scout keeps its
+	 * faster legs for travelling, but in a chase no follower outruns the leader.
+	 */
+	private double crewPursuitSpeed(double speed) {
+		if (!this.crewIntelligence.isRanked() || this.isCrewLeader()) {
+			return speed;
+		}
+		double legs = this.getAttributeBaseValue(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+		double leaderSpeed = legs > BASE_MOVEMENT_SPEED ? speed * BASE_MOVEMENT_SPEED / legs : speed;
+		return leaderSpeed * (this.getCrewRole() == CrewRole.SCOUT
+				? CrewSkill.VETERAN.pursuitFactor() : this.crewIntelligence.pursuitFactor());
+	}
+
+	public CrewSkill getCrewStrength() {
+		return this.crewStrength;
+	}
+
+	public CrewSkill getCrewIntelligence() {
+		return this.crewIntelligence;
+	}
+
+	/** Sets both grades. Safe to repeat: the strength modifiers replace, never stack. */
+	public void setCrewSkills(CrewSkill strength, CrewSkill intelligence) {
+		float healthShare = this.getHealth() / this.getMaxHealth();
+		this.crewStrength = strength;
+		this.crewIntelligence = intelligence;
+		applyStrength(EntityAttributes.GENERIC_MAX_HEALTH, STRENGTH_HEALTH_ID, strength.healthFactor());
+		applyStrength(EntityAttributes.GENERIC_ATTACK_DAMAGE, STRENGTH_DAMAGE_ID, strength.damageFactor());
+		if (this.isAlive()) {
+			this.setHealth(this.getMaxHealth() * healthShare);
+		}
+	}
+
+	private void applyStrength(net.minecraft.registry.entry.RegistryEntry<net.minecraft.entity.attribute.EntityAttribute> attribute,
+			Identifier id, double factor) {
+		EntityAttributeInstance instance = this.getAttributeInstance(attribute);
+		if (instance == null) {
+			return;
+		}
+		instance.removeModifier(id);
+		if (factor != 1.0D) {
+			instance.addPersistentModifier(new EntityAttributeModifier(
+					id, factor - 1.0D, EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE));
+		}
+	}
+
+	private void rollCrewSkills(Random random) {
+		if (!PressureSettings.isCrewHierarchyEnabled()) {
+			return;
+		}
+		CrewRole role = this.getCrewRole();
+		CrewSkill strength = CrewSkill.roll(random, role == CrewRole.BREACHER || role == CrewRole.GUARD);
+		CrewSkill intelligence = CrewSkill.roll(random, role == CrewRole.SCOUT || role == CrewRole.RANGED);
+		if (role == CrewRole.SCOUT && !intelligence.tactical()) {
+			// The first follower is always sharp enough to carry out orders, so no crew is leader plus rabble.
+			intelligence = CrewSkill.REGULAR;
+		}
+		setCrewSkills(strength, intelligence);
+	}
+
+	@Override
+	public int getMeleeIntervalTicks() {
+		return this.crewStrength.attackIntervalTicks();
+	}
+
+	@Override
+	public int getParkourPlanHops() {
+		return this.crewIntelligence.parkourHops();
+	}
+
+	@Override
+	public int getParkourReplanTicks() {
+		return this.crewIntelligence.parkourReplanTicks();
+	}
+
+	@Override
+	public int getRangedAttackCooldownTicks() {
+		return (int) Math.round(super.getRangedAttackCooldownTicks() * this.crewIntelligence.rangedFactor());
+	}
+
+	@Override
+	protected float getRangedInaccuracy() {
+		return (float) (super.getRangedInaccuracy() * this.crewIntelligence.rangedFactor());
+	}
+
+	@Override
+	protected void mobTick() {
+		super.mobTick();
+		if (this.isCrewLeader() && this.getWorld() instanceof ServerWorld world
+				&& (world.getTime() + this.getId()) % CrewCommand.ORDER_INTERVAL_TICKS == 0L
+				&& PressureSettings.isCrewHierarchyEnabled() && !this.hasChaoticOrBrokenCohesion()) {
+			CrewCommand.issue(this, world);
+		}
+	}
+
+	@Override
+	public boolean damage(DamageSource source, float amount) {
+		boolean hurt = super.damage(source, amount);
+		if (hurt && this.isAlive() && this.isCrewLeader() && this.getWorld() instanceof ServerWorld world
+				&& source.getAttacker() instanceof LivingEntity attacker && !(attacker instanceof Crossed)
+				&& PressureSettings.isCrewHierarchyEnabled() && !this.hasChaoticOrBrokenCohesion()) {
+			CrewCommand.rally(this, attacker, world);
+		}
+		return hurt;
+	}
+
+	void receiveOrder(CrewCommand.Order order) {
+		this.crewOrder = order;
+	}
+
+	private boolean isUnderOrdersAgainst(LivingEntity target) {
+		return this.crewOrder != null && target != null && this.getWorld().getTime() <= this.crewOrder.until()
+				&& target.getUuid().equals(this.crewOrder.targetUuid());
+	}
+
+	@Override
+	public double getCrewApproachBearing(LivingEntity target) {
+		return isUnderOrdersAgainst(target) ? this.crewOrder.approachBearing() : Double.NaN;
+	}
+
+	@Override
+	public boolean isHoldingApproach(LivingEntity target) {
+		return isUnderOrdersAgainst(target) && this.crewOrder.hold() && this.hurtTime == 0;
+	}
+
+	/** A coordinated crew takes turns: nobody wastes a swing on a victim still shrugging off the last hit. */
+	@Override
+	public boolean shouldHoldStrike(LivingEntity target) {
+		return isUnderOrdersAgainst(target) && target.timeUntilRegen > HIT_IMMUNITY_TICKS;
+	}
+
+	/**
+	 * After a crew leader's confirmed death, hands command to the most capable survivor. They step up to
+	 * veteran grade but never become a second full leader, so killing the original still weakens the crew.
+	 */
+	public static NamedCrewCrossedEntity promoteSuccessor(UUID fallenLeader, List<? extends Crossed> group) {
+		if (!PressureSettings.isCrewHierarchyEnabled() || fallenLeader == null) {
+			return null;
+		}
+		List<NamedCrewCrossedEntity> survivors = new ArrayList<>();
+		for (Crossed member : group) {
+			if (member instanceof NamedCrewCrossedEntity named && named.isAlive() && named.getCrewId() != null
+					&& fallenLeader.equals(named.getCrewLeaderUuid())) {
+				survivors.add(named);
+			}
+		}
+		NamedCrewCrossedEntity successor = CrewCommand.chooseSuccessor(survivors);
+		if (successor == null) {
+			return null;
+		}
+		boolean ranged = successor.isDedicatedRangedRole();
+		successor.crewRoleLoadoutApplied = true;
+		successor.setCrewSkills(stepUp(successor.crewStrength), stepUp(successor.crewIntelligence));
+		successor.assumeCommand(successor.getCrewId());
+		if (ranged) {
+			successor.equipStack(EquipmentSlot.MAINHAND, damagedStack(Items.IRON_SWORD, successor.getRandom()));
+		}
+		for (Crossed member : group) {
+			if (member == successor) {
+				continue;
+			}
+			if (member instanceof NamedCrewCrossedEntity named && survivors.contains(named)) {
+				named.crewRoleLoadoutApplied = true;
+				named.assignCrewRole(successor.getCrewId(), successor.getUuid(), named.getCrewRole());
+			}
+			if (fallenLeader.equals(member.getHuntingPartyLeaderUuid())) {
+				member.setHuntingPartyLeader(successor);
+			}
+		}
+		return successor;
+	}
+
+	private static CrewSkill stepUp(CrewSkill skill) {
+		return skill.isRanked() && skill.compareTo(CrewSkill.VETERAN) < 0 ? CrewSkill.VETERAN : skill;
+	}
+
+	/** Spawns one complete crew the way natural generation does; used by the test command. */
+	public static List<NamedCrewCrossedEntity> spawnCrew(ServerWorld world, List<BlockPos> positions) {
+		List<NamedCrewCrossedEntity> crew = new ArrayList<>();
+		EntityData data = new NamedCrewSpawnData(UUID.randomUUID());
+		for (BlockPos position : positions) {
+			NamedCrewCrossedEntity member = com.branrod.crossednomad.registry.ModEntities.NAMED_CREW_CROSSED.create(world);
+			if (member == null) {
+				continue;
+			}
+			member.refreshPositionAndAngles(position, world.getRandom().nextFloat() * 360.0F, 0.0F);
+			data = member.initialize(world, world.getLocalDifficulty(position), SpawnReason.COMMAND, data);
+			if (world.spawnEntity(member)) {
+				crew.add(member);
+			}
+		}
+		return crew;
 	}
 
 	@Override
@@ -126,12 +339,12 @@ public class NamedCrewCrossedEntity extends Crossed {
 
 	@Override
 	protected int getMinLastKnownSearchTicks() {
-		return 1200;
+		return (int) Math.round(1200 * this.crewIntelligence.searchFactor());
 	}
 
 	@Override
 	protected int getMaxLastKnownSearchTicks() {
-		return 2400;
+		return (int) Math.round(2400 * this.crewIntelligence.searchFactor());
 	}
 
 	@Override
@@ -284,6 +497,9 @@ public class NamedCrewCrossedEntity extends Crossed {
 			applyCrewRoleLoadout(role, this.getRandom());
 			this.crewRoleLoadoutApplied = true;
 		}
+		if (this.isCrewLeader() && !this.crewStrength.isRanked() && PressureSettings.isCrewHierarchyEnabled()) {
+			setCrewSkills(CrewSkill.LEADER, CrewSkill.LEADER);
+		}
 		refreshNamedCrewIdentity();
 	}
 
@@ -312,8 +528,25 @@ public class NamedCrewCrossedEntity extends Crossed {
 	}
 
 	@Override
+	public void writeCustomDataToNbt(NbtCompound nbt) {
+		super.writeCustomDataToNbt(nbt);
+		nbt.putString("CrewStrength", this.crewStrength.name());
+		nbt.putString("CrewIntelligence", this.crewIntelligence.name());
+		nbt.putBoolean("CrewRoleLoadoutApplied", this.crewRoleLoadoutApplied);
+	}
+
+	@Override
 	public void readCustomDataFromNbt(NbtCompound nbt) {
 		super.readCustomDataFromNbt(nbt);
+		// Saves from before crew grades: a member with a crew already received its one role loadout.
+		this.crewRoleLoadoutApplied = nbt.contains("CrewRoleLoadoutApplied")
+				? nbt.getBoolean("CrewRoleLoadoutApplied") : this.getCrewId() != null;
+		// The matching attribute modifiers were restored with the vanilla attributes above.
+		this.crewStrength = CrewSkill.read(nbt.getString("CrewStrength"));
+		this.crewIntelligence = CrewSkill.read(nbt.getString("CrewIntelligence"));
+		if (this.isCrewLeader() && !this.crewStrength.isRanked() && PressureSettings.isCrewHierarchyEnabled()) {
+			setCrewSkills(CrewSkill.LEADER, CrewSkill.LEADER);
+		}
 		refreshNamedCrewIdentity();
 	}
 
@@ -394,6 +627,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 			}
 
 			member.assignCrewRole(crewId, crewLeader.getUuid(), roleAt(roleIndex));
+			member.rollCrewSkills(random);
 			roleIndex++;
 		}
 	}

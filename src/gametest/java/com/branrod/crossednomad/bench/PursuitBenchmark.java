@@ -12,7 +12,9 @@ import java.util.Locale;
 import java.util.Random;
 
 import com.branrod.crossednomad.entity.CrewRole;
+import com.branrod.crossednomad.entity.CrewSkill;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
@@ -50,6 +52,9 @@ public final class PursuitBenchmark implements FabricGameTest {
 	static final double SPRINT_JUMP = 0.3558D;
 	/** Entity id path of the pursuer: scattered_crossed, pack_crossed, hunter_crossed or named_crew_crossed. */
 	private static final String MOB = System.getProperty("crossed.bench.mob", "named_crew_crossed");
+
+	/** Optional crew grade for a Named pursuer: LEADER, VETERAN, REGULAR or RECRUIT. */
+	private static final String SKILL = System.getProperty("crossed.bench.skill", "");
 
 	private static long tickStarted;
 	private static double lastTickMillis;
@@ -175,6 +180,13 @@ public final class PursuitBenchmark implements FabricGameTest {
 				GameTestEntityAccess.restoreDefaultGoals(mob);
 				GameTestEntityAccess.clearTargetGoals(mob);
 				mob.assignCrewRole(java.util.UUID.nameUUIDFromBytes(("bench" + this.seed).getBytes()), null, CrewRole.NORMAL);
+				if (!SKILL.isEmpty() && mob instanceof NamedCrewCrossedEntity named) {
+					if (SKILL.equals("LEADER")) {
+						named.makeCrewLeader(java.util.UUID.randomUUID());
+					} else {
+						named.setCrewSkills(CrewSkill.valueOf(SKILL), CrewSkill.valueOf(SKILL));
+					}
+				}
 				mob.setPersistent();
 				mob.setOnGround(true);
 				mob.refreshBuildBlockBudget();

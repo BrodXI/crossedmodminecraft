@@ -346,6 +346,7 @@ public final class CrossedNomadConfig {
 		public boolean namedCrewsEnabled = true;
 		public boolean crewRolesEnabled = true;
 		public boolean crewLeaderEnabled = true;
+		public boolean crewHierarchyEnabled = true;
 		public boolean rangedCrossedEnabled = true;
 		public boolean rangedAmmoLimitEnabled = true;
 		public boolean leaderRangedSupportEnabled = false;
