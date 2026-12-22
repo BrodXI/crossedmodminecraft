@@ -1,0 +1,172 @@
+package com.branrod.crossednomad.gametest;
+
+import java.util.function.IntUnaryOperator;
+
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.registry.ModEntities;
+
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.LeavesBlock;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameMode;
+
+/**
+ * Ground chases at real player speeds. The walker, descent and ascent cases failed while pursuit only
+ * followed block waypoints; the wall case is a guard that already held.
+ */
+public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
+	private static final String ARENA = "crossed_nomad_gametest:large_empty";
+	private static final ChunkTicketType<ChunkPos> TICKET =
+			ChunkTicketType.create("crossed_direct_pursuit", java.util.Comparator.comparingLong(ChunkPos::toLong), 600);
+	/** Vanilla player walking speed, blocks per tick. */
+	private static final double WALK = 0.2158D;
+	private static final int LANE = 7;
+
+	/** The path ended a block behind a moving player and then idled until the next probe: never a catch. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_walker", tickLimit = 130, required = true)
+	public void runsDownAPlayerWalkingAwayOnFlatGround(TestContext context) {
+		lane(context, x -> 2, false);
+		PlayerEntity player = player(context, 7.5D, 2);
+		NamedCrewCrossedEntity named = named(context, 2.5D, 2, player);
+		context.runAtEveryTick(() -> {
+			double x = Math.min(29.5D, 7.5D + WALK * context.getTick());
+			player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(x, 2.0D, LANE + 0.5D)), -90.0F, 0.0F);
+			player.setOnGround(true);
+			double gap = x - context.getRelative(named.getPos()).x;
+			if (gap <= 2.0D && x < 29.0D) {
+				finish(context, named, player);
+			} else if (x >= 29.0D) {
+				context.throwGameTestException("a walking player was never caught on open ground; gap=" + gap
+						+ " " + named.getTraversalGoal().getDebugSummary());
+			}
+		});
+	}
+
+	/** Mob air control halved the pace at every step, and foliage overhead must not hide the step below. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_descent", tickLimit = 160, required = true)
+	public void keepsRunningDownStepsBeneathFoliage(TestContext context) {
+		lane(context, x -> 12 - Math.max(0, Math.min(8, (x - 6) / 2)), true);
+		PlayerEntity player = player(context, 28.5D, 4);
+		NamedCrewCrossedEntity named = named(context, 2.5D, 12, player);
+		long[] entered = {-1L};
+		int[] takeoffs = {0};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(named.getPos());
+			if (named.getVelocity().y > 0.2D) { takeoffs[0]++; }
+			if (entered[0] < 0L && at.x >= 7.0D) { entered[0] = context.getTick(); }
+			if (at.x >= 23.0D) {
+				double pace = 16.0D / (context.getTick() - entered[0]);
+				context.assertTrue(pace >= 0.225D && takeoffs[0] == 0,
+						"descending pursuit lost its momentum: pace=" + pace + " jumps=" + takeoffs[0]);
+				finish(context, named, player);
+			} else if (context.getTick() == 155L) {
+				context.throwGameTestException("descent stalled at " + at + " " + named.getTraversalGoal().getDebugSummary());
+			}
+		});
+	}
+
+	/** Vanilla jumps only after the body is stopped by the face; a runner jumps before reaching it. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_ascent", tickLimit = 180, required = true)
+	public void jumpsOntoStepsWithoutRunningIntoTheirFaces(TestContext context) {
+		lane(context, x -> 2 + Math.max(0, Math.min(5, (x - 4) / 4)), false);
+		PlayerEntity player = player(context, 28.5D, 7);
+		NamedCrewCrossedEntity named = named(context, 2.5D, 2, player);
+		long[] entered = {-1L};
+		int[] blocked = {0};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(named.getPos());
+			if (entered[0] < 0L && at.x >= 5.0D) { entered[0] = context.getTick(); }
+			if (named.horizontalCollision) { blocked[0]++; }
+			if (at.x >= 25.0D) {
+				double pace = 20.0D / (context.getTick() - entered[0]);
+				context.assertTrue(blocked[0] == 0 && pace >= 0.21D,
+						"uphill pursuit kept hitting ledges: blockedTicks=" + blocked[0] + " pace=" + pace);
+				finish(context, named, player);
+			} else if (context.getTick() == 175L) {
+				context.throwGameTestException("ascent stalled at " + at + " blockedTicks=" + blocked[0]);
+			}
+		});
+	}
+
+	/** A route round a wall is a means, not a rail: no block-to-block zigzag, and straight on once past it. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_wall", tickLimit = 170, required = true)
+	public void takesATightLineRoundAWallThenRunsStraight(TestContext context) {
+		lane(context, x -> 2, false);
+		for (int z = 3; z <= 9; z++) {
+			for (int y = 2; y <= 5; y++) {
+				context.setBlockState(new BlockPos(14, y, z), Blocks.STONE_BRICKS);
+			}
+		}
+		PlayerEntity player = player(context, 26.5D, 2);
+		NamedCrewCrossedEntity named = named(context, 3.5D, 2, player);
+		Vec3d[] previous = {context.getRelative(named.getPos())};
+		double[] travelled = {0.0D};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(named.getPos());
+			travelled[0] += at.subtract(previous[0]).horizontalLength();
+			previous[0] = at;
+			if (at.x >= 24.0D) {
+				// Shortest body path from the start round the wall's end at z=10.3 to the finish is about 21.6.
+				context.assertTrue(travelled[0] <= 22.6D && context.getTick() <= 100L,
+						"detour was not a direct human line: travelled=" + travelled[0] + " ticks=" + context.getTick());
+				finish(context, named, player);
+			} else if (context.getTick() == 165L) {
+				context.throwGameTestException("never got round the wall: " + at);
+			}
+		});
+	}
+
+	/** Lane of solid columns whose standing height is {@code feet}, two blocks either side of the middle. */
+	private static void lane(TestContext context, IntUnaryOperator feet, boolean foliage) {
+		for (int x = 0; x < 32; x++) {
+			for (int z = LANE - 5; z <= LANE + 5; z++) {
+				int height = feet.applyAsInt(x);
+				for (int y = 1; y < 20; y++) {
+					context.setBlockState(new BlockPos(x, y, z), (y < height ? Blocks.STONE : Blocks.AIR).getDefaultState());
+				}
+				if (foliage) {
+					context.setBlockState(new BlockPos(x, height + 3, z),
+							Blocks.OAK_LEAVES.getDefaultState().with(LeavesBlock.PERSISTENT, true));
+				}
+			}
+		}
+		for (int x : new int[] {0, 15, 31}) {
+			ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, LANE)));
+			context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+		}
+	}
+
+	private static PlayerEntity player(TestContext context, double x, int feet) {
+		PlayerEntity player = context.createMockPlayer(GameMode.SURVIVAL);
+		player.setInvulnerable(true);
+		player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(x, feet, LANE + 0.5D)), 0.0F, 0.0F);
+		player.setOnGround(true);
+		return player;
+	}
+
+	private static NamedCrewCrossedEntity named(TestContext context, double x, int feet, PlayerEntity player) {
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos((int) x, feet, LANE));
+		GameTestEntityAccess.restoreDefaultGoals(named);
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.refreshPositionAndAngles(context.getAbsolute(new Vec3d(x, feet, LANE + 0.5D)), -90.0F, 0.0F);
+		named.setOnGround(true);
+		named.setPersistent();
+		named.setTarget(player);
+		return named;
+	}
+
+	private static void finish(TestContext context, NamedCrewCrossedEntity named, PlayerEntity player) {
+		context.assertTrue(named.getTraversalGoal().getConstructionStarts() == 0
+				&& named.getTraversalGoal().getBreachStarts() == 0, "open pursuit must never edit terrain");
+		named.discard();
+		player.discard();
+		context.complete();
+	}
+}

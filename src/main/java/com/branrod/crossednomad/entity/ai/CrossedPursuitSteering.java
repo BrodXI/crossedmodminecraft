@@ -26,8 +26,6 @@ final class CrossedPursuitSteering {
 	private static final int PATH_CHECK_INTERVAL = 3;
 	private static final double MAX_SHORTCUT = 14.0D;
 	private static final int[] LOOKAHEAD = {9, 7, 5, 4, 3, 2, 1};
-	/** Ordinary navigation keeps the end of an incomplete path: that is where exact terrain work begins. */
-	private static final int PARTIAL_TAIL = 4;
 	private static final int SUSPEND_TICKS = 40;
 	private static final int MAX_AIR_TICKS = 24;
 	private static final double MAX_LEAD_TICKS = 18.0D;
@@ -192,7 +190,7 @@ final class CrossedPursuitSteering {
 			}
 		}
 		// A quarry that outruns us is still worth leading by its closing horizon, never further.
-		return Math.min(MAX_LEAD_TICKS, Math.min(ticks, gap / speed));
+		return Math.min(MAX_LEAD_TICKS, Double.isInfinite(ticks) ? gap / speed : ticks);
 	}
 
 	/**
@@ -200,7 +198,8 @@ final class CrossedPursuitSteering {
 	 * certified straight line. The path object keeps vanilla's progress and timeout bookkeeping.
 	 */
 	boolean updatePath(ServerWorld world, Path live, long now) {
-		if (live == null || live.isFinished()) {
+		// An incomplete path is an approach to a jump, climb or build, so its exact cells matter.
+		if (live == null || live.isFinished() || !live.reachesTarget()) {
 			if (this.mode == Mode.PATH) { this.mode = Mode.NONE; }
 			this.path = null;
 			return false;
@@ -209,12 +208,7 @@ final class CrossedPursuitSteering {
 			return this.mode == Mode.PATH && now - this.lastGroundedTick <= MAX_AIR_TICKS;
 		}
 		this.lastGroundedTick = now;
-		int last = live.getLength() - 1 - (live.reachesTarget() ? 0 : PARTIAL_TAIL);
-		if (live.getCurrentNodeIndex() > last) {
-			this.mode = Mode.NONE;
-			this.path = null;
-			return false;
-		}
+		int last = live.getLength() - 1;
 		if (live != this.path || now >= this.nextPathCheck || nearAim()) {
 			this.path = live;
 			this.nextPathCheck = now + PATH_CHECK_INTERVAL;

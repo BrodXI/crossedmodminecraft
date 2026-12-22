@@ -153,6 +153,8 @@ final class BenchTerrain {
 		}
 	}
 
+	private static final int CLEAR_HEIGHT = 64;
+
 	void build(ServerWorld world, BlockPos origin) {
 		forEachChunk(origin, (cx, cz) -> {
 			world.setChunkForced(cx, cz, true);
@@ -164,6 +166,12 @@ final class BenchTerrain {
 		for (int x = 0; x < LENGTH; x++) {
 			for (int z = 0; z < WIDTH; z++) {
 				int feet = this.top[x][z];
+				// The world outlives a run: another seed's hills or walls must not show through.
+				for (int y = 0; y < CLEAR_HEIGHT; y++) {
+					if (!world.getBlockState(set(pos, origin, x, y, z)).isAir()) {
+						world.setBlockState(pos, Blocks.AIR.getDefaultState(), flags);
+					}
+				}
 				if (this.kind == Kind.CANOPY) {
 					world.setBlockState(set(pos, origin, x, 9, z), Blocks.STONE.getDefaultState(), flags);
 				}
