@@ -60,7 +60,7 @@ def gameTestRunDirectory = layout.buildDirectory.dir("run/gameTest")
 tasks.named("runGameTest").configure {
 	if (pursuitBench != null) {
 		systemProperty "crossed.bench.only", pursuitBench
-		["replicas", "seed", "out"].each { key ->
+		["replicas", "seed", "out", "mob"].each { key ->
 			def value = providers.gradleProperty("bench." + key).orNull
 			if (value != null) { systemProperty "crossed.bench." + key, value }
 		}

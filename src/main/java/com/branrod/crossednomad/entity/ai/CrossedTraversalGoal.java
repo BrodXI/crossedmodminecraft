@@ -101,6 +101,7 @@ public final class CrossedTraversalGoal extends Goal {
 	/** True while this goal holds Named's vanilla sprint for one committed sprint-jump replay. */
 	private boolean parkourSprinting;
 	private final PursuitTargetPredictor parkourTargetMotion = new PursuitTargetPredictor();
+	private final PursuitTargetPredictor steeringTargetMotion = new PursuitTargetPredictor();
 	private final ParkourRouteCommitment parkourRoute = new ParkourRouteCommitment();
 	/** Prevents short multi-hop loops that per-search progress scoring cannot see. */
 	private final ParkourCycleGuard parkourCycleGuard = new ParkourCycleGuard();
@@ -1020,8 +1021,7 @@ public final class CrossedTraversalGoal extends Goal {
 	 * Committed jumps, climbs, terrain work, ranged spacing and edge holds keep exclusive control.
 	 */
 	private boolean canSteerPursuit() {
-		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
-				&& this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
+		return this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
 				&& this.objective.target() instanceof PlayerEntity player
 				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
 				&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
@@ -1033,8 +1033,18 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean updateDirectPursuit(ServerWorld world) {
 		long now = world.getTime();
-		return this.pursuitSteering.updateDirect(world, (PlayerEntity) this.objective.target(),
-				this.parkourTargetMotion.velocity(now), steeringGroundSpeed(this.objective.speed()), now);
+		PlayerEntity player = (PlayerEntity) this.objective.target();
+		return this.pursuitSteering.updateDirect(world, player, steeringTargetVelocity(player, now),
+				steeringGroundSpeed(this.objective.speed()), now);
+	}
+
+	/** Named share the witnessed parkour history; the others only need where the player is heading now. */
+	private Vec3d steeringTargetVelocity(PlayerEntity player, long now) {
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW) {
+			return this.parkourTargetMotion.velocity(now);
+		}
+		this.steeringTargetMotion.observe(player.getUuid(), player.getPos(), player.isOnGround(), now);
+		return this.steeringTargetMotion.velocity(now);
 	}
 
 	private double steeringGroundSpeed(double speed) {
@@ -1111,7 +1121,11 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** Speed the steering layer should carry this tick. */
 	double getPursuitSteeringSpeed() {
-		return this.objective == null ? 1.0D : this.objective.speed();
+		if (this.objective == null) { return 1.0D; }
+		double speed = this.objective.speed();
+		return this.pursuitSteering.isDirect() && this.objective.target() instanceof PlayerEntity player
+				&& this.mob.squaredDistanceTo(player) > 9.0D
+				? Math.max(speed, this.mob.getCertifiedCorridorPursuitSpeed(player)) : speed;
 	}
 
 	/** Straight chases that began by leading a moving player instead of running at where they are. */

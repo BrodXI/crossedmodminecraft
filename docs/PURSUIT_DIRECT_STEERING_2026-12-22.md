@@ -1,7 +1,7 @@
 # Direct pursuit steering for Named Crew (2026-12-22)
 
 Status: validated in the cloud with JUnit, GameTests and the pursuit benchmark. **Not deployed and not
-accepted in a live client.** The change applies to `NAMED_CREW_CROSSED` only.
+accepted in a live client.** All four Crossed types use it; see "Second pass" for the non-Named results.
 
 ## What was limiting pursuit
 
@@ -83,7 +83,35 @@ It now accepts either that planner or a direct intercept, because the new layer 
 ## Known limits
 
 - Climbing 1:1 stairs is capped by jump physics at about one block per nine ticks, for players too.
-- A sprinting player outruns Named; the mountain gap closes but the player is not caught.
+- Named catch a sprinting player on flat, hill and forest ground but only sometimes on a long descent.
+- Pack and Scattered have a base speed below a walking player's. Steering cannot close that gap.
 - Treetop pursuit is essentially unchanged.
-- Only Named use the steering layer.
 - Player-like appearance has been checked from recorded trajectories, not in a rendered client.
+
+## Second pass: every Crossed type, and sprinting players
+
+- `CrossedGroundMoveControl` and direct steering now serve all archetypes. Without a certified heading,
+  non-Named types still use the vanilla controller.
+- Steering never plans a drop deeper than the configured safe drop, even for the reckless types.
+- The existing sprint pace (Named and Hunter) now also applies along a certified direct corridor, not only on
+  level open ground. Speed attributes and multipliers are unchanged.
+
+Seed 77000, 4 replicas. The player starts 10 blocks ahead. "Gap" is the mean distance over the last second.
+
+| Chase | Hunter caught | Hunter gap | Pack gap | Named caught | Named gap |
+| --- | --- | --- | --- | --- | --- |
+| flat, walking | 0 -> 0% | 6.1 -> 5.4 | 27.9 -> 27.5 | 100% | 1.1 |
+| flat, sprinting | 0 -> 100% | 2.9 -> 1.3 | 54.6 -> 54.4 | 100 -> 100% | 1.2 -> 1.2 |
+| flat, sprint-jumping | 0 -> 0% | 25.3 -> 25.2 | 68.3 -> 68.5 | 0 -> 0% | 6.6 -> 6.6 |
+| hills, sprinting | 0 -> 100% | 35.1 -> 2.1 | 53.2 -> 44.6 | 100 -> 100% | 1.5 -> 1.3 |
+| forest, sprinting | 0 -> 100% | 22.3 -> 1.6 | 55.4 -> 52.3 | 100 -> 100% | 1.2 -> 1.2 |
+
+"Before" here is the first pass (direct steering for Named only). `mountain_down` for Named went from 0 of 6
+to 2 of 4 caught. Scattered was measured only before the change; its pace was 0.13-0.16 blocks per tick.
+
+Crowds, one run each (dodging player at walking speed). Both arms ran one after the other per type.
+
+| Crowd | Pack caught | Hunter caught | Named caught | Mean tick, Pack / Hunter / Named (ms) |
+| --- | --- | --- | --- | --- |
+| 64, flat | 48 -> 88% | 61 -> 94% | 97 -> 97% | 4.6 -> 4.5 / 5.1 -> 4.9 / 4.4 -> 5.0 |
+| 96, forest | 56 -> 72% | 88 -> 95% | 99 -> 99% | 4.7 -> 6.7 / 6.3 -> 5.9 / 11.9 -> 11.7 |

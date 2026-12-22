@@ -1,14 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
-## 2026-12-22 - DIRECT PURSUIT STEERING FOR NAMED, CLOUD-VALIDATED, NOT DEPLOYED
+## 2026-12-22 - DIRECT PURSUIT STEERING, CLOUD-VALIDATED, NOT DEPLOYED
 
-Branch `claude/stoic-bell-a721p1`. Named now run straight at the player along a certified corridor, or string-pull a complete vanilla path, and time jumps before reaching ledges. Design, before/after table, rejected experiments and limits: `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+Branch `claude/stoic-bell-a721p1`. All Crossed types now run straight at the player along a certified corridor, or string-pull a complete vanilla path, and time jumps before reaching ledges. Design, before/after table, rejected experiments and limits: `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
 
 - **JUnit:** 639/639.
-- **GameTests:** 403/404, run as three shards (133/133, 134/134, 136/137). The one failure, `namedcrewfirstlowerhigherpartialgametests.physicalbuiltstandhaslowerfirsthigherpartialandindependentshortuproute`, also fails on the unmodified tree.
-- **RED evidence:** three of the four new `NamedCrewDirectPursuitGameTests` fail on the unmodified tree; the wall case is a guard that already held.
+- **GameTests:** 404/405, run as three shards (133/133, 134/134, 137/138). The one failure, `namedcrewfirstlowerhigherpartialgametests.physicalbuiltstandhaslowerfirsthigherpartialandindependentshortuproute`, also fails on the unmodified tree.
+- **RED evidence:** four of the five new `NamedCrewDirectPursuitGameTests` fail on the unmodified tree; the wall case is a guard that already held.
 - **Changed acceptance:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 intercept. Review this.
 - **Not done:** no Prism deployment, live-client acceptance, natural-world trial or real 64-Named server trial. This branch does not contain or supersede the p36/p43 candidates described below.
+- **Open decision:** Pack and Scattered are slower than a walking player by base speed; changing that is a balance choice.
 - **Next:** play it locally, watching descents, ledges, treetops and dense crowds, before any deployment decision.
 
 ## 2026-11-09 09:23 EST - P43 PRIMITIVE CANDIDATE FULL 481 GREEN, 64-NAMED MATCHED CLIFF BENCHMARK RUNNING

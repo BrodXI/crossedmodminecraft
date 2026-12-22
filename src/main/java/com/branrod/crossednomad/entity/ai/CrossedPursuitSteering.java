@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.minecraft.entity.ai.pathing.Path;
@@ -313,6 +314,6 @@ final class CrossedPursuitSteering {
 	private CrossedGroundCorridor.Result sweep(
 			CrossedGroundCorridor.Terrain terrain, double x, double z, double limit, double margin) {
 		return CrossedGroundCorridor.sweep(terrain, this.mob.getX(), this.mob.getY(), this.mob.getZ(), x, z, limit,
-				this.mob.getMaximumPlannedDrop(), this.mob.getWidth() * 0.5D + margin);
+				Math.min(this.mob.getMaximumPlannedDrop(), PressureSettings.getTerrainMaxSafeDrop()), this.mob.getWidth() * 0.5D + margin);
 	}
 }

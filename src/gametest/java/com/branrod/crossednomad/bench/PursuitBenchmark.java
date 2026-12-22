@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Random;
 
 import com.branrod.crossednomad.entity.CrewRole;
-import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
@@ -46,6 +46,10 @@ public final class PursuitBenchmark implements FabricGameTest {
 	/** Vanilla player terminal speeds, blocks/tick. */
 	static final double WALK = 0.2158D;
 	static final double SPRINT = 0.2806D;
+	/** Average pace of a player who sprint-jumps continuously; {@link BenchRunner} really jumps for it. */
+	static final double SPRINT_JUMP = 0.3558D;
+	/** Entity id path of the pursuer: scattered_crossed, pack_crossed, hunter_crossed or named_crew_crossed. */
+	private static final String MOB = System.getProperty("crossed.bench.mob", "named_crew_crossed");
 
 	private static long tickStarted;
 	private static double lastTickMillis;
@@ -71,7 +75,11 @@ public final class PursuitBenchmark implements FabricGameTest {
 			new Scenario("crowd64_flat", BenchTerrain.Kind.FLAT, WALK, true, 400, 64, 12),
 			new Scenario("crowd64_hills", BenchTerrain.Kind.HILLS, WALK, true, 400, 64, 12),
 			new Scenario("canopy_static", BenchTerrain.Kind.CANOPY, 0.0D, false, 480, 1, 45),
-			new Scenario("crowd96_forest", BenchTerrain.Kind.FOREST, WALK, true, 400, 96, 12));
+			new Scenario("crowd96_forest", BenchTerrain.Kind.FOREST, WALK, true, 400, 96, 12),
+			new Scenario("flat_sprint", BenchTerrain.Kind.FLAT, SPRINT, false, 420, 1, 10),
+			new Scenario("flat_sprintjump", BenchTerrain.Kind.FLAT, SPRINT_JUMP, false, 330, 1, 10),
+			new Scenario("hills_sprint", BenchTerrain.Kind.HILLS, SPRINT, false, 420, 1, 10),
+			new Scenario("forest_sprint", BenchTerrain.Kind.FOREST, SPRINT, false, 420, 1, 10));
 
 	@CustomTestProvider
 	public Collection<TestFunction> benchmarks() {
@@ -128,7 +136,7 @@ public final class PursuitBenchmark implements FabricGameTest {
 		private final BenchTerrain terrain;
 		private final BenchRunner runner;
 		private final BufferedWriter out;
-		private final List<NamedCrewCrossedEntity> mobs = new ArrayList<>();
+		private final List<Crossed> mobs = new ArrayList<>();
 		private final long seed;
 		private PlayerEntity player;
 
@@ -159,7 +167,8 @@ public final class PursuitBenchmark implements FabricGameTest {
 			Random random = new Random(this.seed * 31L + 7L);
 			for (int index = 0; index < this.scenario.mobs(); index++) {
 				double[] start = this.terrain.startStand(index, random);
-				NamedCrewCrossedEntity mob = ModEntities.NAMED_CREW_CROSSED.create(this.world);
+				Crossed mob = (Crossed) net.minecraft.registry.Registries.ENTITY_TYPE
+						.get(net.minecraft.util.Identifier.of("crossed_nomad", MOB)).create(this.world);
 				mob.refreshPositionAndAngles(this.origin.getX() + start[0], this.origin.getY() + start[1],
 						this.origin.getZ() + start[2], -90.0F, 0.0F);
 				this.world.spawnEntity(mob);
@@ -178,7 +187,7 @@ public final class PursuitBenchmark implements FabricGameTest {
 			this.runner.advance(this.player, this.origin, tick);
 			Vec3d p = this.player.getPos();
 			for (int index = 0; index < this.mobs.size(); index++) {
-				NamedCrewCrossedEntity mob = this.mobs.get(index);
+				Crossed mob = this.mobs.get(index);
 				CrossedTraversalGoal goal = mob.getTraversalGoal();
 				boolean hasTarget = mob.getTarget() == this.player;
 				String state = goal == null || goal.getObjective() == null ? "none"
@@ -205,7 +214,7 @@ public final class PursuitBenchmark implements FabricGameTest {
 			} catch (IOException exception) {
 				throw new UncheckedIOException(exception);
 			}
-			this.mobs.forEach(NamedCrewCrossedEntity::discard);
+			this.mobs.forEach(Crossed::discard);
 			this.player.discard();
 			this.terrain.unforce(this.world, this.origin);
 		}

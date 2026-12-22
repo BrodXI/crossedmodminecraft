@@ -188,10 +188,9 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 
 		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
 			super(entityType, world);
-		// All other archetypes keep the original vanilla controller and allocations.
-		if (getArchetype() == CrossedArchetype.NAMED_CREW) {
-			this.moveControl = new CrossedGroundMoveControl(this);
-		}
+		// Every archetype can run a certified straight chase; without one, all but Named fall through
+		// to the unchanged vanilla controller.
+		this.moveControl = new CrossedGroundMoveControl(this);
 		this.coordinateObjectiveDimension = world.getRegistryKey().getValue().toString();
 		this.experiencePoints = experiencePoints;
 	}
@@ -387,6 +386,15 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	/** Archetypes opt in explicitly; Pack/Scattered inherit their ordinary pursuit speed. */
 	protected double getOpenGroundSprintPursuitSpeed() {
 		return getTraversalPursuitSpeed();
+	}
+
+	/**
+	 * Pace for a straight run whose whole ground has been swept. The sweep replaces the level-ground
+	 * edge check, so the existing sprint tier also holds on slopes and survivable steps.
+	 */
+	public double getCertifiedCorridorPursuitSpeed(PlayerEntity player) {
+		double ordinary = getTraversalPursuitSpeed();
+		return player.isSprinting() ? Math.max(ordinary, getOpenGroundSprintPursuitSpeed()) : ordinary;
 	}
 
 	private boolean canUseOpenGroundSprintPace(LivingEntity target) {

@@ -92,7 +92,8 @@ def score_actor(rows, elevated):
             if length > 1.0:
                 efficiency.append(math.hypot(x - old[1], z - old[3]) / length)
     last = rows[-1]
-    return dict(caught=catch is not None, catch=catch if catch is not None else last[0], chase=chase,
+    gaps = [math.hypot(r[5] - r[1], r[7] - r[3]) for r in rows]
+    return dict(gap0=gaps[0], gap_end=sum(gaps[-20:]) / len(gaps[-20:]), caught=catch is not None, catch=catch if catch is not None else last[0], chase=chase,
                 pace=sum(speeds) / len(speeds) if speeds else float("nan"), stops=stops,
                 stop_pct=100 * stop_ticks / chase if chase else 0, slow_pct=100 * slow / chase if chase else 0,
                 turn=turn / moving if moving else 0, reversals=reversals, stuck=stuck,
@@ -125,7 +126,7 @@ def score_dir(directory):
     return result
 
 
-COLUMNS = [("caught", "catch%", 0), ("catch", "tCatch", 0), ("pace", "pace", 3), ("straight", "strt%", 1),
+COLUMNS = [("gap0", "gap0", 1), ("gap_end", "gapEnd", 1), ("caught", "catch%", 0), ("catch", "tCatch", 0), ("pace", "pace", 3), ("straight", "strt%", 1),
            ("stops", "stops", 2), ("stop_pct", "stop%", 1), ("slow_pct", "slow%", 1), ("turn", "deg/t", 1),
            ("reversals", "rev", 1), ("stuck", "stuck", 2), ("stuck_ticks", "stkT", 0), ("near6", "near6%", 0),
            ("fell", "fell%", 0), ("jumps", "pkour", 1), ("probes", "probe", 0), ("mspt", "mspt", 2), ("p95", "p95", 1), ("p99", "p99", 1)]

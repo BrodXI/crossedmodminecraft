@@ -24,10 +24,13 @@ final class BenchRunner {
 	private int index;
 	private int stuck;
 	private boolean gapFlight;
+	/** Sprint-jumping quarry: ground pace is a sprint, and every landing is another real jump. */
+	private final boolean bounding;
 
 	BenchRunner(BenchTerrain terrain, double speed, boolean erratic, double headStart, long seed) {
 		this.terrain = terrain;
-		this.speed = speed;
+		this.bounding = speed > PursuitBenchmark.SPRINT + 0.01D;
+		this.speed = this.bounding ? PursuitBenchmark.SPRINT : speed;
 		Random random = new Random(seed * 17L + 3L);
 		int middle = BenchTerrain.WIDTH / 2;
 		int lateral = speed == 0.0D ? random.nextInt(21) - 10 : 0;
@@ -107,6 +110,10 @@ final class BenchRunner {
 				gapJump = gap;
 				jump = player.isOnGround() && (rise || gap || player.horizontalCollision);
 			}
+		}
+		if (this.bounding && player.isOnGround() && wish != Vec3d.ZERO) {
+			jump = true;
+			gapJump = true;
 		}
 		player.setSprinting(this.speed > 0.25D);
 		boolean grounded = player.isOnGround();

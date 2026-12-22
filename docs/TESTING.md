@@ -59,7 +59,7 @@ bash gradlew runGameTest -PpursuitBench=flat_run,forest_run -Pbench.replicas=6 -
 python3 tools/pursuit_bench/analyze.py before=/dir/a after=/dir/b
 ```
 
-`tools/pursuit_bench/stalls.py DIR` lists long stalls. Use the same seed for both trees, and run crowd scenarios alone when comparing tick times. `-PgametestClasses=<class,...>` limits a normal GameTest run to selected classes.
+`-Pbench.mob=hunter_crossed` (or `pack_crossed`, `scattered_crossed`) changes the pursuer. `tools/pursuit_bench/stalls.py DIR` lists long stalls. Use the same seed for both trees, and run crowd scenarios alone when comparing tick times. `-PgametestClasses=<class,...>` limits a normal GameTest run to selected classes.
 
 ## Parkour acceptance evidence
 

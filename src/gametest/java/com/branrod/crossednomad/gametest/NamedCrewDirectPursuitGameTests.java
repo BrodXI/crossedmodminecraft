@@ -2,12 +2,13 @@ package com.branrod.crossednomad.gametest;
 
 import java.util.function.IntUnaryOperator;
 
-import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.registry.ModEntities;
 
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.LeavesBlock;
+import net.minecraft.entity.EntityType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ChunkTicketType;
 import net.minecraft.test.GameTest;
@@ -34,7 +35,7 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 	public void runsDownAPlayerWalkingAwayOnFlatGround(TestContext context) {
 		lane(context, x -> 2, false);
 		PlayerEntity player = player(context, 7.5D, 2);
-		NamedCrewCrossedEntity named = named(context, 2.5D, 2, player);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, 2.5D, 2, player);
 		context.runAtEveryTick(() -> {
 			double x = Math.min(29.5D, 7.5D + WALK * context.getTick());
 			player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(x, 2.0D, LANE + 0.5D)), -90.0F, 0.0F);
@@ -52,22 +53,32 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 	/** Mob air control halved the pace at every step, and foliage overhead must not hide the step below. */
 	@GameTest(templateName = ARENA, batchId = "direct_pursuit_descent", tickLimit = 160, required = true)
 	public void keepsRunningDownStepsBeneathFoliage(TestContext context) {
+		descend(context, ModEntities.NAMED_CREW_CROSSED, 0.225D);
+	}
+
+	/** Hunters have a slower base speed but must carry it down the same steps. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_hunter_descent", tickLimit = 160, required = true)
+	public void hunterKeepsRunningDownSteps(TestContext context) {
+		descend(context, ModEntities.HUNTER_CROSSED, 0.195D);
+	}
+
+	private static void descend(TestContext context, EntityType<? extends Crossed> type, double minimumPace) {
 		lane(context, x -> 12 - Math.max(0, Math.min(8, (x - 6) / 2)), true);
 		PlayerEntity player = player(context, 28.5D, 4);
-		NamedCrewCrossedEntity named = named(context, 2.5D, 12, player);
+		Crossed pursuer = pursuer(context, type, 2.5D, 12, player);
 		long[] entered = {-1L};
 		int[] takeoffs = {0};
 		context.runAtEveryTick(() -> {
-			Vec3d at = context.getRelative(named.getPos());
-			if (named.getVelocity().y > 0.2D) { takeoffs[0]++; }
+			Vec3d at = context.getRelative(pursuer.getPos());
+			if (pursuer.getVelocity().y > 0.2D) { takeoffs[0]++; }
 			if (entered[0] < 0L && at.x >= 7.0D) { entered[0] = context.getTick(); }
 			if (at.x >= 23.0D) {
 				double pace = 16.0D / (context.getTick() - entered[0]);
-				context.assertTrue(pace >= 0.225D && takeoffs[0] == 0,
+				context.assertTrue(pace >= minimumPace && takeoffs[0] == 0,
 						"descending pursuit lost its momentum: pace=" + pace + " jumps=" + takeoffs[0]);
-				finish(context, named, player);
+				finish(context, pursuer, player);
 			} else if (context.getTick() == 155L) {
-				context.throwGameTestException("descent stalled at " + at + " " + named.getTraversalGoal().getDebugSummary());
+				context.throwGameTestException("descent stalled at " + at + " " + pursuer.getTraversalGoal().getDebugSummary());
 			}
 		});
 	}
@@ -77,7 +88,7 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 	public void jumpsOntoStepsWithoutRunningIntoTheirFaces(TestContext context) {
 		lane(context, x -> 2 + Math.max(0, Math.min(5, (x - 4) / 4)), false);
 		PlayerEntity player = player(context, 28.5D, 7);
-		NamedCrewCrossedEntity named = named(context, 2.5D, 2, player);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, 2.5D, 2, player);
 		long[] entered = {-1L};
 		int[] blocked = {0};
 		context.runAtEveryTick(() -> {
@@ -105,7 +116,7 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 			}
 		}
 		PlayerEntity player = player(context, 26.5D, 2);
-		NamedCrewCrossedEntity named = named(context, 3.5D, 2, player);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, 3.5D, 2, player);
 		Vec3d[] previous = {context.getRelative(named.getPos())};
 		double[] travelled = {0.0D};
 		context.runAtEveryTick(() -> {
@@ -151,8 +162,8 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 		return player;
 	}
 
-	private static NamedCrewCrossedEntity named(TestContext context, double x, int feet, PlayerEntity player) {
-		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos((int) x, feet, LANE));
+	private static Crossed pursuer(TestContext context, EntityType<? extends Crossed> type, double x, int feet, PlayerEntity player) {
+		Crossed named = context.spawnEntity(type, new BlockPos((int) x, feet, LANE));
 		GameTestEntityAccess.restoreDefaultGoals(named);
 		GameTestEntityAccess.clearTargetGoals(named);
 		named.refreshPositionAndAngles(context.getAbsolute(new Vec3d(x, feet, LANE + 0.5D)), -90.0F, 0.0F);
@@ -162,7 +173,7 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 		return named;
 	}
 
-	private static void finish(TestContext context, NamedCrewCrossedEntity named, PlayerEntity player) {
+	private static void finish(TestContext context, Crossed named, PlayerEntity player) {
 		context.assertTrue(named.getTraversalGoal().getConstructionStarts() == 0
 				&& named.getTraversalGoal().getBreachStarts() == 0, "open pursuit must never edit terrain");
 		named.discard();
