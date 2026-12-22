@@ -4,6 +4,7 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 
 import net.minecraft.entity.ai.control.MoveControl;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -23,6 +24,12 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private boolean customTick;
 	private float customTurnLimit = 90.0F;
 	private int appliedGroundTicks;
+	private static final double DIRECT_STOP_DISTANCE = 0.85D;
+	private static final float AIR_TURN = 20.0F;
+	private boolean sprintJumped;
+	private float airSpeed;
+	private long steeredAt = Long.MIN_VALUE;
+	private double certifiedReach;
 
 	public CrossedGroundMoveControl(Crossed mob) {
 		super(mob);
@@ -38,6 +45,19 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	@Override
 	public void tick() {
 		CrossedTraversalGoal traversal = this.mob.getTraversalGoal();
+		if (this.sprintJumped) {
+			// The sprint flag exists only for the takeoff tick's vanilla jump impulse.
+			this.sprintJumped = false;
+			this.mob.setSprinting(false);
+		}
+		this.airSpeed = 0.0F;
+		CrossedPursuitSteering.Command steering = traversal == null ? null : traversal.steerPursuit();
+		if (steering != null) {
+			// Lining up beside a void is a short careful step, not a run.
+			followSteering(steering, traversal.getPursuitSteeringSpeed() * (steering.precise() ? 0.5D : 1.0D));
+			return;
+		}
+		this.steeredAt = Long.MIN_VALUE;
 		if (mustBrakeUncertifiedGroundEdge(traversal)) {
 			// This is still the one MOVE controller. Clear a stale, uncertified
 			// ground MOVE_TO before vanilla can accelerate out over an open void.
@@ -81,6 +101,79 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		}
 	}
 
+	/**
+	 * Executes one certified heading with ordinary mob input: yaw, movement speed, JumpControl and, in
+	 * the air, the acceleration a sprinting player's input has. Velocity and position are never written.
+	 */
+	private void followSteering(CrossedPursuitSteering.Command steering, double requested) {
+		this.state = State.WAIT;
+		this.targetX = steering.x();
+		this.targetY = this.mob.getY();
+		this.targetZ = steering.z();
+		this.commandedSpeed = requested;
+		this.certifiedReach = steering.local() == null ? 0.0D : steering.local().clear();
+		double attribute = this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+		double dx = steering.x() - this.mob.getX();
+		double dz = steering.z() - this.mob.getZ();
+		boolean grounded = steering.local() != null;
+		if (steering.direct() && steering.distance() < DIRECT_STOP_DISTANCE) {
+			// Shoulder to shoulder with the player: hold the ground instead of shoving through them.
+			this.filteredSpeed = 0.0D;
+			this.mob.setMovementSpeed(0.0F);
+			return;
+		}
+		float desiredYaw = CrossedMotionModel.targetYaw(steering.x(), steering.z(), this.mob.getX(), this.mob.getZ());
+		float headingError = MathHelper.wrapDegrees(desiredYaw - this.mob.getYaw());
+		if (!grounded) {
+			// A jump or drop may carry the body past its aim; never spin round to chase it in mid-air.
+			if (Math.abs(headingError) < 100.0F && steering.distance() > 0.35D) {
+				this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), desiredYaw, AIR_TURN));
+			}
+			float movement = (float) (requested * attribute);
+			this.filteredSpeed = Math.max(this.filteredSpeed, requested * 0.8D);
+			this.mob.setMovementSpeed(movement);
+			if (steering.precise()) {
+				// Dropping in right beside a standing player: let go of the key instead of sliding past.
+				this.mob.setMovementSpeed(0.0F);
+			} else if (this.mob.hurtTime == 0) {
+				this.airSpeed = CrossedJumpTiming.airSpeed(movement);
+			}
+			this.steeredAt = this.mob.getWorld().getTime();
+			return;
+		}
+		boolean broad = this.mob.getTarget() instanceof PlayerEntity player
+				&& player.isSprinting() && this.mob.isPhase3ASafeFastGround(player);
+		CrossedGroundPace.Step step = CrossedGroundPace.next(
+				this.filteredSpeed, requested, steering.distance(), headingError, broad);
+		this.filteredSpeed = step.speed();
+		this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), desiredYaw, step.maxTurnDegrees()));
+		float movement = (float) (this.filteredSpeed * attribute);
+		this.mob.setMovementSpeed(movement);
+		this.steeredAt = this.mob.getWorld().getTime();
+		this.appliedGroundTicks++;
+		double length = Math.max(1.0E-6D, Math.hypot(dx, dz));
+		Vec3d velocity = this.mob.getVelocity();
+		double closing = (velocity.x * dx + velocity.z * dz) / length;
+		CrossedGroundCorridor.Result local = steering.local();
+		boolean sprintRoom = Math.abs(headingError) < 15.0F && local.clear() - local.riseAt()
+				>= CrossedJumpTiming.SPRINT_LANDING_ROOM - this.mob.getWidth()
+				&& local.nextRiseAt() - local.riseAt() >= CrossedJumpTiming.SPRINT_LANDING_ROOM;
+		CrossedJumpTiming.Decision decision = CrossedJumpTiming.decide(closing, movement, local.riseAt(), sprintRoom);
+		if (decision == CrossedJumpTiming.Decision.RUN) {
+			return;
+		}
+		if (decision == CrossedJumpTiming.Decision.SPRINT_JUMP && !this.mob.isSprinting()) {
+			// movementSpeed is already set for this tick, so only LivingEntity.jump() sees the sprint.
+			this.mob.setSprinting(true);
+			this.sprintJumped = true;
+			this.mob.setMovementSpeed(movement);
+		}
+		this.mob.getJumpControl().setActive();
+	}
+
+	/** Player-equivalent air input while a steered run is airborne; zero keeps the vanilla mob value. */
+	public float getSteeredAirSpeed() { return this.airSpeed; }
+
 		/** Last-chance physical fence for otherwise uncertified Named player
 		 * pursuit, including the remembered-player search after direct LOS drops.
 		 * Do not apply it to unrelated village investigations or ordinary search
@@ -95,9 +188,18 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	/** Final physical check uses the actual travel vector, which may include
 	 * accumulated crowd impulses unrelated to the certified MOVE_TO waypoint. */
 	public boolean mustBrakeUncertifiedPhysicalStep(Vec3d movement) {
-		if (movement == null) { return false; }
+		if (movement == null || isAlongCertifiedHeading(movement)) { return false; }
 		return isUnsupportedPursuitStep(this.mob.getTraversalGoal(), movement.x, movement.z,
 				Math.max(0.8D, Math.hypot(movement.x, movement.z) + this.mob.getWidth() * 0.5D));
+	}
+
+	/** The corridor under this tick's heading was swept with the full body; only deviations need the fence. */
+	private boolean isAlongCertifiedHeading(Vec3d movement) {
+		if (this.steeredAt != this.mob.getWorld().getTime()
+				|| movement.horizontalLength() > this.certifiedReach) { return false; }
+		double dx = this.targetX - this.mob.getX();
+		double dz = this.targetZ - this.mob.getZ();
+		return movement.x * dx + movement.z * dz >= 0.8D * Math.hypot(dx, dz) * movement.horizontalLength();
 	}
 
 	private boolean isUnsupportedPursuitStep(CrossedTraversalGoal traversal,

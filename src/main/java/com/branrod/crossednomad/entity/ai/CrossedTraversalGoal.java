@@ -105,6 +105,10 @@ public final class CrossedTraversalGoal extends Goal {
 	/** Prevents short multi-hop loops that per-search progress scoring cannot see. */
 	private final ParkourCycleGuard parkourCycleGuard = new ParkourCycleGuard();
 	private final CrossedPursuitWalkCommitment pursuitWalkRoute = new CrossedPursuitWalkCommitment();
+	/** Short-range heading decisions between A* probes; executed only by this goal's MOVE control. */
+	private final CrossedPursuitSteering pursuitSteering;
+	private static final long FALLBACK_PROBE_INTERVAL = 40L;
+	private long lastFallbackProbeAt = -FALLBACK_PROBE_INTERVAL;
 	/** Complete, safe walking routes can still be physically stalled against obstacles. */
 	private final CrossedPursuitStallWatch pursuitStallWatch = new CrossedPursuitStallWatch();
 	/** A lower, incomplete walking path is not infinite progress toward a player in a crown. */
@@ -265,6 +269,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob = mob;
 		this.providers = List.copyOf(providers);
 		this.guidance = new CrossedTraversalGuidance(mob);
+		this.pursuitSteering = new CrossedPursuitSteering(mob);
 		this.construction = new CrossedConstructionService(mob);
 		this.breach = new CrossedBreachService(mob);
 		this.opening = new CrossedOpeningService(mob);
@@ -308,6 +313,7 @@ public final class CrossedTraversalGoal extends Goal {
 		clearV3Route();
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
+		this.pursuitSteering.clear();
 		this.pursuitStallWatch.clear();
 		this.elevatedPartialStallWatch.clear();
 		this.elevatedPartialObjective = null;
@@ -327,6 +333,7 @@ public final class CrossedTraversalGoal extends Goal {
 		clearV3Route();
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
+		this.pursuitSteering.clear();
 		this.pursuitStallWatch.clear();
 		this.elevatedPartialStallWatch.clear();
 		this.elevatedPartialObjective = null;
@@ -414,9 +421,13 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.movementKit.isActive() && tickActiveCustomMovement()) {
 			return;
 		}
-		if (this.v3Route != null && this.mob.getWorld() instanceof ServerWorld v3World
-				&& tickV3Route(v3World, v3World.getTime())) {
-			return;
+		if (this.v3Route != null && this.mob.getWorld() instanceof ServerWorld v3World) {
+			// A grid route is only useful while the straight chase is obstructed.
+			if (!this.v3RoutePhysicalActionStarted && canSteerPursuit() && updateDirectPursuit(v3World)) {
+				clearV3Route();
+			} else if (tickV3Route(v3World, v3World.getTime())) {
+				return;
+			}
 		}
 					TraversalObjective raw = consumeSchedulerPreflightOrResolve();
 				CrossedObjectiveProviders.TargetSnapshot resolutionTarget = this.targetSnapshot;
@@ -623,11 +634,11 @@ public final class CrossedTraversalGoal extends Goal {
 			boolean activeCompletePursuit = next.kind() == TraversalObjective.Kind.PURSUIT
 					&& next.target() instanceof PlayerEntity player
 					&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
-					&& liveComplete && live != null && !live.isFinished()
-					&& !this.arrived && this.pendingAction == null && this.ownedPath != null
-					&& !this.ownedTaskApproach && !this.ownedRangedReposition
-					&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
-					&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest
+					&& (this.pursuitSteering.isDirect() || liveComplete && live != null && !live.isFinished()
+							&& this.ownedPath != null && !this.ownedTaskApproach
+							&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
+							&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest)
+					&& !this.arrived && this.pendingAction == null && !this.ownedRangedReposition
 					&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
 					&& (!this.mob.isInAttackRange(player)
 							|| !CrossedNavigationHelper.isReadyForMelee(this.mob, player));
@@ -636,8 +647,12 @@ public final class CrossedTraversalGoal extends Goal {
 					this.mob.getPos(), now, activeCompletePursuit)) {
 				this.pursuitRecoveryPending = true;
 				this.nextProbeAt = 0L;
+				this.pursuitSteering.suspendDirect(now);
 			}
 			if (!activeCompletePursuit) { this.pursuitRecoveryPending = false; }
+			if (tryDirectPursuit(next, now)) {
+				return;
+			}
 
 			if (this.pendingAction != null) {
 			if (!service().isActive() && !refreshPlannedRouteReservation()) {
@@ -999,6 +1014,110 @@ public final class CrossedTraversalGoal extends Goal {
 			stopOwnedPath();
 		}
 		}
+
+	/**
+	 * Local steering may only act for an ordinary grounded or falling chase of the current player.
+	 * Committed jumps, climbs, terrain work, ranged spacing and edge holds keep exclusive control.
+	 */
+	private boolean canSteerPursuit() {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+				&& !this.waterExit.isActive() && !this.villageDisruption.isActive()
+				&& !isTerrainServiceSteering()
+				&& !this.ownedRangedReposition && !isCrowdPassageYielding()
+				&& !this.mob.isInFluid() && !this.mob.hasVehicle() && !this.mob.isClimbing();
+	}
+
+	private boolean updateDirectPursuit(ServerWorld world) {
+		long now = world.getTime();
+		return this.pursuitSteering.updateDirect(world, (PlayerEntity) this.objective.target(),
+				this.parkourTargetMotion.velocity(now), steeringGroundSpeed(this.objective.speed()), now);
+	}
+
+	private double steeringGroundSpeed(double speed) {
+		return CrossedJumpTiming.steadyGroundSpeed(speed * this.mob.getAttributeValue(
+				net.minecraft.entity.attribute.EntityAttributes.GENERIC_MOVEMENT_SPEED));
+	}
+
+	/**
+	 * A straight, physically certified corridor to the live player is stronger evidence than any block
+	 * path to where they stood: no terrain plan or waypoint is needed while it holds. A* is only
+	 * refreshed at a low cadence, so a corridor that closes hands over to a live route, not a pause.
+	 */
+	private boolean tryDirectPursuit(TraversalObjective next, long now) {
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !canSteerPursuit()
+				|| this.mob.shouldUseRangedAttack(next.target()) || !updateDirectPursuit(world)) {
+			return false;
+		}
+		cancelTerrainTask("direct-pursuit-corridor");
+		resetTerrainPlanBackoff(now);
+		this.parkourRoute.clear();
+		clearTerminalEdgeHold();
+		clearConstructionContinuation();
+		clearExhaustedPartialEnds();
+		clearRetainedPillarContinuity();
+		resetEscalationEvidence();
+		this.elevatedPartialStallWatch.clear();
+		this.elevatedPartialObjective = null;
+		this.pursuitRecoveryPending = false;
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.arrived = isArrived(next);
+		// The first tick the corridor closes must be free to ask A* for the way around.
+		this.nextProbeAt = now;
+		refreshFallbackPath(world, next, now);
+		return true;
+	}
+
+	private void refreshFallbackPath(ServerWorld world, TraversalObjective next, long now) {
+		if (this.arrived || now - this.lastFallbackProbeAt < FALLBACK_PROBE_INTERVAL
+				|| now < this.probeDeniedUntil || !this.mob.isOnGround()) {
+			return;
+		}
+		if (!acquireProbe(world, now, 1, false)) {
+			this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
+			return;
+		}
+		this.lastFallbackProbeAt = now;
+		this.lastFreshProbeAt = now;
+		this.freshProbeCount++;
+		Path fresh = CrossedNaturalPathProbe.findFreshPathTo(this.mob, next.target(), 1);
+		if (isComplete(fresh, next) && this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
+			rememberOwnedPath(1, false);
+		} else {
+			stopOwnedPath();
+		}
+	}
+
+	/** Certified heading for this tick's MOVE control, or null to keep ordinary path following. */
+	CrossedPursuitSteering.Command steerPursuit() {
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !canSteerPursuit()
+				|| this.pendingAction != null) {
+			return null;
+		}
+		if (!this.pursuitSteering.isDirect()) {
+			Path live = this.mob.getNavigation().getCurrentPath();
+			if (this.v3Route != null || this.parkourRoute.isActive() || this.terminalEdgeHoldStand != null
+					|| this.ownedPath == null || live != this.ownedPath || this.ownedTaskApproach
+					|| this.followingConstructionContinuation
+					|| !this.pursuitSteering.updatePath(world, live, world.getTime())) {
+				return null;
+			}
+		}
+		return this.pursuitSteering.command(world);
+	}
+
+	/** Speed the steering layer should carry this tick. */
+	double getPursuitSteeringSpeed() {
+		return this.objective == null ? 1.0D : this.objective.speed();
+	}
+
+	/** Straight chases that began by leading a moving player instead of running at where they are. */
+	public int getDirectInterceptStarts() { return this.pursuitSteering.interceptStarts(); }
+
+	public int getDirectPursuitStarts() { return this.pursuitSteering.directStarts(); }
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
@@ -2592,8 +2711,12 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		private boolean isSafe(Path path) {
-		if (path == null || !CrossedNavigationHelper.isImmediateTerrainSafePath(
-				this.mob, path, this.mob.getMaximumPlannedDrop())) {
+		boolean steered = this.pursuitSteering.certifies(path);
+		if (path == null || !(steered
+				? CrossedNavigationHelper.isTerrainSafePathFromCertifiedNode(
+						this.mob, path, this.mob.getMaximumPlannedDrop(), false)
+				: CrossedNavigationHelper.isImmediateTerrainSafePath(
+						this.mob, path, this.mob.getMaximumPlannedDrop()))) {
 			if (path == this.certifiedSafePath) { clearPathSafetyCertification(); }
 			return false;
 		}
@@ -2606,7 +2729,9 @@ public final class CrossedTraversalGoal extends Goal {
 			return true;
 		}
 		this.fullSafetyScanCount++;
-		boolean safe = CrossedNavigationHelper.isEntireTerrainSafePath(
+		boolean safe = steered ? CrossedNavigationHelper.isTerrainSafePathFromCertifiedNode(
+				this.mob, path, this.mob.getMaximumPlannedDrop(), true)
+				: CrossedNavigationHelper.isEntireTerrainSafePath(
 				this.mob, path, this.mob.getMaximumPlannedDrop());
 		if (safe) {
 			this.certifiedSafePath = path;

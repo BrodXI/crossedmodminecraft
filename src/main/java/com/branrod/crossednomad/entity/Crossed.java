@@ -661,6 +661,16 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		return isTerrainAccessActive();
 	}
 
+	/**
+	 * Vanilla scales off-ground input by a mob's small forward input, so every ledge or hop bleeds a
+	 * running mob to a crawl. A steered chase holds its running pace instead, as a player's input does.
+	 */
+	@Override
+	protected float getOffGroundSpeed() {
+		return this.getMoveControl() instanceof CrossedGroundMoveControl control && control.getSteeredAirSpeed() > 0.0F
+				? control.getSteeredAirSpeed() : super.getOffGroundSpeed();
+	}
+
 	/** Last physical fence for a grounded Named chasing a player beyond unsupported
 	 * terrain. Vanilla travel can contain sideways impulses from several crewmates
 	 * even after MoveControl has stopped its own outward command. A certified jump,

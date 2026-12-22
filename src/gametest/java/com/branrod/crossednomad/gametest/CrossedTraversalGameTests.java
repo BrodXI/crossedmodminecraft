@@ -845,7 +845,9 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 			context.assertTrue(traversal.getConstructionStarts() == 0 && traversal.getBreachStarts() == 0
 					&& named.getBuildBlocksAvailable() == budget,
 					"complete supported pursuit must not use blocks or breaking");
-			if (traversal.getV3InterceptRouteStarts() > 0 && position.x > 4.0D && tick <= 130) {
+			// Either planner may lead the runner: a V3 grid route or a certified straight intercept.
+			if (traversal.getV3InterceptRouteStarts() + traversal.getDirectInterceptStarts() > 0
+					&& position.x > 4.0D && tick <= 130) {
 				named.discard(); player.discard(); context.complete();
 				return;
 			}
