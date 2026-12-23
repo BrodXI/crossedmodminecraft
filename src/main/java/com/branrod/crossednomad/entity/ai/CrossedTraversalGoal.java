@@ -4544,9 +4544,9 @@ public final class CrossedTraversalGoal extends Goal {
 				BlockPos action = candidate.advisoryActionPos();
 				if (candidate.dimension().equals(world.getRegistryKey())
 						&& world.isInBuildLimit(pos) && world.getWorldBorder().contains(pos)
-						&& world.isChunkLoaded(new ChunkPos(pos).toLong())
+						&& CrossedNavigationHelper.isTerrainLoaded(world, pos.getX() >> 4, pos.getZ() >> 4)
 						&& (action == null || world.isInBuildLimit(action) && world.getWorldBorder().contains(action)
-								&& world.isChunkLoaded(new ChunkPos(action).toLong()))) {
+								&& CrossedNavigationHelper.isTerrainLoaded(world, action.getX() >> 4, action.getZ() >> 4))) {
 					CrossedObjectiveProviders.retireWarningActivityAfterEarlierWinner(this.providers, this.mob, provider);
 					rememberGuidanceRawObjective(candidate, world);
 					return candidate;

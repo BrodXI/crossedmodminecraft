@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
 import java.util.function.IntPredicate;
@@ -19,7 +20,6 @@ import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
@@ -388,7 +388,7 @@ final class CrossedSwimSteering {
 		int current = this.route.getCurrentNodeIndex();
 		for (int index = current; index < Math.min(this.route.getLength(), current + NODE_LOOKAHEAD[0]); index++) {
 			BlockPos node = this.route.getNodePos(index);
-			if (world.isChunkLoaded(ChunkPos.toLong(node)) && world.getBlockState(node).isFullCube(world, node)) { return true; }
+			if (CrossedNavigationHelper.isTerrainLoaded(world, node.getX() >> 4, node.getZ() >> 4) && world.getBlockState(node).isFullCube(world, node)) { return true; }
 		}
 		return false;
 	}
@@ -460,7 +460,7 @@ final class CrossedSwimSteering {
 		for (int step = 1; step <= steps; step++) {
 			double along = Math.min(1.0D, step * SAMPLE_STEP / distance);
 			Vec3d at = from.lerp(to, along);
-			if (!world.isChunkLoaded(ChunkPos.toLong(MathHelper.floor(at.x) >> 4, MathHelper.floor(at.z) >> 4))) {
+			if (!CrossedNavigationHelper.isTerrainLoaded(world, MathHelper.floor(at.x) >> 4, MathHelper.floor(at.z) >> 4)) {
 				return -1.0D;
 			}
 			double needed = -1.0D;

@@ -1022,6 +1022,14 @@ public final class CrossedNavigationHelper {
 		return world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
 	}
 
+	/**
+	 * Whether a chunk's blocks can be read now, without loading anything. {@code ServerWorld.isChunkLoaded(long)}
+	 * asks instead whether its saved entities have been read from disk, which comes ticks after the blocks.
+	 */
+	public static boolean isTerrainLoaded(ServerWorld world, int chunkX, int chunkZ) {
+		return world.getChunkManager().getWorldChunk(chunkX, chunkZ) != null;
+	}
+
 	private static boolean isChunkLoaded(World world, BlockPos pos) {
 		if (world instanceof ServerWorld serverWorld) {
 			return serverWorld.isChunkLoaded(new ChunkPos(pos).toLong());
