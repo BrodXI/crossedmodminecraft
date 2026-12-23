@@ -31,6 +31,8 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private CrossedTerrainActionExecutor.WetExitSwimCommand wetExitSwim;
 	private static final double DIRECT_STOP_DISTANCE = 0.85D;
 	private static final float AIR_TURN = 20.0F;
+	/** Steering that resumes this soon only lost its certified line; ordinary travel never had the body. */
+	private static final long LOST_LINE_TICKS = 4L;
 	private static final float SWIM_TURN = 18.0F;
 	private boolean sprintJumped;
 	private float airSpeed;
@@ -133,7 +135,6 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			followSteering(steering, traversal.getPursuitSteeringSpeed() * (steering.precise() ? 0.5D : 1.0D));
 			return;
 		}
-		this.steeredAt = Long.MIN_VALUE;
 		if (mustBrakeUncertifiedGroundEdge(traversal)) {
 			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
 			// This is still the one MOVE controller. Clear a stale, uncertified
@@ -336,23 +337,29 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		}
 		boolean broad = this.mob.getTarget() instanceof PlayerEntity player
 				&& player.isSprinting() && this.mob.isPhase3ASafeFastGround(player);
+		double length = Math.max(1.0E-6D, Math.hypot(dx, dz));
+		Vec3d velocity = this.mob.getVelocity();
+		double closing = (velocity.x * dx + velocity.z * dz) / length;
 		CrossedGroundPace.Step step = CrossedGroundPace.next(
 				this.filteredSpeed, requested, steering.distance(), headingError, broad);
-		this.filteredSpeed = step.speed();
+		// Taking over a body that ordinary travel already set running keeps its pace; it does not start from rest.
+		// After a shorter gap steering lost its own certified line, and that pace has to be earned again.
+		boolean takingOver = this.mob.getWorld().getTime() - LOST_LINE_TICKS > this.steeredAt;
+		double carried = !takingOver ? 0.0D
+				: Math.min(requested, CrossedJumpTiming.movementSpeedCarrying(closing) / attribute);
+		this.filteredSpeed = Math.max(step.speed(), carried);
 		this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), desiredYaw, step.maxTurnDegrees()));
 		float movement = (float) (this.filteredSpeed * attribute);
 		this.mob.setMovementSpeed(movement);
 		this.steeredAt = this.mob.getWorld().getTime();
 		this.appliedGroundTicks++;
-		double length = Math.max(1.0E-6D, Math.hypot(dx, dz));
-		Vec3d velocity = this.mob.getVelocity();
-		double closing = (velocity.x * dx + velocity.z * dz) / length;
 		CrossedGroundCorridor.Result local = steering.local();
 		boolean sprintRoom = Math.abs(headingError) < 15.0F && local.clear() - local.riseAt()
 				>= CrossedJumpTiming.SPRINT_LANDING_ROOM - this.mob.getWidth()
 				&& local.nextRiseAt() - local.riseAt() >= CrossedJumpTiming.SPRINT_LANDING_ROOM;
 		CrossedJumpTiming.Decision decision = CrossedJumpTiming.decide(closing, movement, local.riseAt(), sprintRoom);
-		if (decision == CrossedJumpTiming.Decision.RUN) {
+		if (decision == CrossedJumpTiming.Decision.RUN || takingOver) {
+			// A jump cannot be taken back, so a new course is run for one grounded tick before it is launched from.
 			return;
 		}
 		if (decision == CrossedJumpTiming.Decision.SPRINT_JUMP && !this.mob.isSprinting()) {

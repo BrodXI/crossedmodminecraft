@@ -65,4 +65,12 @@ class CrossedJumpTimingTest {
 				"a faster runner has no meeting point; lead only by the closing horizon");
 		assertEquals(0.0D, CrossedPursuitSteering.interceptTicks(5, 0, 0.1D, 0, 0.0D));
 	}
+
+	@Test
+	void carriedPaceIsTheOneThatWouldHoldTheSameRun() {
+		double movementSpeed = 0.37D;
+		double afterDrag = CrossedJumpTiming.steadyGroundSpeed(movementSpeed) * CrossedJumpTiming.GROUND_DRAG;
+		assertEquals(movementSpeed, CrossedJumpTiming.movementSpeedCarrying(afterDrag), 1.0E-9D);
+		assertEquals(0.0D, CrossedJumpTiming.movementSpeedCarrying(-0.1D));
+	}
 }

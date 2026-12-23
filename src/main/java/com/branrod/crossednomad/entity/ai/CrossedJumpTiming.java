@@ -32,6 +32,11 @@ final class CrossedJumpTiming {
 		return groundAcceleration(movementSpeed) / (1.0D - GROUND_DRAG);
 	}
 
+	/** The movementSpeed whose steady run leaves this velocity after drag; what a body already has in hand. */
+	static double movementSpeedCarrying(double velocity) {
+		return velocity > 0.0D ? Math.sqrt(velocity * (1.0D - GROUND_DRAG) / (GROUND_DRAG * INPUT_SCALE)) : 0.0D;
+	}
+
 	/**
 	 * Off-ground speed that lets a mob hold, but never exceed, its own running pace in the air, capped
 	 * at what a sprinting player's input provides. Vanilla multiplies it by the mob's forward input.
