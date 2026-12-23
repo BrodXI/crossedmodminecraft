@@ -8,6 +8,8 @@ import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
 /**
@@ -72,6 +74,8 @@ final class CrossedPursuitSteering {
 	private long lastGroundedTick = Long.MIN_VALUE;
 	private double lastGroundedY = Double.NEGATIVE_INFINITY;
 	private double targetY;
+	/** First ledge on the last straight line swept to the player. */
+	private double riseAt = Double.POSITIVE_INFINITY;
 	private long suspendedUntil = Long.MIN_VALUE;
 	private int directStarts;
 	private int interceptStarts;
@@ -139,6 +143,10 @@ final class CrossedPursuitSteering {
 		if (!clear) {
 			aim(player, targetVelocity, groundSpeed, false);
 			clear = reaches(terrain, player);
+		}
+		if (clear && this.mode != Mode.DIRECT && this.riseAt < LOCAL_HORIZON && !standsSquarely(terrain)) {
+			// Half on a step with a ledge ahead: the route brings the body onto it before a straight run launches.
+			clear = false;
 		}
 		if (!clear || holdsHigherGroundInReach(player, targetVelocity)) {
 			return endDirect(now);
@@ -226,6 +234,7 @@ final class CrossedPursuitSteering {
 	private boolean reaches(CrossedGroundCorridor.Terrain terrain, PlayerEntity player) {
 		CrossedGroundCorridor.Result corridor = sweepWide(terrain, this.aimX, this.aimZ, MAX_DIRECT_DISTANCE + 6.0D);
 		// The player may stand at a lip, so only the ground up to the last step has to carry the whole body.
+		this.riseAt = corridor.riseAt();
 		if (!corridor.complete() || corridor.overhangAt() < corridor.clear() - 1.0D) {
 			return false;
 		}
@@ -236,6 +245,16 @@ final class CrossedPursuitSteering {
 			return Math.abs(height) <= 1.6D + lead;
 		}
 		return player.isOnGround() ? Math.abs(height) <= 1.05D : height >= -0.6D && height <= 2.5D;
+	}
+
+	/** The body's centre, not just its edge, is over the surface it stands on. */
+	private boolean standsSquarely(CrossedGroundCorridor.Terrain terrain) {
+		double x = this.mob.getX();
+		double z = this.mob.getZ();
+		CrossedGroundCorridor.Column column = new CrossedGroundCorridor.Column();
+		return terrain.read(MathHelper.floor(x), MathHelper.floor(z),
+				new Box(x - 0.01D, 0.0D, z - 0.01D, x + 0.01D, 1.0D, z + 0.01D), this.mob.getY(), 1, column)
+				&& column.surface > this.mob.getY() - CrossedGroundCorridor.STEP_HEIGHT;
 	}
 
 	private void aim(PlayerEntity player, Vec3d velocity, double groundSpeed, boolean lead) {
@@ -313,6 +332,12 @@ final class CrossedPursuitSteering {
 			}
 			if (this.certifiedIndex < 0) {
 				this.certifiedIndex = farthestReachable(terrain, live, current, last);
+			}
+			if (this.certifiedIndex > current && !standsSquarely(terrain)
+					&& reaches(terrain, live.getNodePos(this.certifiedIndex), true).riseAt() < LOCAL_HORIZON
+					&& reaches(terrain, live.getNodePos(current), true).complete()) {
+				// Half on a step with a ledge ahead: come fully onto it before launching off it.
+				this.certifiedIndex = current;
 			}
 			this.recentring = false;
 			if (this.certifiedIndex < 0) {
