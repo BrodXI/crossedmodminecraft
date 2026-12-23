@@ -30,8 +30,41 @@ fabricApi {
 	}
 }
 
+// Focused runs only; an unfiltered runGameTest stays the acceptance gate.
+//   -PgametestClasses=<fqcn>[,<fqcn>...]  run just these registered classes
+//   -PpursuitBench[=scenario,...]         run the opt-in pursuit benchmark instead of the tests
+def gametestClasses = providers.gradleProperty("gametestClasses").orNull
+def pursuitBench = providers.gradleProperty("pursuitBench").orNull
+tasks.named("processGametestResources").configure {
+	inputs.property "gametestClasses", gametestClasses ?: ""
+	inputs.property "pursuitBench", pursuitBench != null
+	if (gametestClasses != null || pursuitBench != null) {
+		filesMatching("fabric.mod.json") {
+			filter { line ->
+				def entry = line.trim().replaceAll(/^"|",?$/, "")
+				if (!entry.startsWith("com.branrod.crossednomad.")) { return line }
+				if (pursuitBench != null || !gametestClasses.split(",").contains(entry)) { return "" }
+				return line
+			}
+			filter { line -> line.contains('"fabric-gametest": [') && pursuitBench != null
+					? line + '"com.branrod.crossednomad.bench.PursuitBenchmark","com.branrod.crossednomad.bench.CrewSkirmishBenchmark"' : line }
+		}
+		doLast {
+			def manifest = new File(destinationDir, "fabric.mod.json")
+			manifest.text = manifest.text.replaceAll(/,(\s*\])/, '$1')
+		}
+	}
+}
+
 def gameTestRunDirectory = layout.buildDirectory.dir("run/gameTest")
 tasks.named("runGameTest").configure {
+	if (pursuitBench != null) {
+		systemProperty "crossed.bench.only", pursuitBench
+		["replicas", "seed", "out", "mob", "skill"].each { key ->
+			def value = providers.gradleProperty("bench." + key).orNull
+			if (value != null) { systemProperty "crossed.bench." + key, value }
+		}
+	}
 	doFirst {
 		def runDirectory = gameTestRunDirectory.get().asFile
 		runDirectory.mkdirs()

@@ -10,9 +10,17 @@ This document records durable architectural constraints. For the latest mileston
 
 Planner/service classes decide what action is appropriate, but they do not create competing movement controllers. Any redesign of MOVE ownership is an explicit architecture change and requires regression coverage.
 
+Named crew leaders issue orders through `CrewCommand`, but orders are not movement. Flank and hold orders only bend or pause a straight approach that `CrossedPursuitSteering` has already certified. See `CREW_HIERARCHY_2026-12-22.md`.
+
+In a chase that involves water, `CrossedShoreRoute` may supply a waypoint along the quickest way past it. Vanilla still finds each path to that waypoint, `CrossedTraversalGoal` still certifies it, and a complete dry vanilla route is never replaced.
+
+While a Hunter or Named chases a player through water, `CrossedSwimSteering` proposes a velocity, `CrossedTraversalGoal` decides whether it applies, and `Crossed.travel` moves the body with normal collision. It is not a second movement owner. See `SWIMMING_PURSUIT_2026-12-23.md`.
+
 ## Decision hierarchy
 
 Complete safe vanilla navigation is the authoritative default. Parkour or terrain modification should not replace a valid complete route merely because another option looks more direct.
+
+Ground pursuit has one explicit exception, for every Crossed type: `CrossedPursuitSteering` may run straight at the player, or string-pull a complete vanilla path, but only along a line `CrossedGroundCorridor` has certified against live collision geometry. It never leads on partial paths, during construction, or for 40 ticks after a stall. `CrossedTraversalGoal` still owns MOVE. See `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
 
 When normal navigation cannot provide a complete safe continuation, the traversal layer may use additional evidence and fallbacks such as:
 

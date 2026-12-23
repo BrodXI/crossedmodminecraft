@@ -47,6 +47,20 @@ git diff --check
 
 The latest verified counts and exact build artifact hash belong in `HANDOFF.md`, because they change over time.
 
+## Pursuit benchmark (opt-in)
+
+`PursuitBenchmark` chases scripted runners over generated terrain and writes per-tick CSVs. It is not part of the required GameTests and asserts nothing; use it to compare two trees.
+
+```bash
+bash gradlew runGameTest -PpursuitBench=flat_run,forest_run -Pbench.replicas=6 -Pbench.seed=77000 -Pbench.out=/absolute/output/dir
+```
+
+```bash
+python3 tools/pursuit_bench/analyze.py before=/dir/a after=/dir/b
+```
+
+`-Pbench.mob=hunter_crossed` (or `pack_crossed`, `scattered_crossed`) changes the pursuer. `tools/pursuit_bench/stalls.py DIR` lists long stalls. Use the same seed for both trees, and run crowd scenarios alone when comparing tick times. `-PgametestClasses=<class,...>` limits a normal GameTest run to selected classes.
+
 ## Parkour acceptance evidence
 
 When claiming a physical jump, use evidence appropriate to the scenario:

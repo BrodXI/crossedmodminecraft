@@ -376,6 +376,21 @@ public final class CrossedNavigationHelper {
 		return isTerrainSafePath(mob, path, maximumSafeDrop, DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES);
 	}
 
+	/**
+	 * Same checks for an actor steering in a straight, separately certified corridor to the path's
+	 * current node: the chain is verified from that node instead of from the actor's distant cell.
+	 */
+	public static boolean isTerrainSafePathFromCertifiedNode(
+			MobEntity mob, Path path, int maximumSafeDrop, boolean entirePath, boolean verifyBlocked) {
+		if (mob == null || path == null || path.isFinished()) {
+			return false;
+		}
+		double standY = getSafePathNodeStandY(mob, path.getNode(path.getCurrentNodeIndex()), false, verifyBlocked);
+		return Double.isFinite(standY) && isTerrainSafePath(mob, path, maximumSafeDrop,
+				entirePath ? path.getLength() : DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES,
+				verifyBlocked, path.getCurrentNodePos(), standY);
+	}
+
 	private static boolean isTerrainSafePath(
 			MobEntity mob,
 			Path path,
@@ -386,17 +401,29 @@ public final class CrossedNavigationHelper {
 
 	private static boolean isTerrainSafePath(MobEntity mob, Path path,
 			int maximumSafeDrop, int lookaheadNodes, boolean verifyBlocked) {
+		return mob != null && isTerrainSafePath(mob, path, maximumSafeDrop, lookaheadNodes,
+				verifyBlocked, mob.getBlockPos(), mob.getY());
+	}
+
+	private static boolean isTerrainSafePath(
+			MobEntity mob,
+			Path path,
+			int maximumSafeDrop,
+			int lookaheadNodes,
+			boolean verifyBlocked,
+			BlockPos origin,
+			double originY) {
 		if (mob == null || path == null || path.getLength() <= 0) {
 			return false;
 		}
 
 		int firstNode = Math.max(0, Math.min(path.getCurrentNodeIndex(), path.getLength() - 1));
 		int lastNodeExclusive = Math.min(path.getLength(), firstNode + Math.max(1, lookaheadNodes));
-		double previousStandY = mob.getY();
+		double previousStandY = originY;
 		// The current index can already point at a jump landing. Seed the transition
 		// check from the actor's authoritative cell so the first remaining node cannot
 		// hide an unsupported cell that vanilla omitted or already advanced past.
-		BlockPos previousNodePos = mob.getBlockPos();
+		BlockPos previousNodePos = origin;
 		World world = mob.getWorld();
 		boolean escapingPowderSnow = isPowderSnowStand(world, previousNodePos);
 		if (escapingPowderSnow && !isValidGroundPos(world, previousNodePos, mob.getWidth(), true)) {
@@ -572,7 +599,8 @@ public final class CrossedNavigationHelper {
 				|| type == PathNodeType.DOOR_WOOD_CLOSED;
 	}
 
-	private static boolean isSafeSwimmableNode(MobEntity mob, BlockPos feetPos) {
+	/** Water a swimming Crossed may occupy: loaded, unobstructed and free of hazards. */
+	public static boolean isSafeSwimmableNode(MobEntity mob, BlockPos feetPos) {
 		if (!(mob.getNavigation() instanceof MobNavigation navigation)
 				|| !navigation.canSwim()
 				|| !isLoadedStandColumn(mob.getWorld(), feetPos)) {

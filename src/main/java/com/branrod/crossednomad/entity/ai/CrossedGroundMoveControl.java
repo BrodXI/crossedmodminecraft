@@ -2,6 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -27,48 +28,23 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private float customTurnLimit = 90.0F;
 	private int appliedGroundTicks;
 	private int directGroundTicks;
-	private Vec3d swimAim;
-	private PlayerEntity swimTarget;
-	private Vec3d swimExitWitness;
-	private long swimCommandAt = Long.MIN_VALUE;
-	private double swimSpeed;
 	private CrossedTerrainActionExecutor.WetExitSwimCommand wetExitSwim;
+	private static final double DIRECT_STOP_DISTANCE = 0.85D;
+	private static final float AIR_TURN = 20.0F;
+	private static final float SWIM_TURN = 18.0F;
+	private boolean sprintJumped;
+	private float airSpeed;
+	private long steeredAt = Long.MIN_VALUE;
+	private double certifiedReach;
 
-	/** Called only by the scheduled traversal Goal after live water certification. */
-	void steerSwimming(PlayerEntity player, Vec3d aim, double speed) {
-		this.wetExitSwim = null;
-		this.swimTarget = player;
-		this.swimAim = aim;
-		this.swimExitWitness = null;
-		this.swimSpeed = speed;
-		this.swimCommandAt = this.mob.getWorld().getTime();
-	}
-
-	/** The Goal has certified a wet-only local slice toward its last wet witness. */
-	void steerSwimmingToExit(PlayerEntity player, Vec3d aim, double speed, Vec3d witness) {
-		steerSwimming(player, aim, speed);
-		this.swimExitWitness = witness;
-	}
-
-	public boolean isSwimPursuitActive() {
-		return this.swimTarget != null && hasRecentSwimCommandFor(this.swimTarget)
-				&& this.mob.getTarget() == this.swimTarget
-				&& (CrossedSwimPursuit.isWaterTarget(this.mob, this.swimTarget)
-						|| this.swimExitWitness != null
-						&& CrossedSwimPursuit.isDryTarget(this.mob, this.swimTarget)
-						&& CrossedSwimPursuit.isLiveWetWitness(this.mob, this.swimExitWitness));
-	}
-
-	boolean hasRecentSwimCommandFor(PlayerEntity player) {
-		long now = this.mob.getWorld().getTime();
-		return this.swimAim != null && now >= this.swimCommandAt && now - this.swimCommandAt <= 1
-				&& this.mob.isTouchingWater() && player == this.swimTarget;
-	}
+	/** The traversal Goal's swim steering owns this tick's chase through water. */
+	public boolean isSwimPursuitActive() { return this.mob.isSwimPursuing() && this.mob.isTouchingWater(); }
 
 	void steerOwnedWetExit(CrossedTerrainActionExecutor.WetExitSwimCommand command) {
 		this.wetExitSwim = command;
 	}
 
+	/** Same-height wet leg of an already claimed bank exit; pursuit itself swims through {@link #followSwim}. */
 	private void tickSwimming(Vec3d aim, double speedMultiplier) {
 		// Vanilla LivingEntity.travel still performs collision-limited SELF movement,
 		// fluid drag and gravity. Apply bounded thrust, never position or no-gravity.
@@ -137,18 +113,27 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	@Override
 	public void tick() {
 		CrossedTraversalGoal traversal = this.mob.getTraversalGoal();
-		if (this.swimCommandAt == this.mob.getWorld().getTime() && isSwimPursuitActive()) {
-			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
-			tickSwimming(this.swimAim, this.swimSpeed);
-			return;
-		}
 		CrossedTerrainActionExecutor.WetExitSwimCommand exit = this.wetExitSwim;
 		this.wetExitSwim = null;
-		if (exit != null && exit.owner().isWetExitSwimCommandValid(exit)) {
-			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
-			tickSwimming(exit.aim(), exit.speed());
+		if (this.sprintJumped) {
+			// The sprint flag exists only for the takeoff tick's vanilla jump impulse.
+			this.sprintJumped = false;
+			this.mob.setSprinting(false);
+		}
+		this.airSpeed = 0.0F;
+		if (traversal != null && followSwim(traversal)) { return; }
+		CrossedPursuitSteering.Command steering = traversal == null ? null : traversal.steerPursuit();
+		// A distant runner's certified sprint segment outranks following the same path node by node. The
+		// straight corridor to the player keeps its own heading, but may run it at that segment's sprint.
+		Vec3d rearSegment = traversal == null ? null
+				: traversal.updateRearOwnedSprintSegment(this, this.state == State.MOVE_TO);
+		if (steering != null && (steering.direct() || rearSegment == null)) {
+			if (steering.direct()) { this.directGroundTicks++; }
+			// Lining up beside a void is a short careful step, not a run.
+			followSteering(steering, traversal.getPursuitSteeringSpeed() * (steering.precise() ? 0.5D : 1.0D));
 			return;
 		}
+		this.steeredAt = Long.MIN_VALUE;
 		if (mustBrakeUncertifiedGroundEdge(traversal)) {
 			if (traversal != null) { traversal.revokeRearOwnedSprintSegment(); }
 			// This is still the one MOVE controller. Clear a stale, uncertified
@@ -161,8 +146,6 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			this.mob.setVelocity(0.0D, velocity.y, 0.0D);
 			return;
 		}
-		Vec3d rearSegment = traversal == null ? null
-				: traversal.updateRearOwnedSprintSegment(this, this.state == State.MOVE_TO);
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| traversal == null || !traversal.isPhase3AGroundTravel()
 				|| this.state != State.MOVE_TO || !this.mob.isOnGround()
@@ -290,6 +273,100 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			return true;
 		}
 
+	/** Turns a swimmer toward its heading; {@link Crossed#travel} moves it. Also carries the hop onto a bank. */
+	private boolean followSwim(CrossedTraversalGoal traversal) {
+		CrossedSwimSteering swim = traversal.getSwimSteering();
+		long now = this.mob.getWorld().getTime();
+		boolean swimming = swim.commandedAt(now) && this.mob.isTouchingWater();
+		boolean hopping = !swimming && !this.mob.isOnGround() && !this.mob.isInFluid() && swim.isLeavingWater(now);
+		if (!swimming && !hopping) { return false; }
+		this.state = State.WAIT;
+		this.steeredAt = Long.MIN_VALUE;
+		this.filteredSpeed = traversal.getPursuitSteeringSpeed();
+		float movement = (float) (this.filteredSpeed * this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED));
+		this.mob.setMovementSpeed(movement);
+		if (hopping) { this.airSpeed = CrossedJumpTiming.airSpeed(movement); }
+		if (Math.hypot(swim.aim().x - this.mob.getX(), swim.aim().z - this.mob.getZ()) > 0.3D) {
+			float yaw = CrossedMotionModel.targetYaw(swim.aim().x, swim.aim().z, this.mob.getX(), this.mob.getZ());
+			this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), yaw, SWIM_TURN));
+			this.mob.bodyYaw = this.mob.getYaw();
+		}
+		return true;
+	}
+
+	/**
+	 * Executes one certified heading with ordinary mob input: yaw, movement speed, JumpControl and, in
+	 * the air, the acceleration a sprinting player's input has. Velocity and position are never written.
+	 */
+	private void followSteering(CrossedPursuitSteering.Command steering, double requested) {
+		this.state = State.WAIT;
+		this.targetX = steering.x();
+		this.targetY = this.mob.getY();
+		this.targetZ = steering.z();
+		this.commandedSpeed = requested;
+		this.certifiedReach = steering.local() == null ? 0.0D : steering.local().clear();
+		double attribute = this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+		double dx = steering.x() - this.mob.getX();
+		double dz = steering.z() - this.mob.getZ();
+		boolean grounded = steering.local() != null;
+		if (steering.direct() && steering.distance() < DIRECT_STOP_DISTANCE) {
+			// Shoulder to shoulder with the player: hold the ground instead of shoving through them.
+			this.filteredSpeed = 0.0D;
+			this.mob.setMovementSpeed(0.0F);
+			return;
+		}
+		float desiredYaw = CrossedMotionModel.targetYaw(steering.x(), steering.z(), this.mob.getX(), this.mob.getZ());
+		float headingError = MathHelper.wrapDegrees(desiredYaw - this.mob.getYaw());
+		if (!grounded) {
+			// A jump or drop may carry the body past its aim; never spin round to chase it in mid-air.
+			if (Math.abs(headingError) < 100.0F && steering.distance() > 0.35D) {
+				this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), desiredYaw, AIR_TURN));
+			}
+			float movement = (float) (requested * attribute);
+			this.filteredSpeed = Math.max(this.filteredSpeed, requested * 0.8D);
+			this.mob.setMovementSpeed(movement);
+			if (steering.precise()) {
+				// Dropping in right beside a standing player: let go of the key instead of sliding past.
+				this.mob.setMovementSpeed(0.0F);
+			} else if (this.mob.hurtTime == 0) {
+				this.airSpeed = CrossedJumpTiming.airSpeed(movement);
+			}
+			this.steeredAt = this.mob.getWorld().getTime();
+			return;
+		}
+		boolean broad = this.mob.getTarget() instanceof PlayerEntity player
+				&& player.isSprinting() && this.mob.isPhase3ASafeFastGround(player);
+		CrossedGroundPace.Step step = CrossedGroundPace.next(
+				this.filteredSpeed, requested, steering.distance(), headingError, broad);
+		this.filteredSpeed = step.speed();
+		this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), desiredYaw, step.maxTurnDegrees()));
+		float movement = (float) (this.filteredSpeed * attribute);
+		this.mob.setMovementSpeed(movement);
+		this.steeredAt = this.mob.getWorld().getTime();
+		this.appliedGroundTicks++;
+		double length = Math.max(1.0E-6D, Math.hypot(dx, dz));
+		Vec3d velocity = this.mob.getVelocity();
+		double closing = (velocity.x * dx + velocity.z * dz) / length;
+		CrossedGroundCorridor.Result local = steering.local();
+		boolean sprintRoom = Math.abs(headingError) < 15.0F && local.clear() - local.riseAt()
+				>= CrossedJumpTiming.SPRINT_LANDING_ROOM - this.mob.getWidth()
+				&& local.nextRiseAt() - local.riseAt() >= CrossedJumpTiming.SPRINT_LANDING_ROOM;
+		CrossedJumpTiming.Decision decision = CrossedJumpTiming.decide(closing, movement, local.riseAt(), sprintRoom);
+		if (decision == CrossedJumpTiming.Decision.RUN) {
+			return;
+		}
+		if (decision == CrossedJumpTiming.Decision.SPRINT_JUMP && !this.mob.isSprinting()) {
+			// movementSpeed is already set for this tick, so only LivingEntity.jump() sees the sprint.
+			this.mob.setSprinting(true);
+			this.sprintJumped = true;
+			this.mob.setMovementSpeed(movement);
+		}
+		this.mob.getJumpControl().setActive();
+	}
+
+	/** Player-equivalent air input while a steered run is airborne; zero keeps the vanilla mob value. */
+	public float getSteeredAirSpeed() { return this.airSpeed; }
+
 		/** Last-chance physical fence for otherwise uncertified Named player
 		 * pursuit, including the remembered-player search after direct LOS drops.
 		 * Do not apply it to unrelated village investigations or ordinary search
@@ -304,9 +381,18 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	/** Final physical check uses the actual travel vector, which may include
 	 * accumulated crowd impulses unrelated to the certified MOVE_TO waypoint. */
 	public boolean mustBrakeUncertifiedPhysicalStep(Vec3d movement) {
-		if (movement == null) { return false; }
+		if (movement == null || isAlongCertifiedHeading(movement)) { return false; }
 		return isUnsupportedPursuitStep(this.mob.getTraversalGoal(), movement.x, movement.z,
 				Math.max(0.8D, Math.hypot(movement.x, movement.z) + this.mob.getWidth() * 0.5D));
+	}
+
+	/** The corridor under this tick's heading was swept with the full body; only deviations need the fence. */
+	private boolean isAlongCertifiedHeading(Vec3d movement) {
+		if (this.steeredAt != this.mob.getWorld().getTime()
+				|| movement.horizontalLength() > this.certifiedReach) { return false; }
+		double dx = this.targetX - this.mob.getX();
+		double dz = this.targetZ - this.mob.getZ();
+		return movement.x * dx + movement.z * dz >= 0.8D * Math.hypot(dx, dz) * movement.horizontalLength();
 	}
 
 	private boolean isUnsupportedPursuitStep(CrossedTraversalGoal traversal,
@@ -340,8 +426,13 @@ public final class CrossedGroundMoveControl extends MoveControl {
 					&& CrossedMotionModel.isSafeParkourStand(world, stand, this.mob.getWidth())) {
 				return false;
 			}
+			// Open water is a surface to swim in, not a void to stop short of.
+			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
+					&& CrossedNavigationHelper.isSafeSwimmableNode(this.mob, stand)) {
+				return false;
+			}
 		}
-		// A solid, cardinal-adjacent step with a proven upper stand is not a
+		// A solid, adjacent step with a proven upper stand is not a
 		// canopy void. The earlier y/downward-only check silently froze Named
 		// before ordinary one-block step-ups toward an elevated player, including
 		// after placing a safe cobblestone step below an oak crown. Restrict this
@@ -349,7 +440,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		// a distant raised landing cannot be treated as a walkable step.
 		BlockPos feet = this.mob.getBlockPos();
 		if (probe.getY() == feet.getY()
-				&& Math.abs(probe.getX() - feet.getX()) + Math.abs(probe.getZ() - feet.getZ()) == 1
+				&& isGroundedNeighbour(world, feet, probe)
 				&& world.isChunkLoaded(new ChunkPos(probe).toLong())
 				&& world.getBlockState(probe).isFullCube(world, probe)
 				&& CrossedMotionModel.isSafeParkourStand(world, probe.up(), this.mob.getWidth())) {
@@ -374,6 +465,24 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				player.getZ() + dz / distance * 0.65D);
 		return !world.isChunkLoaded(new ChunkPos(playerForward).toLong())
 				|| !CrossedMotionModel.isSafeParkourStand(world, playerForward, this.mob.getWidth());
+	}
+
+	/** One cell away; a diagonal step also needs both cells it passes between to be ground or water, never a void corner. */
+	private boolean isGroundedNeighbour(ServerWorld world, BlockPos feet, BlockPos probe) {
+		int dx = Math.abs(probe.getX() - feet.getX());
+		int dz = Math.abs(probe.getZ() - feet.getZ());
+		if (dx + dz == 1) { return true; }
+		return dx == 1 && dz == 1
+				&& isGroundOrStep(world, new BlockPos(probe.getX(), feet.getY(), feet.getZ()))
+				&& isGroundOrStep(world, new BlockPos(feet.getX(), feet.getY(), probe.getZ()));
+	}
+
+	private boolean isGroundOrStep(ServerWorld world, BlockPos cell) {
+		return world.isChunkLoaded(new ChunkPos(cell).toLong())
+				&& (world.getBlockState(cell).isFullCube(world, cell)
+						|| CrossedMotionModel.isSafeParkourStand(world, cell, this.mob.getWidth())
+						|| CrossedNavigationHelper.isSafeSwimmableNode(this.mob, cell)
+						|| CrossedNavigationHelper.isSafeSwimmableNode(this.mob, cell.down()));
 	}
 
 	@Override

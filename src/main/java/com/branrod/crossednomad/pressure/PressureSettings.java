@@ -413,6 +413,11 @@ public final class PressureSettings {
 		return areCrewRolesEnabled() && config().namedCrews.crewLeaderEnabled;
 	}
 
+	/** Individual crew grades, leader orders and succession. Off restores the older flat crews. */
+	public static boolean isCrewHierarchyEnabled() {
+		return isCrewLeaderEnabled() && config().namedCrews.crewHierarchyEnabled;
+	}
+
 	public static boolean isRangedCrossedEnabled() {
 		return areCrewRolesEnabled() && config().namedCrews.rangedCrossedEnabled;
 	}

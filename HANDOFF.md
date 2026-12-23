@@ -1,5 +1,131 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-23 - PARKOUR + SWIMMING MERGE, UNFINISHED, 16 GAMETESTS FAIL, DO NOT DEPLOY
+
+Branch `merge/parkour-swimming`: `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) merged into `54e712b` (`parkour-2026-12-16`), plus follow-up fixes in the same merge commit. Neither source branch was changed.
+
+- **JUnit:** 717/717.
+- **GameTests:** 604/620, run once on this exact code as four parallel shards (94/95, 240/240, 118/128, 152/157). The parkour baseline `54e712b` passes 592/592; the first merge attempt failed 19.
+- **Not done:** no install, no live-client play, no multiplayer, no 64-Named crowd run, no server tick-time measurement.
+
+### How the merge conflicts were resolved
+
+- **Swimming:** `CrossedSwimSteering` owns every water chase; parkour's `tryNamedSwimPursuit` is gone. `CrossedSwimPursuit` keeps only shore entry and claimed bank exits.
+- **Ground chase:** a clear line to the player is steered by `CrossedPursuitSteering`; otherwise parkour's distant sprint segment outranks following the path.
+- **Path safety and test registration:** both sides kept. No test class was dropped.
+- **Acceptance change to review:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 one. That came from the swimming branch. No test was edited, skipped or loosened for this merge.
+
+### Fixed after the merge
+
+- **Sprint:** the straight chase answered before the planner that grants the sprint lease. It now asks for the lease itself, from 12 blocks out. All `NamedCrewP41StraightSprintGameTests` pass.
+- **Path index:** steering moved the shared path's node index to its aim, up to nine nodes past the body, so other safety checks saw an impossible step. The index now follows the body. This fixed route adoption, but the canopy and cliff failures marked below appeared with it.
+
+### Failing GameTests (all required)
+
+- `NamedCrewCanopyPursuit30GameTests`
+  - `chasesRelocatingPlayerToSecondHigherOak`: steps off a leaf edge while steering; undiagnosed
+  - `takesSupportedCliffSwitchbackInsteadOfDropping`: new since the path-index fix: runs over an unsupported edge
+- `NamedCrewEquippedStairAdoptionGameTests`
+  - `equippedFollowerPhysicallyReusesCompletedPaidStair`: follower did not touch every paid step. Passed in the focused run just before, so order or timing dependent
+- `NamedCrewFirstLowerHigherPartialGameTests`
+  - `p38n06NativeRecalculatedSpurYieldToPhysicallyOpenedCompletePlayerStaircase`: route is now adopted, but later "stopped before physical advance"
+- `NamedCrewGroundPursuit30GameTests`
+  - `g12FreshWallMidChaseForcesNewSafePath`: new since the sprint/path-index fixes: the Named is where the test inserts its wall
+- `NamedCrewMultiWaterBankObservationGameTests`
+  - `namedLeavesCertifiedWaterloggedTopSlab`: "chunk readiness limit". Not failing in the first merge run; possibly machine load, not checked
+  - `observesRealSwimmerContentionAndBankPassage`: "actor tick or same target lost". Not failing in the first merge run; four servers ran in parallel, cause not checked
+- `NamedCrewP38GroundMatrixGameTests`
+  - `p38g04MovingRunnerRemainsReachableAroundInsertedWall`: new since the sprint/path-index fixes
+- `NamedCrewP38VerticalMatrixGameTests`
+  - `p38v05BrokenLeafSeamForcesPhysicalNorthWalkaround`: undiagnosed
+  - `p38v06DenseOakLogInCrownRequiresCollisionSafeWalkaround`: new since the path-index fix
+- `NamedCrewW11LowerRingRecoveryGameTests`
+  - `namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner`: passed in both focused runs, so order or timing dependent
+- `NamedCrewWaterPursuitGameTests`
+  - `namedOwnedDryExitConsumesChangedHeading`
+  - `namedOwnedDryExitSettlesWithoutLiftInvalidation`
+  - `namedRevokesDryContinuationWhenLastWetCellIsBlocked`
+  - `namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked`
+  - `namedTraversesOwnedWetExitWaypointAtSwimPace`
+
+Some results depend on order or load. Three `NamedCrewW11LowerRingRecoveryGameTests` interruption cases (`namedCompletedStairWaypointRetiresOnCrownLoss`, `...PreservesForeignNavigation`, `...RetiresOnPaidSupportLoss`) failed in both focused runs of that class but passed in this full run. Treat them as unresolved.
+
+### Chase scores (share of samples within 6 blocks of the player)
+
+One run each, and only cases that passed on both sides, so **the merged figures leave out its failures and flatter it**. Differences near a point may be noise.
+
+| Suite | Matched cases | Parkour `54e712b` | This merge | Left out because the merge fails |
+| --- | --- | --- | --- | --- |
+| Ground pursuit G01-G15 | 14 | 85.7% | 88.1% | `G12` |
+| Ground matrix G38 | 9 | 88.4% | 88.7% | `G38_04` |
+| Treetops (canopy) | 13 | 87.3% | 87.6% | `TWIN_TREE_ASCENT`, `CLIFF_SWITCHBACK` |
+| Vertical matrix V38 | 8 | 88.6% | 90.5% | `V38_05`, `V38_06` |
+
+Best gains: long flat 78 to 88, steep hill 80 to 89, stairs up 83 to 88. Worst losses: high crown reversal 93 to 89, moving crown runner 91 to 88, opening gate 77 to 75.
+
+### Next
+
+1. Canopy, cliff and inserted-wall failures: find why a steered body crosses an unsupported edge. Start at `CrossedPursuitSteering.updatePath` and `command`.
+2. Water: decide case by case whether the five `NamedCrewWaterPursuitGameTests` show lost behaviour or only expect the old swim controller. Do not loosen them to pass.
+3. Re-run the order-dependent cases alone and on one server, comparing with `54e712b`.
+4. Full suite, 64-Named crowd run and live play before any install.
+
+## 2026-12-23 01:00 EST - SWIMMING PURSUIT BUILD DEPLOYED TO PRISM (LOCAL)
+
+Source `4a71514` on `claude/stoic-bell-a721p1`, built and installed locally at the user's request. This supersedes the "not deployed" status of the 2026-12-22/23 entries below.
+
+- **Validation:** JUnit 655/655. GameTests 427/428 in one unsharded run; the only failure is the known `physicalBuiltStandHasLowerFirstHigherPartialAndIndependentShortUpRoute`.
+- **Installed:** `crossed/minecraft/mods/crossed-nomad-0.1.0.jar`, 974,809 bytes, SHA256 `50E74BF964C4CF8B3BA20332D1864CC3EFDAEF9903BE0439C501223D74D8C447`, equal to the build artifact; one active Crossed JAR.
+- **Replaced:** 1,041,550 bytes, SHA256 `1BCA68A29897ADFDADFEB2CAEDD5E8A8535E68FB02ADD9A96D2C3B0F33C70198`, dated 2026-12-17 and not previously recorded here. Backup, hash verified: `crossed/crossed-nomad-backups/20261223-010047262-crossed-nomad-0.1.0.jar`.
+- **Diverged source:** the replaced JAR's top-level classes match `origin/parkour-2026-12-16`, which has 200 commits this branch lacks (merge base `b3880e8`). That work is not in the installed build.
+- **Not done:** no client launch or live play with this build yet.
+
+## 2026-12-23 - SWIMMING PURSUIT FOR HUNTER AND NAMED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Hunter and Named swim after players in three dimensions with a Drowned-style stroke, dive, surface for air, pass underwater gaps and climb out running. Pack and Scattered are unchanged. Design, numbers and limits: `docs/SWIMMING_PURSUIT_2026-12-23.md`.
+
+- **GameTests:** 427/428 (134/134, 142/142, 151/152), same pre-existing failure as below. **JUnit:** 655/655.
+- **RED evidence:** six of the eight first `CrossedSwimPursuitGameTests` fail on `e2d8fe9` (the breathing and lower-tier cases are guards); the archer case fails without its fix.
+- **Real client:** checked in a generated bay with a scripted player at reduced tick rate, not by hand.
+- **Not done:** hand play, multiplayer, Prism deployment.
+- **Next:** play it in a bay and judge the swimming pace (`CrossedSwimMotion.SWIM_TO_RUN`).
+
+## 2026-12-23 - SWIM OR WALK ROUND, CLOUD-VALIDATED, NOT DEPLOYED
+
+Crossed compare swimming with running round the water and take the quicker way, and no longer turn back mid-lake because a route search was postponed. A Named freeze at diagonal steps near a floating player is fixed. See "Fourth pass" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **GameTests:** 418/419 (133/133, 134/134, 151/152), same pre-existing failure as below. **JUnit:** 649/649. Two new cases fail without the fix.
+- **Watch:** 95th-percentile tick time rose from 31-36 to 39-49 ms with 48 Named at one lake, while the mean fell.
+- **Not done:** live-client check, moving swimmer, multiplayer, Prism deployment.
+
+## 2026-12-23 - SHORELINE STOP FIXED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Crossed no longer stop at a shore when the player is in or across water: Named treated water as a void, and any Crossed in water was ordered back out. See "Third pass: water" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **GameTests:** 416/417 (133/133, 134/134, 149/150), same pre-existing failure as below. **JUnit:** 643/643. Two new lake cases fail without the fix.
+- **Not done:** live-client check, natural shoreline, Prism deployment. Swimming is slow by design choice still open.
+
+## 2026-12-22 - NAMED CREW HIERARCHY, CLOUD-VALIDATED, NOT DEPLOYED
+
+Branch `claude/stoic-bell-a721p1`. Every Named crew has a superior leader, followers with individual strength and intelligence grades, short-lived leader orders, and succession after the leader dies. Design, numbers, evidence and limits: `docs/CREW_HIERARCHY_2026-12-22.md`.
+
+- **JUnit:** 643/643. **GameTests:** 414/415 in three shards (133/133, 134/134, 147/148), with the same pre-existing failure as below.
+- **Switch:** `namedCrews.crewHierarchyEnabled=false` restores flat crews. `/crossednomad crew spawn` and `crew info` help local testing.
+- **Not done:** live-client play, multiplayer, Prism deployment. Hills, forest and 8-crew server time were checked in the benchmark.
+- **Next:** fight a spawned crew locally and judge the leader's strength and whether the surround reads well.
+
+## 2026-12-22 - DIRECT PURSUIT STEERING, CLOUD-VALIDATED, NOT DEPLOYED
+
+Branch `claude/stoic-bell-a721p1`. All Crossed types now run straight at the player along a certified corridor, or string-pull a complete vanilla path, and time jumps before reaching ledges. Design, before/after table, rejected experiments and limits: `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **JUnit:** 639/639.
+- **GameTests:** 404/405, run as three shards (133/133, 134/134, 137/138). The one failure, `namedcrewfirstlowerhigherpartialgametests.physicalbuiltstandhaslowerfirsthigherpartialandindependentshortuproute`, also fails on the unmodified tree.
+- **RED evidence:** four of the five new `NamedCrewDirectPursuitGameTests` fail on the unmodified tree; the wall case is a guard that already held.
+- **Changed acceptance:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 intercept. Review this.
+- **Not done:** no Prism deployment, live-client acceptance, natural-world trial or real 64-Named server trial. This branch does not contain or supersede the p36/p43 candidates described below.
+- **Open decision:** Pack and Scattered are slower than a walking player by base speed; changing that is a balance choice.
+- **Next:** play it locally, watching descents, ledges, treetops and dense crowds, before any deployment decision.
+
 ## 2026-11-10 20:27 EST - GITHUB INTEGRATION 503 GREEN; GROUP PURSUIT STILL BLOCKED
 
 Canonical private GitHub repository `BrodXI/crossedmodminecraft`, staging

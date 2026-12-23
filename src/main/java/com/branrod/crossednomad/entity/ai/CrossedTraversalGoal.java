@@ -40,6 +40,7 @@ import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -69,6 +70,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private final List<Map<String, Object>> p43GameTestEvents = new java.util.ArrayList<>();
 	private String p43GameTestDeniedKey;
 	private static final long STRAIGHT_SPRINT_LEASE_TICKS = 12L;
+	/** A straight chase only breaks into a sprint for a gap this long; nearer, its ordinary pace closes in. */
+	private static final double STRAIGHT_SPRINT_START_DISTANCE = 12.0D;
 	private long straightSprintUntil = Long.MIN_VALUE;
 	private boolean straightSprintFromOwnedWalk;
 	private int straightSprintTicks;
@@ -109,7 +112,6 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final long COMPLETED_STEP_CONTINUATION_TICKS = 40L;
 	// Probes fire almost every tick while a player runs. A search that found nothing from this
 	// stand is not repeated until Named moves, the pursuit target shifts, or this window passes.
-	private static final long FAILED_PARKOUR_PLAN_RETRY_TICKS = 10L;
 	private static final long FAILED_V3_EXECUTION_RETRY_TICKS = 10L;
 	private static final double FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED = 4.0D;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
@@ -127,10 +129,17 @@ public final class CrossedTraversalGoal extends Goal {
 	/** True while this goal holds Named's vanilla sprint for one committed sprint-jump replay. */
 	private boolean parkourSprinting;
 	private final PursuitTargetPredictor parkourTargetMotion = new PursuitTargetPredictor();
+	private final PursuitTargetPredictor steeringTargetMotion = new PursuitTargetPredictor();
 	private final ParkourRouteCommitment parkourRoute = new ParkourRouteCommitment();
 	/** Prevents short multi-hop loops that per-search progress scoring cannot see. */
 	private final ParkourCycleGuard parkourCycleGuard = new ParkourCycleGuard();
 	private final CrossedPursuitWalkCommitment pursuitWalkRoute = new CrossedPursuitWalkCommitment();
+	/** Short-range heading decisions between A* probes; executed only by this goal's MOVE control. */
+	private final CrossedPursuitSteering pursuitSteering;
+	/** Its counterpart in water, for the tiers that can swim. */
+	private final CrossedSwimSteering swimSteering;
+	private static final long FALLBACK_PROBE_INTERVAL = 40L;
+	private long lastFallbackProbeAt = -FALLBACK_PROBE_INTERVAL;
 	/** Complete, safe walking routes can still be physically stalled against obstacles. */
 	private final CrossedPursuitStallWatch pursuitStallWatch = new CrossedPursuitStallWatch();
 	/** A lower, incomplete walking path is not infinite progress toward a player in a crown. */
@@ -202,6 +211,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private Path ownedPath;
 	private long ownedRequest = -1L;
 	private boolean ownedTaskApproach;
+	private static final double MIN_SHORE_ROUTE_DISTANCE = 6.0D;
+	private int shoreRouteStarts;
+	private boolean lastRouteSwam;
+	private boolean lastSearchUsable;
 	private TraversalObjective terminalEdgeHoldObjective;
 	private BlockPos terminalEdgeHoldStand;
 	private long terminalEdgeHoldUntil;
@@ -318,11 +331,6 @@ public final class CrossedTraversalGoal extends Goal {
 	private final CrossedBreachService breach;
 	private final CrossedOpeningService opening;
 	private final CrossedWaterExitService waterExit;
-	private CrossedSwimPursuit.Detour swimDetour;
-	private SwimExitWitness swimExitWitness;
-	private record SwimExitWitness(TraversalObjective objective, Vec3d wetPosition, long wetAt,
-			Vec3d lastTargetPosition, long lastTargetAt) {}
-	private int swimDetourSteeringTicks;
 	private final CrossedVillageDisruptionService villageDisruption;
 	private int breachStarts;
 	private int openingStarts;
@@ -382,6 +390,8 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob = mob;
 		this.providers = List.copyOf(providers);
 		this.guidance = new CrossedTraversalGuidance(mob);
+		this.pursuitSteering = new CrossedPursuitSteering(mob);
+		this.swimSteering = new CrossedSwimSteering(mob);
 		this.construction = new CrossedConstructionService(mob);
 		this.breach = new CrossedBreachService(mob);
 		this.opening = new CrossedOpeningService(mob);
@@ -590,13 +600,15 @@ public final class CrossedTraversalGoal extends Goal {
 		clearSupportedTreadCenter();
 		this.nextSupportedTreadCenterAt = 0L;
 		clearBlockedProbeCadence();
-		this.swimDetour = null;
-		this.swimExitWitness = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
 		clearV3Route();
+		this.lastSearchUsable = false;
+		this.lastRouteSwam = false;
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
+		this.pursuitSteering.clear();
+		this.swimSteering.clear();
 		this.pursuitStallWatch.clear();
 		this.elevatedPartialStallWatch.clear();
 		this.elevatedPartialObjective = null;
@@ -619,13 +631,14 @@ public final class CrossedTraversalGoal extends Goal {
 		this.frontWallStair = null;
 		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 		clearPillarClearance();
-		this.swimDetour = null;
-		this.swimExitWitness = null;
 		this.exhaustedFrontierWatch.clear();
 		revokePlannerTicket();
+		this.mob.setSwimsFreely(false);
 		clearV3Route();
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
+		this.pursuitSteering.clear();
+		this.swimSteering.clear();
 		this.pursuitStallWatch.clear();
 		this.elevatedPartialStallWatch.clear();
 		this.elevatedPartialObjective = null;
@@ -724,9 +737,13 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.movementKit.isActive() && tickActiveCustomMovement()) {
 			return;
 		}
-		if (this.v3Route != null && this.mob.getWorld() instanceof ServerWorld v3World
-				&& tickV3Route(v3World, v3World.getTime())) {
-			return;
+		if (this.v3Route != null && this.mob.getWorld() instanceof ServerWorld v3World) {
+			// A grid route is only useful while the straight chase is obstructed.
+			if (!this.v3RoutePhysicalActionStarted && canSteerPursuit() && updateDirectPursuit(v3World)) {
+				clearV3Route();
+			} else if (tickV3Route(v3World, v3World.getTime())) {
+				return;
+			}
 		}
 					TraversalObjective raw = consumeSchedulerPreflightOrResolve();
 				CrossedObjectiveProviders.TargetSnapshot resolutionTarget = this.targetSnapshot;
@@ -920,18 +937,10 @@ public final class CrossedTraversalGoal extends Goal {
 				this.arrived = false;
 				this.nextProbeAt = 0L;
 			}
-			if (tryNamedSwimPursuit(next)) {
-				this.arrived = isArrived(next);
-				return;
-			}
+			if (trySwimPursuit(next, now)) { return; }
 			if (this.waterExit.isActive()) {
-				this.swimExitWitness = null;
 				stopOwnedPath();
 				tickWaterExitTask(now);
-				return;
-			}
-			if (tryNamedDrySwimContinuation(next, now)) {
-				this.arrived = false;
 				return;
 			}
 					// A supported post-step spur remains an ordinary Goal-owned vanilla
@@ -958,6 +967,13 @@ public final class CrossedTraversalGoal extends Goal {
 				if (this.pendingAction == null
 						&& !isArrived(next)
 						&& this.waterExit.isAtWaterSource()
+						// Leaving the water abandons a swimming chase. The last search that really ran decides;
+						// one merely postponed by the shared budget says nothing.
+						&& !(next.kind() == TraversalObjective.Kind.PURSUIT
+								&& (this.lastSearchUsable
+										// Stepping off the shore after a player is not a reason to plan a way back out.
+										|| this.mob.isStrongSwimmer() && !this.mob.isTouchingWater()
+												&& next.target() instanceof PlayerEntity))
 					&& this.mob.getWorld() instanceof ServerWorld waterWorld
 					&& tryStartImmediateWaterExit(waterWorld, now)) {
 				stopOwnedPath();
@@ -994,11 +1010,12 @@ public final class CrossedTraversalGoal extends Goal {
 			boolean activeCompletePursuit = next.kind() == TraversalObjective.Kind.PURSUIT
 					&& next.target() instanceof PlayerEntity player
 					&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
-					&& liveComplete && live != null && !live.isFinished()
-					&& !this.arrived && this.pendingAction == null && this.ownedPath != null
-					&& !this.ownedTaskApproach && !this.ownedRangedReposition
-					&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
-					&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest
+					&& (this.pursuitSteering.isDirect() || liveComplete && live != null && !live.isFinished()
+							&& this.ownedPath != null && !this.ownedTaskApproach
+							&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
+							&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest)
+					&& !this.arrived && this.pendingAction == null && !this.ownedRangedReposition
+					&& !this.pursuitSteering.isHolding()
 					&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
 					&& (!this.mob.isInAttackRange(player)
 							|| !CrossedNavigationHelper.isReadyForMelee(this.mob, player));
@@ -1007,8 +1024,12 @@ public final class CrossedTraversalGoal extends Goal {
 					this.mob.getPos(), now, activeCompletePursuit)) {
 				this.pursuitRecoveryPending = true;
 				this.nextProbeAt = 0L;
+				this.pursuitSteering.suspendDirect(now);
 			}
 			if (!activeCompletePursuit) { this.pursuitRecoveryPending = false; }
+			if (tryDirectPursuit(next, now)) {
+				return;
+			}
 
 			if (this.pendingAction != null) {
 			if (!service().isActive() && !refreshPlannedRouteReservation()) {
@@ -1065,6 +1086,8 @@ public final class CrossedTraversalGoal extends Goal {
 							+ (potentialSpurProbe ? 1 : 0)
 							+ (potentialCompletedStepProbe ? 1 : 0)
 							+ (completedStairCandidate != null ? 1 : 0);
+				boolean shoreProbeReserved = mayNeedShoreRoute(next);
+				if (shoreProbeReserved) { probeCost++; }
 				if (!(this.mob.getWorld() instanceof ServerWorld world)
 						|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor)
 						|| !this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
@@ -1115,6 +1138,8 @@ public final class CrossedTraversalGoal extends Goal {
 			this.pursuitRecoveryPending = false;
 			if (recoveringStalledPursuit) { this.stalledPursuitRecoveries++; }
 			this.arrived = isArrived(next);
+			if (shoreProbeReserved && tryShoreRoute(world, next, fresh, now)) { return; }
+			this.lastRouteSwam = crossesWater(world, fresh);
 					boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);
 						if (complete) {
 							this.elevatedPartialStallWatch.clear();
@@ -1323,6 +1348,7 @@ public final class CrossedTraversalGoal extends Goal {
 					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
 					rememberBlockedProbeCadence(world, next, complete || liveComplete || this.arrived);
+				this.lastSearchUsable = this.lastProbe == TraversalEscalation.Probe.USABLE;
 				if (continuationPartial) {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
@@ -1555,6 +1581,260 @@ public final class CrossedTraversalGoal extends Goal {
 			stopOwnedPath();
 		}
 		}
+
+	/**
+	 * Local steering may only act for an ordinary grounded or falling chase of the current player.
+	 * Committed jumps, climbs, terrain work, ranged spacing and edge holds keep exclusive control.
+	 */
+	private boolean canSteerPursuit() {
+		return this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+				&& !this.waterExit.isActive() && !this.villageDisruption.isActive()
+				&& !isTerrainServiceSteering()
+				&& !this.ownedRangedReposition && !isCrowdPassageYielding()
+				&& !this.mob.isInFluid() && !this.mob.hasVehicle() && !this.mob.isClimbing();
+	}
+
+	private boolean updateDirectPursuit(ServerWorld world) {
+		long now = world.getTime();
+		PlayerEntity player = (PlayerEntity) this.objective.target();
+		return this.pursuitSteering.updateDirect(world, player, steeringTargetVelocity(player, now),
+				steeringGroundSpeed(this.objective.speed()), now);
+	}
+
+	/** Named share the witnessed parkour history; the others only need where the player is heading now. */
+	private Vec3d steeringTargetVelocity(PlayerEntity player, long now) {
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW) {
+			return this.parkourTargetMotion.velocity(now);
+		}
+		this.steeringTargetMotion.observe(player.getUuid(), player.getPos(), player.isOnGround(), now);
+		return this.steeringTargetMotion.velocity(now);
+	}
+
+	private double steeringGroundSpeed(double speed) {
+		return CrossedJumpTiming.steadyGroundSpeed(speed * this.mob.getAttributeValue(
+				net.minecraft.entity.attribute.EntityAttributes.GENERIC_MOVEMENT_SPEED));
+	}
+
+	/**
+	 * A straight, physically certified corridor to the live player is stronger evidence than any block
+	 * path to where they stood: no terrain plan or waypoint is needed while it holds. A* is only
+	 * refreshed at a low cadence, so a corridor that closes hands over to a live route, not a pause.
+	 */
+	private boolean tryDirectPursuit(TraversalObjective next, long now) {
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !canSteerPursuit()
+				|| this.mob.shouldUseRangedAttack(next.target()) || !updateDirectPursuit(world)) {
+			return false;
+		}
+		cancelTerrainTask("direct-pursuit-corridor");
+		this.exhaustedFrontierWatch.clear();
+		revokePlannerTicket();
+		resetTerrainPlanBackoff(now);
+		this.parkourRoute.clear();
+		clearTerminalEdgeHold();
+		clearConstructionContinuation();
+		clearExhaustedPartialEnds();
+		clearRetainedPillarContinuity();
+		resetEscalationEvidence();
+		this.elevatedPartialStallWatch.clear();
+		this.elevatedPartialObjective = null;
+		this.pursuitRecoveryPending = false;
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.arrived = isArrived(next);
+		// The first tick the corridor closes must be free to ask A* for the way around.
+		this.nextProbeAt = now;
+		refreshFallbackPath(world, next, now);
+		leaseStraightSprint((PlayerEntity) next.target(), now);
+		return true;
+	}
+
+	/**
+	 * The straight chase answers before the route planner that used to grant this lease. It only asks for
+	 * the sprint, and once begun lets it run: {@link #updateStraightSprint} still certifies the level corridor
+	 * and owned path each tick and ends it at the close pursuit band.
+	 */
+	private void leaseStraightSprint(PlayerEntity player, long now) {
+		boolean running = now <= this.straightSprintUntil && !this.straightSprintFromOwnedWalk;
+		if (this.rearSprintPath == null && !this.pursuitSteering.isHolding()
+				&& (running || this.mob.squaredDistanceTo(player)
+						>= STRAIGHT_SPRINT_START_DISTANCE * STRAIGHT_SPRINT_START_DISTANCE)
+				&& this.mob.isPhase3ASafeFastGround(player)) {
+			this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+			this.straightSprintFromOwnedWalk = false;
+		}
+	}
+
+	/**
+	 * While a strong swimmer is in the water, the swim steering owns the chase and the ground machinery
+	 * rests. The first dry tick is free to probe, so the run picks up where the swim ended.
+	 */
+	private boolean trySwimPursuit(TraversalObjective next, long now) {
+		LivingEntity quarry = next.target();
+		boolean chase = next.kind() == TraversalObjective.Kind.PURSUIT && quarry instanceof PlayerEntity
+				&& this.mob.getTarget() == quarry && this.mob.isValidLiveTarget(quarry);
+		this.mob.setSwimsFreely(chase);
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !this.mob.isStrongSwimmer()
+				|| !this.mob.isTouchingWater() || this.mob.hasVehicle()
+				|| !chase && !(next.kind() == TraversalObjective.Kind.SEARCH && quarry == null)) {
+			return false;
+		}
+		if (!this.swimSteering.update(world, chase ? quarry : null, next.position(),
+				steeringGroundSpeed(next.speed()) * CrossedSwimMotion.SWIM_TO_RUN, now,
+				cost -> now >= this.probeDeniedUntil && acquireProbe(world, now, cost, false))) {
+			return false;
+		}
+		cancelTerrainTask("swim-pursuit");
+		this.exhaustedFrontierWatch.clear();
+		revokePlannerTicket();
+		stopOwnedPath();
+		resetTerrainPlanBackoff(now);
+		this.pursuitSteering.clear();
+		this.pursuitWalkRoute.clear();
+		this.parkourRoute.clear();
+		clearTerminalEdgeHold();
+		clearConstructionContinuation();
+		clearExhaustedPartialEnds();
+		clearRetainedPillarContinuity();
+		resetEscalationEvidence();
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.lastRouteSwam = true;
+		this.arrived = isArrived(next);
+		this.nextProbeAt = now;
+		return true;
+	}
+
+	public boolean isSwimPursuing() { return this.swimSteering.isActive(this.mob.getWorld().getTime()); }
+
+	CrossedSwimSteering getSwimSteering() { return this.swimSteering; }
+
+	/** Velocity the swim wants this tick, or null when ordinary travel applies. */
+	public Vec3d getSwimVelocity() {
+		return this.swimSteering.commandedAt(this.mob.getWorld().getTime()) ? this.swimSteering.wantedVelocity() : null;
+	}
+
+	public int getSwimPursuitStarts() { return this.swimSteering.starts(); }
+
+	public int getSwimRouteSearches() { return this.swimSteering.routeSearches(); }
+
+	/** A distant chase with water under either party, or on the route found last time. */
+	private boolean mayNeedShoreRoute(TraversalObjective next) {
+		return this.pendingAction == null && !this.mob.hasVehicle()
+				&& next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.squaredDistanceTo(player) >= MIN_SHORE_ROUTE_DISTANCE * MIN_SHORE_ROUTE_DISTANCE
+				&& (this.lastRouteSwam || this.mob.isTouchingWater() || player.isTouchingWater());
+	}
+
+	private static boolean crossesWater(ServerWorld world, Path path) {
+		for (int index = 0; path != null && index < path.getLength(); index++) {
+			if (world.getFluidState(path.getNode(index).getBlockPos()).isIn(FluidTags.WATER)) { return true; }
+		}
+		return false;
+	}
+
+	/**
+	 * Follows the quickest way past water when vanilla cannot see far enough to choose it: swimming is
+	 * several times slower than running, so walking round is often faster. Dry complete routes stand.
+	 */
+	private boolean tryShoreRoute(ServerWorld world, TraversalObjective next, Path fresh, long now) {
+		if (this.arrived || service().isActive() || !(next.target() instanceof PlayerEntity player)) {
+			return false;
+		}
+		boolean complete = isComplete(fresh, next);
+		float vanillaTicks = 0.0F;
+		boolean swims = false;
+		for (int index = 0; fresh != null && index < fresh.getLength(); index++) {
+			boolean wet = world.getFluidState(fresh.getNode(index).getBlockPos()).isIn(FluidTags.WATER);
+			swims |= wet;
+			vanillaTicks += wet ? CrossedShoreRoute.swimTicks(this.mob.isStrongSwimmer()) : CrossedShoreRoute.RUN_TICKS;
+		}
+		if (complete && !swims) { return false; }
+		CrossedShoreRoute.Survey survey = CrossedShoreRoute.survey(world, player, now, this.mob.isStrongSwimmer());
+		CrossedShoreRoute.Waypoint waypoint = survey == null ? null : survey.from(this.mob.getPos());
+		if (waypoint == null || complete && waypoint.ticks() > vanillaTicks * 0.8F) {
+			return false;
+		}
+		Path route = CrossedNaturalPathProbe.findFreshPathTo(this.mob, waypoint.pos(), 1);
+		if (route == null || !route.reachesTarget() || route.getLength() < 2 || !isSafe(route)
+				|| !this.mob.getNavigation().startMovingAlong(route, next.speed())) {
+			return false;
+		}
+		cancelTerrainTask("shore-route");
+		resetTerrainPlanBackoff(now);
+		clearTerminalEdgeHold();
+		resetEscalationEvidence();
+		rememberOwnedPath(1, false);
+		this.adoptedPartialEnd = null;
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.lastRouteSwam = waypoint.crossesWater();
+		this.shoreRouteStarts++;
+		return true;
+	}
+
+	/** Paths taken because a shared survey found them the quickest way past water. */
+	public int getShoreRouteStarts() { return this.shoreRouteStarts; }
+
+	private void refreshFallbackPath(ServerWorld world, TraversalObjective next, long now) {
+		if (this.arrived || now - this.lastFallbackProbeAt < FALLBACK_PROBE_INTERVAL
+				|| now < this.probeDeniedUntil || !this.mob.isOnGround()) {
+			return;
+		}
+		if (!acquireProbe(world, now, 1, false)) {
+			this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
+			return;
+		}
+		this.lastFallbackProbeAt = now;
+		this.lastFreshProbeAt = now;
+		this.freshProbeCount++;
+		Path fresh = CrossedNaturalPathProbe.findFreshPathTo(this.mob, next.target(), 1);
+		if (isComplete(fresh, next) && this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
+			rememberOwnedPath(1, false);
+		} else {
+			stopOwnedPath();
+		}
+	}
+
+	/** Certified heading for this tick's MOVE control, or null to keep ordinary path following. */
+	CrossedPursuitSteering.Command steerPursuit() {
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !canSteerPursuit()
+				|| this.pendingAction != null) {
+			return null;
+		}
+		if (!this.pursuitSteering.isDirect()) {
+			Path live = this.mob.getNavigation().getCurrentPath();
+			if (this.v3Route != null || this.parkourRoute.isActive() || this.terminalEdgeHoldStand != null
+					|| this.ownedPath == null || live != this.ownedPath || this.ownedTaskApproach
+					|| this.followingConstructionContinuation
+					// These approaches are proved cell by cell; a shortcut would void their own certificate.
+					|| this.completedStairApproach != null || this.postStepSpurStand != null
+					|| !this.pursuitSteering.updatePath(world, live, world.getTime())) {
+				return null;
+			}
+		}
+		return this.pursuitSteering.command(world);
+	}
+
+	/** Speed the steering layer should carry this tick. */
+	double getPursuitSteeringSpeed() {
+		if (this.objective == null) { return 1.0D; }
+		double speed = this.objective.speed();
+		return this.pursuitSteering.isDirect() && this.objective.target() instanceof PlayerEntity player
+				&& this.mob.squaredDistanceTo(player) > 9.0D
+				? Math.max(speed, this.mob.getCertifiedCorridorPursuitSpeed(player)) : speed;
+	}
+
+	/** Straight chases that began by leading a moving player instead of running at where they are. */
+	public int getDirectInterceptStarts() { return this.pursuitSteering.interceptStarts(); }
+
+	/** Approaches bent to one side on a crew leader's surround order. */
+	public int getCrewFlankStarts() { return this.pursuitSteering.flankStarts(); }
+
+	public int getDirectPursuitStarts() { return this.pursuitSteering.directStarts(); }
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
@@ -2333,112 +2613,8 @@ public final class CrossedTraversalGoal extends Goal {
 		return this.waterExit.start(this.objective, route);
 	}
 
-	private boolean tryNamedSwimPursuit(TraversalObjective next) {
-		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
-				|| next.kind() != TraversalObjective.Kind.PURSUIT
-				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
-				|| !(this.mob.getMoveControl() instanceof CrossedGroundMoveControl control)
-				|| !(this.mob.getWorld() instanceof ServerWorld world)
-				|| !this.mob.isTouchingWater() || !CrossedSwimPursuit.isWaterTarget(this.mob, player)
-				|| this.pendingAction != null || isCommittedPhysicalEdgeTransition()
-				|| this.parkourRoute.isActive() || isTerrainServiceSteering()) {
-			this.swimDetour = null;
-			return false;
-		}
-		// Do not revoke a foreign navigation command. Only this Goal's owned
-		// path may yield to a directly certified, shorter in-water route.
-		if (!this.mob.getNavigation().isIdle()
-				&& (this.ownedPath == null
-				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
-				|| request.crossedNomad$getRequestRevision() != this.ownedRequest)) {
-			return false;
-		}
-		Vec3d aim = CrossedSwimPursuit.aim(this.mob, player);
-		long now = world.getTime();
-		boolean detouring = false;
-		// A complete live water corridor wins. Otherwise retain the certified
-		// local waypoint of an existing detour, rather than repeatedly steering
-		// back toward the obstruction just beyond our local lookahead.
-		if (this.swimDetour != null && (aim == null
-				|| this.mob.squaredDistanceTo(player) > 16.0)) {
-			Vec3d retained = this.swimDetour.retainedAim(this.mob, player, now);
-			if (retained != null) { aim = retained; detouring = true; }
-		}
-		if (aim == null) {
-			if (this.swimDetour == null) { this.swimDetour = new CrossedSwimPursuit.Detour(this.mob); }
-			if (this.swimDetour.canProbe(now)) {
-				if (acquireProbe(world, now, 1, false)) {
-					this.freshProbeCount++;
-					// A water route search is not terrain-mutation evidence.
-					aim = this.swimDetour.probe(this.mob, player, now);
-					detouring = aim != null;
-				} else {
-					this.swimDetour.deferProbe(probeRetryAt(now, this.mob.getId()));
-				}
-			}
-		}
-		if (aim == null) { return false; }
-		if (detouring) { this.swimDetourSteeringTicks++; }
-		else if (this.mob.squaredDistanceTo(player) <= 16.0) { this.swimDetour = null; }
-		if (this.waterExit.isActive()) { this.waterExit.cancel(); }
-		if (this.ownedPath != null) { stopOwnedPath(); }
-		resetEscalationEvidence();
-		control.steerSwimming(player, aim, next.speed());
-		this.swimExitWitness = new SwimExitWitness(next, player.getPos(), now, player.getPos(), now);
-		return true;
-	}
-
-	/**
-	 * A previously certified swimmer may still be far from the bank when its
-	 * live target leaves water. Follow only the witnessed wet position, one
-	 * ordinary collision-certified swim slice at a time. Do not start a new
-	 * exit search from the wrong end of the pool while this progress is possible.
-	 */
-	private boolean tryNamedDrySwimContinuation(TraversalObjective next, long now) {
-		SwimExitWitness witness = this.swimExitWitness;
-		if (witness == null) { return false; }
-		// A failed authorization is final for this wet observation. Reacquisition
-		// requires a new actual wet-target swim command, not a dry target refresh.
-		this.swimExitWitness = null;
-		if (next.kind() != TraversalObjective.Kind.PURSUIT
-				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
-				|| !sameLivePursuitForTerminalHold(witness.objective(), next)
-				|| witness.objective().destructiveEntryAllowed() != next.destructiveEntryAllowed()
-				|| !(this.mob.getMoveControl() instanceof CrossedGroundMoveControl control)
-				|| !CrossedSwimPursuit.isDryTarget(this.mob, player)
-				|| !this.mob.isTouchingWater() || this.mob.hasVehicle()
-				|| this.pendingAction != null || this.waterExit.isActive()
-				|| isCommittedPhysicalEdgeTransition() || this.parkourRoute.isActive()
-				|| this.v3Route != null || isTerrainServiceSteering()
-				|| now < witness.wetAt() || now - witness.wetAt() > 100L
-				|| now <= witness.lastTargetAt() || now - witness.lastTargetAt() > 2L
-				|| player.getPos().distanceTo(witness.lastTargetPosition())
-						> 1.1D * (now - witness.lastTargetAt())) {
-			return false;
-		}
-		// Preserve an independently valid complete route and all foreign MOVE
-		// ownership. Only an owned, incomplete route may yield to this swim slice.
-		if (!this.mob.getNavigation().isIdle()) {
-			Path live = this.mob.getNavigation().getCurrentPath();
-			if (this.ownedPath == null
-					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
-					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
-					|| isComplete(live, next)) {
-				return false;
-			}
-		}
-		Vec3d aim = CrossedSwimPursuit.aimToExitWitness(this.mob, player, witness.wetPosition());
-		if (aim == null) { return false; }
-		if (this.ownedPath != null) { stopOwnedPath(); }
-		revokePlannerTicket();
-		resetEscalationEvidence();
-		control.steerSwimmingToExit(player, aim, next.speed(), witness.wetPosition());
-		this.swimExitWitness = new SwimExitWitness(next, witness.wetPosition(), witness.wetAt(),
-				player.getPos(), now);
-		return true;
-	}
-
-	public int getSwimDetourSteeringTicks() { return this.swimDetourSteeringTicks; }
+	/** Ticks spent swimming a searched way round an obstruction instead of straight at the quarry. */
+	public int getSwimDetourSteeringTicks() { return this.swimSteering.routeTicks(); }
 
 	static TerrainPlan waterExitPrefix(TerrainPlan plan) {
 		if (plan == null || plan.actions().isEmpty() || plan.actions().get(0).type() != ActionType.WATER_EXIT) {
@@ -4583,11 +4759,14 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
 				&& this.objective.target() instanceof PlayerEntity player
 				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player);
-		boolean immediate = namedPursuit
-				? CrossedNavigationHelper.isImmediateTerrainSafeNamedPursuitPath(
-						this.mob, path, this.mob.getMaximumPlannedDrop())
-				: CrossedNavigationHelper.isImmediateTerrainSafePath(
-						this.mob, path, this.mob.getMaximumPlannedDrop());
+		boolean steered = this.pursuitSteering.certifies(path);
+		int maximumDrop = this.mob.getMaximumPlannedDrop();
+		boolean immediate = steered
+				? CrossedNavigationHelper.isTerrainSafePathFromCertifiedNode(
+						this.mob, path, maximumDrop, false, namedPursuit)
+				: namedPursuit
+				? CrossedNavigationHelper.isImmediateTerrainSafeNamedPursuitPath(this.mob, path, maximumDrop)
+				: CrossedNavigationHelper.isImmediateTerrainSafePath(this.mob, path, maximumDrop);
 		if (path == null || !immediate) {
 			if (path == this.certifiedSafePath) { clearPathSafetyCertification(); }
 			return false;
@@ -4601,11 +4780,12 @@ public final class CrossedTraversalGoal extends Goal {
 			return true;
 		}
 		this.fullSafetyScanCount++;
-		boolean safe = namedPursuit
-				? CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(
-						this.mob, path, this.mob.getMaximumPlannedDrop())
-				: CrossedNavigationHelper.isEntireTerrainSafePath(
-						this.mob, path, this.mob.getMaximumPlannedDrop());
+		boolean safe = steered
+				? CrossedNavigationHelper.isTerrainSafePathFromCertifiedNode(
+						this.mob, path, maximumDrop, true, namedPursuit)
+				: namedPursuit
+				? CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(this.mob, path, maximumDrop)
+				: CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, path, maximumDrop);
 		if (safe) {
 			this.certifiedSafePath = path;
 			this.certifiedSafeObjective = this.objective;
@@ -6148,6 +6328,7 @@ public final class CrossedTraversalGoal extends Goal {
 		AutonomousParkourPlanner.View view = createAutonomousParkourView(world, now, probed);
 		this.autonomousParkourRoutePlans++;
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, currentTarget, now)
+				.withMaxHops(this.mob.getParkourPlanHops())
 				.withRejected(link -> isRejectedAutonomousParkour(link, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
 				.withDemonstratedStands(demonstratedParkourStands(now));
@@ -6406,6 +6587,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		this.autonomousParkourRoutePlans++;
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, pursuitTarget, now)
+				.withMaxHops(this.mob.getParkourPlanHops())
 				.withRejected(link -> isRejectedAutonomousParkour(link, now)
 						|| this.parkourCycleGuard.rejects(link, pursuitTargetId, pursuitTarget, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
@@ -6913,7 +7095,7 @@ public final class CrossedTraversalGoal extends Goal {
 			ServerWorld world, BlockPos launch, BlockPos target, long now, ParkourProbeBounds probed) {
 		this.failedParkourPlanLaunch = launch.toImmutable();
 		this.failedParkourPlanTarget = target.toImmutable();
-		this.failedParkourPlanUntil = now + FAILED_PARKOUR_PLAN_RETRY_TICKS;
+		this.failedParkourPlanUntil = now + this.mob.getParkourReplanTicks();
 		// Stand probes read the floor below; jump arcs and run-up bodies reach about three blocks above.
 		this.failedParkourPlanRegionMin = probed.min().add(-2, -1, -2);
 		this.failedParkourPlanRegionMax = probed.max().add(2, 4, 2);
@@ -8641,6 +8823,7 @@ public final class CrossedTraversalGoal extends Goal {
 					+ "|pillarSupports=" + this.retainedPillarSupports.size();
 		}
 		public String getDebugSummary() {
+		if (isSwimPursuing()) { return this.swimSteering.debug(); }
 		if (this.waterExit.isActive()) { return this.waterExit.debug(); }
 		if (this.pendingAction != null && service().isActive()) { return service().debug(); }
 		return "traversal " + (this.objective == null ? "idle" : this.objective.kind())
@@ -8784,8 +8967,7 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.objective.target() instanceof PlayerEntity swimmer
 				&& CrossedSwimPursuit.isWaterTarget(this.mob, swimmer)
 				&& (site == PlannerSite.WATER
-				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
-				&& control.hasRecentSwimCommandFor(swimmer))) {
+				|| isSwimPursuing())) {
 			// A wet target cannot justify a dry-bank exit. A recent certified swim
 			// also makes prior land/terrain planner reservations obsolete.
 			return CrossedFairPlannerBudget.Readiness.REVOKED;
