@@ -38,6 +38,7 @@
       "com.branrod.crossednomad.gametest.NamedCrewBuiltStepHeightRetentionGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewFirstLowerHigherPartialGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewDirectPursuitGameTests",
+      "com.branrod.crossednomad.gametest.CrossedSwimPursuitGameTests",
       "com.branrod.crossednomad.entity.NamedCrewHierarchyGameTests"
     ]
   },

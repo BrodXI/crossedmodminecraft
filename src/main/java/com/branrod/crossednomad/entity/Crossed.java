@@ -76,6 +76,9 @@ import net.minecraft.world.ServerWorldAccess;
 import net.minecraft.world.World;
 
 import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
+import com.branrod.crossednomad.entity.ai.CrossedSwimMotion;
+import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.util.math.MathHelper;
 
 		public abstract class Crossed extends HostileEntity implements RangedAttackMob {
 			private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
@@ -187,6 +190,11 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	public long getTraversalTargetRevision() { return this.traversalTargetRevision; }
 	public long getVillageWarningInvestigationRevision() { return this.villageWarningInvestigationRevision; }
 	private CrossedTraversalGoal traversalGoal;
+	private static final float WATER_PENALTY = 4.0F;
+	private static final float WATER_BORDER_PENALTY = 6.0F;
+	/** Fluid depth at the feet up to which a swimmer against a wall is climbing out rather than over a ledge. */
+	private static final double BANK_DEPTH = 1.5D;
+	private boolean swimsFreely;
 
 		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
 			super(entityType, world);
@@ -217,7 +225,13 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		int playerPriority = PressureSettings.getPlayerTargetPriority();
 		int villagerPriority = PressureSettings.getVillagerTargetPriority();
 
-		this.goalSelector.add(1, new SwimGoal(this));
+		this.goalSelector.add(1, new SwimGoal(this) {
+			@Override
+			public boolean canStart() {
+				// Its random upward kicks are what make a swimming chase bob; steering keeps its own depth.
+				return !Crossed.this.isSwimPursuing() && super.canStart();
+			}
+		});
 		this.goalSelector.add(2, new CrossedOpenDoorGoal(this));
 		this.traversalGoal = new CrossedTraversalGoal(this, CrossedObjectiveProviders.defaults());
 		this.goalSelector.add(3, this.traversalGoal);
@@ -680,6 +694,66 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		return this.getMoveControl() instanceof CrossedGroundMoveControl control && control.getSteeredAirSpeed() > 0.0F
 				? control.getSteeredAirSpeed() : super.getOffGroundSpeed();
 	}
+
+	/** Hunter tier and above chase through water; the lower tiers keep vanilla's paddling. */
+	public boolean isStrongSwimmer() {
+		return this.getArchetype() == CrossedArchetype.HUNTER || this.getArchetype() == CrossedArchetype.NAMED_CREW;
+	}
+
+	public boolean isSwimPursuing() { return this.traversalGoal != null && this.traversalGoal.isSwimPursuing(); }
+
+	/** Route costs that match how fast this body swims; used only while chasing a player. */
+	public void setSwimsFreely(boolean chasing) {
+		boolean free = chasing && isStrongSwimmer();
+		if (free == this.swimsFreely) { return; }
+		this.swimsFreely = free;
+		this.setPathfindingPenalty(PathNodeType.WATER, free ? 0.4F : WATER_PENALTY);
+		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, free ? 0.4F : WATER_BORDER_PENALTY);
+	}
+
+	/** Like Drowned, a swimming chase replaces buoyancy and drag with free motion; collision stays vanilla's. */
+	@Override
+	public void travel(Vec3d movementInput) {
+		Vec3d wanted = this.isLogicalSideForUpdatingMovement() && !this.getWorld().isClient() && this.isTouchingWater()
+				&& this.traversalGoal != null ? this.traversalGoal.getSwimVelocity() : null;
+		if (wanted == null) {
+			super.travel(movementInput);
+			return;
+		}
+		Vec3d velocity = CrossedSwimMotion.accelerate(this.getVelocity(), wanted);
+		this.setVelocity(velocity);
+		this.move(MovementType.SELF, velocity);
+		if (this.horizontalCollision && wanted.horizontalLengthSquared() > 0.0004D) {
+			Vec3d ahead = wanted.multiply(1.0D, 0.0D, 1.0D).normalize().multiply(0.3D);
+			if (this.getWorld().isBlockSpaceEmpty(this, this.getBoundingBox().offset(ahead.x, 1.05D, ahead.z))) {
+				// The same push vanilla gives any swimmer against a bank, gentler over a ledge below the surface.
+				boolean bank = this.getFluidHeight(FluidTags.WATER) < BANK_DEPTH;
+				Vec3d after = this.getVelocity();
+				this.setVelocity(after.x, Math.max(after.y, bank ? 0.3D : 0.14D), after.z);
+			}
+		}
+		float pitch = (float) -Math.toDegrees(Math.atan2(velocity.y, Math.max(0.05D, velocity.horizontalLength())));
+		this.setPitch(MathHelper.clamp(pitch, this.getPitch() - 8.0F, this.getPitch() + 8.0F));
+	}
+
+	@Override
+	public void updateSwimming() {
+		if (!isStrongSwimmer()) {
+			super.updateSwimming();
+		} else if (!this.getWorld().isClient()) {
+			// Level out once there is depth to swim in; ankle-deep water is waded through upright.
+			this.setSwimming(isSwimPursuing() && this.isTouchingWater()
+					&& this.getFluidHeight(FluidTags.WATER) > (this.isSwimming() ? 0.95D : 1.05D));
+		}
+	}
+
+	@Override
+	public boolean isInSwimmingPose() {
+		return isStrongSwimmer() ? this.isSwimming() : super.isInSwimmingPose();
+	}
+
+	@Override
+	public boolean isPushedByFluids() { return !(isStrongSwimmer() && this.isSwimming()) && super.isPushedByFluids(); }
 
 	/** Last physical fence for a grounded Named chasing a player beyond unsupported
 	 * terrain. Vanilla travel can contain sideways impulses from several crewmates
@@ -1608,6 +1682,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	}
 
 	public boolean canUseRangedAttack() {
+		// Swimming takes both arms: stopping to aim left the marksman treading water for the whole chase.
+		if (isStrongSwimmer() && this.isTouchingWater()) { return false; }
 		boolean hasAmmo = !PressureSettings.isRangedAmmoLimitEnabled() || this.rangedShotsRemaining > 0;
 		boolean canUseLeaderSupport = this.isHuntLeader() && PressureSettings.isLeaderRangedSupportEnabled();
 		boolean canUseCrewRanged = this.getCrewRole() == CrewRole.RANGED && PressureSettings.isRangedCrossedEnabled();
@@ -1650,6 +1726,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 				|| target instanceof Crossed) {
 			return false;
 		}
+		// Arrows die within a few blocks of water, so go in after a diver instead.
+		if (isStrongSwimmer() && target.isSubmergedInWater()) { return false; }
 
 		if (target instanceof PlayerEntity player && (player.isSpectator() || player.isCreative())) {
 			return false;
@@ -3012,8 +3090,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		this.setPathfindingPenalty(
 				PathNodeType.DOOR_WOOD_CLOSED,
 				canOpenCrossedDoors() && PressureSettings.canOpenWoodDoors() ? 0.0F : -1.0F);
-		this.setPathfindingPenalty(PathNodeType.WATER, 4.0F);
-		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, 6.0F);
+		this.setPathfindingPenalty(PathNodeType.WATER, WATER_PENALTY);
+		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, WATER_BORDER_PENALTY);
 		this.setPathfindingPenalty(PathNodeType.DANGER_FIRE, 12.0F);
 		this.setPathfindingPenalty(PathNodeType.DAMAGE_FIRE, 16.0F);
 		this.setPathfindingPenalty(PathNodeType.DANGER_OTHER, 10.0F);

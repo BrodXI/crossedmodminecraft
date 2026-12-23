@@ -14,6 +14,8 @@ Named crew leaders issue orders through `CrewCommand`, but orders are not moveme
 
 In a chase that involves water, `CrossedShoreRoute` may supply a waypoint along the quickest way past it. Vanilla still finds each path to that waypoint, `CrossedTraversalGoal` still certifies it, and a complete dry vanilla route is never replaced.
 
+While a Hunter or Named chases a player through water, `CrossedSwimSteering` proposes a velocity, `CrossedTraversalGoal` decides whether it applies, and `Crossed.travel` moves the body with normal collision. It is not a second movement owner. See `SWIMMING_PURSUIT_2026-12-23.md`.
+
 ## Decision hierarchy
 
 Complete safe vanilla navigation is the authoritative default. Parkour or terrain modification should not replace a valid complete route merely because another option looks more direct.

@@ -35,6 +35,8 @@ final class CrossedShoreRoute {
 	/** Ticks per block, measured: a chase covers about 0.25 blocks a tick on land and 0.035 swimming. */
 	static final float RUN_TICKS = 4.0F;
 	static final float SWIM_TICKS = 29.0F;
+	/** Hunter tier and above swim at 0.7 of their running pace. */
+	static final float STRONG_SWIM_TICKS = 5.7F;
 	private static final int WAYPOINT_CELLS = 6;
 	private static final int MAX_SURFACE_OFFSET = 4;
 	private static final int REFRESH_TICKS = 40;
@@ -44,6 +46,7 @@ final class CrossedShoreRoute {
 
 	private static final class Surveys {
 		private final Map<UUID, Survey> byPlayer = new HashMap<>();
+		private final Map<UUID, Survey> byPlayerForSwimmers = new HashMap<>();
 		private long lastBuild = Long.MIN_VALUE;
 	}
 
@@ -51,10 +54,13 @@ final class CrossedShoreRoute {
 
 	private CrossedShoreRoute() { }
 
+	static float swimTicks(boolean strongSwimmer) { return strongSwimmer ? STRONG_SWIM_TICKS : SWIM_TICKS; }
+
 	/** Latest usable survey around this player; at most one is built per world and tick. */
-	static Survey survey(ServerWorld world, PlayerEntity player, long now) {
+	static Survey survey(ServerWorld world, PlayerEntity player, long now, boolean strongSwimmer) {
 		Surveys surveys = SURVEYS.computeIfAbsent(world, ignored -> new Surveys());
-		Survey current = surveys.byPlayer.get(player.getUuid());
+		Map<UUID, Survey> byPlayer = strongSwimmer ? surveys.byPlayerForSwimmers : surveys.byPlayer;
+		Survey current = byPlayer.get(player.getUuid());
 		if (current != null) {
 			long age = now - current.builtAt;
 			double moved = current.origin.squaredDistanceTo(player.getPos());
@@ -63,13 +69,13 @@ final class CrossedShoreRoute {
 		}
 		if (surveys.lastBuild == now) { return current; }
 		surveys.lastBuild = now;
-		surveys.byPlayer.values().removeIf(old -> now - old.builtAt > MAX_AGE_TICKS || now < old.builtAt);
-		Survey fresh = build(world, player, now);
-		surveys.byPlayer.put(player.getUuid(), fresh);
+		byPlayer.values().removeIf(old -> now - old.builtAt > MAX_AGE_TICKS || now < old.builtAt);
+		Survey fresh = build(world, player, now, strongSwimmer);
+		byPlayer.put(player.getUuid(), fresh);
 		return fresh;
 	}
 
-	private static Survey build(ServerWorld world, PlayerEntity player, long now) {
+	private static Survey build(ServerWorld world, PlayerEntity player, long now, boolean strongSwimmer) {
 		int[] surface = new int[SIZE * SIZE];
 		boolean[] wet = new boolean[SIZE * SIZE];
 		int baseX = MathHelper.floor(player.getX() / CELL) - RADIUS;
@@ -96,11 +102,21 @@ final class CrossedShoreRoute {
 				}
 			}
 		}
-		return solve(surface, wet, baseX, baseZ, player.getPos(), now);
+		Vec3d origin = player.getPos();
+		int centre = RADIUS * SIZE + RADIUS;
+		if (strongSwimmer && wet[centre] && player.isTouchingWater()) {
+			// A diver is reached by swimming to the water above them and going down.
+			origin = new Vec3d(origin.x, surface[centre], origin.z);
+		}
+		return solve(surface, wet, baseX, baseZ, origin, now, swimTicks(strongSwimmer));
 	}
 
 	/** Dijkstra outward from the centre cell over the travel time of the reversed step. */
 	static Survey solve(int[] surface, boolean[] wet, int baseX, int baseZ, Vec3d origin, long now) {
+		return solve(surface, wet, baseX, baseZ, origin, now, SWIM_TICKS);
+	}
+
+	static Survey solve(int[] surface, boolean[] wet, int baseX, int baseZ, Vec3d origin, long now, float swimTicks) {
 		float[] ticks = new float[SIZE * SIZE];
 		int[] next = new int[SIZE * SIZE];
 		Arrays.fill(ticks, Float.POSITIVE_INFINITY);
@@ -130,7 +146,7 @@ final class CrossedShoreRoute {
 					}
 					float length = CELL * (dx != 0 && dz != 0 ? 1.4142F : 1.0F);
 					float cost = ticks[to] + length * 0.5F
-							* ((wet[from] ? SWIM_TICKS : RUN_TICKS) + (wet[to] ? SWIM_TICKS : RUN_TICKS));
+							* ((wet[from] ? swimTicks : RUN_TICKS) + (wet[to] ? swimTicks : RUN_TICKS));
 					if (cost < ticks[from]) {
 						ticks[from] = cost;
 						next[from] = to;

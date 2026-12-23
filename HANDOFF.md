@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-23 - SWIMMING PURSUIT FOR HUNTER AND NAMED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Hunter and Named swim after players in three dimensions with a Drowned-style stroke, dive, surface for air, pass underwater gaps and climb out running. Pack and Scattered are unchanged. Design, numbers and limits: `docs/SWIMMING_PURSUIT_2026-12-23.md`.
+
+- **GameTests:** 427/428 (134/134, 142/142, 151/152), same pre-existing failure as below. **JUnit:** 655/655.
+- **RED evidence:** six of the eight first `CrossedSwimPursuitGameTests` fail on `e2d8fe9` (the breathing and lower-tier cases are guards); the archer case fails without its fix.
+- **Real client:** checked in a generated bay with a scripted player at reduced tick rate, not by hand.
+- **Not done:** hand play, multiplayer, Prism deployment.
+- **Next:** play it in a bay and judge the swimming pace (`CrossedSwimMotion.SWIM_TO_RUN`).
+
 ## 2026-12-23 - SWIM OR WALK ROUND, CLOUD-VALIDATED, NOT DEPLOYED
 
 Crossed compare swimming with running round the water and take the quicker way, and no longer turn back mid-lake because a route search was postponed. A Named freeze at diagonal steps near a floating player is fixed. See "Fourth pass" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.

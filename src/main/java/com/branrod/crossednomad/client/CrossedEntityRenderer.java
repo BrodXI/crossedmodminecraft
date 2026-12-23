@@ -8,7 +8,10 @@ import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.feature.ArmorFeatureRenderer;
 import net.minecraft.client.render.entity.feature.HeldItemFeatureRenderer;
 import net.minecraft.client.render.entity.model.BipedEntityModel;
+import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.util.Identifier;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.RotationAxis;
 
 public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRenderer<T, CrossedEntityModel<T>> {
 	private final Identifier texture;
@@ -22,6 +25,20 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 					new BipedEntityModel<>(context.getPart(CrossedEntityModel.INNER_ARMOR_LAYER)),
 					new BipedEntityModel<>(context.getPart(CrossedEntityModel.OUTER_ARMOR_LAYER)),
 					context.getModelManager()));
+	}
+
+	private static final float SWIM_LEAN = 78.0F;
+
+	/** Lays a swimmer level and tilts it with its dive or climb, as vanilla does for Drowned, but fully stretched out like a swimming player. */
+	@Override
+	protected void setupTransforms(T entity, MatrixStack matrices, float animationProgress, float bodyYaw,
+			float tickDelta, float scale) {
+		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
+		float lean = entity.getLeaningPitch(tickDelta);
+		if (lean > 0.0F) {
+			float tilt = MathHelper.lerp(lean, 0.0F, -SWIM_LEAN - entity.getPitch(tickDelta));
+			matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(tilt), 0.0F, entity.getHeight() / 2.0F / scale, 0.0F);
+		}
 	}
 
 	@Override

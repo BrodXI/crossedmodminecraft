@@ -27,6 +27,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private int appliedGroundTicks;
 	private static final double DIRECT_STOP_DISTANCE = 0.85D;
 	private static final float AIR_TURN = 20.0F;
+	private static final float SWIM_TURN = 18.0F;
 	private boolean sprintJumped;
 	private float airSpeed;
 	private long steeredAt = Long.MIN_VALUE;
@@ -52,6 +53,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			this.mob.setSprinting(false);
 		}
 		this.airSpeed = 0.0F;
+		if (traversal != null && followSwim(traversal)) { return; }
 		CrossedPursuitSteering.Command steering = traversal == null ? null : traversal.steerPursuit();
 		if (steering != null) {
 			// Lining up beside a void is a short careful step, not a run.
@@ -100,6 +102,27 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			this.customTick = false;
 			this.speed = this.commandedSpeed;
 		}
+	}
+
+	/** Turns a swimmer toward its heading; {@link Crossed#travel} moves it. Also carries the hop onto a bank. */
+	private boolean followSwim(CrossedTraversalGoal traversal) {
+		CrossedSwimSteering swim = traversal.getSwimSteering();
+		long now = this.mob.getWorld().getTime();
+		boolean swimming = swim.commandedAt(now) && this.mob.isTouchingWater();
+		boolean hopping = !swimming && !this.mob.isOnGround() && !this.mob.isInFluid() && swim.isLeavingWater(now);
+		if (!swimming && !hopping) { return false; }
+		this.state = State.WAIT;
+		this.steeredAt = Long.MIN_VALUE;
+		this.filteredSpeed = traversal.getPursuitSteeringSpeed();
+		float movement = (float) (this.filteredSpeed * this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED));
+		this.mob.setMovementSpeed(movement);
+		if (hopping) { this.airSpeed = CrossedJumpTiming.airSpeed(movement); }
+		if (Math.hypot(swim.aim().x - this.mob.getX(), swim.aim().z - this.mob.getZ()) > 0.3D) {
+			float yaw = CrossedMotionModel.targetYaw(swim.aim().x, swim.aim().z, this.mob.getX(), this.mob.getZ());
+			this.mob.setYaw(super.wrapDegrees(this.mob.getYaw(), yaw, SWIM_TURN));
+			this.mob.bodyYaw = this.mob.getYaw();
+		}
+		return true;
 	}
 
 	/**
