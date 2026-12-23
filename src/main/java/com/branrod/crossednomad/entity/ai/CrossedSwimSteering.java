@@ -242,7 +242,13 @@ final class CrossedSwimSteering {
 		this.route = this.airRoute;
 		this.routeGoal = null;
 		boolean moving = follow(world, position, surface, pace, now);
-		if (!moving) { this.airRoute = null; }
+		if (!moving) {
+			this.airRoute = null;
+		} else if (this.route == null) {
+			// Closed off on the way up: look for another way on the next tick.
+			this.airRoute = null;
+			this.nextAirSearch = now;
+		}
 		return moving;
 	}
 
@@ -318,6 +324,12 @@ final class CrossedSwimSteering {
 		}
 		if (now >= this.nextFollowCheck || this.followIndex < this.route.getCurrentNodeIndex()) {
 			this.nextFollowCheck = now + FOLLOW_CHECK_TICKS;
+			if (isBuiltOver(world)) {
+				// Someone closed the way since it was searched: ask again now, not once pushing at it has failed.
+				this.route = null;
+				this.nextRouteSearch = now;
+				return isActive(now) && command(this.aim, this.wanted, now);
+			}
 			chooseNode(world, position, surface);
 		}
 		this.routeTicks++;
@@ -369,6 +381,16 @@ final class CrossedSwimSteering {
 			}
 		}
 		this.route.setCurrentNodeIndex(reached);
+	}
+
+	/** Whether a full block now stands in one of the next cells of the route. */
+	private boolean isBuiltOver(ServerWorld world) {
+		int current = this.route.getCurrentNodeIndex();
+		for (int index = current; index < Math.min(this.route.getLength(), current + NODE_LOOKAHEAD[0]); index++) {
+			BlockPos node = this.route.getNodePos(index);
+			if (world.isChunkLoaded(ChunkPos.toLong(node)) && world.getBlockState(node).isFullCube(world, node)) { return true; }
+		}
+		return false;
 	}
 
 	private void chooseNode(ServerWorld world, Vec3d position, double surface) {

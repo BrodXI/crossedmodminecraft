@@ -160,6 +160,36 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 		});
 	}
 
+	/** It pushed at a pillar dropped into its route until the stall timer ran out. */
+	@GameTest(templateName = ARENA, batchId = "swim_route_blocked", tickLimit = 200, required = true)
+	public void swimsRoundAPillarPlacedInItsRoute(TestContext context) {
+		tank(context);
+		PlayerEntity player = player(context, new Vec3d(29.5D, SHORE, LANE));
+		Crossed pursuer = pursuer(context, ModEntities.NAMED_CREW_CROSSED, player);
+		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(14.5D, SURFACE - 1.0D, LANE)), -90.0F, 0.0F);
+		int[] pillar = {-1};
+		int[] still = {0};
+		Vec3d[] last = {pursuer.getPos()};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(pursuer.getPos());
+			// Straight after the search, when the next one is furthest away.
+			if (pillar[0] < 0 && pursuer.isSwimPursuing() && pursuer.getTraversalGoal().getSwimRouteSearches() > 0) {
+				pillar[0] = (int) Math.floor(at.x) + 2;
+				for (int y = 1; y <= SHORE + 3; y++) { context.setBlockState(new BlockPos(pillar[0], y, 7), Blocks.BEDROCK); }
+			}
+			if (pillar[0] >= 0 && at.x < 25.0D && pursuer.getPos().distanceTo(last[0]) < 0.04D) { still[0]++; }
+			last[0] = pursuer.getPos();
+			String state = at + " still=" + still[0] + " pillar=" + pillar[0] + " " + pursuer.getTraversalGoal().getDebugSummary();
+			context.assertTrue(still[0] <= 8, "kept pushing at the pillar: " + state);
+			if (at.x > 26.3D && pursuer.isOnGround() && !pursuer.isTouchingWater()) {
+				context.assertTrue(pillar[0] >= 0, "the route was never blocked: " + state);
+				finish(context, pursuer, player);
+			} else if (context.getTick() >= 190L) {
+				context.throwGameTestException("did not get round the pillar: " + state);
+			}
+		});
+	}
+
 	/** It stopped to aim as soon as it could see its target and floated there for the rest of the chase. */
 	@GameTest(templateName = ARENA, batchId = "swim_archer", tickLimit = 200, required = true)
 	public void anArcherInTheWaterSwimsInsteadOfTreadingWater(TestContext context) {
