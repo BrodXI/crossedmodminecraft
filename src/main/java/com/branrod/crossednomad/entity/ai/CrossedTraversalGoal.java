@@ -72,6 +72,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final long STRAIGHT_SPRINT_LEASE_TICKS = 12L;
 	/** A straight chase only breaks into a sprint for a gap this long; nearer, its ordinary pace closes in. */
 	private static final double STRAIGHT_SPRINT_START_DISTANCE = 12.0D;
+	private static final long SETTLED_TARGET_TICKS = 26L;
 	private long straightSprintUntil = Long.MIN_VALUE;
 	private boolean straightSprintFromOwnedWalk;
 	private int straightSprintTicks;
@@ -1660,11 +1661,36 @@ public final class CrossedTraversalGoal extends Goal {
 		boolean running = now <= this.straightSprintUntil && !this.straightSprintFromOwnedWalk;
 		if (this.rearSprintPath == null && !this.pursuitSteering.isHolding()
 				&& (running || this.mob.squaredDistanceTo(player)
-						>= STRAIGHT_SPRINT_START_DISTANCE * STRAIGHT_SPRINT_START_DISTANCE)
+						>= STRAIGHT_SPRINT_START_DISTANCE * STRAIGHT_SPRINT_START_DISTANCE
+								&& hasWitnessedSprintCourse(player, now))
 				&& this.mob.isPhase3ASafeFastGround(player)) {
 			this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
 			this.straightSprintFromOwnedWalk = false;
 		}
+	}
+
+	/**
+	 * The route planner's own bar for committing to a sprint: a runner watched long enough to predict, or one
+	 * who has kept to the same block for {@link #SETTLED_TARGET_TICKS}. A first glimpse earns the ordinary pace.
+	 */
+	private boolean hasWitnessedSprintCourse(PlayerEntity player, long now) {
+		BlockPos target = player.getBlockPos().toImmutable();
+		if (!CrossedInterceptChoice.select(target, this.parkourTargetMotion.predict(this.mob.getPos(), now),
+				this.parkourTargetMotion.velocity(now), this.mob.getPos(),
+				this.mob.getVisibilityCache().canSee(player)).equals(target)) {
+			return true;
+		}
+		return observeTargetStand(player, target, now) >= SETTLED_TARGET_TICKS;
+	}
+
+	/** Ticks this player has kept to {@code stand}, shared by every sprint and route commitment. */
+	private long observeTargetStand(PlayerEntity player, BlockPos stand, long now) {
+		if (!player.getUuid().equals(this.v3ObservedTargetId) || !stand.equals(this.v3ObservedTargetStand)) {
+			this.v3ObservedTargetId = player.getUuid();
+			this.v3ObservedTargetStand = stand;
+			this.v3ObservedTargetSince = now;
+		}
+		return now - this.v3ObservedTargetSince;
 	}
 
 	/**
@@ -1891,14 +1917,9 @@ public final class CrossedTraversalGoal extends Goal {
 		// With no reliable intercept, retain the earlier 26-tick settling gate
 		// to avoid route churn after harmless player sidesteps. A sustained
 		// visible runner must not be excluded merely because their block changes.
-		if (!player.getUuid().equals(this.v3ObservedTargetId)
-				|| !target.equals(this.v3ObservedTargetStand)) {
-			this.v3ObservedTargetId = player.getUuid();
-			this.v3ObservedTargetStand = target;
-			this.v3ObservedTargetSince = now;
-		}
+		long settledTicks = observeTargetStand(player, target, now);
 		if (completeWalk != null && proposedIntercept.equals(target)
-				&& now - this.v3ObservedTargetSince < 26L) {
+				&& settledTicks < SETTLED_TARGET_TICKS) {
 			return V3Selection.SKIPPED;
 		}
 		if (completeWalk != null && proposedIntercept.equals(target)
