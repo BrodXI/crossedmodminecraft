@@ -343,8 +343,11 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		CrossedGroundPace.Step step = CrossedGroundPace.next(
 				this.filteredSpeed, requested, steering.distance(), headingError, broad);
 		// Taking over a body that ordinary travel already set running keeps its pace; it does not start from rest.
-		// After a shorter gap steering lost its own certified line, and that pace has to be earned again.
-		boolean takingOver = this.mob.getWorld().getTime() - LOST_LINE_TICKS > this.steeredAt;
+		// After a shorter gap steering lost its own certified line, and that pace has to be earned again. A direct
+		// course that ends within the certified horizon is an adjustment, often on a small crown, and starts carefully
+		// too; along a route the aim is only the next waypoint.
+		boolean takingOver = this.mob.getWorld().getTime() - LOST_LINE_TICKS > this.steeredAt
+				&& (!steering.direct() || steering.distance() > CrossedPursuitSteering.LOCAL_HORIZON);
 		double carried = !takingOver ? 0.0D
 				: Math.min(requested, CrossedJumpTiming.movementSpeedCarrying(closing) / attribute);
 		this.filteredSpeed = Math.max(step.speed(), carried);
