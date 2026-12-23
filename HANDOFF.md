@@ -1,74 +1,81 @@
 # Crossed Nomad - Claude Handoff
 
-## 2026-12-23 - PARKOUR + SWIMMING MERGE, UNFINISHED, 16 GAMETESTS FAIL, DO NOT DEPLOY
+## 2026-12-23 - PARKOUR + SWIMMING MERGE: 616/622, FIVE WATER TESTS NEED A DECISION, DO NOT DEPLOY
 
-Branch `merge/parkour-swimming`: `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) merged into `54e712b` (`parkour-2026-12-16`), plus follow-up fixes in the same merge commit. Neither source branch was changed.
+Branch `merge/parkour-swimming`, code at `e375d7d`. It merges `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) into `54e712b` (`parkour-2026-12-16`). Neither source branch was changed.
 
-- **JUnit:** 717/717.
-- **GameTests:** 604/620, run once on this exact code as four parallel shards (94/95, 240/240, 118/128, 152/157). The parkour baseline `54e712b` passes 592/592; the first merge attempt failed 19.
-- **Not done:** no install, no live-client play, no multiplayer, no 64-Named crowd run, no server tick-time measurement.
+- **JUnit:** 721/721 (717 + 4 new).
+- **GameTests:** 616/622 (620 + 2 new) in one unsharded `gradlew build --continue` run on `e375d7d`, alone on the machine. No existing test was edited, skipped or loosened.
+- **Gate:** the Gradle build therefore ends in BUILD FAILED.
+- **Not done:** no install, live-client play, multiplayer, 64-Named crowd run or server tick-time measurement.
+
+### Still failing
+
+Five `NamedCrewWaterPursuitGameTests` fail every time. They pass on `54e712b` (10/10). They check the old swim controller itself, not only what the body does:
+
+| Test | What it requires |
+| --- | --- |
+| `namedTraversesOwnedWetExitWaypointAtSwimPace` | debug text `terrain WATER_EXIT i/n @x,y,z` with a waypoint still in the water |
+| `namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked` | the same text by tick 30, before it places its block |
+| `namedRevokesDryContinuationWhenLastWetCellIsBlocked` | swimming stops within 2 ticks when one cell is blocked, then `WATER_EXIT` takes over |
+| `namedOwnedDryExitConsumesChangedHeading` | the bank-exit executor's private plan, claim and heading state during the crossing |
+| `namedOwnedDryExitSettlesWithoutLiftInvalidation` | the same private state, up to exact arrival |
+
+`CrossedSwimSteering` now swims to the bank and climbs out itself, so that plan never starts. Making these pass unchanged would mean giving water chases back to the old executor. The same scenes, measured by body position only (temporary probe, not committed; ticks):
+
+| Scene | Parkour `54e712b` | Merge |
+| --- | --- | --- |
+| Swim to a dry bank, ready to hit | 69 | 60 |
+| Route blocked two cells ahead | 79 | 81 (was 104) |
+| Last wet cell blocked behind the player | not there after 300 | 105 |
+| Ramped bank, standing on land | 71 | 71 (was about 105) |
+
+**Decision needed from the user:** rewrite these five to check the physical result, or keep the old mechanism. They have not been touched.
+
+### Intermittent, and equally so on the parkour baseline
+
+- `NamedCrewMultiWaterBankObservationGameTests.observesRealSwimmerContentionAndBankPassage`: the sixth failure in the final run. Repeated 120 times: 14 failures on `54e712b`, 14 here. One actor's traversal goal has no objective for a tick at t=24. Not machine load; cause not found.
+- `NamedCrewW11LowerRingRecoveryGameTests.actualCrowdWorkerDoesNotInheritFollowerYield`: 5 of 60 on `54e712b`, 10 of 120 here. It failed in the first full run and passed in the final one.
+- `namedLeavesCertifiedWaterloggedTopSlab`, listed as failing before, passed in every run of this session.
+
+### Fixed in this pass
+
+| Commit | Cause | Tests |
+| --- | --- | --- |
+| `debfa40` | A steered shortcut only kept the body's centre over ground, not its edges | cliff switchback, second higher oak, `p38v05`, `p38v06` |
+| `bd27035` | The merge granted the sprint without the evidence V3 asks for. Named was only further ahead, not unsafe | `g12`, `p38g04` |
+| `a7a4540` | A straight run launched with only the body's edge on a step | the three W11 interruption cases |
+| `b62bb0d`, `e375d7d` | Steering restarted a running body from rest. The first version broke the canopy chase; the second limits it | `p38n06` |
+| `7e9b21f` | A swimmer aimed at the dry cell from afar, rose out of the water early and could turn back | new `climbsARampedBankWithoutTurningBack` |
+| `0a30ff6` | A block placed in a fresh swim route went unnoticed for about 22 ticks | new `swimsRoundAPillarPlacedInItsRoute` |
+
+`equippedFollowerPhysicallyReusesCompletedPaidStair` and `namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner` passed in every run of this session; no separate cause was found for them.
+
+### Chase scores (share of samples within 6 blocks of the player)
+
+One baseline run against the final code, all 50 cases, including those that used to fail. The final full run gave the same averages as the focused run.
+
+| Suite | Cases | Parkour `54e712b` | Merge |
+| --- | --- | --- | --- |
+| Treetops (canopy) | 15 | 86.9% | 87.2% |
+| Ground (G01-G15 and G38) | 25 | 86.3% | 87.3% |
+| Vertical matrix V38 | 10 | 88.1% | 88.8% |
+
+- **Averages are no worse, but some cases are:** high crown reversal 93 to 89, `G38_01` 90 to 86, moving crown runner 91 to 88, `G03` 93 to 91, `G38_03` 94 to 92, `G13` 77 to 75, `G14` 90 to 89, `V38_01` 89 to 88.
+- **Best gains:** steep hill 80 to 89, stairs up 83 to 88, destroyed support 82 to 86.
+- **Trade-off:** long flat is 80 (baseline 78). The unfinished merge had 88, because it sprinted without evidence; that is what broke the inserted-wall tests.
 
 ### How the merge conflicts were resolved
 
 - **Swimming:** `CrossedSwimSteering` owns every water chase; parkour's `tryNamedSwimPursuit` is gone. `CrossedSwimPursuit` keeps only shore entry and claimed bank exits.
-- **Ground chase:** a clear line to the player is steered by `CrossedPursuitSteering`; otherwise parkour's distant sprint segment outranks following the path.
-- **Path safety and test registration:** both sides kept. No test class was dropped.
-- **Acceptance change to review:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 one. That came from the swimming branch. No test was edited, skipped or loosened for this merge.
-
-### Fixed after the merge
-
-- **Sprint:** the straight chase answered before the planner that grants the sprint lease. It now asks for the lease itself, from 12 blocks out. All `NamedCrewP41StraightSprintGameTests` pass.
-- **Path index:** steering moved the shared path's node index to its aim, up to nine nodes past the body, so other safety checks saw an impossible step. The index now follows the body. This fixed route adoption, but the canopy and cliff failures marked below appeared with it.
-
-### Failing GameTests (all required)
-
-- `NamedCrewCanopyPursuit30GameTests`
-  - `chasesRelocatingPlayerToSecondHigherOak`: steps off a leaf edge while steering; undiagnosed
-  - `takesSupportedCliffSwitchbackInsteadOfDropping`: new since the path-index fix: runs over an unsupported edge
-- `NamedCrewEquippedStairAdoptionGameTests`
-  - `equippedFollowerPhysicallyReusesCompletedPaidStair`: follower did not touch every paid step. Passed in the focused run just before, so order or timing dependent
-- `NamedCrewFirstLowerHigherPartialGameTests`
-  - `p38n06NativeRecalculatedSpurYieldToPhysicallyOpenedCompletePlayerStaircase`: route is now adopted, but later "stopped before physical advance"
-- `NamedCrewGroundPursuit30GameTests`
-  - `g12FreshWallMidChaseForcesNewSafePath`: new since the sprint/path-index fixes: the Named is where the test inserts its wall
-- `NamedCrewMultiWaterBankObservationGameTests`
-  - `namedLeavesCertifiedWaterloggedTopSlab`: "chunk readiness limit". Not failing in the first merge run; possibly machine load, not checked
-  - `observesRealSwimmerContentionAndBankPassage`: "actor tick or same target lost". Not failing in the first merge run; four servers ran in parallel, cause not checked
-- `NamedCrewP38GroundMatrixGameTests`
-  - `p38g04MovingRunnerRemainsReachableAroundInsertedWall`: new since the sprint/path-index fixes
-- `NamedCrewP38VerticalMatrixGameTests`
-  - `p38v05BrokenLeafSeamForcesPhysicalNorthWalkaround`: undiagnosed
-  - `p38v06DenseOakLogInCrownRequiresCollisionSafeWalkaround`: new since the path-index fix
-- `NamedCrewW11LowerRingRecoveryGameTests`
-  - `namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner`: passed in both focused runs, so order or timing dependent
-- `NamedCrewWaterPursuitGameTests`
-  - `namedOwnedDryExitConsumesChangedHeading`
-  - `namedOwnedDryExitSettlesWithoutLiftInvalidation`
-  - `namedRevokesDryContinuationWhenLastWetCellIsBlocked`
-  - `namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked`
-  - `namedTraversesOwnedWetExitWaypointAtSwimPace`
-
-Some results depend on order or load. Three `NamedCrewW11LowerRingRecoveryGameTests` interruption cases (`namedCompletedStairWaypointRetiresOnCrownLoss`, `...PreservesForeignNavigation`, `...RetiresOnPaidSupportLoss`) failed in both focused runs of that class but passed in this full run. Treat them as unresolved.
-
-### Chase scores (share of samples within 6 blocks of the player)
-
-One run each, and only cases that passed on both sides, so **the merged figures leave out its failures and flatter it**. Differences near a point may be noise.
-
-| Suite | Matched cases | Parkour `54e712b` | This merge | Left out because the merge fails |
-| --- | --- | --- | --- | --- |
-| Ground pursuit G01-G15 | 14 | 85.7% | 88.1% | `G12` |
-| Ground matrix G38 | 9 | 88.4% | 88.7% | `G38_04` |
-| Treetops (canopy) | 13 | 87.3% | 87.6% | `TWIN_TREE_ASCENT`, `CLIFF_SWITCHBACK` |
-| Vertical matrix V38 | 8 | 88.6% | 90.5% | `V38_05`, `V38_06` |
-
-Best gains: long flat 78 to 88, steep hill 80 to 89, stairs up 83 to 88. Worst losses: high crown reversal 93 to 89, moving crown runner 91 to 88, opening gate 77 to 75.
+- **Ground chase:** a clear line to the player is steered by `CrossedPursuitSteering`; otherwise parkour's distant sprint segment outranks following the path. The path's node index follows the body, never the aim.
+- **Acceptance change to review:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 one. That came from the swimming branch.
 
 ### Next
 
-1. Canopy, cliff and inserted-wall failures: find why a steered body crosses an unsupported edge. Start at `CrossedPursuitSteering.updatePath` and `command`.
-2. Water: decide case by case whether the five `NamedCrewWaterPursuitGameTests` show lost behaviour or only expect the old swim controller. Do not loosen them to pass.
-3. Re-run the order-dependent cases alone and on one server, comparing with `54e712b`.
-4. Full suite, 64-Named crowd run and live play before any install.
+1. Decide on the five water tests.
+2. Find why a goal loses its objective for one tick, and the crowd-yield case. Both predate the merge.
+3. 64-Named crowd run and live play before any install.
 
 ## 2026-12-23 01:00 EST - SWIMMING PURSUIT BUILD DEPLOYED TO PRISM (LOCAL)
 
