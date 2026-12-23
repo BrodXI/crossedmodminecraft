@@ -1,42 +1,31 @@
 # Crossed Nomad - Claude Handoff
 
-## 2026-12-23 - PARKOUR + SWIMMING MERGE: 616/622, FIVE WATER TESTS NEED A DECISION, DO NOT DEPLOY
+## 2026-12-23 - PARKOUR + SWIMMING MERGE: 623/623, NOT YET PLAYED LIVE
 
-Branch `merge/parkour-swimming`, code at `e375d7d`. It merges `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) into `54e712b` (`parkour-2026-12-16`). Neither source branch was changed.
+Branch `merge/parkour-swimming`, code at `a29e1d5`. It merges `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) into `54e712b` (`parkour-2026-12-16`). Neither source branch was changed.
 
 - **JUnit:** 721/721 (717 + 4 new).
-- **GameTests:** 616/622 (620 + 2 new) in one unsharded `gradlew build --continue` run on `e375d7d`, alone on the machine. No existing test was edited, skipped or loosened.
-- **Gate:** the Gradle build therefore ends in BUILD FAILED.
+- **GameTests:** 623/623 (620 + 3 new) in one unsharded `gradlew build --continue` run on `a29e1d5`, alone on the machine. BUILD SUCCESSFUL.
+- **Tests changed:** five water tests were rewritten with the user's approval (below). No other existing test was edited, skipped or loosened.
 - **Not done:** no install, live-client play, multiplayer, 64-Named crowd run or server tick-time measurement.
 
-### Still failing
+### Five water tests rewritten
 
-Five `NamedCrewWaterPursuitGameTests` fail every time. They pass on `54e712b` (10/10). They check the old swim controller itself, not only what the body does:
+These `NamedCrewWaterPursuitGameTests` read the retired bank-exit executor's debug text and private plan. `CrossedSwimSteering` swims to the bank and climbs out itself, so that plan never starts. They now check the body:
 
-| Test | What it requires |
+| Test | What it checks now |
 | --- | --- |
-| `namedTraversesOwnedWetExitWaypointAtSwimPace` | debug text `terrain WATER_EXIT i/n @x,y,z` with a waypoint still in the water |
-| `namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked` | the same text by tick 30, before it places its block |
-| `namedRevokesDryContinuationWhenLastWetCellIsBlocked` | swimming stops within 2 ticks when one cell is blocked, then `WATER_EXIT` takes over |
-| `namedOwnedDryExitConsumesChangedHeading` | the bank-exit executor's private plan, claim and heading state during the crossing |
-| `namedOwnedDryExitSettlesWithoutLiftInvalidation` | the same private state, up to exact arrival |
+| `namedTraversesOwnedWetExitWaypointAtSwimPace` | 0.60 blocks in 12 ticks, still swimming, ready to hit before tick 90 |
+| `namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked` | never enters a pillar placed 2 cells ahead, never stalls 10 ticks, arrives before tick 110 |
+| `namedRevokesDryContinuationWhenLastWetCellIsBlocked` | never enters the blocked cell, arrives before tick 140 |
+| `namedOwnedDryExitConsumesChangedHeading` | never carried away from the runner for 5 ticks at the lip, full footing before tick 90 |
+| `namedOwnedDryExitSettlesWithoutLiftInvalidation` | one clean landing on the exact bank level, no renewed lift, stays dry and keeps running |
 
-`CrossedSwimSteering` now swims to the bank and climbs out itself, so that plan never starts. Making these pass unchanged would mean giving water chases back to the old executor. The same scenes, measured by body position only (temporary probe, not committed; ticks):
+Four of the five fail against the swim steering from before `7e9b21f` and `0a30ff6`. The third passes there too. They no longer check the old executor's own claims, which still serve claimed bank exits.
 
-| Scene | Parkour `54e712b` | Merge |
-| --- | --- | --- |
-| Swim to a dry bank, ready to hit | 69 | 60 |
-| Route blocked two cells ahead | 79 | 81 (was 104) |
-| Last wet cell blocked behind the player | not there after 300 | 105 |
-| Ramped bank, standing on land | 71 | 71 (was about 105) |
+### Still intermittent, on the parkour baseline too
 
-**Decision needed from the user:** rewrite these five to check the physical result, or keep the old mechanism. They have not been touched.
-
-### Intermittent, and equally so on the parkour baseline
-
-- `NamedCrewMultiWaterBankObservationGameTests.observesRealSwimmerContentionAndBankPassage`: the sixth failure in the final run. Repeated 120 times: 14 failures on `54e712b`, 14 here. One actor's traversal goal has no objective for a tick at t=24. Not machine load; cause not found.
-- `NamedCrewW11LowerRingRecoveryGameTests.actualCrowdWorkerDoesNotInheritFollowerYield`: 5 of 60 on `54e712b`, 10 of 120 here. It failed in the first full run and passed in the final one.
-- `namedLeavesCertifiedWaterloggedTopSlab`, listed as failing before, passed in every run of this session.
+- `NamedCrewW11LowerRingRecoveryGameTests.actualCrowdWorkerDoesNotInheritFollowerYield`: 5 of 60 repeats on `54e712b`, 19 of 240 on the merge. It passed in the final run and can still fail a future one. Cause not found; it is not the chunk fault below.
 
 ### Fixed in this pass
 
@@ -47,18 +36,19 @@ Five `NamedCrewWaterPursuitGameTests` fail every time. They pass on `54e712b` (1
 | `a7a4540` | A straight run launched with only the body's edge on a step | the three W11 interruption cases |
 | `b62bb0d`, `e375d7d` | Steering restarted a running body from rest. The first version broke the canopy chase; the second limits it | `p38n06` |
 | `7e9b21f` | A swimmer aimed at the dry cell from afar, rose out of the water early and could turn back | new `climbsARampedBankWithoutTurningBack` |
+| `77a6b90` | `isChunkLoaded(long)` asks whether a chunk's saved entities are loaded, not its blocks. A player entering such a chunk ended the chase for a tick | `observesRealSwimmerContentionAndBankPassage`: 14 of 120 repeats failed before, 0 of 120 after; new `keepsAPlayerWhoseChunkIsStillLoadingItsEntities` |
 | `0a30ff6` | A block placed in a fresh swim route went unnoticed for about 22 ticks | new `swimsRoundAPillarPlacedInItsRoute` |
 
 `equippedFollowerPhysicallyReusesCompletedPaidStair` and `namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner` passed in every run of this session; no separate cause was found for them.
 
 ### Chase scores (share of samples within 6 blocks of the player)
 
-One baseline run against the final code, all 50 cases, including those that used to fail. The final full run gave the same averages as the focused run.
+One baseline run against the final code, all 50 cases, including those that used to fail. Merge figures come from the final full run.
 
 | Suite | Cases | Parkour `54e712b` | Merge |
 | --- | --- | --- | --- |
 | Treetops (canopy) | 15 | 86.9% | 87.2% |
-| Ground (G01-G15 and G38) | 25 | 86.3% | 87.3% |
+| Ground (G01-G15 and G38) | 25 | 86.3% | 87.4% |
 | Vertical matrix V38 | 10 | 88.1% | 88.8% |
 
 - **Averages are no worse, but some cases are:** high crown reversal 93 to 89, `G38_01` 90 to 86, moving crown runner 91 to 88, `G03` 93 to 91, `G38_03` 94 to 92, `G13` 77 to 75, `G14` 90 to 89, `V38_01` 89 to 88.
@@ -73,8 +63,8 @@ One baseline run against the final code, all 50 cases, including those that used
 
 ### Next
 
-1. Decide on the five water tests.
-2. Find why a goal loses its objective for one tick, and the crowd-yield case. Both predate the merge.
+1. Find the crowd-yield cause.
+2. About 80 other calls still use `isChunkLoaded(long)` for terrain. They fail safe, by refusing briefly. Review them separately.
 3. 64-Named crowd run and live play before any install.
 
 ## 2026-12-23 01:00 EST - SWIMMING PURSUIT BUILD DEPLOYED TO PRISM (LOCAL)
