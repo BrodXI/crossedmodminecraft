@@ -31,7 +31,7 @@ final class CrossedPursuitSteering {
 	private static final int MAX_AIR_TICKS = 24;
 	private static final double MAX_LEAD_TICKS = 18.0D;
 	/** Corner clearance on top of the real half width, so a shortcut never shaves a wall. */
-	private static final double BODY_MARGIN = 0.06D;
+	private static final double BODY_MARGIN = 0.12D;
 	private static final double CONTACT_EPSILON = 0.005D;
 
 	enum Mode { NONE, DIRECT, PATH }
@@ -70,6 +70,8 @@ final class CrossedPursuitSteering {
 	/** Lining up on this cell's middle because the next node lies across a void corner. */
 	private boolean recentring;
 	private long lastGroundedTick = Long.MIN_VALUE;
+	private double lastGroundedY = Double.NEGATIVE_INFINITY;
+	private double targetY;
 	private long suspendedUntil = Long.MIN_VALUE;
 	private int directStarts;
 	private int interceptStarts;
@@ -118,6 +120,7 @@ final class CrossedPursuitSteering {
 			return false;
 		}
 		this.lastGroundedTick = now;
+		this.lastGroundedY = this.mob.getY();
 		if (now < this.nextDirectCheck) {
 			if (this.mode == Mode.DIRECT) {
 				aim(player, targetVelocity, groundSpeed, this.leading);
@@ -222,7 +225,8 @@ final class CrossedPursuitSteering {
 
 	private boolean reaches(CrossedGroundCorridor.Terrain terrain, PlayerEntity player) {
 		CrossedGroundCorridor.Result corridor = sweepWide(terrain, this.aimX, this.aimZ, MAX_DIRECT_DISTANCE + 6.0D);
-		if (!corridor.complete()) {
+		// The player may stand at a lip, so only the ground up to the last step has to carry the whole body.
+		if (!corridor.complete() || corridor.overhangAt() < corridor.clear() - 1.0D) {
 			return false;
 		}
 		double height = player.getY() - corridor.endFeet();
@@ -236,6 +240,7 @@ final class CrossedPursuitSteering {
 
 	private void aim(PlayerEntity player, Vec3d velocity, double groundSpeed, boolean lead) {
 		this.leading = lead;
+		this.targetY = player.getY();
 		this.standingTarget = velocity.horizontalLengthSquared() < 0.01D;
 		double ticks = lead ? interceptTicks(player.getX() - this.mob.getX(), player.getZ() - this.mob.getZ(),
 				velocity.x, velocity.z, groundSpeed) : 0.0D;
@@ -291,6 +296,7 @@ final class CrossedPursuitSteering {
 			return this.mode == Mode.PATH && now - this.lastGroundedTick <= MAX_AIR_TICKS;
 		}
 		this.lastGroundedTick = now;
+		this.lastGroundedY = this.mob.getY();
 		int last = live.getLength() - 1;
 		if (live != this.path || now >= this.nextPathCheck || nearAim()) {
 			int heading = live == this.path ? Math.min(last, this.certifiedIndex) : -1;
@@ -302,7 +308,7 @@ final class CrossedPursuitSteering {
 			// Extend the line already being run before starting over from the body.
 			this.certifiedIndex = heading > current ? farthestReachable(terrain, live, heading, last) : -1;
 			if (this.certifiedIndex < 0 && heading > current
-					&& reaches(terrain, live.getNodePos(heading), heading == current + 1).complete()) {
+					&& reaches(terrain, live.getNodePos(heading), isNextStep(live, heading)).complete()) {
 				this.certifiedIndex = heading;
 			}
 			if (this.certifiedIndex < 0) {
@@ -334,11 +340,19 @@ final class CrossedPursuitSteering {
 			int index = Math.min(last, from + offset);
 			if (index == tried || index <= from) { continue; }
 			tried = index;
-			if (reaches(terrain, live.getNodePos(index), index == live.getCurrentNodeIndex() + 1).complete()) {
+			if (reaches(terrain, live.getNodePos(index), isNextStep(live, index)).complete()) {
 				return index;
 			}
 		}
 		return -1;
+	}
+
+	/** The node after the current one, and one cell from where the body really is rather than from the index. */
+	private boolean isNextStep(Path live, int index) {
+		BlockPos body = this.mob.getBlockPos();
+		BlockPos node = live.getNodePos(index);
+		return index == live.getCurrentNodeIndex() + 1
+				&& Math.abs(node.getX() - body.getX()) <= 1 && Math.abs(node.getZ() - body.getZ()) <= 1;
 	}
 
 	/** A straight run can miss the middle of the cells it bypasses, so vanilla alone would not count them. */
@@ -375,11 +389,13 @@ final class CrossedPursuitSteering {
 		if (adjacent && !corridor.complete()) {
 			corridor = sweep(terrain, x, z, MAX_SHORTCUT, -CONTACT_EPSILON);
 		}
-		boolean arrives = corridor.complete()
+		// The centre alone may cross a void corner between neighbouring cells; a longer shortcut that
+		// leaves part of the body over nothing runs on past the small steps the path was placing it on.
+		boolean arrives = corridor.complete() && (adjacent || corridor.overhangAt() == Double.POSITIVE_INFINITY)
 				&& Math.hypot(x - this.mob.getX(), z - this.mob.getZ()) <= MAX_SHORTCUT
 				&& Math.abs(corridor.endFeet() - node.getY()) <= 0.75D;
 		return arrives == corridor.complete() ? corridor : new CrossedGroundCorridor.Result(
-				corridor.clear(), false, corridor.riseAt(), corridor.nextRiseAt(), corridor.endFeet(), corridor.noFloor());
+				corridor.clear(), false, corridor.riseAt(), corridor.nextRiseAt(), corridor.endFeet(), corridor.noFloor(), corridor.overhangAt());
 	}
 
 	/** Close above a standing player the run ends in a hit from the ledge, not in a slide off it. */
@@ -396,7 +412,9 @@ final class CrossedPursuitSteering {
 		double distance = Math.hypot(this.aimX - this.mob.getX(), this.aimZ - this.mob.getZ());
 		if (!this.mob.isOnGround()) {
 			return new Command(this.aimX, this.aimZ, null, distance, this.mode == Mode.DIRECT,
-					this.mode == Mode.DIRECT && this.standingTarget && distance < CAREFUL_LEDGE_DISTANCE);
+					this.mode == Mode.DIRECT && this.standingTarget && distance < CAREFUL_LEDGE_DISTANCE
+							// Only a drop is eased: a jump up to the player still needs its forward input.
+							&& this.lastGroundedY - this.targetY > CrossedGroundCorridor.STEP_HEIGHT);
 		}
 		CrossedGroundCorridor.Result local = sweep(new CrossedGroundCorridor.WorldTerrain(world),
 				this.aimX, this.aimZ, LOCAL_HORIZON, -CONTACT_EPSILON);
@@ -420,6 +438,7 @@ final class CrossedPursuitSteering {
 	private CrossedGroundCorridor.Result sweep(
 			CrossedGroundCorridor.Terrain terrain, double x, double z, double limit, double margin) {
 		return CrossedGroundCorridor.sweep(terrain, this.mob.getX(), this.mob.getY(), this.mob.getZ(), x, z, limit,
-				Math.min(this.mob.getMaximumPlannedDrop(), PressureSettings.getTerrainMaxSafeDrop()), this.mob.getWidth() * 0.5D + margin);
+				Math.min(this.mob.getMaximumPlannedDrop(), PressureSettings.getTerrainMaxSafeDrop()), this.mob.getWidth() * 0.5D + margin,
+				this.mob.getWidth() * 0.5D - CONTACT_EPSILON);
 	}
 }

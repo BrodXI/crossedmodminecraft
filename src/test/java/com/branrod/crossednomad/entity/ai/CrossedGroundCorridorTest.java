@@ -83,6 +83,31 @@ class CrossedGroundCorridorTest {
 	}
 
 	@Test
+	void reportsWhereHalfTheBodyHangsOverAVoid() {
+		Heights seam = (x, z) -> x == 4 && z <= 1 ? Double.NaN : 0;
+		CrossedGroundCorridor.Result lip = run(seam, 0.5D, 2.1D, 8.5D, 2.1D);
+		assertTrue(lip.complete(), "the centre itself stays on the floor");
+		assertEquals(4.0D - HALF - 0.5D, lip.overhangAt(), 0.36D);
+		assertEquals(Double.POSITIVE_INFINITY, run(seam, 0.5D, 2.35D, 8.5D, 2.35D).overhangAt());
+	}
+
+	@Test
+	void aDiagonalChainOfSingleStepsHangsOverItsVoidCorners() {
+		Heights stairs = (x, z) -> x == z ? -x : Double.NaN;
+		assertTrue(run(stairs, 0.5D, 0.5D, 2.5D, 2.5D).overhangAt() < 1.0D);
+	}
+
+	@Test
+	void aLedgeOnlyTheBodysSideMeetsIsACornerNotAStep() {
+		Heights corner = (x, z) -> x <= 2 && z >= 1 && z <= 3 ? 1 : 0;
+		CrossedGroundCorridor.Result graze = run(corner, 3.16D, 0.5D, 3.16D, 6.5D);
+		assertFalse(graze.complete());
+		assertFalse(graze.noFloor());
+		assertTrue(run(corner, 3.35D, 0.5D, 3.35D, 6.5D).complete());
+		assertTrue(run(corner, 2.5D, 0.5D, 2.5D, 6.5D).complete(), "a ledge under the centre is still jumped");
+	}
+
+	@Test
 	void invalidInputIsNeverCertified() {
 		assertFalse(run((x, z) -> 0, 0.5D, 0.5D, Double.NaN, 0.5D).complete());
 	}

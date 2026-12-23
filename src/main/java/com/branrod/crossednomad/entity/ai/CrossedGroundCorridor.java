@@ -54,17 +54,26 @@ final class CrossedGroundCorridor {
 	 * @param nextRiseAt distance of the second such ledge, or infinity
 	 * @param endFeet   ground height at the end of the certified travel
 	 * @param noFloor   the travel ended at missing floor rather than at an obstacle
+	 * @param overhangAt distance at which part of the body itself first hangs over nothing, or infinity; a body
+	 *                   that starts over a lip is given {@link #MAX_OVERHANG_EXIT} to get back on
 	 */
-	record Result(double clear, boolean complete, double riseAt, double nextRiseAt, double endFeet, boolean noFloor) { }
+	record Result(double clear, boolean complete, double riseAt, double nextRiseAt, double endFeet, boolean noFloor,
+			double overhangAt) { }
 
 	static Result sweep(Terrain terrain, double x, double feet, double z, double targetX, double targetZ,
 			double maxDistance, int maxDrop, double halfWidth) {
+		return sweep(terrain, x, feet, z, targetX, targetZ, maxDistance, maxDrop, halfWidth, halfWidth);
+	}
+
+	/** @param bodyHalfWidth the real body, which must be carried; {@code halfWidth} may add clearance from walls */
+	static Result sweep(Terrain terrain, double x, double feet, double z, double targetX, double targetZ,
+			double maxDistance, int maxDrop, double halfWidth, double bodyHalfWidth) {
 		double dx = targetX - x;
 		double dz = targetZ - z;
 		double length = Math.hypot(dx, dz);
 		if (!Double.isFinite(length) || !Double.isFinite(feet) || length < 1.0E-4D) {
 			return new Result(0.0D, Double.isFinite(length) && Double.isFinite(feet),
-					Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, feet, false);
+					Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, feet, false, Double.POSITIVE_INFINITY);
 		}
 		dx /= length;
 		dz /= length;
@@ -76,6 +85,11 @@ final class CrossedGroundCorridor {
 		double riseAt = Double.POSITIVE_INFINITY;
 		double nextRiseAt = Double.POSITIVE_INFINITY;
 		boolean carried = false;
+		boolean settled = false;
+		double overhangAt = Double.POSITIVE_INFINITY;
+		// A ledge jumped for but not yet under the body's centre.
+		double climbing = Double.NEGATIVE_INFINITY;
+		double climbContact = 0.0D;
 		double previous = 0.0D;
 		for (int sample = 0; sample <= samples; sample++) {
 			double travelled = Math.min(distance, sample * SAMPLE_STEP);
@@ -92,13 +106,19 @@ final class CrossedGroundCorridor {
 			double lowestCeiling = Double.POSITIVE_INFINITY;
 			double contact = previous;
 			boolean centreCarried = false;
+			boolean fullyCarried = true;
+			double centreSurface = Double.NEGATIVE_INFINITY;
 			for (int cx = minX; cx <= maxX; cx++) {
 				for (int cz = minZ; cz <= maxZ; cz++) {
 					if (!terrain.read(cx, cz, footprint, ground, maxDrop, column)) {
 						return blocked(previous, riseAt, nextRiseAt, ground);
 					}
 					lowestCeiling = Math.min(lowestCeiling, column.ceiling);
+					fullyCarried &= column.surface != Double.NEGATIVE_INFINITY
+							|| cx + 1.0D <= px - bodyHalfWidth || cx >= px + bodyHalfWidth
+							|| cz + 1.0D <= pz - bodyHalfWidth || cz >= pz + bodyHalfWidth;
 					if (cx == centreX && cz == centreZ) {
+						centreSurface = column.surface;
 						centreCarried = column.surface != Double.NEGATIVE_INFINITY;
 					}
 					if (column.surface > support) {
@@ -111,9 +131,19 @@ final class CrossedGroundCorridor {
 			// The launch cell only has to be survivable: a body already overhanging a lip may still leave it.
 			if (sample > 0 || support != Double.NEGATIVE_INFINITY) {
 				carried |= centreCarried;
+				settled |= fullyCarried;
+				if (!fullyCarried && (settled || travelled > MAX_OVERHANG_EXIT)) {
+					overhangAt = Math.min(overhangAt, travelled);
+				}
+				if (centreSurface >= climbing - STEP_HEIGHT) {
+					climbing = Double.NEGATIVE_INFINITY;
+				} else if (support < climbing - STEP_HEIGHT) {
+					// Only the body's side ever met that ledge: a corner to go round, not a step to jump onto.
+					return blocked(climbContact, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, ground);
+				}
 				if (support == Double.NEGATIVE_INFINITY
 						|| !centreCarried && (carried || travelled > MAX_OVERHANG_EXIT)) {
-					return new Result(previous, false, riseAt, nextRiseAt, ground, true);
+					return new Result(previous, false, riseAt, nextRiseAt, ground, true, Math.min(overhangAt, previous));
 				}
 				if (lowestCeiling < support + BODY_HEIGHT) {
 					return blocked(previous, riseAt, nextRiseAt, ground);
@@ -123,6 +153,8 @@ final class CrossedGroundCorridor {
 					if (headroom < support + BODY_HEIGHT || lowestCeiling < support + BODY_HEIGHT) {
 						return blocked(previous, riseAt, nextRiseAt, ground);
 					}
+					climbing = centreSurface >= support - STEP_HEIGHT ? Double.NEGATIVE_INFINITY : support;
+					climbContact = previous;
 					if (riseAt == Double.POSITIVE_INFINITY) {
 						riseAt = contact;
 					} else if (nextRiseAt == Double.POSITIVE_INFINITY) {
@@ -134,11 +166,11 @@ final class CrossedGroundCorridor {
 			headroom = lowestCeiling;
 			previous = travelled;
 		}
-		return new Result(distance, true, riseAt, nextRiseAt, ground, false);
+		return new Result(distance, true, riseAt, nextRiseAt, ground, false, overhangAt);
 	}
 
 	private static Result blocked(double clear, double riseAt, double nextRiseAt, double ground) {
-		return new Result(clear, false, riseAt, nextRiseAt, ground, false);
+		return new Result(clear, false, riseAt, nextRiseAt, ground, false, clear);
 	}
 
 	/** Travel until a body edge reaches this cell on one axis; negative when it already overlaps. */
