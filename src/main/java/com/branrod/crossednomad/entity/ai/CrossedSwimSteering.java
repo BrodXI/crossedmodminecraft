@@ -38,6 +38,8 @@ final class CrossedSwimSteering {
 	/** Stretch ahead of the body whose rise is anticipated instead of bumped into. */
 	private static final double LOOKAHEAD = 1.6D;
 	private static final double CONTACT_REACH = 1.4D;
+	/** Distance from the first dry cell's middle at which a swimmer starts to climb out. */
+	private static final double BANK_RISE_REACH = 2.0D;
 	private static final int DIRECT_CHECK_TICKS = 4;
 	private static final int FOLLOW_CHECK_TICKS = 4;
 	private static final int ROUTE_REFRESH_TICKS = 20;
@@ -320,6 +322,12 @@ final class CrossedSwimSteering {
 		}
 		this.routeTicks++;
 		Vec3d aim = nodePoint(world, this.followIndex, surface);
+		double highest = surface - CrossedSwimMotion.SURFACE_DEPTH;
+		if (aim.y > highest) {
+			// Ride the surface up to a bank and rise only there: a body lifted out early just falls back in.
+			double toBank = Math.hypot(aim.x - position.x, aim.z - position.z);
+			aim = new Vec3d(aim.x, Math.min(aim.y, highest + Math.max(0.0D, BANK_RISE_REACH - toBank)), aim.z);
+		}
 		// Keep pressing past a waypoint; only the end of the route is worth slowing down for.
 		Vec3d offset = aim.subtract(position);
 		double level = offset.horizontalLength();

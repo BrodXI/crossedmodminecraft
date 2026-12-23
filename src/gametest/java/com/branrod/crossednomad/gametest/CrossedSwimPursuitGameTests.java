@@ -128,6 +128,38 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Aiming at the dry cell from afar lifted it out over the shallows, where it fell back and swam away again. */
+	@GameTest(templateName = ARENA, batchId = "swim_ramped_bank", tickLimit = 160, required = true)
+	public void climbsARampedBankWithoutTurningBack(TestContext context) {
+		tank(context);
+		// Four, three, two and one blocks of water, then the shore.
+		for (int x = 22; x <= 25; x++) {
+			for (int y = 1; y < SHORE - 26 + x; y++) {
+				for (int z = 1; z <= 14; z++) { context.setBlockState(new BlockPos(x, y, z), Blocks.STONE); }
+			}
+		}
+		PlayerEntity player = player(context, new Vec3d(30.5D, SHORE, LANE));
+		Crossed pursuer = pursuer(context, ModEntities.NAMED_CREW_CROSSED, player);
+		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(12.5D, SURFACE, LANE)), -90.0F, 0.0F);
+		double[] farthest = {12.5D};
+		context.runAtEveryTick(() -> {
+			// Pacing the shore keeps the route fresh, so a search can start from wherever the body hovers.
+			place(context, player, new Vec3d(28.75D + 1.75D * Math.sin(context.getTick() * 0.12D), SHORE, LANE));
+			Vec3d at = context.getRelative(pursuer.getPos());
+			farthest[0] = Math.max(farthest[0], at.x);
+			String state = at + " farthest=" + farthest[0] + " tick=" + context.getTick() + " "
+					+ pursuer.getTraversalGoal().getDebugSummary();
+			context.assertTrue(at.x > farthest[0] - 0.3D, "turned back from the bank: " + state);
+			context.assertTrue(context.getTick() < 5L || at.x > 24.0D || pursuer.isTouchingWater(),
+					"rose out of the water before the bank: " + state);
+			if (at.x > 26.3D && pursuer.isOnGround() && !pursuer.isTouchingWater()) {
+				finish(context, pursuer, player);
+			} else if (context.getTick() >= 120L) {
+				context.throwGameTestException("did not climb the ramped bank in time: " + state);
+			}
+		});
+	}
+
 	/** It stopped to aim as soon as it could see its target and floated there for the rest of the chase. */
 	@GameTest(templateName = ARENA, batchId = "swim_archer", tickLimit = 200, required = true)
 	public void anArcherInTheWaterSwimsInsteadOfTreadingWater(TestContext context) {
