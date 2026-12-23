@@ -133,3 +133,39 @@ swimming and far-shore players. `NamedCrewDirectPursuitGameTests` has a lake cas
 
 Swimming pace is unchanged and slow, about 0.035 blocks per tick. Direct steering still refuses water, so
 swimming uses vanilla navigation. A player several blocks underwater is followed at the surface, not dived for.
+
+## Fourth pass: swim or walk round (2026-12-23)
+
+Reported from play: Crossed went backwards while the player was in a bay across the water. Three faults:
+
+1. Vanilla search stops at the follow range, so across a wide lake it compares partial routes only and takes
+   whichever ends nearest. That chose long swims over quick walks. It also reversed swimmers mid-lake: one
+   swam 16 blocks out to an islet, all the way back to the first shore, and out again.
+2. A route search postponed by the shared budget counted as no route, which started a water exit mid-chase.
+3. With the player afloat, the Named edge fence took a diagonal one-block step up on dry land for a cliff and
+   froze the actor permanently.
+
+`CrossedShoreRoute` surveys the surface within 56 blocks of the player on two-block cells and stores the
+quickest way to them from every cell, at 4 ticks per block on land and 29 swimming. All pursuers of a player
+share it. It is rebuilt at most every 40 ticks, and at most one is built per world and tick. A water exit now
+needs the last search that really ran to have failed, and the fence accepts a diagonal step when both cells beside it are ground or water.
+
+Six pursuers per lake, player afloat in a bay, generated shores with islets and banks, 75-second limit (a miss
+counts as 1500 ticks). "Tuning" lakes were used during development; "fresh" lakes were not.
+
+| Lakes | Arm | Reached | Mean ticks |
+| --- | --- | --- | --- |
+| With a dry way round, tuning, Named | before / after | 21/24 / 24/24 | 1063 / 370 |
+| No way round, tuning, Named | before / after | 21/24 / 24/24 | 1047 / 991 |
+| With a dry way round, fresh, Named | before / after | 24/24 / 24/24 | 984 / 394 |
+| No way round, fresh, Named | before / after | 23/24 / 23/24 | 1015 / 928 |
+
+Hunters reached 48/48 on the tuning lakes. On the widest fresh lake without a way round the new version was slower (1332
+against 1212 ticks). The survey reads the surface only: caves, covered bridges and gaps
+narrower than two blocks are left to vanilla navigation.
+
+Server time with 48 Named and one player at a 32-block lake, three alternating pairs, before / after: mean tick
+13.9-15.3 / 9.7-12.2 ms, 95th percentile 30.8-36.0 / 39.1-48.5 ms. The worst ticks in that range got slower, the average
+got faster. Before, none of the 48 arrived within 700 ticks; after, all did, so the two arms are not doing the
+same work. One survey took 2.6-4.0 ms on average and 5.1 ms at most, 3-4 times per run. These runs predate the
+last small water-exit change.

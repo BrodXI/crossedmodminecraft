@@ -37,6 +37,7 @@ import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -176,6 +177,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private Path ownedPath;
 	private long ownedRequest = -1L;
 	private boolean ownedTaskApproach;
+	private static final double MIN_SHORE_ROUTE_DISTANCE = 6.0D;
+	private int shoreRouteStarts;
+	private boolean lastRouteSwam;
+	private boolean lastSearchUsable;
 	private TraversalObjective terminalEdgeHoldObjective;
 	private BlockPos terminalEdgeHoldStand;
 	private long terminalEdgeHoldUntil;
@@ -311,6 +316,8 @@ public final class CrossedTraversalGoal extends Goal {
 	@Override
 	public void start() {
 		clearV3Route();
+		this.lastSearchUsable = false;
+		this.lastRouteSwam = false;
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
 		this.pursuitSteering.clear();
@@ -599,9 +606,10 @@ public final class CrossedTraversalGoal extends Goal {
 				if (this.pendingAction == null
 						&& !isArrived(next)
 						&& this.waterExit.isAtWaterSource()
-						// While navigation can swim to the player, leaving the water would abandon the chase.
+						// Leaving the water abandons a swimming chase. The last search that really ran decides;
+						// one merely postponed by the shared budget says nothing.
 						&& !(next.kind() == TraversalObjective.Kind.PURSUIT
-								&& this.lastProbe == TraversalEscalation.Probe.USABLE)
+								&& this.lastSearchUsable)
 					&& this.mob.getWorld() instanceof ServerWorld waterWorld
 					&& tryStartImmediateWaterExit(waterWorld, now)) {
 				stopOwnedPath();
@@ -695,6 +703,8 @@ public final class CrossedTraversalGoal extends Goal {
 				int probeCost = freshProbeAdmissionCost(
 						this.sourceProbeReserved, next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH,
 						arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0);
+				boolean shoreProbeReserved = mayNeedShoreRoute(next);
+				if (shoreProbeReserved) { probeCost++; }
 				if (!(this.mob.getWorld() instanceof ServerWorld world)
 						|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor)
 						|| !this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
@@ -740,6 +750,8 @@ public final class CrossedTraversalGoal extends Goal {
 			this.pursuitRecoveryPending = false;
 			if (recoveringStalledPursuit) { this.stalledPursuitRecoveries++; }
 			this.arrived = isArrived(next);
+			if (shoreProbeReserved && tryShoreRoute(world, next, fresh, now)) { return; }
+			this.lastRouteSwam = crossesWater(world, fresh);
 					boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);
 						if (complete) {
 							this.elevatedPartialStallWatch.clear();
@@ -831,6 +843,7 @@ public final class CrossedTraversalGoal extends Goal {
 									this.mob, next.position(), next.token());
 				this.lastProbe = complete || usefulPartial || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
+				this.lastSearchUsable = this.lastProbe == TraversalEscalation.Probe.USABLE;
 				if (continuationPartial) {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
@@ -1077,12 +1090,72 @@ public final class CrossedTraversalGoal extends Goal {
 		this.elevatedPartialObjective = null;
 		this.pursuitRecoveryPending = false;
 		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
 		this.arrived = isArrived(next);
 		// The first tick the corridor closes must be free to ask A* for the way around.
 		this.nextProbeAt = now;
 		refreshFallbackPath(world, next, now);
 		return true;
 	}
+
+	/** A distant chase with water under either party, or on the route found last time. */
+	private boolean mayNeedShoreRoute(TraversalObjective next) {
+		return this.pendingAction == null && !this.mob.hasVehicle()
+				&& next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.squaredDistanceTo(player) >= MIN_SHORE_ROUTE_DISTANCE * MIN_SHORE_ROUTE_DISTANCE
+				&& (this.lastRouteSwam || this.mob.isTouchingWater() || player.isTouchingWater());
+	}
+
+	private static boolean crossesWater(ServerWorld world, Path path) {
+		for (int index = 0; path != null && index < path.getLength(); index++) {
+			if (world.getFluidState(path.getNode(index).getBlockPos()).isIn(FluidTags.WATER)) { return true; }
+		}
+		return false;
+	}
+
+	/**
+	 * Follows the quickest way past water when vanilla cannot see far enough to choose it: swimming is
+	 * several times slower than running, so walking round is often faster. Dry complete routes stand.
+	 */
+	private boolean tryShoreRoute(ServerWorld world, TraversalObjective next, Path fresh, long now) {
+		if (this.arrived || service().isActive() || !(next.target() instanceof PlayerEntity player)) {
+			return false;
+		}
+		boolean complete = isComplete(fresh, next);
+		float vanillaTicks = 0.0F;
+		boolean swims = false;
+		for (int index = 0; fresh != null && index < fresh.getLength(); index++) {
+			boolean wet = world.getFluidState(fresh.getNode(index).getBlockPos()).isIn(FluidTags.WATER);
+			swims |= wet;
+			vanillaTicks += wet ? CrossedShoreRoute.SWIM_TICKS : CrossedShoreRoute.RUN_TICKS;
+		}
+		if (complete && !swims) { return false; }
+		CrossedShoreRoute.Survey survey = CrossedShoreRoute.survey(world, player, now);
+		CrossedShoreRoute.Waypoint waypoint = survey == null ? null : survey.from(this.mob.getPos());
+		if (waypoint == null || complete && waypoint.ticks() > vanillaTicks * 0.8F) {
+			return false;
+		}
+		Path route = CrossedNaturalPathProbe.findFreshPathTo(this.mob, waypoint.pos(), 1);
+		if (route == null || !route.reachesTarget() || route.getLength() < 2 || !isSafe(route)
+				|| !this.mob.getNavigation().startMovingAlong(route, next.speed())) {
+			return false;
+		}
+		cancelTerrainTask("shore-route");
+		resetTerrainPlanBackoff(now);
+		clearTerminalEdgeHold();
+		resetEscalationEvidence();
+		rememberOwnedPath(1, false);
+		this.adoptedPartialEnd = null;
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.lastRouteSwam = waypoint.crossesWater();
+		this.shoreRouteStarts++;
+		return true;
+	}
+
+	/** Paths taken because a shared survey found them the quickest way past water. */
+	public int getShoreRouteStarts() { return this.shoreRouteStarts; }
 
 	private void refreshFallbackPath(ServerWorld world, TraversalObjective next, long now) {
 		if (this.arrived || now - this.lastFallbackProbeAt < FALLBACK_PROBE_INTERVAL

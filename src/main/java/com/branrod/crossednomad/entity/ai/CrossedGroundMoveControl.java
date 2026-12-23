@@ -236,7 +236,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				return false;
 			}
 		}
-		// A solid, cardinal-adjacent step with a proven upper stand is not a
+		// A solid, adjacent step with a proven upper stand is not a
 		// canopy void. The earlier y/downward-only check silently froze Named
 		// before ordinary one-block step-ups toward an elevated player, including
 		// after placing a safe cobblestone step below an oak crown. Restrict this
@@ -244,7 +244,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		// a distant raised landing cannot be treated as a walkable step.
 		BlockPos feet = this.mob.getBlockPos();
 		if (probe.getY() == feet.getY()
-				&& Math.abs(probe.getX() - feet.getX()) + Math.abs(probe.getZ() - feet.getZ()) == 1
+				&& isGroundedNeighbour(world, feet, probe)
 				&& world.isChunkLoaded(new ChunkPos(probe).toLong())
 				&& world.getBlockState(probe).isFullCube(world, probe)
 				&& CrossedMotionModel.isSafeParkourStand(world, probe.up(), this.mob.getWidth())) {
@@ -269,6 +269,24 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				player.getZ() + dz / distance * 0.65D);
 		return !world.isChunkLoaded(new ChunkPos(playerForward).toLong())
 				|| !CrossedMotionModel.isSafeParkourStand(world, playerForward, this.mob.getWidth());
+	}
+
+	/** One cell away; a diagonal step also needs both cells it passes between to be ground or water, never a void corner. */
+	private boolean isGroundedNeighbour(ServerWorld world, BlockPos feet, BlockPos probe) {
+		int dx = Math.abs(probe.getX() - feet.getX());
+		int dz = Math.abs(probe.getZ() - feet.getZ());
+		if (dx + dz == 1) { return true; }
+		return dx == 1 && dz == 1
+				&& isGroundOrStep(world, new BlockPos(probe.getX(), feet.getY(), feet.getZ()))
+				&& isGroundOrStep(world, new BlockPos(feet.getX(), feet.getY(), probe.getZ()));
+	}
+
+	private boolean isGroundOrStep(ServerWorld world, BlockPos cell) {
+		return world.isChunkLoaded(new ChunkPos(cell).toLong())
+				&& (world.getBlockState(cell).isFullCube(world, cell)
+						|| CrossedMotionModel.isSafeParkourStand(world, cell, this.mob.getWidth())
+						|| CrossedNavigationHelper.isSafeSwimmableNode(this.mob, cell)
+						|| CrossedNavigationHelper.isSafeSwimmableNode(this.mob, cell.down()));
 	}
 
 	@Override

@@ -1,5 +1,13 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-23 - SWIM OR WALK ROUND, CLOUD-VALIDATED, NOT DEPLOYED
+
+Crossed compare swimming with running round the water and take the quicker way, and no longer turn back mid-lake because a route search was postponed. A Named freeze at diagonal steps near a floating player is fixed. See "Fourth pass" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **GameTests:** 418/419 (133/133, 134/134, 151/152), same pre-existing failure as below. **JUnit:** 649/649. Two new cases fail without the fix.
+- **Watch:** 95th-percentile tick time rose from 31-36 to 39-49 ms with 48 Named at one lake, while the mean fell.
+- **Not done:** live-client check, moving swimmer, multiplayer, Prism deployment.
+
 ## 2026-12-23 - SHORELINE STOP FIXED, CLOUD-VALIDATED, NOT DEPLOYED
 
 Crossed no longer stop at a shore when the player is in or across water: Named treated water as a void, and any Crossed in water was ordered back out. See "Third pass: water" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.

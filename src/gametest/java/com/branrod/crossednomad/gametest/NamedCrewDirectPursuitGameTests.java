@@ -3,6 +3,7 @@ package com.branrod.crossednomad.gametest;
 import java.util.function.IntUnaryOperator;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 import com.branrod.crossednomad.registry.ModEntities;
 
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
@@ -148,6 +149,81 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 						+ pursuer.getTraversalGoal().getDebugSummary());
 			}
 		});
+	}
+
+	/**
+	 * Across a wide lake vanilla only sees partial routes and took whichever ended nearest, usually a swim.
+	 * Swimming is about seven times slower than running, so the dry way round has to win from the start.
+	 */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_shore", tickLimit = 520, required = true)
+	public void runsRoundAWideLakeInsteadOfSwimmingIt(TestContext context) {
+		// The lake is longer than the arena, so it stands on its own platform high above it.
+		wideLake(context, true);
+		PlayerEntity player = player(context, 60.5D, WIDE_FEET);
+		player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(60.5D, WIDE_FEET - 1.0D, 34.5D)), 0.0F, 0.0F);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, 6.5D, 2, player);
+		named.refreshPositionAndAngles(context.getAbsolute(new Vec3d(14.5D, WIDE_FEET, 34.5D)), -90.0F, 0.0F);
+		int[] wetTicks = {0};
+		context.runAtEveryTick(() -> {
+			if (named.isTouchingWater()) { wetTicks[0]++; }
+			boolean reached = named.squaredDistanceTo(player) < 9.0D;
+			if (!reached && context.getTick() < 515L) { return; }
+			String at = context.getRelative(named.getPos()) + " " + named.getTraversalGoal().getDebugSummary();
+			wideLake(context, false);
+			context.assertTrue(reached, "never got round the lake: wetTicks=" + wetTicks[0] + " " + at);
+			context.assertTrue(wetTicks[0] < 200,
+					"swam a wide lake with a dry shore beside it: wetTicks=" + wetTicks[0]);
+			finish(context, named, player);
+		});
+	}
+
+	private static final int WIDE_FEET = 40;
+
+	private static void wideLake(TestContext context, boolean build) {
+		for (int x = 0; x < 80; x++) {
+			for (int z = 0; z < 64; z++) {
+				boolean lake = x >= 28 && x <= 62 && z >= 10 && z < 63;
+				for (int y = WIDE_FEET - 4; y < WIDE_FEET; y++) {
+					context.setBlockState(new BlockPos(x, y, z), !build ? Blocks.AIR
+							: lake && y > WIDE_FEET - 4 ? Blocks.WATER : Blocks.STONE);
+				}
+				if (build && (x == 0 || z == 0 || x == 79 || z == 63)) {
+					for (int y = WIDE_FEET; y < WIDE_FEET + 3; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.STONE); }
+				} else {
+					for (int y = WIDE_FEET; y < WIDE_FEET + 3; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.AIR); }
+				}
+			}
+		}
+		for (int x = 0; build && x < 80; x += 16) {
+			for (int z = 0; z < 64; z += 16) {
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
+			}
+		}
+	}
+
+	/**
+	 * With the player afloat, a diagonal step up beside water was mistaken for a cliff and froze Named for
+	 * good. Over a real void corner the same step must still be refused.
+	 */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_diagonal_step", tickLimit = 20, required = true)
+	public void aDiagonalStepBesideWaterIsNotACliff(TestContext context) {
+		lane(context, x -> 10, false);
+		for (int x = 16; x <= 22; x++) {
+			for (int z = LANE - 5; z <= LANE + 5; z++) { context.setBlockState(new BlockPos(x, 9, z), Blocks.WATER); }
+		}
+		context.setBlockState(new BlockPos(11, 10, LANE + 1), Blocks.STONE);
+		context.setBlockState(new BlockPos(10, 9, LANE + 1), Blocks.WATER);
+		PlayerEntity player = player(context, 19.5D, 9);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, 10.5D, 10, player);
+		CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+		Vec3d diagonal = new Vec3d(0.1D, 0.0D, 0.1D);
+		context.assertFalse(control.mustBrakeUncertifiedPhysicalStep(diagonal),
+				"a diagonal step between ground and water must stay walkable");
+		for (int y = 1; y < 10; y++) { context.setBlockState(new BlockPos(10, y, LANE + 1), Blocks.AIR); }
+		context.assertTrue(control.mustBrakeUncertifiedPhysicalStep(diagonal),
+				"a diagonal step across a void corner must still be refused");
+		finish(context, named, player);
 	}
 
 	/** A route round a wall is a means, not a rail: no block-to-block zigzag, and straight on once past it. */
