@@ -599,6 +599,9 @@ public final class CrossedTraversalGoal extends Goal {
 				if (this.pendingAction == null
 						&& !isArrived(next)
 						&& this.waterExit.isAtWaterSource()
+						// While navigation can swim to the player, leaving the water would abandon the chase.
+						&& !(next.kind() == TraversalObjective.Kind.PURSUIT
+								&& this.lastProbe == TraversalEscalation.Probe.USABLE)
 					&& this.mob.getWorld() instanceof ServerWorld waterWorld
 					&& tryStartImmediateWaterExit(waterWorld, now)) {
 				stopOwnedPath();

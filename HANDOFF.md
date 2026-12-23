@@ -1,5 +1,12 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-23 - SHORELINE STOP FIXED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Crossed no longer stop at a shore when the player is in or across water: Named treated water as a void, and any Crossed in water was ordered back out. See "Third pass: water" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **GameTests:** 416/417 (133/133, 134/134, 149/150), same pre-existing failure as below. **JUnit:** 643/643. Two new lake cases fail without the fix.
+- **Not done:** live-client check, natural shoreline, Prism deployment. Swimming is slow by design choice still open.
+
 ## 2026-12-22 - NAMED CREW HIERARCHY, CLOUD-VALIDATED, NOT DEPLOYED
 
 Branch `claude/stoic-bell-a721p1`. Every Named crew has a superior leader, followers with individual strength and intelligence grades, short-lived leader orders, and succession after the leader dies. Design, numbers, evidence and limits: `docs/CREW_HIERARCHY_2026-12-22.md`.

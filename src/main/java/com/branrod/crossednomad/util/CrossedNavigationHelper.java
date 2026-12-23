@@ -514,7 +514,8 @@ public final class CrossedNavigationHelper {
 				|| type == PathNodeType.DOOR_WOOD_CLOSED;
 	}
 
-	private static boolean isSafeSwimmableNode(MobEntity mob, BlockPos feetPos) {
+	/** Water a swimming Crossed may occupy: loaded, unobstructed and free of hazards. */
+	public static boolean isSafeSwimmableNode(MobEntity mob, BlockPos feetPos) {
 		if (!(mob.getNavigation() instanceof MobNavigation navigation)
 				|| !navigation.canSwim()
 				|| !isLoadedStandColumn(mob.getWorld(), feetPos)) {

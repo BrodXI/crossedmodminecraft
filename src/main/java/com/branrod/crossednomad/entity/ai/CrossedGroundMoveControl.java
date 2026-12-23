@@ -2,6 +2,7 @@ package com.branrod.crossednomad.entity.ai;
 
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.attribute.EntityAttributes;
@@ -227,6 +228,11 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			BlockPos stand = probe.down(drop);
 			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
 					&& CrossedMotionModel.isSafeParkourStand(world, stand, this.mob.getWidth())) {
+				return false;
+			}
+			// Open water is a surface to swim in, not a void to stop short of.
+			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
+					&& CrossedNavigationHelper.isSafeSwimmableNode(this.mob, stand)) {
 				return false;
 			}
 		}

@@ -106,6 +106,50 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Named braked at a shoreline as if the water were a void, and never followed a player into a lake. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_named_lake", tickLimit = 460, required = true)
+	public void namedSwimsAfterAPlayerAndClimbsOut(TestContext context) {
+		crossLake(context, ModEntities.NAMED_CREW_CROSSED);
+	}
+
+	/** Every other type entered the water and was at once ordered back out of it. */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_hunter_lake", tickLimit = 460, required = true)
+	public void hunterSwimsAfterAPlayerAndClimbsOut(TestContext context) {
+		crossLake(context, ModEntities.HUNTER_CROSSED);
+	}
+
+	/** A player floats mid-lake until reached, then leaves by the far shore. Nothing may be built or dug. */
+	private static void crossLake(TestContext context, EntityType<? extends Crossed> type) {
+		lane(context, x -> 3, false);
+		for (int x = 10; x <= 19; x++) {
+			for (int z = 0; z < 16; z++) {
+				context.setBlockState(new BlockPos(x, 0, z), Blocks.STONE);
+				context.setBlockState(new BlockPos(x, 1, z), Blocks.WATER);
+				context.setBlockState(new BlockPos(x, 2, z), Blocks.WATER);
+			}
+		}
+		PlayerEntity player = player(context, 15.5D, 3);
+		player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(15.5D, 1.6D, LANE + 0.5D)), 0.0F, 0.0F);
+		Crossed pursuer = pursuer(context, type, 5.5D, 3, player);
+		int budget = pursuer.getBuildBlocksAvailable();
+		boolean[] reached = {false};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(pursuer.getPos());
+			context.assertEquals(pursuer.getBuildBlocksAvailable(), budget, "a swimmable lake must not be bridged");
+			if (!reached[0] && pursuer.isTouchingWater() && pursuer.squaredDistanceTo(player) < 4.0D) {
+				reached[0] = true;
+				player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(24.5D, 3.0D, LANE + 0.5D)), 0.0F, 0.0F);
+				player.setOnGround(true);
+			}
+			if (reached[0] && at.x >= 21.0D && pursuer.isOnGround()) {
+				finish(context, pursuer, player);
+			} else if (context.getTick() == 455L) {
+				context.throwGameTestException("pursuit stopped at the water: " + at + " reachedPlayer=" + reached[0] + " "
+						+ pursuer.getTraversalGoal().getDebugSummary());
+			}
+		});
+	}
+
 	/** A route round a wall is a means, not a rail: no block-to-block zigzag, and straight on once past it. */
 	@GameTest(templateName = ARENA, batchId = "direct_pursuit_wall", tickLimit = 170, required = true)
 	public void takesATightLineRoundAWallThenRunsStraight(TestContext context) {

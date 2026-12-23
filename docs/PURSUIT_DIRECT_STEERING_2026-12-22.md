@@ -115,3 +115,21 @@ Crowds, one run each (dodging player at walking speed). Both arms ran one after 
 | --- | --- | --- | --- | --- |
 | 64, flat | 48 -> 88% | 61 -> 94% | 97 -> 97% | 4.6 -> 4.5 / 5.1 -> 4.9 / 4.4 -> 5.0 |
 | 96, forest | 56 -> 72% | 88 -> 95% | 99 -> 99% | 4.7 -> 6.7 / 6.3 -> 5.9 / 11.9 -> 11.7 |
+
+## Third pass: water (2026-12-23)
+
+A gameplay video showed Crossed stopping at a shore. In a flat arena with a 14-block-wide lake (depths 1, 2 and
+4), neither Named nor Hunters ever reached a player in or beyond the water, on this branch or on the tree from
+before it. The unresolved shoreline stop in `FOREST_FIVE_SEEDS_2026-11-05.md` looks like the same fault, but
+that world was not replayed.
+
+1. `CrossedGroundMoveControl` treated open water as a void, so Named braked at the edge when the player was in it.
+2. `CrossedTraversalGoal` started a water exit whenever a Crossed stood in water, even with a usable swimming
+   route to the player. Most of these exits led back to the shore it came from.
+
+Water that vanilla navigation may swim in no longer counts as a void, and a pursuit whose latest probe is
+usable no longer starts a water exit. Without a usable route the exit still runs. Both types now reach floating,
+swimming and far-shore players. `NamedCrewDirectPursuitGameTests` has a lake case for each; both fail without the fix.
+
+Swimming pace is unchanged and slow, about 0.035 blocks per tick. Direct steering still refuses water, so
+swimming uses vanilla navigation. A player several blocks underwater is followed at the surface, not dived for.
