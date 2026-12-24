@@ -196,7 +196,7 @@ public final class CrossedNomadConfig {
 		/** How sure a leader has to be. Higher means fewer raids. */
 		public double raidCaution = 1.0D;
 		/** How far a leader trusts a home that was only watched from hiding, 0 to 1. Meeting its owner counts 0.8. */
-		public double silentGlimpseTrust = 0.65D;
+		public double silentGlimpseTrust = 0.55D;
 		/** How far a leader will march for a target, in blocks. */
 		public int maxRaidDistance = 1800;
 		/** A crew rests at least and at most this many days after an attack, longer after losses. */
@@ -210,7 +210,7 @@ public final class CrossedNomadConfig {
 			this.maxRaidSize = clampInt(this.maxRaidSize, 16, this.minRaidMembers, 50);
 			this.maxActiveRaids = clampInt(this.maxActiveRaids, 2, 1, 8);
 			this.raidCaution = clampDouble(this.raidCaution, 1.0D, 0.25D, 10.0D);
-			this.silentGlimpseTrust = clampDouble(this.silentGlimpseTrust, 0.65D, 0.0D, 1.0D);
+			this.silentGlimpseTrust = clampDouble(this.silentGlimpseTrust, 0.55D, 0.0D, 1.0D);
 			this.maxRaidDistance = clampInt(this.maxRaidDistance, 1800, 128, 10000);
 			this.minRecoveryDays = clampDouble(this.minRecoveryDays, 6.0D, 0.0D, 100.0D);
 			this.maxRecoveryDays = clampDouble(this.maxRecoveryDays, 14.0D, this.minRecoveryDays, 200.0D);

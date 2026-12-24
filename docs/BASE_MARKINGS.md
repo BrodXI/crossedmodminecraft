@@ -80,7 +80,7 @@ Whoever knows a base may keep an eye on it without meaning to attack. `Populatio
 ## Staying unseen
 
 - **Coming upon a home:** a group led by a Hunter or Named that sees a survivor at home (the household things of `BaseEvidence`, in plain sight, within 64 blocks) goes quiet instead of attacking (`SPY`): 90% of Hunter groups, 95% of Named. They watch for about 25 seconds, then slip away to report. They fight if they are hit, and leave if they are found.
-- **A silent look counts for little:** a leader trusts it 0.65 against 0.8 for an encounter, and looking again adds nothing (`raids.silentGlimpseTrust`).
+- **A silent look counts for little:** a leader trusts it 0.55 against 0.8 for an encounter, and looking again adds nothing (`raids.silentGlimpseTrust`).
 - **Away from home nothing changed:** a Crossed who meets a player in the open attacks. So do Scattered and Pack, and groups they lead.
 - **Getting close (`Sneaking`):** from 72 blocks they crouch, make no footsteps and go from cover to cover, preferring ground nobody can see and the side of the house nobody is facing. While a player looks their way they get behind something, or keep still if there is nothing. After a minute of being watched they give up for the night.
 - `Sneaking` only names places to walk to; `CrossedTraversalGoal` stays the sole MOVE owner.
