@@ -35,7 +35,7 @@ final class HiddenGround {
 				&& world.shouldTickEntity(feet) ? feet : null;
 	}
 
-	private static boolean natural(BlockState floor) {
+	static boolean natural(BlockState floor) {
 		return floor.isIn(BlockTags.DIRT) || floor.isIn(BlockTags.SAND) || floor.isIn(BlockTags.BASE_STONE_OVERWORLD)
 				|| floor.isIn(BlockTags.TERRACOTTA) || floor.isIn(BlockTags.SNOW) || floor.isOf(Blocks.GRAVEL) || floor.isOf(Blocks.DIRT_PATH)
 				|| floor.isOf(Blocks.SANDSTONE) || floor.isOf(Blocks.RED_SANDSTONE) || floor.isOf(Blocks.CLAY);
@@ -66,7 +66,7 @@ final class HiddenGround {
 		return true;
 	}
 
-	private static boolean clear(ServerWorld world, ServerPlayerEntity player, Vec3d from, Vec3d to) {
+	static boolean clear(ServerWorld world, ServerPlayerEntity player, Vec3d from, Vec3d to) {
 		return world.raycast(new RaycastContext(from, to, RaycastContext.ShapeType.VISUAL,
 				RaycastContext.FluidHandling.NONE, player)).getType() == HitResult.Type.MISS;
 	}

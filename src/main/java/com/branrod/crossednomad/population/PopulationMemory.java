@@ -29,6 +29,8 @@ public final class PopulationMemory {
 	private int z;
 	private long observedAt;
 	private int hops;
+	/** Weight of a home seen only from hiding. */
+	static final float GLIMPSE = 0.5F;
 	private float weight;
 	private int failedAttacks;
 

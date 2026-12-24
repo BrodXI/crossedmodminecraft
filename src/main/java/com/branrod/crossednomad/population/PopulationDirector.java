@@ -68,6 +68,7 @@ public final class PopulationDirector {
 	private static final double GO_ROUND_BLOCKS = 40.0D;
 	private static final double WAYPOINT_STRIDE = 28.0D;
 	private static final double NOTICE_RANGE = 64.0D;
+	private static final double SPY_NEAREST = 10.0D;
 
 	private static final List<PopulationDirector> DIRECTORS = new ArrayList<>();
 	private static PopulationDirector primary;
@@ -92,6 +93,7 @@ public final class PopulationDirector {
 	private final Map<UUID, Integer> failedEntries = new HashMap<>();
 	private final Map<UUID, Long> lastFight = new HashMap<>();
 	private long ticks;
+	private final Sneaking sneaking;
 
 	/** Where a physical group is walking next. */
 	private static final class Travel {
@@ -112,7 +114,8 @@ public final class PopulationDirector {
 		this.engine = new PopulationEngine(state, config, this.terrain, new java.util.SplittableRandom(seed));
 		this.villages = new VillageWatcher(world, this.engine);
 		this.evidence = new BaseEvidence(world);
-		this.markings = new MarkingVisits(world, state, this.engine, config);
+		this.sneaking = new Sneaking(world);
+		this.markings = new MarkingVisits(world, state, this.engine, config, this.sneaking);
 		state.setBeforeSave(ignored -> captureBodies());
 		this.engine.setListener(new PopulationEngine.Listener() {
 			@Override
@@ -251,12 +254,14 @@ public final class PopulationDirector {
 			PopulationGroup group = this.state.groupOf(entry.getKey());
 			if (group != null) { present.computeIfAbsent(group, ignored -> new ArrayList<>()).add(entry.getValue()); }
 		}
+		comeUpon(present);
 		present.forEach(this::conduct);
 		for (Crossed body : List.copyOf(this.bodies.values())) { observe(body); }
 		if (this.ticks % STEP_TICKS == 0L) {
 			talk(present);
 			this.travels.keySet().removeIf(id -> this.state.group(id) == null);
 			this.nextEntry.keySet().removeIf(id -> this.state.group(id) == null);
+			this.sneaking.forget(id -> this.state.group(id) == null || !this.state.group(id).objective().evasive());
 			this.failedEntries.keySet().removeIf(id -> this.state.group(id) == null);
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
 		}
@@ -598,6 +603,18 @@ public final class PopulationDirector {
 			for (Crossed body : here) { body.setRoamDestination(null, 1.0D); }
 			return;
 		}
+		boolean close = group.objective() == GroupObjective.SPY || group.objective().visits()
+				&& group.distanceSquared(group.targetX(), group.targetZ()) <= Sneaking.CROUCH_RANGE * Sneaking.CROUCH_RANGE;
+		for (Crossed body : here) { body.setSneaking(close); }
+		if (group.objective() == GroupObjective.SPY) {
+			spy(group, here);
+			return;
+		}
+		if (close && this.sneaking.lieLow(group.id(), here, this.ticks, PULSE_TICKS)) {
+			this.travels.remove(group.id());
+			this.markings.hold(group, this.ticks, this.sneaking.outOfPatience(group.id()));
+			return;
+		}
 		if (this.markings.work(group, here, this.ticks)) {
 			this.travels.remove(group.id());
 			return;
@@ -622,6 +639,56 @@ public final class PopulationDirector {
 		}
 		for (Crossed body : here) {
 			if (!raid.id().equals(body.getActiveRaidId())) { CrossedRaidManager.join(this.world, raid.id(), body, lead); }
+		}
+		return true;
+	}
+
+	/** Nobody moves except into cover, and everybody looks at the house. */
+	private void spy(PopulationGroup group, List<Crossed> here) {
+		this.travels.remove(group.id());
+		if (!this.sneaking.lieLow(group.id(), here, this.ticks, PULSE_TICKS)) {
+			for (Crossed body : here) { body.setRoamDestination(null, Sneaking.PACE); }
+		}
+		for (Crossed body : here) {
+			body.getLookControl().lookAt(group.targetX() + 0.5D, body.getEyeY(), group.targetZ() + 0.5D);
+			// Hit, or about to be found: there is nothing to gain by staying.
+			if (body.getTarget() != null || this.sneaking.discovered(body)) {
+				this.engine.slipAway(group);
+				return;
+			}
+		}
+	}
+
+	/** Coming upon somebody at home, those with any sense do not announce themselves. */
+	private void comeUpon(Map<PopulationGroup, List<Crossed>> present) {
+		for (Map.Entry<PopulationGroup, List<Crossed>> entry : present.entrySet()) {
+			PopulationGroup group = entry.getKey();
+			if (this.state.group(group.id()) != group || !this.engine.canSpy(group) || !unnoticed(entry.getValue())) { continue; }
+			for (Crossed body : entry.getValue()) {
+				if (MemoryRules.canCommunicate(body.getArchetype()) && comeUpon(group, body)) { break; }
+			}
+		}
+	}
+
+	private boolean comeUpon(PopulationGroup group, Crossed body) {
+		for (ServerPlayerEntity player : this.world.getPlayers()) {
+			if (player.isSpectator() || player.isCreative() || !player.isAlive() || !player.isInRange(body, NOTICE_RANGE)
+					|| livesInVillageHouses(player)) { continue; }
+			BlockPos home = this.evidence.seenBy(body, player);
+			if (home != null && this.engine.spyOn(body.getUuid(), player.getUuid(), home.getX(), home.getY(), home.getZ())) {
+				CrossedDebugManager.announce(this.world, body.getArchetype() + " " + body.getUuid().toString().substring(0, 8)
+						+ " is silently watching a base at " + home.toShortString());
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Nobody has come to blows, and nobody stands in front of a player. */
+	private boolean unnoticed(List<Crossed> group) {
+		for (Crossed body : group) {
+			if (body.getAttacker() instanceof ServerPlayerEntity && body.age - body.getLastAttackedTime() < 200
+					|| body.getTarget() instanceof ServerPlayerEntity player && player.isInRange(body, SPY_NEAREST)) { return false; }
 		}
 		return true;
 	}
@@ -658,15 +725,19 @@ public final class PopulationDirector {
 		if (travel.waypoint == null || changedMind || reached || stuck || this.ticks - travel.since > 600L) {
 			travel.goalX = goalX;
 			travel.goalZ = goalZ;
-			travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0);
+			// With a player about, somebody who would rather not be seen goes from cover to cover.
+			travel.waypoint = group.objective().evasive() && travel.blocked == 0
+					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
+			if (travel.waypoint == null) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0); }
 			travel.since = this.ticks;
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
 		}
 		double pace = switch (group.objective()) {
-			case RAID, REPORT, RETREAT, MARK, STALK, INVADE_VILLAGE -> 1.12D;
+			case RAID, REPORT, RETREAT, MARK, STALK, SPY, INVADE_VILLAGE -> 1.12D;
 			case ROAM, PATROL, MIGRATE, RELOCATE, OCCUPY -> 0.92D;
 			default -> 1.0D;
 		};
+		if (lead.isSneaking()) { pace = Sneaking.PACE; }
 		int index = 0;
 		for (Crossed body : here) {
 			BlockPos own = travel.waypoint;
@@ -915,7 +986,8 @@ public final class PopulationDirector {
 				+ " | under way " + this.state.raids().size() + " | announced " + this.state.metric(PopulationState.Metric.WARNINGS_BEGUN)
 				+ ", marking visits " + this.state.metric(PopulationState.Metric.MARKING_VISITS));
 		lines.add("Watching: started " + this.state.metric(PopulationState.Metric.WATCHES_BEGUN) + ", visits " + this.state.metric(PopulationState.Metric.WATCH_VISITS)
-				+ ", signs left " + this.state.metric(PopulationState.Metric.WATCH_SIGNS) + ", scouts lost " + this.state.metric(PopulationState.Metric.WATCH_SCOUTS_LOST));
+				+ ", signs left " + this.state.metric(PopulationState.Metric.WATCH_SIGNS) + ", scouts lost " + this.state.metric(PopulationState.Metric.WATCH_SCOUTS_LOST)
+				+ ", silent discoveries " + this.state.metric(PopulationState.Metric.SILENT_DISCOVERIES));
 		if (!active()) { lines.add("Paused: spawning is off, the world is peaceful or nobody is online."); }
 		String fault = checkConsistency();
 		if (fault != null) {

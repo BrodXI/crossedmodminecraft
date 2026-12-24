@@ -18,6 +18,8 @@ final class WatchBalance {
 		return IntStream.range(first, first + seeds).parallel().mapToObj(seed -> {
 			SurvivalSimulation world = new SurvivalSimulation(seed, style);
 			world.config.watching.watchingEnabled = watching;
+			if (!watching) { world.config.watching.hunterSilentChance = world.config.watching.namedSilentChance = 0.0D; }
+			world.config.raids.silentGlimpseTrust = Double.parseDouble(System.getProperty("trust", Double.toString(world.config.raids.silentGlimpseTrust)));
 			world.run(100);
 			return new Life(world, world.state);
 		}).toList();

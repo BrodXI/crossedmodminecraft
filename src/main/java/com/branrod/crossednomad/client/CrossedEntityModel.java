@@ -30,6 +30,7 @@ public class CrossedEntityModel<T extends Crossed> extends BipedEntityModel<T> {
 
 	@Override
 	public void setAngles(T entity, float limbAngle, float limbDistance, float animationProgress, float headYaw, float headPitch) {
+		this.sneaking = entity.isSneaking();
 		super.setAngles(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
 		CrossbowPosing.meleeAttack(
 				this.leftArm,

@@ -16,7 +16,9 @@ public record RaidJudgement(Decision decision, double confidence, double odds, d
 			double danger, double aggression, int scoutAttempts, int recruitAttempts, boolean canSpareScout,
 			CrossedNomadConfig.Raids config) {
 		// One glimpse is a rumour. A place seen again later, by whoever is telling, is a target.
-		double confidence = MemoryRules.confidence(memory, now) * (memory.weight() >= 2.0F ? 1.0D : 0.8D);
+		// What was only watched from hiding is worth coming back for, but hardly a plan.
+		double trust = memory.weight() >= 2.0F ? 1.0D : memory.weight() >= 1.0F ? 0.8D : config.silentGlimpseTrust;
+		double confidence = MemoryRules.confidence(memory, now) * trust;
 		double risk = 3.5D + memory.failedAttacks() * 3.0D + Math.min(10.0D, danger * 0.5D);
 		double odds = strength / risk;
 		double resolve = (confidence + 0.20D * Math.min(2.0D, odds) + 0.45D * aggression - distance / 3000.0D)

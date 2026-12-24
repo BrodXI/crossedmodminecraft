@@ -11,19 +11,19 @@ import java.util.function.Supplier;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
 import com.branrod.crossednomad.entity.Crossed;
 
-import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Hand;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec3d;
 
 /** The live side of marking a base. It only says where to stand; the ordinary traversal goal does the walking. */
 final class MarkingVisits {
 	static final double WORK_RANGE = 40.0D;
 	private static final double ARM = 2.75D;
-	private static final int SPOT_TICKS = 400;
+	private static final int SPOT_TICKS = 700;
 	/** How long somebody who came to watch stands there and looks at the house. */
 	private static final int STARE_TICKS = 160;
-	private static final double CAUGHT = 10.0D;
+	private static final int IDEAS = 6;
 	private static final int UNSEEN_ATTEMPTS = 30;
 
 	private static final class Visit {
@@ -41,10 +41,12 @@ final class MarkingVisits {
 	private final PopulationState state;
 	private final PopulationEngine engine;
 	private final Supplier<CrossedNomadConfig> config;
+	private final Sneaking sneaking;
 	private final Map<UUID, Visit> visits = new HashMap<>();
 	private final Map<PendingMarks, Integer> attempts = new HashMap<>();
 
-	MarkingVisits(ServerWorld world, PopulationState state, PopulationEngine engine, Supplier<CrossedNomadConfig> config) {
+	MarkingVisits(ServerWorld world, PopulationState state, PopulationEngine engine, Supplier<CrossedNomadConfig> config, Sneaking sneaking) {
+		this.sneaking = sneaking;
 		this.world = world;
 		this.state = state;
 		this.engine = engine;
@@ -62,9 +64,9 @@ final class MarkingVisits {
 			if (parent == null || (watching ? parent.watch() == null : parent.warning() == null)
 					|| !MarkingPlan.loaded(this.world, (int) group.targetX(), (int) group.targetZ())) { return false; }
 			PopulationMemory base = watching ? parent.watch().base() : parent.warning().target();
-			visit = new Visit(MarkingPlan.choose(this.world, new PendingMarks(base.x(), base.y(), base.z(), group.markStage(),
+			visit = new Visit(leastExposed(new PendingMarks(base.x(), base.y(), base.z(), group.markStage(),
 					parent.highestTier() == com.branrod.crossednomad.entity.CrossedArchetype.NAMED_CREW, parent.ledByBrute(),
-					base.subject(), this.state.clock(), watching, parent.signature()), false, this.config.get().warnings), now);
+					base.subject(), this.state.clock(), watching, parent.signature())), now);
 			this.visits.put(group.id(), visit);
 		}
 		MarkingPlan.Spot spot = visit.left.peek();
@@ -84,7 +86,7 @@ final class MarkingVisits {
 			spot = visit.left.peek();
 		}
 		boolean watching = group.objective() == GroupObjective.STALK;
-		if (watching && caught(here)) {
+		if (watching && here.stream().anyMatch(this.sneaking::discovered)) {
 			visit.left.clear();
 			spot = null;
 		} else if (watching && spot == null && now - visit.since <= STARE_TICKS) {
@@ -100,18 +102,36 @@ final class MarkingVisits {
 			this.engine.visitOver(group, visit.made);
 			return false;
 		}
-		for (Crossed body : here) { body.setRoamDestination(spot.stand(), 1.0D); }
+		BlockPos step = this.sneaking.toward(group.id(), here.get(0), spot.stand(), now);
+		for (Crossed body : here) { body.setRoamDestination(step, Sneaking.PACE); }
 		return true;
 	}
 
-	/** Somebody has come close and has a clear view of them. */
-	private boolean caught(List<Crossed> here) {
-		for (Crossed body : here) {
-			for (ServerPlayerEntity player : this.world.getPlayers()) {
-				if (!player.isSpectator() && player.isInRange(body, CAUGHT) && player.canSee(body)) { return true; }
+	/** Of a few ideas, the one on the side of the house nobody is looking at. */
+	private List<MarkingPlan.Spot> leastExposed(PendingMarks marks) {
+		List<MarkingPlan.Spot> best = List.of();
+		int least = Integer.MAX_VALUE;
+		for (int idea = 0; idea < IDEAS && least > 0; idea++) {
+			List<MarkingPlan.Spot> spots = MarkingPlan.choose(this.world, marks, false, this.config.get().warnings);
+			int exposed = spots.isEmpty() ? Integer.MAX_VALUE - 1 : 0;
+			for (MarkingPlan.Spot spot : spots) { exposed += this.sneaking.exposure(spot.stand()); }
+			if (exposed < least) {
+				least = exposed;
+				best = spots;
 			}
 		}
-		return false;
+		return best;
+	}
+
+	/** Lying low does not use up their time, but nobody waits all night for a player to look away. */
+	void hold(PopulationGroup group, long now, boolean giveUp) {
+		Visit visit = this.visits.get(group.id());
+		if (visit != null) { visit.since = now; }
+		if (giveUp) {
+			this.visits.remove(group.id());
+			this.sneaking.calmDown(group.id());
+			this.engine.visitOver(group, visit == null ? 0 : visit.made);
+		}
 	}
 
 	private static void next(Visit visit, long now) {

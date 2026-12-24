@@ -1267,6 +1267,11 @@ import net.minecraft.util.math.MathHelper;
 		this.populationGeneration = generation;
 	}
 
+	@Override
+	protected void playStepSound(BlockPos pos, net.minecraft.block.BlockState state) {
+		if (!this.isSneaking()) { super.playStepSound(pos, state); }
+	}
+
 	/** Next waypoint of this individual's group, walked by the ordinary traversal goal when nothing else matters more. */
 	public void setRoamDestination(BlockPos destination, double speed) {
 		this.roamDestination = destination == null ? null : destination.toImmutable();

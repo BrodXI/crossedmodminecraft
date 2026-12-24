@@ -226,4 +226,29 @@ final class PopulationWatchTest {
 		assertTrue(land.signs.size() >= 2, "only " + land.signs.size());
 		for (int i = 1; i < land.signs.size(); i++) { assertTrue(land.signs.get(i).at() - land.signs.get(i - 1).at() >= 3L * DAY); }
 	}
+
+	@Test
+	void aSilentLookIsNoPlanForARaid() {
+		Land land = new Land(10L);
+		land.config.watching.hunterSilentChance = 1.0D;
+		PopulationGroup crew = land.crew(40.0D, 8);
+		assertTrue(land.engine.spyOn(crew.leaderId(), PLAYER, 0, 64, 0));
+		assertEquals(GroupObjective.SPY, crew.objective());
+		assertEquals(1, land.state.metric(Metric.SILENT_DISCOVERIES));
+		PopulationMemory home = crew.leader().memories().stream().filter(memory -> memory.kind() == PopulationMemory.Kind.BASE).findFirst().orElseThrow();
+		assertEquals(PopulationMemory.GLIMPSE, home.weight());
+		land.run(0.1D);
+		assertFalse(crew.objective() == GroupObjective.SPY, "nobody stays for ever");
+
+		long seen = home.observedAt();
+		crew.assign(GroupObjective.ROAM, 40.0D, 0.0D, Long.MAX_VALUE);
+		assertTrue(land.engine.spyOn(crew.leaderId(), PLAYER, 0, 64, 0));
+		assertEquals(PopulationMemory.GLIMPSE, home.weight(), "looking twice from the same bushes proves nothing more");
+		assertEquals(seen, home.observedAt());
+
+		crew.assign(GroupObjective.ROAM, 40.0D, 0.0D, Long.MAX_VALUE);
+		land.config.watching.hunterSilentChance = 0.0D;
+		assertFalse(land.engine.spyOn(crew.leaderId(), PLAYER, 0, 64, 0), "some are too hot-headed");
+		assertEquals(GroupObjective.ROAM, crew.objective());
+	}
 }

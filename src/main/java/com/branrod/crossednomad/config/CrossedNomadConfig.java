@@ -195,6 +195,8 @@ public final class CrossedNomadConfig {
 		public int maxActiveRaids = 2;
 		/** How sure a leader has to be. Higher means fewer raids. */
 		public double raidCaution = 1.0D;
+		/** How far a leader trusts a home that was only watched from hiding, 0 to 1. Meeting its owner counts 0.8. */
+		public double silentGlimpseTrust = 0.45D;
 		/** How far a leader will march for a target, in blocks. */
 		public int maxRaidDistance = 1800;
 		/** A crew rests at least and at most this many days after an attack, longer after losses. */
@@ -208,6 +210,7 @@ public final class CrossedNomadConfig {
 			this.maxRaidSize = clampInt(this.maxRaidSize, 16, this.minRaidMembers, 50);
 			this.maxActiveRaids = clampInt(this.maxActiveRaids, 2, 1, 8);
 			this.raidCaution = clampDouble(this.raidCaution, 1.0D, 0.25D, 10.0D);
+			this.silentGlimpseTrust = clampDouble(this.silentGlimpseTrust, 0.45D, 0.0D, 1.0D);
 			this.maxRaidDistance = clampInt(this.maxRaidDistance, 1800, 128, 10000);
 			this.minRecoveryDays = clampDouble(this.minRecoveryDays, 6.0D, 0.0D, 100.0D);
 			this.maxRecoveryDays = clampDouble(this.maxRecoveryDays, 14.0D, this.minRecoveryDays, 200.0D);
@@ -243,6 +246,9 @@ public final class CrossedNomadConfig {
 		/** Chance that somebody who knows a base starts to watch it. */
 		public double hunterWatchChance = 0.90D;
 		public double namedWatchChance = 1.0D;
+		/** Chance that a group which comes upon somebody at home keeps quiet and only looks, rather than attacking. */
+		public double hunterSilentChance = 0.90D;
+		public double namedSilentChance = 0.95D;
 		/** No base gets another sign, from anybody, sooner than this after the last mark of any kind. Every
 		 * sign it has already had makes that a third longer. */
 		public double baseCooldownDays = 3.0D;
@@ -255,6 +261,8 @@ public final class CrossedNomadConfig {
 		private void validate() {
 			this.hunterWatchChance = clampDouble(this.hunterWatchChance, 0.90D, 0.0D, 1.0D);
 			this.namedWatchChance = clampDouble(this.namedWatchChance, 1.0D, 0.0D, 1.0D);
+			this.hunterSilentChance = clampDouble(this.hunterSilentChance, 0.90D, 0.0D, 1.0D);
+			this.namedSilentChance = clampDouble(this.namedSilentChance, 0.95D, 0.0D, 1.0D);
 			this.baseCooldownDays = clampDouble(this.baseCooldownDays, 3.0D, 0.5D, 100.0D);
 			this.crewCooldownDays = clampDouble(this.crewCooldownDays, 4.0D, 0.5D, 100.0D);
 			this.maxVisits = clampInt(this.maxVisits, 6, 1, 50);

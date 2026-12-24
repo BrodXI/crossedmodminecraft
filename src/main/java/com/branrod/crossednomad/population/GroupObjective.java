@@ -24,7 +24,9 @@ public enum GroupObjective {
 	/** A few of the camp on their way to mark the base. */
 	MARK(true),
 	/** One of them on the way to look at a base again and leave a sign of it. Never leads to a raid. */
-	STALK(true);
+	STALK(true),
+	/** Found where a survivor lives and watching from a distance, without a sound, before slipping away with the news. */
+	SPY(false);
 
 	private final boolean travels;
 
@@ -33,7 +35,7 @@ public enum GroupObjective {
 	public boolean travels() { return this.travels; }
 
 	/** Avoiding a fight matters more than finding one. */
-	public boolean evasive() { return this == REPORT || this == RETREAT || this == MARK || this == STALK; }
+	public boolean evasive() { return this == REPORT || this == RETREAT || this == MARK || this == STALK || this == SPY; }
 
 	/** On the way to a base to leave marks there. */
 	public boolean visits() { return this == MARK || this == STALK; }

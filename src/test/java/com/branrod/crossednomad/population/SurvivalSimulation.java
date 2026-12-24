@@ -270,11 +270,24 @@ final class SurvivalSimulation implements PopulationWorld {
 		// Decided once per group and hour-ish, so waiting outside does not eventually see through a wall.
 		boolean hidden = home && group.raidId() == null && new Random(group.id().hashCode() * 31L
 				+ this.state.clock() / 2000L).nextDouble() >= this.style.homeVisible;
+		if (distance <= noticed && !hidden && home && comesUponHome(group)) { return; }
 		if (distance <= noticed && !hidden) {
 			fight(group, home);
 		} else if (group.raidId() != null && length < 20.0D && this.random.nextInt(12) == 0) {
 			this.engine.finishRaid(group.raidId(), PopulationRaid.Outcome.NOBODY_FOUND);
 		}
+	}
+
+	/** Somebody clever who recognises the home keeps quiet, unless the survivor spots them first and goes for them. */
+	private boolean comesUponHome(PopulationGroup group) {
+		if (this.config.watching.hunterSilentChance <= 0.0D) { return false; }
+		if (group.objective() == GroupObjective.SPY || group.objective() == GroupObjective.RETREAT) { return true; }
+		if (!this.engine.canSpy(group) || this.visitorLuck.nextDouble() >= this.style.homeRecognised
+				|| this.visitorLuck.nextDouble() < VISITOR_SPOTTED && this.visitorLuck.nextDouble() < this.style.fights
+				|| !this.engine.spyOn(group.leaderId(), this.player, (int) this.homeX, 64, (int) this.homeZ)) { return false; }
+		this.witnesses++;
+		this.witnessesAway++;
+		return true;
 	}
 
 	/** Visitors keep away from people, so there is only a fight if the survivor spots one and goes for them. */

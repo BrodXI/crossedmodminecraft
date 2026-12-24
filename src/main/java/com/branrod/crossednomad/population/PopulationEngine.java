@@ -33,6 +33,7 @@ public final class PopulationEngine {
 	private static final int MAX_CREW = 18;
 	/** Beyond the range at which groups become bodies around somebody at home. */
 	static final double CAMP_DISTANCE = 240.0D;
+	private static final long SPYING = 500L;
 	private static final double SAME_BASE = 64.0D;
 	private static final double HEARING = 48.0D;
 	private static final long MARKS_REMEMBERED = 30L * DAY;
@@ -508,6 +509,10 @@ public final class PopulationEngine {
 			} else if (now() >= group.objectiveUntil) {
 				finishStalking(group, false, false);
 			}
+			return;
+		}
+		if (group.objective == GroupObjective.SPY) {
+			if (!group.physical() || now() >= group.objectiveUntil) { slipAway(group); }
 			return;
 		}
 		if (group.objective == GroupObjective.INVADE_VILLAGE && arrived) {
@@ -1461,6 +1466,44 @@ public final class PopulationEngine {
 		}
 		if (!report(group)) { fleeFrom(group); }
 		return true;
+	}
+
+	/** Whether this group, out on its own business, keeps quiet when it comes upon somebody's home. */
+	public boolean canSpy(PopulationGroup group) {
+		PopulationMember leader = group.leader();
+		return leader != null && MemoryRules.canCommunicate(leader.tier()) && group.raidId == null && group.warning == null
+				&& !group.objective.evasive() && group.objective != GroupObjective.CAMP && group.objective != GroupObjective.INVADE_VILLAGE
+				&& group.foundOccupied == null;
+	}
+
+	/**
+	 * Somebody sees a survivor at home and nobody has been noticed yet. They stay out of it and only look. Returns false if
+	 * this lot is too hot-headed for that; the same group always decides the same way about the same survivor.
+	 */
+	public boolean spyOn(UUID memberId, UUID survivor, int x, int y, int z) {
+		PopulationGroup group = this.state.groupOf(memberId);
+		PopulationMember member = group == null ? null : group.member(memberId);
+		if (member == null || !MemoryRules.canCommunicate(member.tier()) || !canSpy(group)) { return false; }
+		CrossedNomadConfig.Watching settings = this.config.get().watching;
+		double chance = group.leader().tier() == CrossedArchetype.NAMED_CREW ? settings.namedSilentChance : settings.hunterSilentChance;
+		if (new java.util.SplittableRandom(group.id().hashCode() * 31L + survivor.hashCode()).nextDouble() >= chance) { return false; }
+		PopulationMemory glimpse = new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.BASE, memberId,
+				survivor, x, y, z, now(), 0, PopulationMemory.GLIMPSE, 0);
+		// Looking again from the same bushes tells them nothing new.
+		if (member.findSimilar(glimpse) == null) {
+			member.learn(glimpse, now());
+			this.state.count(Metric.BASES_DISCOVERED);
+			this.state.count(Metric.SILENT_DISCOVERIES);
+		}
+		if (member != group.leader()) { tell(member, group.leader()); }
+		group.assign(GroupObjective.SPY, x, z, now() + SPYING);
+		return true;
+	}
+
+	/** They have seen enough, or have been seen. */
+	public void slipAway(PopulationGroup group) {
+		if (group.size() < this.config.get().raids.minRaidMembers && report(group)) { return; }
+		if (best(group.leader(), PopulationMemory.Kind.BASE) == null) { chooseRoutine(group); } else { fleeFrom(group); }
 	}
 
 	private void fleeFrom(PopulationGroup group) {

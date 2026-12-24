@@ -112,6 +112,7 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 			player.changeGameMode(GameMode.CREATIVE);
 			player.setNoGravity(true);
 			player.refreshPositionAndAngles(at.x, at.y, at.z, yaw, 0.0F);
+			player.setHeadYaw(yaw);
 			return new Guest(player, channel);
 		}
 
@@ -219,7 +220,7 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 		for (BlockPos pos : BlockPos.iterate(site.centre.add(-3, 0, -3), site.centre.add(3, 3, 3))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState()); }
 		for (BlockPos pos : BlockPos.iterate(site.centre.add(6, 0, -1), site.centre.add(6, 3, 1))) { site.world.setBlockState(pos, Blocks.OAK_PLANKS.getDefaultState()); }
 		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(site.centre.add(0, 8, 0)), 0.0F);
-		MarkingVisits visits = new MarkingVisits(site.world, site.state, site.director.engine(), () -> site.config);
+		MarkingVisits visits = new MarkingVisits(site.world, site.state, site.director.engine(), () -> site.config, new Sneaking(site.world));
 		try {
 			site.state.pendingMarks.add(new PendingMarks(site.centre.getX(), site.centre.getY(), site.centre.getZ(), 1, false, false, null, 0L));
 			for (int pulse = 0; pulse < 10; pulse++) { visits.settle(); }
@@ -322,6 +323,94 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 				context.assertEquals(site.state.metric(PopulationState.Metric.WATCH_SIGNS), 1, "one sign is counted once");
 				context.assertEquals(site.state.metric(PopulationState.Metric.WARNINGS_BEGUN) + site.state.metric(PopulationState.Metric.RAIDS_LAUNCHED), 0, "and no raid comes of it");
 				PopulationDirector.detach(site.director);
+				body.discard();
+				site.clear();
+				context.complete();
+			}
+		});
+	}
+
+	/** Runs a Hunter towards a survivor standing in their open camp. */
+	private static void meetAtHome(TestContext context, double silent, java.util.function.BiPredicate<Site, Crossed> done) {
+		Site site = new Site(context);
+		site.config.watching.hunterSilentChance = silent;
+		BlockPos camp = site.centre.add(0, 0, -7);
+		site.world.setBlockState(camp.add(1, 0, 1), Blocks.CHEST.getDefaultState());
+		site.world.setBlockState(camp.add(-1, 0, 1), Blocks.FURNACE.getDefaultState());
+		site.world.setBlockState(camp.add(2, 0, -1), Blocks.TORCH.getDefaultState());
+		site.director = new PopulationDirector(site.world, site.state, () -> site.config, 1L, true);
+		site.crew = new PopulationGroup(PopulationSeeder.uuid(site.random), site.centre.getX() + 16, site.centre.getZ() - 15, 0L);
+		PopulationSeeder.add(site.crew, CrossedArchetype.HUNTER, site.random);
+		site.crew.leader();
+		site.state.add(site.crew);
+		site.crew.assign(GroupObjective.ROAM, camp.getX(), camp.getZ(), 1_000_000L);
+		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(camp), 90.0F);
+		guest.player().changeGameMode(GameMode.SURVIVAL);
+		PopulationDirector.attach(site.director);
+		Crossed body = site.director.embody(site.crew, site.crew.leader(), site.centre.add(16, 0, -15));
+		context.runAtEveryTick(() -> {
+			if (done.test(site, body)) {
+				PopulationDirector.detach(site.director);
+				guest.leave();
+				body.discard();
+				for (BlockPos pos : List.of(camp.add(1, 0, 1), camp.add(-1, 0, 1), camp.add(2, 0, -1))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState()); }
+				site.clear();
+				context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "spying_silent", tickLimit = 900, required = true)
+	public void aHunterWhoComesUponAHomeWatchesAndLeaves(TestContext context) {
+		boolean[] spied = {false};
+		int[] fighting = {0};
+		meetAtHome(context, 1.0D, (site, body) -> {
+			context.assertTrue(body.isAlive(), "nobody was hurt");
+			fighting[0] = body.getTarget() instanceof ServerPlayerEntity ? fighting[0] + 1 : 0;
+			// Whoever looks up between two rounds of thought has half a second to think better of it.
+			context.assertTrue(fighting[0] <= 25, "a silent observer must not go for the survivor");
+			if (site.crew.objective() == GroupObjective.SPY && !spied[0]) {
+				spied[0] = true;
+				context.assertTrue(site.crew.leader().memories().stream().anyMatch(memory -> memory.kind() == PopulationMemory.Kind.BASE), "they know the place now");
+			}
+			return spied[0] && (site.crew.objective() == GroupObjective.RETREAT || site.crew.objective() == GroupObjective.REPORT);
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "spying_hothead", tickLimit = 400, required = true)
+	public void aHotHeadedHunterStillAttacks(TestContext context) {
+		meetAtHome(context, 0.0D, (site, body) -> body.getTarget() instanceof ServerPlayerEntity);
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "sneaking_watched", tickLimit = 1200, required = true)
+	public void aScoutStaysDownWhileSomebodyLooks(TestContext context) {
+		Site site = new Site(context);
+		site.crewCampedAt(site.centre.getX() + 240.0D, site.centre.getZ());
+		PopulationWatch watch = site.crew.watch = new PopulationWatch(site.base(null), site.crew.leaderId(), 0L);
+		PopulationGroup scout = new PopulationGroup(PopulationSeeder.uuid(site.random), site.centre.getX() + 16, site.centre.getZ(), 0L);
+		site.state.groups.put(scout.id(), scout);
+		site.state.moveMember(site.crew, scout, site.crew.members().get(5));
+		scout.parent = site.crew.id();
+		scout.markStage = 2;
+		scout.assign(GroupObjective.STALK, watch.base().x(), watch.base().z(), 1_000_000L);
+		watch.scout = scout.id();
+		// From above the hut, facing east where the scout comes from.
+		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(site.centre.add(0, 5, 0)), -90.0F);
+		PopulationDirector.attach(site.director);
+		Crossed body = site.director.embody(scout, scout.leader(), site.centre.add(16, 0, 0));
+		Vec3d start = body.getPos();
+		context.runAtEveryTick(() -> {
+			if (context.getTick() == 200) {
+				context.assertTrue(body.isSneaking(), "they crouch this close to a house");
+				context.assertTrue(site.marks(context).isEmpty(), "nothing is painted under somebody's eyes");
+				context.assertTrue(!new Sneaking(site.world).watched(body) || body.getPos().distanceTo(start) < 8.0D, "they hide, or keep still if they cannot, but was "
+						+ body.getPos().subtract(start));
+				guest.player().setHeadYaw(90.0F);
+			}
+			if (context.getTick() > 200 && scout.objective() != GroupObjective.STALK) {
+				context.assertTrue(!site.marks(context).isEmpty(), "behind their back the sign is made");
+				PopulationDirector.detach(site.director);
+				guest.leave();
 				body.discard();
 				site.clear();
 				context.complete();
