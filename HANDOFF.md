@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - BASE MARKINGS PHASE 1, NOT INSTALLED
+
+Marked blocks and head stakes work: carry, place, wash, explode, push, drop. Design, rules and commands: `docs/BASE_MARKINGS.md`.
+
+- **RED evidence:** 9 of the 18 `BaseMarkingGameTests` failed with the hooks off; all 18 pass with them on. `BlockMarksTest` 5/5.
+- **Full suites:** JUnit build passed on GitHub; the full GameTest run (Actions 51639810561) had not finished when this was written.
+- **Client (Xvfb, software rendering, scripted, singleplayer):** wall, glass and floor marks, item icon, break, pick up, place back, wash, both stakes, night light, 35 blocks away, leaving and rejoining.
+- **Not checked:** hand play, multiplayer, Sodium, shaders, a real downloaded skin on a stake (the offline test account has a default one).
+- **Phase 2 conflict:** `claude/bold-curie-oimbnc` replaces Heat, Disturbance and the raid roll that the warnings are planned around. Ask the user which raid system stays before starting Phase 2.
+
 ## 2026-12-24 - BRUTE'S FIRST FIVE ANIMATIONS: 628/628, SEEN IN A CLOUD CLIENT, NOT INSTALLED
 
 Code at `e3710f1` on `merge/parkour-swimming` (`feature/brute-crew-leader` at `f548f1f`). Supersedes the animation and banner notes below.
