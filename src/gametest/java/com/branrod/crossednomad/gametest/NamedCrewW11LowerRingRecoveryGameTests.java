@@ -1749,6 +1749,11 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
                 if (!"USABLE".equals(String.valueOf(readTerraceReceipt(goal, "lastProbe"))))
                     missing.add("usable-not-failed-probe");
                 if (goal.getBreachStarts() != 0) missing.add("historical-breach");
+                // Vanilla re-picks goals only every second tick. Before an off tick traversal still owns MOVE and may
+                // rightly replace the command, so the handover under test must begin just before a picking tick.
+                if (reason.equals("owner") && (follower.age + 1 + follower.getId()) % 2 != 0) {
+                    missing.add("goal-picking-tick");
+                }
                 // A construction service START is not a placement. The original
                 // corrected positive has one failed historical start while the
                 // follower stays empty and all live cobble is paid by the builder.
