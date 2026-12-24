@@ -4,14 +4,20 @@ import com.branrod.crossednomad.client.BruteModel;
 import com.branrod.crossednomad.client.CrossedEntityModel;
 import com.branrod.crossednomad.client.CrossedEntityRenderer;
 import com.branrod.crossednomad.client.CrossedNomadHud;
+import com.branrod.crossednomad.client.HeadStakeRenderer;
+import com.branrod.crossednomad.client.MarkingRenderer;
 import com.branrod.crossednomad.client.NamedCrewRenderer;
 import com.branrod.crossednomad.network.ClientNetworking;
+import com.branrod.crossednomad.registry.ModBlocks;
 import com.branrod.crossednomad.registry.ModEntities;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.model.Dilation;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.block.entity.BlockEntityRendererFactories;
 
 public final class CrossedNomadClient implements ClientModInitializer {
 	@Override
@@ -19,6 +25,10 @@ public final class CrossedNomadClient implements ClientModInitializer {
 		CrossedNomad.LOGGER.info("Initializing Crossed Nomad client");
 		ClientNetworking.register();
 		CrossedNomadHud.register();
+		MarkingRenderer.register();
+		EntityModelLayerRegistry.registerModelLayer(HeadStakeRenderer.LAYER, HeadStakeRenderer::model);
+		BlockEntityRendererFactories.register(ModBlocks.HEAD_STAKE_ENTITY, HeadStakeRenderer::new);
+		BlockRenderLayerMap.INSTANCE.putBlock(ModBlocks.HEAD_STAKE, RenderLayer.getCutout());
 		EntityModelLayerRegistry.registerModelLayer(
 				CrossedEntityModel.MAIN_LAYER,
 				() -> CrossedEntityModel.createTexturedModelData(Dilation.NONE));

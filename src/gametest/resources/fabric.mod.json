@@ -61,7 +61,8 @@
       "com.branrod.crossednomad.gametest.NamedCrewEquippedStairAdoptionGameTests",
       "com.branrod.crossednomad.gametest.NamedCrewDirectPursuitGameTests",
       "com.branrod.crossednomad.gametest.CrossedSwimPursuitGameTests",
-      "com.branrod.crossednomad.entity.NamedCrewHierarchyGameTests"
+      "com.branrod.crossednomad.entity.NamedCrewHierarchyGameTests",
+      "com.branrod.crossednomad.marking.BaseMarkingGameTests"
     ]
   },
   "mixins": [

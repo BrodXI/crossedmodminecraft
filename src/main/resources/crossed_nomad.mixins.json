@@ -4,13 +4,20 @@
 	"compatibilityLevel": "JAVA_21",
 	"plugin": "com.branrod.crossednomad.util.NativePathContextCallbackPlugin",
 	"mixins": [
+		"BlockDropsMarkingMixin",
+		"BlockItemMarkingMixin",
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
 		"FabricLandPathRegistryLookupMixin",
 		"MoveControlAccessor",
 		"NativePathContextCallbackMixin",
+		"PistonBlockMarkingMixin",
 		"ServerWorldParkourTerrainRevisionMixin",
-		"VillagerEntityMixin"
+		"VillagerEntityMixin",
+		"WorldChunkMarkingMixin"
+	],
+	"client": [
+		"ItemRendererMarkingMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

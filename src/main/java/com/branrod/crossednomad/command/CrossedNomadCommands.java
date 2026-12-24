@@ -73,6 +73,7 @@ public final class CrossedNomadCommands {
 								.executes(context -> executeHuntCooldown(context.getSource())))
 						.then(CommandManager.literal("clearcooldown")
 								.executes(context -> executeHuntClearCooldown(context.getSource()))))
+				.then(MarkCommands.create())
 				.then(CommandManager.literal("crew")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("spawn")
