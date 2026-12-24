@@ -103,6 +103,9 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 			NbtCompound nbt = new NbtCompound();
 			brute.writeNbt(nbt);
 			nbt.putBoolean("LeftHanded", true);
+			String plate = "Horsecock | " + brute.getNamedCrewName();
+			context.assertTrue(brute.getCustomName() != null && plate.equals(brute.getCustomName().getString()),
+					"the brute must carry his own name: " + brute.getCustomName());
 			NamedCrewCrossedEntity loaded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
 			loaded.readNbt(nbt);
 			context.assertTrue(loaded.isBrute(), "the brute must survive saving");
@@ -111,7 +114,17 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 			leftHanded.setLeftHanded(true);
 			leftHanded.makeCrewLeader(java.util.UUID.randomUUID());
 			context.assertTrue(leftHanded.isBrute() && !leftHanded.isLeftHanded(), "a new brute must be right-handed");
+			leftHanded.setCustomName(net.minecraft.text.Text.literal("Tagged"));
+			leftHanded.setBrute(true);
+			context.assertTrue("Tagged".equals(leftHanded.getCustomName().getString()), "a name tag must win");
 			leftHanded.discard();
+			NamedCrewCrossedEntity old = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
+			brute.setCustomName(net.minecraft.text.Text.literal(NamedCrewNames.leader(brute.getCrewId(), brute.getUuid())));
+			NbtCompound oldNbt = new NbtCompound();
+			brute.writeNbt(oldNbt);
+			old.readNbt(oldNbt);
+			context.assertTrue(plate.equals(old.getCustomName().getString()), "an already saved brute must get his name");
+			old.discard();
 			loaded.discard();
 			NamedCrewCrossedEntity heir = NamedCrewCrossedEntity.promoteSuccessor(brute.getUuid(), crew.subList(1, 4));
 			context.assertTrue(heir != null && heir.isCrewLeader() && !heir.isBrute(), "a successor keeps its own body");

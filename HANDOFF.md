@@ -7,7 +7,8 @@
 - **JUnit:** 723/723. **GameTests:** 628/628 on the merged code, run in six shards, three at a time.
 - **Fixed in `5ec0d53`:** the Brute drew the ordinary 0.5 shadow instead of its 0.8, because the dispatcher asks only the registered `NamedCrewRenderer`. About one Brute in twenty was left-handed and swung an empty arm; `setBrute(true)` now makes it right-handed, saved ones included.
 - **Evidence:** `onlyARareCrewLeaderIsTheBrute` fails without the hand fix. A scripted cloud client (software rendering) reported shadow 0.8 for the Brute and 0.5 for an ordinary leader, and its screenshot looked right. No automated test covers the shadow.
-- **Size (`527fb74`):** drawn 1.2 times larger, about 2.6 blocks tall, with shadow and nameplate to match; seen beside a player in the cloud client. The hitbox stays ordinary, so his head can clip through low ceilings and a hit on the very top of it misses. Rerun after this drawing-only change: JUnit and `NamedCrewHierarchyGameTests`, not all 628.
+- **Size (`527fb74`):** drawn 1.2 times larger, about 2.6 blocks tall, with shadow and nameplate to match; seen beside a player in the cloud client. The hitbox stays ordinary, so his head can clip through low ceilings and a hit on the very top of it misses.
+- **Name (`c1379e6`):** "Horsecock | <crew name>". Already saved Brutes are renamed on load; a name tag wins. JUnit 723/723 and all 628 GameTests (six shards) pass on this code. The code, config and command still say `brute`.
 - **Animations:** none of his own; he uses the shared Crossed ones.
 - **By design:** worn armor protects the Brute but is not drawn.
 - **Not done:** hand play, multiplayer, a real GPU, install.

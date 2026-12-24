@@ -80,6 +80,11 @@ public class NamedCrewCrossedEntity extends Crossed {
 		if (brute) {
 			// The club is part of the right arm; vanilla makes one mob in twenty left-handed.
 			this.setLeftHanded(false);
+			// Replaces only the generated name, never a name tag.
+			if (this.getCustomName() != null && NamedCrewNames.leader(this.getCrewId(), this.getUuid())
+					.equals(this.getCustomName().getString())) {
+				this.setCustomName(Text.literal(NamedCrewNames.brute(this.getCrewId())));
+			}
 		}
 	}
 
@@ -542,10 +547,15 @@ public class NamedCrewCrossedEntity extends Crossed {
 		return NamedCrewNames.crew(this.getCrewId());
 	}
 
+	private String generatedName() {
+		return this.isBrute() ? NamedCrewNames.brute(this.getCrewId())
+				: NamedCrewNames.leader(this.getCrewId(), this.getUuid());
+	}
+
 	private void refreshNamedCrewIdentity() {
 		if (this.isCrewLeader()) {
 			if (this.getCustomName() == null) {
-				this.setCustomName(Text.literal(NamedCrewNames.leader(this.getCrewId(), this.getUuid())));
+				this.setCustomName(Text.literal(generatedName()));
 			}
 			this.setCustomNameVisible(true);
 		} else if (this.getCrewId() != null) {
@@ -553,7 +563,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 			if (this.getEquippedStack(EquipmentSlot.OFFHAND).isOf(Items.RED_BANNER)) {
 				this.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
 			}
-			String generated = NamedCrewNames.leader(this.getCrewId(), this.getUuid());
+			String generated = generatedName();
 			if (this.getCustomName() != null && generated.equals(this.getCustomName().getString())) {
 				this.setCustomName(null);
 				this.setCustomNameVisible(false);
