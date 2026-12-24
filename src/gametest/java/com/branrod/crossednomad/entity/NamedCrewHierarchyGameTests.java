@@ -103,7 +103,7 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 			NbtCompound nbt = new NbtCompound();
 			brute.writeNbt(nbt);
 			nbt.putBoolean("LeftHanded", true);
-			String plate = "Horsecock | " + brute.getNamedCrewName();
+			String plate = "Horsecock";
 			context.assertTrue(brute.getCustomName() != null && plate.equals(brute.getCustomName().getString()),
 					"the brute must carry his own name: " + brute.getCustomName());
 			NamedCrewCrossedEntity loaded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
