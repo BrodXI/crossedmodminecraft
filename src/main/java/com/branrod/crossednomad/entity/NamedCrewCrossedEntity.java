@@ -7,6 +7,8 @@ import java.util.UUID;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 
+import com.mojang.datafixers.util.Pair;
+import net.minecraft.network.packet.s2c.play.EntityEquipmentUpdateS2CPacket;
 import net.minecraft.entity.EntityData;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
@@ -75,6 +77,19 @@ public class NamedCrewCrossedEntity extends Crossed {
 		return this.dataTracker.get(BRUTE);
 	}
 
+	private void dropLeaderBanner() {
+		if (!this.getEquippedStack(EquipmentSlot.OFFHAND).isOf(Items.RED_BANNER)) {
+			return;
+		}
+		this.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+		if (this.getWorld() instanceof ServerWorld world) {
+			// A mob that has just joined already showed the banner to nearby players, and its first tick
+			// compares against an empty hand, so vanilla would never tell them that it is gone.
+			world.getChunkManager().sendToNearbyPlayers(this, new EntityEquipmentUpdateS2CPacket(
+					this.getId(), List.of(Pair.of(EquipmentSlot.OFFHAND, ItemStack.EMPTY))));
+		}
+	}
+
 	@Override
 	protected boolean carriesLeaderBanner() {
 		return !this.isBrute();
@@ -85,9 +100,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 		if (brute) {
 			// The club is part of the right arm; vanilla makes one mob in twenty left-handed.
 			this.setLeftHanded(false);
-			if (this.getEquippedStack(EquipmentSlot.OFFHAND).isOf(Items.RED_BANNER)) {
-				this.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
-			}
+			dropLeaderBanner();
 			// Replaces only the generated name, never a name tag.
 			if (this.getCustomName() != null && NamedCrewNames.leader(this.getCrewId(), this.getUuid())
 					.equals(this.getCustomName().getString())) {
@@ -568,9 +581,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 			this.setCustomNameVisible(true);
 		} else if (this.getCrewId() != null) {
 			// A promoted/demoted member must never keep another leader's marker.
-			if (this.getEquippedStack(EquipmentSlot.OFFHAND).isOf(Items.RED_BANNER)) {
-				this.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
-			}
+			dropLeaderBanner();
 			String generated = generatedName();
 			if (this.getCustomName() != null && generated.equals(this.getCustomName().getString())) {
 				this.setCustomName(null);
