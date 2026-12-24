@@ -34,6 +34,10 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 	protected void setupTransforms(T entity, MatrixStack matrices, float animationProgress, float bodyYaw,
 			float tickDelta, float scale) {
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
+		leanSwimmer(entity, matrices, tickDelta, scale);
+	}
+
+	static void leanSwimmer(Crossed entity, MatrixStack matrices, float tickDelta, float scale) {
 		float lean = entity.getLeaningPitch(tickDelta);
 		if (lean > 0.0F) {
 			float tilt = MathHelper.lerp(lean, 0.0F, -SWIM_LEAN - entity.getPitch(tickDelta));

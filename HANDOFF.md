@@ -1,5 +1,18 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-23 - BRUTE CREW LEADER: CODED, GAMETESTS NOT FINISHED, NOT SEEN IN GAME
+
+Branch `feature/brute-crew-leader`, from `merge/parkour-swimming` at `8d696ab`. A rare Named crew is led by the Brute, a bulky body with its own model and texture.
+
+- **Rarity:** `namedCrews.bruteLeaderChance` (default `0.25`) of Named crews, rolled from the crew id in `BruteCrew`, so no random draw is added.
+- **State:** `NamedCrewCrossedEntity.isBrute()` is synced and saved. It survives a broken crew and never passes to a successor.
+- **Client:** `NamedCrewRenderer` hands Brutes to `BruteRenderer`/`BruteModel`. Vanilla joints are kept, so existing animations drive it. The club replaces melee weapons; worn armor is not drawn. Hitbox, stats and AI are unchanged.
+- **Source model:** `research/models/crossed_brute/crossed_brute.bbmodel`.
+- **Test command:** `/crossednomad crew spawn brute`.
+- **JUnit:** full `test` task passed locally. **GameTests:** a full run was stopped partway at the user's request with no failures logged. `onlyARareCrewLeaderIsTheBrute` failed as intended without the feature; its pass is NOT confirmed.
+- **Not done:** full GameTests, live-client look, multiplayer, install.
+- **User rule:** do not run test suites or game clients on the user's PC; use GitHub or a cloud session.
+
 ## 2026-12-23 - PARKOUR + SWIMMING MERGE: 623/623, NOT YET PLAYED LIVE
 
 Branch `merge/parkour-swimming`, code at `a29e1d5`. It merges `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) into `54e712b` (`parkour-2026-12-16`). Neither source branch was changed.

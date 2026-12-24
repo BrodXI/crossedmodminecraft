@@ -347,11 +347,14 @@ public final class CrossedNomadConfig {
 		public boolean crewRolesEnabled = true;
 		public boolean crewLeaderEnabled = true;
 		public boolean crewHierarchyEnabled = true;
+		/** Share of Named crews led by the Brute. */
+		public double bruteLeaderChance = 0.25D;
 		public boolean rangedCrossedEnabled = true;
 		public boolean rangedAmmoLimitEnabled = true;
 		public boolean leaderRangedSupportEnabled = false;
 
 		private void validate() {
+			this.bruteLeaderChance = clampDouble(this.bruteLeaderChance, 0.25D, 0.0D, 1.0D);
 		}
 	}
 

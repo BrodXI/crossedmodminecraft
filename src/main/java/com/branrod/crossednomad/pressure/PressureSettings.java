@@ -418,6 +418,10 @@ public final class PressureSettings {
 		return isCrewLeaderEnabled() && config().namedCrews.crewHierarchyEnabled;
 	}
 
+	public static double getBruteLeaderChance() {
+		return config().namedCrews.bruteLeaderChance;
+	}
+
 	public static boolean isRangedCrossedEnabled() {
 		return areCrewRolesEnabled() && config().namedCrews.rangedCrossedEnabled;
 	}

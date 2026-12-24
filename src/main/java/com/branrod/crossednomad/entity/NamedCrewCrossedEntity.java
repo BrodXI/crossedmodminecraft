@@ -18,6 +18,9 @@ import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.EntityAttributeModifier;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.data.DataTracker;
+import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.data.TrackedDataHandlerRegistry;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.item.Items;
 import net.minecraft.item.ItemStack;
@@ -45,6 +48,10 @@ public class NamedCrewCrossedEntity extends Crossed {
 	/** Vanilla ignores an equal hit while a victim's regeneration timer is above this. */
 	private static final int HIT_IMMUNITY_TICKS = 10;
 
+	/** Synced because crew state is server-only and the client picks the body from it. */
+	private static final TrackedData<Boolean> BRUTE = DataTracker.registerData(
+			NamedCrewCrossedEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
+
 	private boolean crewRoleLoadoutApplied;
 	private CrewSkill crewStrength = CrewSkill.UNRANKED;
 	private CrewSkill crewIntelligence = CrewSkill.UNRANKED;
@@ -55,6 +62,29 @@ public class NamedCrewCrossedEntity extends Crossed {
 
 	public NamedCrewCrossedEntity(EntityType<? extends Crossed> entityType, World world) {
 		super(entityType, world, 16);
+	}
+
+	@Override
+	protected void initDataTracker(DataTracker.Builder builder) {
+		super.initDataTracker(builder);
+		builder.add(BRUTE, false);
+	}
+
+	/** The rare crew boss. It is a body, not a rank: it outlives a broken crew and never passes to a successor. */
+	public boolean isBrute() {
+		return this.dataTracker.get(BRUTE);
+	}
+
+	public void setBrute(boolean brute) {
+		this.dataTracker.set(BRUTE, brute);
+	}
+
+	@Override
+	public void makeCrewLeader(UUID crewId) {
+		super.makeCrewLeader(crewId);
+		if (BruteCrew.rolls(crewId, PressureSettings.getBruteLeaderChance())) {
+			setBrute(true);
+		}
 	}
 
 	public static DefaultAttributeContainer.Builder createAttributes() {
@@ -533,6 +563,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 		nbt.putString("CrewStrength", this.crewStrength.name());
 		nbt.putString("CrewIntelligence", this.crewIntelligence.name());
 		nbt.putBoolean("CrewRoleLoadoutApplied", this.crewRoleLoadoutApplied);
+		nbt.putBoolean("Brute", this.isBrute());
 	}
 
 	@Override
@@ -541,6 +572,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 		// Saves from before crew grades: a member with a crew already received its one role loadout.
 		this.crewRoleLoadoutApplied = nbt.contains("CrewRoleLoadoutApplied")
 				? nbt.getBoolean("CrewRoleLoadoutApplied") : this.getCrewId() != null;
+		setBrute(nbt.getBoolean("Brute"));
 		// The matching attribute modifiers were restored with the vanilla attributes above.
 		this.crewStrength = CrewSkill.read(nbt.getString("CrewStrength"));
 		this.crewIntelligence = CrewSkill.read(nbt.getString("CrewIntelligence"));

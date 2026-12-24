@@ -76,10 +76,12 @@ public final class CrossedNomadCommands {
 				.then(CommandManager.literal("crew")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("spawn")
-								.executes(context -> executeCrewSpawn(context.getSource(), 5))
+								.executes(context -> executeCrewSpawn(context.getSource(), 5, false))
+								.then(CommandManager.literal("brute")
+										.executes(context -> executeCrewSpawn(context.getSource(), 5, true)))
 								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 8))
 										.executes(context -> executeCrewSpawn(context.getSource(),
-												IntegerArgumentType.getInteger(context, "size")))))
+												IntegerArgumentType.getInteger(context, "size"), false))))
 						.then(CommandManager.literal("info")
 								.executes(context -> executeCrewInfo(context.getSource()))))
 				.then(CommandManager.literal("raid")
@@ -148,7 +150,7 @@ public final class CrossedNomadCommands {
 	}
 
 	/** Puts one full crew on the surface about twenty blocks in front of the player. */
-	private static int executeCrewSpawn(ServerCommandSource source, int size) throws CommandSyntaxException {
+	private static int executeCrewSpawn(ServerCommandSource source, int size, boolean brute) throws CommandSyntaxException {
 		ServerPlayerEntity player = source.getPlayerOrThrow();
 		if (!PressureSettings.areDebugHuntCommandsEnabled()) {
 			return commandDisabled(source, "Hunt debug commands");
@@ -164,6 +166,9 @@ public final class CrossedNomadCommands {
 					centerX + Math.cos(angle) * 2.5D, player.getY(), centerZ + Math.sin(angle) * 2.5D)));
 		}
 		List<NamedCrewCrossedEntity> crew = NamedCrewCrossedEntity.spawnCrew(world, positions);
+		if (brute) {
+			crew.stream().filter(NamedCrewCrossedEntity::isCrewLeader).forEach(leader -> leader.setBrute(true));
+		}
 		source.sendFeedback(() -> Text.literal("Spawned a Named crew of " + crew.size()), true);
 		crew.forEach(member -> sendCrewLine(source, member));
 		return crew.size();
@@ -185,6 +190,7 @@ public final class CrossedNomadCommands {
 	private static void sendCrewLine(ServerCommandSource source, NamedCrewCrossedEntity member) {
 		String crew = member.getCrewId() == null ? "no crew" : member.getNamedCrewName();
 		source.sendFeedback(() -> Text.literal((member.isCrewLeader() ? "* " : "- ") + crew + " | " + member.getCrewRole()
+				+ (member.isBrute() ? " (Brute)" : "")
 				+ " | strength " + member.getCrewStrength().label() + " | intelligence " + member.getCrewIntelligence().label()
 				+ " | health " + format(member.getHealth()) + "/" + format(member.getMaxHealth())), false);
 	}

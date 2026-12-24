@@ -86,6 +86,37 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "crew_brute", required = true)
+	public void onlyARareCrewLeaderIsTheBrute(TestContext context) {
+		double chance = ConfigManager.get().namedCrews.bruteLeaderChance;
+		try {
+			ConfigManager.get().namedCrews.bruteLeaderChance = 0.0D;
+			List<NamedCrewCrossedEntity> ordinary = spawnCrew(context, 4);
+			context.assertTrue(ordinary.stream().noneMatch(NamedCrewCrossedEntity::isBrute), "no brute at zero chance");
+			ordinary.forEach(Crossed::discard);
+
+			ConfigManager.get().namedCrews.bruteLeaderChance = 1.0D;
+			List<NamedCrewCrossedEntity> crew = spawnCrew(context, 4);
+			NamedCrewCrossedEntity brute = crew.get(0);
+			context.assertTrue(brute.isCrewLeader() && brute.isBrute()
+					&& crew.stream().skip(1).noneMatch(NamedCrewCrossedEntity::isBrute), "only the leader is the brute");
+			NbtCompound nbt = new NbtCompound();
+			brute.writeNbt(nbt);
+			NamedCrewCrossedEntity loaded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
+			loaded.readNbt(nbt);
+			context.assertTrue(loaded.isBrute(), "the brute must survive saving");
+			loaded.discard();
+			NamedCrewCrossedEntity heir = NamedCrewCrossedEntity.promoteSuccessor(brute.getUuid(), crew.subList(1, 4));
+			context.assertTrue(heir != null && heir.isCrewLeader() && !heir.isBrute(), "a successor keeps its own body");
+			brute.collapseOrganizedCohesion();
+			context.assertTrue(brute.isBrute(), "losing the crew must not change the brute's body");
+			crew.forEach(Crossed::discard);
+		} finally {
+			ConfigManager.get().namedCrews.bruteLeaderChance = chance;
+		}
+		context.complete();
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "crew_hierarchy_disabled", required = true)
 	public void disablingHierarchyRestoresFlatCrews(TestContext context) {
 		ConfigManager.get().namedCrews.crewHierarchyEnabled = false;
