@@ -80,7 +80,9 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 		}
 
 		boolean insideHut(BlockPos pos) {
-			return Math.abs(pos.getX() - this.centre.getX()) < 3 && Math.abs(pos.getZ() - this.centre.getZ()) < 3;
+			// Once it has been torn down its floor is open ground like any other.
+			return this.world.getBlockState(this.centre.up(3)).isOf(Blocks.OAK_PLANKS)
+					&& Math.abs(pos.getX() - this.centre.getX()) < 3 && Math.abs(pos.getZ() - this.centre.getZ()) < 3;
 		}
 
 		/** Marked faces around the hut, by block. Fails on any mark that faces into the hut. */
@@ -398,13 +400,16 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(site.centre.add(0, 5, 0)), -90.0F);
 		PopulationDirector.attach(site.director);
 		Crossed body = site.director.embody(scout, scout.leader(), site.centre.add(16, 0, 0));
-		Vec3d start = body.getPos();
+		Vec3d[] down = {null};
+		boolean[] hid = {false};
 		context.runAtEveryTick(() -> {
+			hid[0] |= body.getRoamDestination() != null;
+			if (down[0] == null && body.isSneaking()) { down[0] = body.getPos(); }
 			if (context.getTick() == 200) {
 				context.assertTrue(body.isSneaking(), "they crouch this close to a house");
 				context.assertTrue(site.marks(context).isEmpty(), "nothing is painted under somebody's eyes");
-				context.assertTrue(!new Sneaking(site.world).watched(body) || body.getPos().distanceTo(start) < 8.0D, "they hide, or keep still if they cannot, but was "
-						+ body.getPos().subtract(start));
+				context.assertTrue(hid[0] || body.getPos().distanceTo(down[0]) < 1.0D, "with nowhere to hide they keep still, but moved "
+						+ body.getPos().subtract(down[0]));
 				guest.player().setHeadYaw(90.0F);
 			}
 			if (context.getTick() > 200 && scout.objective() != GroupObjective.STALK) {

@@ -243,7 +243,14 @@ import net.minecraft.util.math.MathHelper;
 		this.goalSelector.add(3, this.traversalGoal);
 		this.goalSelector.add(4, new CrossedRangedAttackGoal(this));
 		this.goalSelector.add(4, new CrossedTraversalMeleeGoal(this));
-		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()));
+		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()) {
+			// Somebody in hiding does not go for a stroll.
+			@Override
+			public boolean canStart() { return !isSneaking() && super.canStart(); }
+
+			@Override
+			public boolean shouldContinue() { return !isSneaking() && super.shouldContinue(); }
+		});
 		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
 		this.goalSelector.add(10, new LookAroundGoal(this));
 
