@@ -69,6 +69,10 @@ The live raid takes over within 64 blocks. Before that the group walks by waypoi
 - Population grew from about 735 to 1150-1200 as more land was seeded and refilled (about 1980 for the aggressive survivor, who travels most).
 - Clearing 700 blocks around home left 2 Crossed within 400 blocks after two days, 12 after twelve, 45 after twenty and 83 after sixty; 70 lived there before.
 
+## Server cost
+
+`populationSoak` over the same 8000-tick walk, alone on a 4-core cloud machine, one run each: mean tick 4.4 ms with the population off, 6.6 ms with it on (710 people recorded, up to 47 bodies). Worst ticks were chunk generation in both (782 and 840 ms). In that run none of 91 arrivals was in the player's view.
+
 ## Known limits
 
 - A group boxed in by terrain with no player near and nobody looking continues as a record for 40 blocks, taking longer than walking would, and then becomes physical again. It is the same rule distant groups follow.
