@@ -4,7 +4,7 @@
 
 The user chose the living population as the raid system. `claude/bold-curie-oimbnc` is merged, and a leader who decides to attack now usually marks the base on three nights first. Rules, settings, balance and commands: `docs/BASE_MARKINGS.md`.
 
-- **Full suites:** GameTests 655/655, build and JUnit passed on `416aa25` (Actions 51644876966, 51644879920). The rerun on `d961d89`, which adds the animal fix, had not finished when this was written.
+- **Full suites:** GameTests 656/656, build and JUnit passed on `d961d89` (Actions 51646711122, 51646714037).
 - **RED evidence:** with warnings, sleep handling and the outdoor check switched off, 2 JUnit tests and 3 GameTests fail. `somebodyOnAnErrandDoesNotHuntAnimals` failed before its fix.
 - **Bugs found on the way:** the camp took its own markers back in as they left (JUnit); markers stopped for good over a sheep (client). Withdrawing Crossed now fight only whoever has just hit them.
 - **Client (Xvfb, scripted, singleplayer, flat world):** camp, two Named walking about 230 blocks, marking by hand, return, leaving and rejoining between visits, two nights skipped by a time jump that stands in for sleeping, stake, raid setting out at dusk.
