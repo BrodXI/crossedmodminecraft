@@ -75,11 +75,19 @@ public class NamedCrewCrossedEntity extends Crossed {
 		return this.dataTracker.get(BRUTE);
 	}
 
+	@Override
+	protected boolean carriesLeaderBanner() {
+		return !this.isBrute();
+	}
+
 	public void setBrute(boolean brute) {
 		this.dataTracker.set(BRUTE, brute);
 		if (brute) {
 			// The club is part of the right arm; vanilla makes one mob in twenty left-handed.
 			this.setLeftHanded(false);
+			if (this.getEquippedStack(EquipmentSlot.OFFHAND).isOf(Items.RED_BANNER)) {
+				this.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+			}
 			// Replaces only the generated name, never a name tag.
 			if (this.getCustomName() != null && NamedCrewNames.leader(this.getCrewId(), this.getUuid())
 					.equals(this.getCustomName().getString())) {
