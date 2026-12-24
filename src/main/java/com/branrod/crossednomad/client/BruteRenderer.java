@@ -20,7 +20,7 @@ import net.minecraft.util.Identifier;
 class BruteRenderer extends MobEntityRenderer<NamedCrewCrossedEntity, BruteModel> {
 	private static final Identifier TEXTURE = Identifier.of(CrossedNomad.MOD_ID, "textures/entity/crossed_brute.png");
 	/** About 2.6 blocks tall, against a player's 1.9. Only drawn larger: the body must still fit two-block doorways. */
-	private static final float SIZE = 1.2F;
+	static final float SIZE = 1.2F;
 	private static final float LABEL_LIFT = 0.45F;
 	static final float SHADOW_RADIUS = 0.8F * SIZE;
 
