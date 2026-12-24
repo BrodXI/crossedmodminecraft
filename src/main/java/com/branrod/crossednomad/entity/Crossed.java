@@ -1285,14 +1285,14 @@ import net.minecraft.util.math.MathHelper;
 		return this.withdrawing;
 	}
 
-	/** Breaking contact: only a player who has just hit them stays a target until the group is done leaving. */
+	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
 	public void setWithdrawing(boolean withdrawing) {
 		if (withdrawing && !this.withdrawing) {
 			clearLastKnownTargetSearch();
 			this.rememberedPlayerTargetUuid = null;
 		}
 		this.withdrawing = withdrawing;
-		if (withdrawing && super.getTarget() instanceof PlayerEntity player && !canTrackLiveTarget(player)) {
+		if (withdrawing && super.getTarget() != null && !canTrackLiveTarget(super.getTarget())) {
 			super.setTarget(null);
 			this.traversalTargetRevision++;
 			clearLastKnownTargetSearch();
@@ -1421,7 +1421,7 @@ import net.minecraft.util.math.MathHelper;
 			}
 			return false;
 		}
-		if (this.withdrawing && target instanceof PlayerEntity && !isCorneredBy(target)) {
+		if (this.withdrawing && !isCorneredBy(target)) {
 			return false;
 		}
 		if (this.traversalGoal != null && this.traversalGoal.isCertifiedConfinedBreachFor(target)) {
@@ -1433,7 +1433,7 @@ import net.minecraft.util.math.MathHelper;
 					|| canObserveAssignedPlayer(player);
 	}
 
-	/** Somebody leaving a fight only turns on a player who is right there and has just hit them. */
+	/** Somebody leaving a fight only turns on whoever is right there and has just hit them. */
 	private boolean isCorneredBy(LivingEntity target) {
 		return this.squaredDistanceTo(target) <= WITHDRAWAL_FIGHT_DISTANCE_SQUARED
 				&& this.getAttacker() == target && this.age - this.getLastAttackedTime() < 60;

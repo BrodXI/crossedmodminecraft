@@ -239,4 +239,23 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 		site.clear();
 		context.complete();
 	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "marking_no_hunting", required = true)
+	public void somebodyOnAnErrandDoesNotHuntAnimals(TestContext context) {
+		var visitor = context.spawnEntity(com.branrod.crossednomad.registry.ModEntities.HUNTER_CROSSED, new BlockPos(2, 2, 2));
+		var sheep = context.spawnEntity(net.minecraft.entity.EntityType.SHEEP, new BlockPos(4, 2, 4));
+		visitor.setAiDisabled(true);
+		visitor.setTarget(sheep);
+		context.assertTrue(visitor.getTarget() == sheep, "anybody else does");
+		visitor.setWithdrawing(true);
+		context.assertTrue(visitor.getTarget() == null, "setting out drops the hunt");
+		visitor.setTarget(sheep);
+		context.assertTrue(visitor.getTarget() == null, "and no new one begins on the way");
+		visitor.setWithdrawing(false);
+		visitor.setTarget(sheep);
+		context.assertTrue(visitor.getTarget() == sheep, "back at the camp life goes on");
+		visitor.discard();
+		sheep.discard();
+		context.complete();
+	}
 }
