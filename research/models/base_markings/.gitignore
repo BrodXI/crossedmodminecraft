@@ -1,0 +1,8 @@
+# Embed vanilla Minecraft textures: rebuild locally, never publish
+bbmodel/markings_catalog.bbmodel
+bbmodel/showcase_cabin.bbmodel
+tools/specs/catalog.json
+tools/specs/scene.json
+# Rejected designs and caches
+superseded/
+__pycache__/
