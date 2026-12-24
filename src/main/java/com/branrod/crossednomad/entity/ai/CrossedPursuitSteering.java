@@ -238,6 +238,11 @@ final class CrossedPursuitSteering {
 		if (!corridor.complete() || corridor.overhangAt() < corridor.clear() - 1.0D) {
 			return false;
 		}
+		// The body follows its own narrower sweep each tick. Where a drop runs beside a ledge the two can disagree, and
+		// a course only the wider one accepts would be granted here and refused there for as long as nobody moved.
+		if (!sweep(terrain, this.aimX, this.aimZ, LOCAL_HORIZON, -CONTACT_EPSILON).complete()) {
+			return false;
+		}
 		double height = player.getY() - corridor.endFeet();
 		if (this.leading) {
 			// The intercept only has to stay on the player's own terrain, which may itself be sloping.

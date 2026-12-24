@@ -272,6 +272,35 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 		replay(context, new Vec3d(8.54D, 2.0D, 12.43D), track);
 	}
 
+	/**
+	 * Running down a slope past the corner of a ledge, the wide sweep certified a straight run that the body's own
+	 * sweep refused, so the body stood at the corner under a chase nothing would carry out.
+	 */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_ledge_corner", tickLimit = 100, required = true)
+	public void runsOnPastTheCornerOfALedge(TestContext context) {
+		// Standing height of each column, one string per x, z from LANE - 5.
+		String[] slope = {
+			"334567777", "344567787", "444566777", "555566777", "555566667", "666666666", "776665555",
+			"777665554", "777765544", "787765443", "787765433", "777765432", "777765432", "777665432",
+			"766655432", "766554433", "665544433", "665444333", "655433333", "654433333", "654433333",
+			"654433334", "554433334", "554443334", "444444444", "344444455", "334455556", "233455666"};
+		for (int x = 0; x < slope.length; x++) {
+			for (int z = 0; z < slope[x].length(); z++) {
+				for (int y = 1; y < 16; y++) {
+					context.setBlockState(new BlockPos(x, y, z + LANE - 5),
+							(y < slope[x].charAt(z) - '0' ? Blocks.STONE : Blocks.AIR).getDefaultState());
+				}
+			}
+		}
+		double[][] track = {
+				{0, 7.24, 6.00, 6.50}, {30, 15.38, 5.23, 6.50}, {31, 15.58, 5.00, 6.50}, {33, 16.15, 5.00, 6.50},
+				{35, 16.71, 4.92, 6.50}, {37, 17.07, 4.54, 6.50}, {39, 17.47, 4.00, 6.48}, {40, 17.73, 4.00, 6.39},
+				{41, 17.96, 4.00, 6.24}, {42, 18.16, 4.00, 6.05}, {43, 18.33, 4.00, 5.84}, {44, 18.55, 4.00, 5.69},
+				{45, 18.80, 4.00, 5.58}, {46, 19.06, 4.00, 5.51}, {48, 19.60, 4.00, 5.45}, {50, 20.15, 4.00, 5.45},
+				{60, 22.96, 4.00, 5.50}};
+		replay(context, new Vec3d(2.92D, 6.0D, 6.61D), track);
+	}
+
 	/** Moves the player along {tick, x, y, z} key points and allows no standstill while they are out of reach. */
 	private static void replay(TestContext context, Vec3d start, double[][] track) {
 		PlayerEntity player = player(context, track[0][1], (int) track[0][2]);
