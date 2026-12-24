@@ -12,13 +12,17 @@ import net.minecraft.client.render.model.json.ModelTransformationMode;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.item.ItemStack;
+import net.minecraft.text.Text;
 import net.minecraft.util.Arm;
 import net.minecraft.util.Identifier;
 
 /** Draws the Brute. Worn armor is not drawn: vanilla armor pieces are far too small for this body. */
 class BruteRenderer extends MobEntityRenderer<NamedCrewCrossedEntity, BruteModel> {
 	private static final Identifier TEXTURE = Identifier.of(CrossedNomad.MOD_ID, "textures/entity/crossed_brute.png");
-	static final float SHADOW_RADIUS = 0.8F;
+	/** About 2.6 blocks tall, against a player's 1.9. Only drawn larger: the body must still fit two-block doorways. */
+	private static final float SIZE = 1.2F;
+	private static final float LABEL_LIFT = 0.45F;
+	static final float SHADOW_RADIUS = 0.8F * SIZE;
 
 	BruteRenderer(EntityRendererFactory.Context context) {
 		super(context, new BruteModel(context.getPart(BruteModel.LAYER)), SHADOW_RADIUS);
@@ -30,6 +34,22 @@ class BruteRenderer extends MobEntityRenderer<NamedCrewCrossedEntity, BruteModel
 			float bodyYaw, float tickDelta, float scale) {
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
 		CrossedEntityRenderer.leanSwimmer(entity, matrices, tickDelta, scale);
+	}
+
+	@Override
+	protected void scale(NamedCrewCrossedEntity entity, MatrixStack matrices, float tickDelta) {
+		super.scale(entity, matrices, tickDelta);
+		matrices.scale(SIZE, SIZE, SIZE);
+	}
+
+	/** The nameplate hangs from the ordinary body height, which is inside this head. */
+	@Override
+	protected void renderLabelIfPresent(NamedCrewCrossedEntity entity, Text text, MatrixStack matrices,
+			VertexConsumerProvider vertexConsumers, int light, float tickDelta) {
+		matrices.push();
+		matrices.translate(0.0F, LABEL_LIFT, 0.0F);
+		super.renderLabelIfPresent(entity, text, matrices, vertexConsumers, light, tickDelta);
+		matrices.pop();
 	}
 
 	@Override
