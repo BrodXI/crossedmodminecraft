@@ -5,9 +5,10 @@
 Marked blocks and head stakes work: carry, place, wash, explode, push, drop. Design, rules and commands: `docs/BASE_MARKINGS.md`.
 
 - **RED evidence:** 9 of the 18 `BaseMarkingGameTests` failed with the hooks off; all 18 pass with them on. `BlockMarksTest` 5/5.
-- **Full suites:** JUnit build passed on GitHub; the full GameTest run (Actions 51639810561) had not finished when this was written.
+- **Full suites:** GameTests 646/646 in one unfiltered run on `8205b71` (Actions 51639810561). JUnit passed in the same run and in 51639813486.
 - **Client (Xvfb, software rendering, scripted, singleplayer):** wall, glass and floor marks, item icon, break, pick up, place back, wash, both stakes, night light, 35 blocks away, leaving and rejoining.
 - **Not checked:** hand play, multiplayer, Sodium, shaders, a real downloaded skin on a stake (the offline test account has a default one).
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `714d7a165e1bf3b6d8b12164a5a27037f7b91d83b6e31c78ac2ee2edba3621a6`.
 - **Phase 2 conflict:** `claude/bold-curie-oimbnc` replaces Heat, Disturbance and the raid roll that the warnings are planned around. Ask the user which raid system stays before starting Phase 2.
 
 ## 2026-12-24 - BRUTE'S FIRST FIVE ANIMATIONS: 628/628, SEEN IN A CLOUD CLIENT, NOT INSTALLED
