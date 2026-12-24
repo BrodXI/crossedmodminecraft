@@ -3104,13 +3104,19 @@ import net.minecraft.util.math.MathHelper;
 			equipHuntLeaderMarker(random);
 	}
 
+	protected boolean carriesLeaderBanner() {
+		return true;
+	}
+
 	private void equipHuntLeaderMarker(Random random) {
 		this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.GOLDEN_HELMET, random));
 		this.setEquipmentDropChance(EquipmentSlot.HEAD, 0.004F);
 
-		ItemStack banner = new ItemStack(Items.RED_BANNER);
-		this.equipStack(EquipmentSlot.OFFHAND, banner);
-		this.setEquipmentDropChance(EquipmentSlot.OFFHAND, 0.0F);
+		if (carriesLeaderBanner()) {
+			ItemStack banner = new ItemStack(Items.RED_BANNER);
+			this.equipStack(EquipmentSlot.OFFHAND, banner);
+			this.setEquipmentDropChance(EquipmentSlot.OFFHAND, 0.0F);
+		}
 		// TODO: Add a dedicated leader texture or decorated shield when the renderer gets more variants.
 	}
 

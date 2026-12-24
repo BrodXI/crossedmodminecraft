@@ -16,6 +16,7 @@ import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.passive.IronGolemEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.world.ChunkTicketType;
@@ -100,6 +101,8 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 			NamedCrewCrossedEntity brute = crew.get(0);
 			context.assertTrue(brute.isCrewLeader() && brute.isBrute()
 					&& crew.stream().skip(1).noneMatch(NamedCrewCrossedEntity::isBrute), "only the leader is the brute");
+			context.assertTrue(brute.getEquippedStack(EquipmentSlot.OFFHAND).isEmpty(), "the brute must not carry the banner");
+			brute.equipStack(EquipmentSlot.OFFHAND, new ItemStack(Items.RED_BANNER));
 			NbtCompound nbt = new NbtCompound();
 			brute.writeNbt(nbt);
 			nbt.putBoolean("LeftHanded", true);
@@ -109,6 +112,7 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 			NamedCrewCrossedEntity loaded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
 			loaded.readNbt(nbt);
 			context.assertTrue(loaded.isBrute(), "the brute must survive saving");
+			context.assertTrue(loaded.getEquippedStack(EquipmentSlot.OFFHAND).isEmpty(), "an already saved brute must lose his banner");
 			context.assertTrue(!loaded.isLeftHanded(), "a saved left-handed brute must swing the arm that holds the club");
 			NamedCrewCrossedEntity leftHanded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
 			leftHanded.setLeftHanded(true);

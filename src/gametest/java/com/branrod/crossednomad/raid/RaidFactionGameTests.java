@@ -33,7 +33,15 @@ public final class RaidFactionGameTests implements FabricGameTest {
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "raid_named_faction", required = true)
 	public void namedRaidHasOnlyNamedAndItsOwnLeader(TestContext context) {
-		verify(context, CrossedArchetype.NAMED_CREW, PlayerProgressionManager.Stage.IRON);
+		var settings = com.branrod.crossednomad.config.ConfigManager.get().namedCrews;
+		double bruteChance = settings.bruteLeaderChance;
+		// An ordinary leader. The Brute has his own name, no banner and his own test.
+		settings.bruteLeaderChance = 0.0D;
+		try {
+			verify(context, CrossedArchetype.NAMED_CREW, PlayerProgressionManager.Stage.IRON);
+		} finally {
+			settings.bruteLeaderChance = bruteChance;
+		}
 	}
 
 	private static void verify(TestContext context, CrossedArchetype faction,
