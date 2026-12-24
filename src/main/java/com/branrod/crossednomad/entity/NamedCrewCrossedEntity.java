@@ -83,7 +83,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 			// Replaces only the generated name, never a name tag.
 			if (this.getCustomName() != null && NamedCrewNames.leader(this.getCrewId(), this.getUuid())
 					.equals(this.getCustomName().getString())) {
-				this.setCustomName(Text.literal(NamedCrewNames.brute(this.getCrewId())));
+				this.setCustomName(Text.literal(NamedCrewNames.BRUTE));
 			}
 		}
 	}
@@ -548,7 +548,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 	}
 
 	private String generatedName() {
-		return this.isBrute() ? NamedCrewNames.brute(this.getCrewId())
+		return this.isBrute() ? NamedCrewNames.BRUTE
 				: NamedCrewNames.leader(this.getCrewId(), this.getUuid());
 	}
 

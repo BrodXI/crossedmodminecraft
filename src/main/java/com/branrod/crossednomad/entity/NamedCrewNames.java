@@ -18,6 +18,7 @@ final class NamedCrewNames {
 			"Bishop", "Reed", "Frost", "Nox", "Flint", "Havoc", "Raze", "Kade"
 	};
 
+	/** The Brute is one character, whichever crew he leads, so his plate leaves the crew out. */
 	static final String BRUTE = "Horsecock";
 
 	private NamedCrewNames() {
@@ -29,11 +30,6 @@ final class NamedCrewNames {
 		}
 		return "The " + FIRST[Math.floorMod(crewId.getMostSignificantBits(), FIRST.length)] + " "
 				+ LAST[Math.floorMod(crewId.getLeastSignificantBits(), LAST.length)];
-	}
-
-	/** The Brute is one character, whichever crew he leads. */
-	static String brute(UUID crewId) {
-		return crewId == null ? BRUTE : BRUTE + " | " + crew(crewId);
 	}
 
 	static String leader(UUID crewId, UUID leaderId) {
