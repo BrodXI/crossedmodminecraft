@@ -1,5 +1,40 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - PURSUIT STANDSTILLS AND CROWD COST: 627/627, NOT YET PLAYED LIVE
+
+Branch `merge/parkour-swimming`, code at `3227c15`. Supersedes the counts, crowd-yield and crowd-measurement notes in the entry below.
+
+- **JUnit:** 721/721. **GameTests:** 627/627 (4 new) in one unsharded `gradlew build` run on this code.
+- **Existing tests:** one fixture's timing changed (`1b4f00a`), no assertion changed, skipped or loosened.
+- **Not done:** no install, live-client play or multiplayer.
+
+| Commit | Cause | Test |
+| --- | --- | --- |
+| `d41ec73` | A used-up route left a runner standing until the next scheduled search | `runsOnThroughADoorwayWhenThePlayerTurnsAway` |
+| `51f8287` | A straight run was granted where the body itself could not follow | `runsOnPastTheCornerOfALedge` |
+| `53473ac` | A Crossed that declined to break a block decided again without waiting. This was the crowd-yield flake: 180/180 repeats now pass | `aReluctantBreakerWaitsBeforeDecidingAgain` |
+| `1b4f00a` | `namedCompletedStairWaypointPreservesForeignNavigation` depended on tick parity; 120/120 repeats now pass | fixture only |
+| `f545477` | Every hop or step of the player set off a full parkour search | `walksToAHoppingPlayerWithoutPlanningJumps` |
+| `3227c15` | The one-jump shortcut check searched multi-jump routes | measured, no new test |
+
+### Measured
+
+- **Doorways (`passages`):** time standing still 4.9% to 0.9% (12 chases) and 4.9% to 2.4% (6 others); catch 170 to 167 and 152 to 140 ticks. Measured at `f545477`.
+- **64 Crossed on hills, four seeds:** merge before these fixes 11.0 ms per tick, now 7.0; swimming parent `4a71514` 5.6. Average slowest 1% of ticks 89, now 33; parent 21. Now catches in 181 ticks, parent 171.
+- **One seed each:** 64 on flat 4.7 ms (parent 4.8). 96 in forest 14.0 ms (parent 18.9), 91% caught (parent 85%).
+- **Crew fights at `f545477`, six each:** flat fights make contact at tick 53 (parent 66 to 69). Fights with ranks: 12.0 ms per tick, parent 10.6, run side by side.
+- **Chase scores:** canopy 87.1, ground 87.3, vertical 88.8 (parkour `54e712b`: 86.9, 86.3, 88.1). The lower cases are the ones listed below, plus oak ascent 89 to 87.
+
+### Still open
+
+1. Crowds on hills cost about 24% more server time than the swimming parent. When profiled just before the last change, V3 route planning was the largest remaining part (13%).
+2. `canopy_run` catches 33% of runners, the same before and after the hop fix.
+3. Short stops of about 4 ticks on steep block steps are jump physics; the parent has them too.
+4. Rechecking a refused straight line in the same tick was tried and dropped: no clear gain, slightly more doorway stops.
+5. About 80 `isChunkLoaded(long)` terrain checks are still unreviewed.
+6. `preservesNativePursuitOnSameDryBank` failed once in a loaded, sharded run, then passed 12/12 alone and in both full runs since.
+7. Live play before any install.
+
 ## 2026-12-23 - PARKOUR + SWIMMING MERGE: 623/623, NOT YET PLAYED LIVE
 
 Branch `merge/parkour-swimming`, code at `a29e1d5`. It merges `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) into `54e712b` (`parkour-2026-12-16`). Neither source branch was changed.
