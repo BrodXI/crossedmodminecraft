@@ -1,5 +1,17 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - SILENT DISCOVERY AND SNEAKING, NOT INSTALLED
+
+Groups led by a Hunter or Named that come upon a survivor at home now usually watch and slip away instead of attacking, and visitors crouch and keep to cover. Rules, settings and the raid table: `docs/BASE_MARKINGS.md`, "Staying unseen".
+
+- **Full suites on `5b630d1`:** GameTests 661/661, build and JUnit passed (Actions 51682249872, 51682251973). Only documents changed after it.
+- **Bug found on the way:** a hiding Crossed with no destination was moved by the vanilla wander goal in plain sight. The tightened `aScoutStaysDownWhileSomebodyLooks` failed 1 of 3 runs before the fix; the marking tests passed 8 of 8 after it.
+- **Test corrected:** the overnight test applied the closed-hut check after tearing the hut down. With the hut standing, 800 random visits never marked the inside.
+- **Client (Xvfb, scripted, flat world, before the wander fix):** a Hunter spawned about 50 blocks from a player at home, among placed trees and on open ground, watched, never targeted the player and left to report. The script gave the group its roam destination near the house.
+- **Not checked:** hand play, natural terrain, multiplayer, Sodium, shaders. The Brute has no crouching pose.
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `fbc9b3073f730746d318a28959579ed5dd5e2d954759978766d3626e8bfd1385`.
+- **Next:** the takeover rule, once the user confirms it.
+
 ## 2026-12-24 - SIGNS OF BEING WATCHED, NOT INSTALLED
 
 A leader who knows a base now sends a scout back every few days to leave old blood and carvings, without this leading to a raid. Raid warnings are unchanged except that every visit shows a cross in fresh blood and named crews may sign. Rules, settings, commands and the before/after table: `docs/BASE_MARKINGS.md`.
