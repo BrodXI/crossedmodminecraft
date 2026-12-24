@@ -11,6 +11,7 @@ import java.util.function.Supplier;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
 import com.branrod.crossednomad.entity.Crossed;
 
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.Vec3d;
@@ -20,11 +21,15 @@ final class MarkingVisits {
 	static final double WORK_RANGE = 40.0D;
 	private static final double ARM = 2.75D;
 	private static final int SPOT_TICKS = 400;
+	/** How long somebody who came to watch stands there and looks at the house. */
+	private static final int STARE_TICKS = 160;
+	private static final double CAUGHT = 10.0D;
 	private static final int UNSEEN_ATTEMPTS = 30;
 
 	private static final class Visit {
 		final Deque<MarkingPlan.Spot> left;
 		long since;
+		int made;
 
 		Visit(List<MarkingPlan.Spot> spots, long now) {
 			this.left = new ArrayDeque<>(spots);
@@ -48,16 +53,18 @@ final class MarkingVisits {
 
 	/** Returns true while this group is busy at the base and needs no waypoint. */
 	boolean work(PopulationGroup group, List<Crossed> here, long now) {
-		if (group.objective() != GroupObjective.MARK
+		if (!group.objective().visits()
 				|| group.distanceSquared(group.targetX(), group.targetZ()) > WORK_RANGE * WORK_RANGE) { return false; }
 		Visit visit = this.visits.get(group.id());
 		if (visit == null) {
-			PopulationGroup parent = this.state.group(group.parent());
-			if (parent == null || parent.warning() == null || !MarkingPlan.loaded(this.world, (int) group.targetX(), (int) group.targetZ())) { return false; }
-			PopulationMemory base = parent.warning().target();
+			boolean watching = group.objective() == GroupObjective.STALK;
+			PopulationGroup parent = group.parent() == null ? group : this.state.group(group.parent());
+			if (parent == null || (watching ? parent.watch() == null : parent.warning() == null)
+					|| !MarkingPlan.loaded(this.world, (int) group.targetX(), (int) group.targetZ())) { return false; }
+			PopulationMemory base = watching ? parent.watch().base() : parent.warning().target();
 			visit = new Visit(MarkingPlan.choose(this.world, new PendingMarks(base.x(), base.y(), base.z(), group.markStage(),
 					parent.highestTier() == com.branrod.crossednomad.entity.CrossedArchetype.NAMED_CREW, parent.ledByBrute(),
-					base.subject(), this.state.clock()), false, this.config.get().warnings), now);
+					base.subject(), this.state.clock(), watching, parent.signature()), false, this.config.get().warnings), now);
 			this.visits.put(group.id(), visit);
 		}
 		MarkingPlan.Spot spot = visit.left.peek();
@@ -68,7 +75,7 @@ final class MarkingVisits {
 				if (body.getTarget() == null && body.getPos().isInRange(stand, ARM)) {
 					body.getLookControl().lookAt(Vec3d.ofCenter(spot.corner()));
 					body.swingHand(Hand.MAIN_HAND);
-					spot.make(this.world);
+					if (spot.make(this.world)) { visit.made++; }
 					next(visit, now);
 					break;
 				}
@@ -76,13 +83,36 @@ final class MarkingVisits {
 			if (visit.left.peek() == spot && now - visit.since > SPOT_TICKS) { next(visit, now); }
 			spot = visit.left.peek();
 		}
+		boolean watching = group.objective() == GroupObjective.STALK;
+		if (watching && caught(here)) {
+			visit.left.clear();
+			spot = null;
+		} else if (watching && spot == null && now - visit.since <= STARE_TICKS) {
+			Vec3d house = new Vec3d(group.targetX() + 0.5D, here.get(0).getEyeY(), group.targetZ() + 0.5D);
+			for (Crossed body : here) {
+				body.setRoamDestination(null, 1.0D);
+				body.getNavigation().stop();
+				body.getLookControl().lookAt(house);
+			}
+			return true;
+		}
 		if (spot == null) {
 			this.visits.remove(group.id());
-			this.engine.finishMarking(group, false);
+			this.engine.visitOver(group, visit.made);
 			return false;
 		}
 		for (Crossed body : here) { body.setRoamDestination(spot.stand(), 1.0D); }
 		return true;
+	}
+
+	/** Somebody has come out and is looking at them. */
+	private boolean caught(List<Crossed> here) {
+		for (Crossed body : here) {
+			for (ServerPlayerEntity player : this.world.getPlayers()) {
+				if (!player.isSpectator() && player.isInRange(body, CAUGHT) && player.canSee(body)) { return true; }
+			}
+		}
+		return false;
 	}
 
 	private static void next(Visit visit, long now) {
@@ -92,7 +122,7 @@ final class MarkingVisits {
 
 	/** Paints what was left while nobody was there or everybody slept, never in front of somebody. */
 	void settle() {
-		this.visits.keySet().removeIf(id -> this.state.group(id) == null || this.state.group(id).objective() != GroupObjective.MARK);
+		this.visits.keySet().removeIf(id -> this.state.group(id) == null || !this.state.group(id).objective().visits());
 		if (this.state.pendingMarks.isEmpty()) { return; }
 		for (PendingMarks marks : List.copyOf(this.state.pendingMarks)) {
 			if (!MarkingPlan.loaded(this.world, marks.x(), marks.z())) { continue; }

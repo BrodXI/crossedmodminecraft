@@ -258,4 +258,74 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 		sheep.discard();
 		context.complete();
 	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "watching_plan", required = true)
+	public void signsOfBeingWatchedNeverLookLikeAWarning(TestContext context) {
+		Site site = new Site(context);
+		// Trees out in the open, where the first visit leaves its trace, and a window to look through.
+		for (int dy = 0; dy < 4; dy++) { site.world.setBlockState(site.centre.add(10, dy, 0), Blocks.OAK_LOG.getDefaultState()); }
+		site.world.setBlockState(site.centre.add(3, 1, 0), Blocks.GLASS.getDefaultState());
+		UUID crows = new UUID(0L, 5L);
+		boolean[] signed = {false};
+		for (int level = 1; level <= MarkingPlan.CLOSEST_WATCH; level++) {
+			for (int round = 0; round < 8; round++) {
+				int made = MarkingPlan.paintWatch(site.world, site.centre, level, crows, site.config.warnings);
+				Map<BlockPos, List<Direction>> marks = site.marks(context);
+				context.assertTrue(made > 0 && !marks.isEmpty(), "level " + level + " must leave something");
+				for (BlockPos pos : marks.keySet()) {
+					for (var piece : BaseMarkings.get(site.world, pos).faces().values()) {
+						context.assertTrue(!piece.tile().getPath().contains("cross_"), "a painted cross belongs to a warning, level " + level);
+						context.assertTrue(!piece.tile().getPath().contains("_fresh"), "nobody has bled here lately");
+						signed[0] |= piece.tile().getPath().contains("crew_crows");
+					}
+					BaseMarkings.wash(site.world, pos);
+				}
+			}
+			if (level == 1) { context.assertTrue(!signed[0], "the first sign does not say whose it is"); }
+		}
+		context.assertTrue(signed[0], "a named crew signs once it feels at home");
+		for (int stage = 1; stage <= 3; stage++) {
+			MarkingPlan.paintVisit(site.world, site.centre, stage, null, site.config.warnings);
+			boolean cross = false;
+			for (BlockPos pos : site.marks(context).keySet()) {
+				cross |= BaseMarkings.get(site.world, pos).faces().values().stream().anyMatch(piece -> piece.tile().getPath().contains("cross_") && piece.tile().getPath().contains("_fresh"));
+				BaseMarkings.wash(site.world, pos);
+			}
+			context.assertTrue(cross, "every warning shows a cross in fresh blood, visit " + stage);
+		}
+		site.clear();
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "watching_by_hand", tickLimit = 1200, required = true)
+	public void aScoutWalksUpLeavesASignAndGoesHome(TestContext context) {
+		Site site = new Site(context);
+		site.crewCampedAt(site.centre.getX() + 240.0D, site.centre.getZ());
+		PopulationWatch watch = site.crew.watch = new PopulationWatch(site.base(null), site.crew.leaderId(), 0L);
+		PopulationGroup scout = new PopulationGroup(PopulationSeeder.uuid(site.random), site.centre.getX() - 15, site.centre.getZ(), 0L);
+		site.state.groups.put(scout.id(), scout);
+		site.state.moveMember(site.crew, scout, site.crew.members().get(5));
+		scout.parent = site.crew.id();
+		scout.markStage = 2;
+		scout.assign(GroupObjective.STALK, watch.base().x(), watch.base().z(), 1_000_000L);
+		watch.scout = scout.id();
+		PopulationDirector.attach(site.director);
+		Crossed body = site.director.embody(scout, scout.leader(), site.centre.add(-15, 0, 0));
+		Vec3d[] last = {body.getPos()};
+		context.runAtEveryTick(() -> {
+			context.assertTrue(body.isAlive(), "the scout must survive the visit");
+			context.assertTrue(body.getPos().distanceTo(last[0]) < 1.0D, "nobody may teleport");
+			last[0] = body.getPos();
+			if (scout.objective() != GroupObjective.STALK) {
+				context.assertEquals(scout.objective(), GroupObjective.REPORT, "afterwards they go back to their own");
+				context.assertTrue(!site.marks(context).isEmpty(), "the scout must have left a sign");
+				context.assertEquals(site.state.metric(PopulationState.Metric.WATCH_SIGNS), 1, "one sign is counted once");
+				context.assertEquals(site.state.metric(PopulationState.Metric.WARNINGS_BEGUN) + site.state.metric(PopulationState.Metric.RAIDS_LAUNCHED), 0, "and no raid comes of it");
+				PopulationDirector.detach(site.director);
+				body.discard();
+				site.clear();
+				context.complete();
+			}
+		});
+	}
 }

@@ -11,6 +11,7 @@ public final class CrossedNomadConfig {
 	public NamedCrews namedCrews = new NamedCrews();
 	public Raids raids = new Raids();
 	public Warnings warnings = new Warnings();
+	public Watching watching = new Watching();
 	public Debug debug = new Debug();
 
 	public static CrossedNomadConfig createDefault() {
@@ -60,6 +61,10 @@ public final class CrossedNomadConfig {
 			this.warnings = new Warnings();
 		}
 
+		if (this.watching == null) {
+			this.watching = new Watching();
+		}
+
 		if (this.debug == null) {
 			this.debug = new Debug();
 		}
@@ -74,6 +79,7 @@ public final class CrossedNomadConfig {
 		this.namedCrews.validate();
 		this.raids.validate();
 		this.warnings.validate();
+		this.watching.validate();
 		this.targeting.normalizePriorities();
 	}
 
@@ -228,6 +234,31 @@ public final class CrossedNomadConfig {
 			this.namedMarkingNights = clampInt(this.namedMarkingNights, 3, 1, 7);
 			this.hunterStakeChance = clampDouble(this.hunterStakeChance, 0.15D, 0.0D, 1.0D);
 			this.namedStakeChance = clampDouble(this.namedStakeChance, 0.40D, 0.0D, 1.0D);
+		}
+	}
+
+	/** Signs left by somebody who knows a base and keeps coming back to look. They never cause a raid. */
+	public static final class Watching {
+		public boolean watchingEnabled = true;
+		/** Chance that somebody who knows a base starts to watch it. */
+		public double hunterWatchChance = 0.90D;
+		public double namedWatchChance = 1.0D;
+		/** No base gets another sign, from anybody, sooner than this after the last mark of any kind. Every
+		 * sign it has already had makes that a third longer. */
+		public double baseCooldownDays = 3.0D;
+		/** How long one crew waits between its own visits, give or take a quarter. */
+		public double crewCooldownDays = 4.0D;
+		/** A watch ends after this many visits. */
+		public int maxVisits = 6;
+		public int maxDistance = 1000;
+
+		private void validate() {
+			this.hunterWatchChance = clampDouble(this.hunterWatchChance, 0.90D, 0.0D, 1.0D);
+			this.namedWatchChance = clampDouble(this.namedWatchChance, 1.0D, 0.0D, 1.0D);
+			this.baseCooldownDays = clampDouble(this.baseCooldownDays, 3.0D, 0.5D, 100.0D);
+			this.crewCooldownDays = clampDouble(this.crewCooldownDays, 4.0D, 0.5D, 100.0D);
+			this.maxVisits = clampInt(this.maxVisits, 6, 1, 50);
+			this.maxDistance = clampInt(this.maxDistance, 1000, 64, 10000);
 		}
 	}
 

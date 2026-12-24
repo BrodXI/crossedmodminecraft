@@ -14,7 +14,9 @@ ART = ROOT / "research/models/base_markings"
 OUT = ROOT / "src/main/resources/assets/crossed_nomad"
 MARKS = ["handprint_press", "handprint_slide_down", "handprint_brute", "cross_single_quick", "cross_single_heavy",
          "cross_double_barred", "cross_double_large_small", "scratch_rake", "scratch_distance", "cross_circled_frenzied",
-         "claim_three_crews", "claim_struck_out", "face_press", "boot_prints"]
+         "claim_three_crews", "claim_struck_out", "face_press", "boot_prints", "night_tally", "headcount", "floor_plan",
+         "crew_hounds", "crew_crows", "crew_watchers", "crew_serpents", "crew_reapers", "crew_butchers", "crew_knives",
+         "crew_fangs"]
 STAKES = {"stake_survivor": "head_stake_fresh", "stake_old": "head_stake_old"}
 
 

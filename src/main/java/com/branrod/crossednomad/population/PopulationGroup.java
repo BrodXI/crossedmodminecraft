@@ -44,6 +44,12 @@ public final class PopulationGroup {
 	PopulationWarning warning;
 	/** For those sent to mark a base: how far the threat has come. */
 	int markStage;
+	/** The base this group keeps an eye on without meaning to attack it, or null. */
+	PopulationWatch watch;
+	/** A discovery this group has already thought about, so that the question is asked once. */
+	UUID weighed;
+	/** For a scout who has been to a watched base: null until then, and whether somebody lives there. */
+	Boolean foundOccupied;
 
 	public PopulationGroup(UUID id, double x, double z, long now) {
 		this.id = id;
@@ -71,6 +77,7 @@ public final class PopulationGroup {
 	public UUID raidId() { return this.raidId; }
 	public long recoveringUntil() { return this.recoveringUntil; }
 	public PopulationWarning warning() { return this.warning; }
+	public PopulationWatch watch() { return this.watch; }
 	public int markStage() { return this.markStage; }
 	public UUID parent() { return this.parent; }
 	public UUID subjectDiscovery() { return this.subjectDiscovery; }
@@ -132,6 +139,9 @@ public final class PopulationGroup {
 		PopulationMember leader = leader();
 		return leader != null && leader.saved() != null && leader.saved().getBoolean("Brute");
 	}
+
+	/** Whose marks these are. Only a named crew has a name to sign with, everybody has habits. */
+	UUID signature() { return this.id; }
 
 	/** A stable temperament in 0..1, so different leaders really do decide differently. */
 	double aggression() {
@@ -202,6 +212,9 @@ public final class PopulationGroup {
 		nbt.putLong("Encounter", this.lastEncounterAt);
 		if (this.warning != null) { nbt.put("Warning", this.warning.writeNbt()); }
 		nbt.putByte("MarkStage", (byte) this.markStage);
+		if (this.watch != null) { nbt.put("Watch", this.watch.writeNbt()); }
+		putUuid(nbt, "Weighed", this.weighed);
+		if (this.foundOccupied != null) { nbt.putBoolean("FoundOccupied", this.foundOccupied); }
 		NbtList list = new NbtList();
 		for (PopulationMember member : this.members) { list.add(member.writeNbt()); }
 		nbt.put("Members", list);
@@ -233,6 +246,9 @@ public final class PopulationGroup {
 		group.lastEncounterAt = nbt.getLong("Encounter");
 		if (nbt.contains("Warning")) { group.warning = PopulationWarning.fromNbt(nbt.getCompound("Warning")); }
 		group.markStage = nbt.getByte("MarkStage");
+		if (nbt.contains("Watch")) { group.watch = PopulationWatch.fromNbt(nbt.getCompound("Watch")); }
+		group.weighed = getUuid(nbt, "Weighed");
+		if (nbt.contains("FoundOccupied")) { group.foundOccupied = nbt.getBoolean("FoundOccupied"); }
 		NbtList list = nbt.getList("Members", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < list.size(); i++) {
 			PopulationMember member = PopulationMember.fromNbt(list.getCompound(i));

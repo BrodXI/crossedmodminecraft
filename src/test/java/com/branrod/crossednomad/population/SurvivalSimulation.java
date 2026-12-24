@@ -27,7 +27,11 @@ final class SurvivalSimulation implements PopulationWorld {
 		/** Hunts Crossed far and wide and finishes fights. */
 		AGGRESSIVE(0.70D, 900, 28.0D, 1.0D, 44.0D, 0.92D, 0.50D, 0.15D),
 		/** Bright noisy surface base, fights at the door, lets the clever ones walk away. */
-		EXPOSED(0.55D, 420, 40.0D, 1.0D, 44.0D, 0.55D, 0.95D, 0.80D);
+		EXPOSED(0.55D, 420, 40.0D, 1.0D, 44.0D, 0.55D, 0.95D, 0.80D),
+		/** Plays like an ordinary survivor but moves camp every five days. */
+		NOMADIC(0.45D, 380, 20.0D, 1.0D, 34.0D, 0.55D, 0.45D, 0.30D),
+		/** Lives like an exposed survivor, and leaves for good at the first raid warning or raid. */
+		EVACUATING(0.55D, 420, 40.0D, 1.0D, 44.0D, 0.55D, 0.95D, 0.80D);
 
 		/** Share of the day spent away from home. */
 		final double outside;
@@ -79,6 +83,18 @@ final class SurvivalSimulation implements PopulationWorld {
 	private final int[] sizesMet = new int[PopulationSeeder.SizeClass.values().length];
 	private final List<Long> raidDays = new ArrayList<>();
 	private final Set<Long> explored = new HashSet<>();
+	/** Assumed chance that somebody at home notices a visitor outside before they are done. */
+	private static final double VISITOR_SPOTTED = 0.3D;
+	/** Kept apart, so that visitors do not change the survivor's own luck. */
+	private final Random visitorLuck;
+	/** Clock times of signs left by watchers, and of visits that announce a raid. */
+	final List<Long> signs = new ArrayList<>();
+	final List<Long> warnings = new ArrayList<>();
+	/** Signs left where the survivor no longer lives. */
+	int signsAtOldHome;
+	int witnesses;
+	int witnessesAway;
+	private boolean evacuated;
 	/** Set to make the survivor move house on that day. */
 	long relocateOnDay = -1L;
 
@@ -86,6 +102,7 @@ final class SurvivalSimulation implements PopulationWorld {
 		this.random = new Random(seed);
 		this.terrainSeed = new Random(seed * 31L).nextLong();
 		this.style = style;
+		this.visitorLuck = new Random(seed * 17L + 5L);
 		this.engine = new PopulationEngine(this.state, () -> this.config, this, this.random);
 		this.engine.setListener(new PopulationEngine.Listener() {
 			@Override
@@ -121,6 +138,8 @@ final class SurvivalSimulation implements PopulationWorld {
 		double named = 0.0D;
 		for (long step = 0; step < steps; step++) {
 			long before = System.nanoTime();
+			int signsBefore = this.state.metric(Metric.WATCH_SIGNS);
+			int visitsBefore = this.state.metric(Metric.MARKING_VISITS);
 			this.engine.step(100L);
 			nanos += System.nanoTime() - before;
 			if (step == 0) { start = this.state.population(); }
@@ -128,6 +147,12 @@ final class SurvivalSimulation implements PopulationWorld {
 			movePlayer(100);
 			explore();
 			for (PopulationGroup group : new ArrayList<>(this.state.groups())) { liveGroup(group, 100); }
+			for (int i = signsBefore; i < this.state.metric(Metric.WATCH_SIGNS); i++) {
+				this.signs.add(this.state.clock());
+				PopulationState.Marked site = this.state.marked.get(this.state.marked.size() - 1);
+				if (Math.hypot(site.x() - this.homeX, site.z() - this.homeZ) > 200.0D) { this.signsAtOldHome++; }
+			}
+			for (int i = visitsBefore; i < this.state.metric(Metric.MARKING_VISITS); i++) { this.warnings.add(this.state.clock()); }
 			if (step % 240 == 0) {
 				String problem = this.engine.checkConsistency();
 				if (problem != null) { throw new AssertionError("day " + this.state.clock() / PopulationEngine.DAY + ": " + problem); }
@@ -151,6 +176,11 @@ final class SurvivalSimulation implements PopulationWorld {
 
 	private void movePlayer(int ticks) {
 		long day = this.state.clock() / PopulationEngine.DAY;
+		if (this.style == Survivor.NOMADIC && this.relocateOnDay < 0L) { this.relocateOnDay = day + 5L; }
+		if (this.style == Survivor.EVACUATING && !this.evacuated && (!this.warnings.isEmpty() || !this.raidDays.isEmpty())) {
+			this.evacuated = true;
+			this.relocateOnDay = day;
+		}
 		if (this.relocateOnDay >= 0L && day >= this.relocateOnDay) {
 			this.relocateOnDay = -1L;
 			this.homeX += 1400.0D;
@@ -227,6 +257,10 @@ final class SurvivalSimulation implements PopulationWorld {
 			double pace = Math.min(length, 0.09D * ticks);
 			this.engine.setPhysicalPosition(group, group.x() + dx / length * pace, group.z() + dz / length * pace);
 		}
+		if (group.objective() == GroupObjective.STALK) {
+			if (length < 20.0D) { visitor(group); }
+			return;
+		}
 		double distance = Math.hypot(group.x() - this.playerX, group.z() - this.playerZ);
 		boolean home = Math.hypot(this.playerX - this.homeX, this.playerZ - this.homeZ) < 32.0D;
 		double noticed = home ? this.style.noticedAtHome : this.style.noticedOutside;
@@ -241,6 +275,23 @@ final class SurvivalSimulation implements PopulationWorld {
 		} else if (group.raidId() != null && length < 20.0D && this.random.nextInt(12) == 0) {
 			this.engine.finishRaid(group.raidId(), PopulationRaid.Outcome.NOBODY_FOUND);
 		}
+	}
+
+	/** Visitors keep away from people, so there is only a fight if the survivor spots one and goes for them. */
+	private void visitor(PopulationGroup group) {
+		boolean occupied = Math.hypot(this.playerX - this.homeX, this.playerZ - this.homeZ) < 32.0D
+				&& Math.hypot(group.targetX() - this.homeX, group.targetZ() - this.homeZ) < 200.0D;
+		if (occupied && this.visitorLuck.nextDouble() < VISITOR_SPOTTED) {
+			if (this.visitorLuck.nextDouble() < this.style.fights) {
+				PopulationMember caught = group.members().iterator().next();
+				this.engine.memberDied(caught.id(), (int) group.x(), 64, (int) group.z());
+				this.kills++;
+				return;
+			}
+			this.engine.visitOver(group, 0);
+			return;
+		}
+		this.engine.visitOver(group, 1);
 	}
 
 	private void fight(PopulationGroup group, boolean home) {
@@ -289,7 +340,11 @@ final class SurvivalSimulation implements PopulationWorld {
 			}
 		}
 		for (UUID witness : witnesses) {
-			if (this.state.groupOf(witness) != null) { this.engine.breakOffToReport(witness); }
+			this.witnesses++;
+			if (this.state.groupOf(witness) != null) {
+				this.witnessesAway++;
+				this.engine.breakOffToReport(witness);
+			}
 		}
 		if (!stands) {
 			// They run and lose the group.

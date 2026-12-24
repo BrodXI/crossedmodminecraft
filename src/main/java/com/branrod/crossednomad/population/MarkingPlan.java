@@ -2,10 +2,12 @@ package com.branrod.crossednomad.population;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
 import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.entity.NamedCrewNames;
 import com.branrod.crossednomad.marking.BaseMarkings;
 import com.branrod.crossednomad.marking.HeadStakeBlock;
 import com.branrod.crossednomad.marking.MarkDesign;
@@ -14,6 +16,7 @@ import com.mojang.authlib.GameProfile;
 
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.PaneBlock;
 import net.minecraft.component.type.ProfileComponent;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -32,6 +35,8 @@ public final class MarkingPlan {
 	static final int LAST_VISIT = 3;
 	/** They came for the survivor and found an empty house. */
 	static final int RAIDED = 4;
+	/** Signs of being watched run from 1, a trace out by the trees, to this. */
+	static final int CLOSEST_WATCH = 4;
 	private static final int REACH = 12;
 	private static final int DEPTH = 5;
 	private static final int HEIGHT = 7;
@@ -42,7 +47,7 @@ public final class MarkingPlan {
 			if (this.design != null) {
 				if (!BaseMarkings.hasRoom(world, this.corner, this.face, this.up, this.design)
 						|| !BaseMarkings.paint(world, this.corner, this.face, this.up, this.design, this.finish)) { return false; }
-				boolean scratch = this.design == MarkDesign.SCRATCH_RAKE;
+				boolean scratch = this.design.finishes().contains("wood");
 				world.playSound(null, this.corner, scratch ? SoundEvents.ITEM_AXE_STRIP : SoundEvents.BLOCK_SLIME_BLOCK_PLACE,
 						SoundCategory.HOSTILE, 0.7F, scratch ? 0.7F : 0.8F);
 				return true;
@@ -54,7 +59,9 @@ public final class MarkingPlan {
 
 	private enum Surface { BUILT, GLASS, TREE, ROCK }
 
-	private record Wall(BlockPos pos, Direction face, BlockPos stand, Surface surface) {
+	/** @param carved the finish a scratch takes here
+	 * @param entrance beside a window or a door */
+	private record Wall(BlockPos pos, Direction face, BlockPos stand, Surface surface, String carved, boolean entrance) {
 	}
 
 	private MarkingPlan() {
@@ -74,13 +81,16 @@ public final class MarkingPlan {
 		Random random = world.getRandom();
 		BlockPos centre = new BlockPos(visit.x(), visit.y(), visit.z());
 		List<Wall> walls = walls(world, centre, random);
+		if (visit.watching()) { return watch(world, visit, centre, walls, old ? "weathered" : "dried", random); }
 		String finish = old ? "dried" : "fresh";
 		List<Spot> spots = new ArrayList<>();
+		MarkDesign signature = signature(visit);
 		MarkDesign hand = visit.brute() ? MarkDesign.HANDPRINT_BRUTE : MarkDesign.HANDPRINT_PRESS;
 		switch (visit.stage()) {
 			case LAST_VISIT -> {
 				add(world, spots, walls, finish, MarkDesign.CROSS_CIRCLED_FRENZIED, MarkDesign.CROSS_DOUBLE_BARRED, MarkDesign.CROSS_SINGLE_QUICK);
 				add(world, spots, walls, finish, visit.brute() ? hand : pick(random, hand, MarkDesign.HANDPRINT_SLIDE_DOWN), hand);
+				if (signature != null) { add(world, spots, walls, finish, signature); }
 				if (random.nextDouble() < (visit.named() ? settings.namedStakeChance : settings.hunterStakeChance)
 						&& world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)) {
 					stake(world, spots, walls, visit.subject());
@@ -97,9 +107,10 @@ public final class MarkingPlan {
 				if (!scratch(world, spots, walls)) { boots(world, spots, centre, finish, random); }
 			}
 			default -> {
+				// A cross in fresh blood is what tells a warning from somebody merely watching.
+				add(world, spots, walls, finish, MarkDesign.CROSS_SINGLE_QUICK);
 				if (random.nextInt(3) != 0 || !face(world, spots, walls, finish)) {
-					add(world, spots, walls, finish, visit.brute() ? hand : pick(random, hand, MarkDesign.HANDPRINT_SLIDE_DOWN,
-							MarkDesign.CROSS_SINGLE_QUICK), hand);
+					add(world, spots, walls, finish, visit.brute() ? hand : pick(random, hand, MarkDesign.HANDPRINT_SLIDE_DOWN), hand);
 				}
 				if (random.nextInt(3) == 0) { boots(world, spots, centre, finish, random); }
 			}
@@ -109,10 +120,61 @@ public final class MarkingPlan {
 		return spots;
 	}
 
+	private static MarkDesign signature(PendingMarks visit) {
+		return visit.named() && visit.crew() != null ? MarkDesign.signature(NamedCrewNames.family(visit.crew())) : null;
+	}
+
+	/**
+	 * Old blood and carvings, never a painted cross. First a single trace away from the house, then something beside a
+	 * window or the door, then proof of how long and how closely they have looked. One crew always starts the same way.
+	 */
+	private static List<Spot> watch(ServerWorld world, PendingMarks visit, BlockPos centre, List<Wall> walls, String finish, Random random) {
+		List<Spot> spots = new ArrayList<>();
+		List<Wall> close = new ArrayList<>(walls);
+		close.sort(Comparator.comparing(wall -> !wall.entrance()));
+		MarkDesign signature = signature(visit);
+		MarkDesign hand = visit.brute() ? MarkDesign.HANDPRINT_BRUTE : MarkDesign.HANDPRINT_PRESS;
+		int habit = visit.crew() == null ? random.nextInt(3) : Math.floorMod(visit.crew().hashCode(), 3);
+		switch (visit.stage()) {
+			case 1 -> {
+				List<Wall> outlying = new ArrayList<>(walls);
+				outlying.removeIf(wall -> wall.surface() != Surface.TREE && wall.surface() != Surface.ROCK);
+				if (habit == 0) { boots(world, spots, centre, finish, random); }
+				if (habit == 1) { scratch(world, spots, outlying); }
+				if (spots.isEmpty()) { add(world, spots, outlying, finish, hand); }
+				if (spots.isEmpty()) { boots(world, spots, centre, finish, random); }
+				if (spots.isEmpty()) { add(world, spots, close, finish, hand); }
+			}
+			case 2 -> {
+				if (signature != null) { add(world, spots, close, finish, signature); }
+				if (spots.isEmpty() && !face(world, spots, close, finish)) { add(world, spots, close, finish, MarkDesign.HANDPRINT_SLIDE_DOWN, hand); }
+			}
+			case 3 -> {
+				carve(world, spots, close, MarkDesign.NIGHT_TALLY);
+				if (!face(world, spots, close, finish)) { add(world, spots, close, finish, hand); }
+			}
+			default -> {
+				add(world, spots, close, finish, pick(random, MarkDesign.FLOOR_PLAN, MarkDesign.HEADCOUNT), MarkDesign.HEADCOUNT);
+				if (signature != null) { add(world, spots, close, finish, signature); } else { carve(world, spots, close, MarkDesign.NIGHT_TALLY); }
+			}
+		}
+		if (spots.isEmpty()) { boots(world, spots, centre, finish, random); }
+		return spots;
+	}
+
 	/** Debug: makes every mark of a visit at once. Returns how many. */
 	public static int paintVisit(ServerWorld world, BlockPos centre, int stage, UUID subject, CrossedNomadConfig.Warnings settings) {
+		return paint(world, new PendingMarks(centre.getX(), centre.getY(), centre.getZ(), stage, true, false, subject, 0L), settings);
+	}
+
+	/** Debug: the same for somebody who only watches, signed by this crew. */
+	public static int paintWatch(ServerWorld world, BlockPos centre, int level, UUID crew, CrossedNomadConfig.Warnings settings) {
+		return paint(world, new PendingMarks(centre.getX(), centre.getY(), centre.getZ(), level, true, false, null, 0L, true, crew), settings);
+	}
+
+	private static int paint(ServerWorld world, PendingMarks visit, CrossedNomadConfig.Warnings settings) {
 		int made = 0;
-		for (Spot spot : choose(world, new PendingMarks(centre.getX(), centre.getY(), centre.getZ(), stage, true, false, subject, 0L), false, settings)) {
+		for (Spot spot : choose(world, visit, false, settings)) {
 			if (spot.make(world)) { made++; }
 		}
 		return made;
@@ -149,6 +211,16 @@ public final class MarkingPlan {
 			}
 		}
 		return false;
+	}
+
+	private static void carve(ServerWorld world, List<Spot> spots, List<Wall> walls, MarkDesign design) {
+		for (Wall wall : walls) {
+			if (wall.surface() != Surface.GLASS && wall.pos().getY() == wall.stand().getY() + 1 && !taken(spots, wall.pos())
+					&& BaseMarkings.hasRoom(world, wall.pos(), wall.face(), Direction.UP, design)) {
+				spots.add(new Spot(design, wall.carved(), wall.pos(), wall.face(), Direction.UP, wall.stand(), null));
+				return;
+			}
+		}
 	}
 
 	private static boolean scratch(ServerWorld world, List<Spot> spots, List<Wall> walls) {
@@ -227,11 +299,21 @@ public final class MarkingPlan {
 				BlockPos stand = CrossedNavigationHelper.isValidGroundPos(world, front) ? front.toImmutable()
 						: CrossedNavigationHelper.isValidGroundPos(world, front.down()) ? front.down().toImmutable() : null;
 				if (stand == null || !outside(world, stand, face)) { continue; }
-				walls.add(new Wall(pos.toImmutable(), face, stand, surface(state)));
+				walls.add(new Wall(pos.toImmutable(), face, stand, surface(state), state.isIn(BlockTags.AXE_MINEABLE) ? "wood" : "stone",
+						besideEntrance(world, pos, face)));
 			}
 		}
 		Collections.shuffle(walls, new java.util.Random(random.nextLong()));
 		return walls;
+	}
+
+	private static boolean besideEntrance(ServerWorld world, BlockPos pos, Direction face) {
+		Direction side = face.rotateYClockwise();
+		for (int along = -2; along <= 2; along++) {
+			BlockState state = world.getBlockState(pos.offset(side, along));
+			if (state.isIn(BlockTags.DOORS) || state.isIn(BlockTags.IMPERMEABLE) || state.getBlock() instanceof PaneBlock) { return true; }
+		}
+		return false;
 	}
 
 	/** Under the open sky, or under eaves no deeper than two blocks. */

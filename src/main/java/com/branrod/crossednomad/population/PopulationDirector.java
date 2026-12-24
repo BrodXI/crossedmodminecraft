@@ -535,7 +535,7 @@ public final class PopulationDirector {
 			double z = nearest.z() + Math.sin(angle) * out;
 			if (out * out > best && !this.terrain.ticking(x, z)) {
 				this.engine.setPhysicalPosition(group, x, z);
-				if (group.raidId() == null && group.warning() == null && group.objective() != GroupObjective.MARK) { this.engine.chooseRoutine(group); }
+				if (group.raidId() == null && group.warning() == null && !group.objective().visits()) { this.engine.chooseRoutine(group); }
 				return;
 			}
 		}
@@ -663,7 +663,7 @@ public final class PopulationDirector {
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
 		}
 		double pace = switch (group.objective()) {
-			case RAID, REPORT, RETREAT, MARK, INVADE_VILLAGE -> 1.12D;
+			case RAID, REPORT, RETREAT, MARK, STALK, INVADE_VILLAGE -> 1.12D;
 			case ROAM, PATROL, MIGRATE, RELOCATE, OCCUPY -> 0.92D;
 			default -> 1.0D;
 		};
@@ -887,7 +887,8 @@ public final class PopulationDirector {
 			lines.add(PopulationSeeder.SizeClass.of(group) + " of " + group.size() + " (" + group.highestTier() + ") "
 					+ group.objective() + " at " + (int) group.x() + ", " + (int) group.z()
 					+ " | " + (int) Math.sqrt(group.distanceSquared(player.getX(), player.getZ())) + " blocks | here "
-					+ group.physicalCount() + (group.warning() != null ? " | marking, visit " + group.warning().visits() + " of " + group.warning().nights() : "") + (bases > 0 ? " | knows " + bases + " base" : ""));
+					+ group.physicalCount() + (group.warning() != null ? " | marking, visit " + group.warning().visits() + " of " + group.warning().nights() : "")
+					+ (group.watch() != null ? " | watching a base, seen lived in " + group.watch().confirmed() + "x" : "") + (bases > 0 ? " | knows " + bases + " base" : ""));
 		}
 		return lines;
 	}
@@ -913,6 +914,8 @@ public final class PopulationDirector {
 				+ this.state.metric(PopulationState.Metric.RAIDS_ENGAGED) + ", repelled " + this.state.metric(PopulationState.Metric.RAIDS_REPELLED)
 				+ " | under way " + this.state.raids().size() + " | announced " + this.state.metric(PopulationState.Metric.WARNINGS_BEGUN)
 				+ ", marking visits " + this.state.metric(PopulationState.Metric.MARKING_VISITS));
+		lines.add("Watching: started " + this.state.metric(PopulationState.Metric.WATCHES_BEGUN) + ", visits " + this.state.metric(PopulationState.Metric.WATCH_VISITS)
+				+ ", signs left " + this.state.metric(PopulationState.Metric.WATCH_SIGNS) + ", scouts lost " + this.state.metric(PopulationState.Metric.WATCH_SCOUTS_LOST));
 		if (!active()) { lines.add("Paused: spawning is off, the world is peaceful or nobody is online."); }
 		String fault = checkConsistency();
 		if (fault != null) {

@@ -33,6 +33,12 @@ public final class PopulationEngine {
 	private static final int MAX_CREW = 18;
 	/** Beyond the range at which groups become bodies around somebody at home. */
 	static final double CAMP_DISTANCE = 240.0D;
+	private static final double SAME_BASE = 64.0D;
+	private static final double HEARING = 48.0D;
+	private static final long MARKS_REMEMBERED = 30L * DAY;
+	/** Every sign a base has already had makes the wait for the next one this much longer, so dread does not become routine. */
+	private static final double REPEATED_SIGNS = 0.35D;
+	private static final long WATCH_LIFETIME = 45L * DAY;
 	private static final long WARNING_LIFETIME = 14L * DAY;
 	private static final long DUSK = 12000L;
 	private static final long NIGHTFALL = 13000L;
@@ -50,6 +56,7 @@ public final class PopulationEngine {
 	private long nextVillagePass;
 	private int cursor;
 	private long lastTimeOfDay = Long.MIN_VALUE;
+	private boolean clockStopped;
 
 	/** Things the live side wants to hear about. */
 	public interface Listener {
@@ -246,7 +253,7 @@ public final class PopulationEngine {
 			PopulationGroup weakest = null;
 			for (PopulationGroup group : this.state.groups.values()) {
 				if (group.homeVillage == null && !group.crew && !group.physical() && group.raidId == null
-						&& group.warning == null && group.objective != GroupObjective.MARK
+						&& group.warning == null && !group.objective.visits()
 						&& PopulationState.regionAt(group.x, group.z) == key
 						&& (weakest == null || group.size() < weakest.size())) {
 					weakest = group;
@@ -273,7 +280,7 @@ public final class PopulationEngine {
 		if (distance <= ARRIVAL_DISTANCE) { return true; }
 		if (group.physical() || this.world.ticking(group.x, group.z)) { return false; }
 		double pace = group.objective == GroupObjective.RAID || group.objective == GroupObjective.REPORT
-				|| group.objective == GroupObjective.MARK ? 1.7D : 1.0D;
+				|| group.objective.visits() ? 1.7D : 1.0D;
 		double reach = Math.min(distance, settings().travelSpeed * pace * elapsed);
 		for (double walked = 0.0D; walked < reach; ) {
 			double stride = Math.min(24.0D, reach - walked);
@@ -416,7 +423,7 @@ public final class PopulationEngine {
 		exchange(group, other);
 		exchange(other, group);
 		// On their way to the base, not back from it.
-		if (group.objective == GroupObjective.MARK || other.objective == GroupObjective.MARK) { return; }
+		if (group.objective.visits() || other.objective.visits()) { return; }
 		if (group.id().equals(other.parent)) { PopulationGroup swap = group; group = other; other = swap; }
 		if (other.id().equals(group.parent)) {
 			absorb(other, group);
@@ -452,6 +459,13 @@ public final class PopulationEngine {
 
 	private void absorb(PopulationGroup into, PopulationGroup from) {
 		PopulationMember leader = into.leader();
+		if (into.watch != null && from.id().equals(into.watch.scout)) {
+			hearScout(into, from.foundOccupied);
+		} else if (into.watch == null && from.watch != null && into.raidId == null) {
+			into.watch = from.watch;
+			PopulationGroup scout = this.state.group(into.watch.scout);
+			if (scout != null) { scout.parent = into.id(); }
+		}
 		for (PopulationMember member : new ArrayList<>(from.members())) {
 			tell(member, leader);
 			this.state.moveMember(from, into, member);
@@ -488,6 +502,14 @@ public final class PopulationEngine {
 			}
 			return;
 		}
+		if (group.objective == GroupObjective.STALK) {
+			if (arrived && !group.physical()) {
+				finishStalking(group, true, true);
+			} else if (now() >= group.objectiveUntil) {
+				finishStalking(group, false, false);
+			}
+			return;
+		}
 		if (group.objective == GroupObjective.INVADE_VILLAGE && arrived) {
 			invadeOffscreen(group, elapsed);
 			return;
@@ -499,6 +521,7 @@ public final class PopulationEngine {
 		}
 		if (arrived && group.objective == GroupObjective.REPORT && deliverReport(group)) { return; }
 		if (now() >= group.nextIntelAt && considerIntelligence(group)) { return; }
+		if (considerWatching(group)) { return; }
 		if (now() >= group.objectiveUntil) {
 			if (group.physical() && group.arrivedAt >= 0L && group.lastEncounterAt < group.arrivedAt
 					&& (group.objective == GroupObjective.INVESTIGATE || group.objective == GroupObjective.SCOUT)) {
@@ -734,6 +757,7 @@ public final class PopulationEngine {
 
 	/** Everyday life. Nothing here depends on players. */
 	void chooseRoutine(PopulationGroup group) {
+		if (group.parent == null) { group.foundOccupied = null; }
 		PopulationGroup parent = this.state.group(group.parent);
 		if (parent != null) {
 			returnTo(group, parent);
@@ -878,6 +902,7 @@ public final class PopulationEngine {
 		CrossedNomadConfig.Warnings warnings = this.config.get().warnings;
 		group.warning = new PopulationWarning(base.copy(), group.highestTier() == CrossedArchetype.NAMED_CREW
 				? warnings.namedMarkingNights : warnings.hunterMarkingNights, now());
+		group.watch = null;
 		group.scoutAttempts = 0;
 		group.recruitAttempts = 0;
 		double angle = Math.atan2(group.z - base.z(), group.x - base.x());
@@ -976,13 +1001,26 @@ public final class PopulationEngine {
 			leaveMarks(parent, target.x(), target.y(), target.z(), target.subject(), detail.markStage);
 		}
 		detail.nextSocialAt = now();
+		if (parent != null && parent.warning != null) { markBase(parent.warning.target().x(), parent.warning.target().z()); }
 		if (parent == null) { chooseRoutine(detail); } else { returnTo(detail, parent); }
 	}
 
+	/** Called by the live side when somebody has been at the base in person. */
+	public void visitOver(PopulationGroup visitors, int marksMade) {
+		if (visitors.objective == GroupObjective.STALK) {
+			// Before they are given their way home, while the base is still where they are headed.
+			if (marksMade > 0) { signLeft(visitors.targetX, visitors.targetZ); }
+			finishStalking(visitors, false, true);
+		} else {
+			finishMarking(visitors, false);
+		}
+	}
+
 	private void leaveMarks(PopulationGroup crew, int x, int y, int z, UUID subject, int stage) {
+		markBase(x, z);
 		if (this.state.pendingMarks.size() >= MAX_PENDING_MARKS) { this.state.pendingMarks.remove(0); }
 		this.state.pendingMarks.add(new PendingMarks(x, y, z, stage, crew.highestTier() == CrossedArchetype.NAMED_CREW,
-				crew.ledByBrute(), subject, now()));
+				crew.ledByBrute(), subject, now(), false, crew.signature()));
 	}
 
 	private void launch(PopulationGroup group, PopulationGroup detail, long night) {
@@ -1002,12 +1040,18 @@ public final class PopulationEngine {
 		long before = this.lastTimeOfDay;
 		long time = this.world.timeOfDay(now());
 		this.lastTimeOfDay = time;
+		this.clockStopped = time == before;
 		if (before == Long.MIN_VALUE || time - before < elapsed + 1000L || Math.floorMod(before, DAY) < DUSK
 				|| Math.floorDiv(before, DAY) == Math.floorDiv(time, DAY)) { return; }
 		long night = Math.floorDiv(before, DAY);
 		for (PopulationGroup group : new ArrayList<>(this.state.groups.values())) {
 			if (group.objective == GroupObjective.MARK) {
 				finishMarking(group, true);
+			} else if (group.objective == GroupObjective.STALK) {
+				// They walked on while everybody slept, but no farther than a night allows.
+				if (Math.sqrt(group.distanceSquared(group.targetX, group.targetZ)) <= settings().travelSpeed * 1.7D * (time - before)) {
+					finishStalking(group, true, true);
+				}
 			} else if (group.warning != null && group.objective == GroupObjective.CAMP && group.arrivedAt >= 0L && group.warning.lastNight != night) {
 				if (group.warning.visits < group.warning.nights()) {
 					PopulationGroup detail = sendMarkers(group, night);
@@ -1017,6 +1061,164 @@ public final class PopulationEngine {
 				}
 			}
 		}
+	}
+
+	// ---------------------------------------------------------------- watching
+
+	/** Kept apart from the world's own chance, so that merely thinking about a base changes nothing else. */
+	private double watchChance(UUID who) {
+		return new java.util.SplittableRandom(who.getLeastSignificantBits() ^ who.getMostSignificantBits() * 31L ^ now()).nextDouble();
+	}
+
+	private void markBase(int x, int z) { markBase(x, z, 0); }
+
+	private void markBase(int x, int z, int newSigns) {
+		int signs = newSigns;
+		for (PopulationState.Marked site : this.state.marked) {
+			if (near(site.x(), site.z(), x, z, SAME_BASE) && now() - site.at() <= MARKS_REMEMBERED) { signs = Math.max(signs, site.signs() + newSigns); }
+		}
+		this.state.marked.removeIf(site -> near(site.x(), site.z(), x, z, SAME_BASE) || now() - site.at() > MARKS_REMEMBERED);
+		this.state.marked.add(new PopulationState.Marked(x, z, now(), signs));
+	}
+
+	private static boolean near(double x, double z, double otherX, double otherZ, double distance) {
+		double dx = x - otherX;
+		double dz = z - otherZ;
+		return dx * dx + dz * dz <= distance * distance;
+	}
+
+	/** Raids and announced raids are louder than any sign, and a base has only just been marked. */
+	private boolean leftInPeace(PopulationMemory base) {
+		for (PopulationRaid raid : this.state.raids.values()) {
+			if (near(raid.x(), raid.z(), base.x(), base.z(), 256.0D)) { return false; }
+		}
+		for (PopulationGroup group : this.state.groups.values()) {
+			if (group.warning != null && near(group.warning.target().x(), group.warning.target().z(), base.x(), base.z(), 256.0D)
+					|| group.objective == GroupObjective.STALK && near(group.targetX, group.targetZ, base.x(), base.z(), SAME_BASE)) { return false; }
+		}
+		double cooldown = this.config.get().watching.baseCooldownDays * DAY;
+		for (PopulationState.Marked site : this.state.marked) {
+			if (near(site.x(), site.z(), base.x(), base.z(), SAME_BASE)
+					&& now() - site.at() < cooldown * (1.0D + site.signs() * REPEATED_SIGNS)) { return false; }
+		}
+		return true;
+	}
+
+	/** In idle hours, somebody who knows a base may go and look at it again. Returns true if this group itself set out. */
+	private boolean considerWatching(PopulationGroup group) {
+		CrossedNomadConfig.Watching settings = this.config.get().watching;
+		if (!settings.watchingEnabled || group.raidId != null || group.parent != null) { return false; }
+		PopulationWatch watch = group.watch;
+		if (watch == null) {
+			PopulationMember leader = group.leader();
+			if (leader == null || !MemoryRules.canCommunicate(leader.tier())) { return false; }
+			PopulationMemory base = best(leader, PopulationMemory.Kind.BASE);
+			if (base == null || base.discovery().equals(group.weighed)) { return false; }
+			group.weighed = base.discovery();
+			double chance = leader.tier() == CrossedArchetype.NAMED_CREW ? settings.namedWatchChance : settings.hunterWatchChance;
+			if (watchChance(leader.id()) >= chance) { return false; }
+			watch = group.watch = new PopulationWatch(base.copy(), leader.id(), now());
+			this.state.count(Metric.WATCHES_BEGUN);
+		}
+		PopulationGroup keeper = this.state.groupOf(watch.holder());
+		if (keeper != group) {
+			// Dead, and what they knew with them, or gone off with somebody else.
+			group.watch = null;
+			if (keeper != null && keeper.watch == null) { keeper.watch = watch; }
+			return false;
+		}
+		if (watch.scout != null) {
+			if (this.state.group(watch.scout) == null && now() >= watch.dueBack) {
+				watch.scout = null;
+				watch.lost++;
+				this.state.count(Metric.WATCH_SCOUTS_LOST);
+				restBetweenVisits(watch);
+			}
+			return false;
+		}
+		if (watch.lost >= 2 || watch.empty >= 2 || watch.sent >= settings.maxVisits || now() - watch.startedAt() > WATCH_LIFETIME) {
+			group.watch = null;
+			return false;
+		}
+		if (now() < watch.nextVisitAt || now() < group.recoveringUntil || !group.objective.idle()
+				|| group.physical() && now() - group.lastEncounterAt < 2400L || !leftInPeace(watch.base())) { return false; }
+		double distance = Math.sqrt(watch.base().distanceSquared(group.x, group.z));
+		if (distance > settings.maxDistance) { return false; }
+		long arrival = this.world.timeOfDay(now()) + Math.round(distance / (settings().travelSpeed * 1.7D));
+		long hour = Math.floorMod(arrival, DAY);
+		if (!this.clockStopped && (hour < NIGHTFALL || hour > DAWN - 2000L)) { return false; }
+		return sendScout(group, watch, distance);
+	}
+
+	private boolean sendScout(PopulationGroup group, PopulationWatch watch, double distance) {
+		PopulationMember scout = null;
+		for (PopulationMember member : group.members()) {
+			if (!member.id().equals(watch.holder()) && (scout == null || member.tier().ordinal() > scout.tier().ordinal())) { scout = member; }
+		}
+		// A crew that is only just strong enough to raid keeps everybody together.
+		if (scout != null && group.size() == this.config.get().raids.minRaidMembers) { return false; }
+		PopulationGroup out = group;
+		if (scout != null) {
+			out = detach(group, List.of(scout));
+			out.parent = group.id();
+		}
+		int level = watch.level();
+		out.assign(GroupObjective.STALK, watch.base().x(), watch.base().z(),
+				now() + 2L * Math.round(distance / (settings().travelSpeed * 1.7D)) + 8000L);
+		out.subjectDiscovery = watch.base().discovery();
+		out.markStage = level;
+		out.foundOccupied = null;
+		watch.sent++;
+		watch.scout = out.id();
+		watch.dueBack = now() + 3L * DAY;
+		this.state.count(Metric.WATCH_VISITS);
+		return out == group;
+	}
+
+	/** @param there false when they gave up on the way */
+	private void finishStalking(PopulationGroup scout, boolean leaveMarks, boolean there) {
+		PopulationGroup keeper = scout.parent == null ? scout : this.state.group(scout.parent);
+		PopulationWatch watch = keeper == null ? null : keeper.watch;
+		if (there) {
+			// What somebody standing there cannot miss: whether anybody is home.
+			scout.foundOccupied = nearestSurvivorSquared(scout.targetX, scout.targetZ) <= HEARING * HEARING;
+			if (leaveMarks && watch != null) {
+				PopulationMemory base = watch.base();
+				if (this.state.pendingMarks.size() >= MAX_PENDING_MARKS) { this.state.pendingMarks.remove(0); }
+				this.state.pendingMarks.add(new PendingMarks(base.x(), base.y(), base.z(), scout.markStage,
+						keeper.highestTier() == CrossedArchetype.NAMED_CREW, keeper.ledByBrute(), base.subject(), now(), true, keeper.signature()));
+				signLeft(base.x(), base.z());
+			}
+		}
+		scout.nextSocialAt = now();
+		if (keeper == null || keeper == scout) {
+			if (watch != null) { hearScout(scout, scout.foundOccupied); }
+			// Gone before anybody looks out, rather than idling next to the house and finding it all over again.
+			head(scout, GroupObjective.RETREAT, scout.targetX, scout.targetZ, watchChance(scout.id()) * Math.PI * 2.0D, 400.0D, DAY);
+		} else {
+			returnTo(scout, keeper);
+		}
+	}
+
+	private void signLeft(double x, double z) {
+		markBase((int) x, (int) z, 1);
+		this.state.count(Metric.WATCH_SIGNS);
+	}
+
+	private void hearScout(PopulationGroup keeper, Boolean occupied) {
+		PopulationWatch watch = keeper.watch;
+		watch.scout = null;
+		if (occupied != null && occupied) {
+			watch.confirmed++;
+			watch.empty = 0;
+		} else if (occupied != null) {
+			watch.empty++;
+		}
+		restBetweenVisits(watch);
+	}
+
+	private void restBetweenVisits(PopulationWatch watch) {
+		watch.nextVisitAt = now() + Math.round(this.config.get().watching.crewCooldownDays * (0.75D + watchChance(watch.holder()) * 0.5D) * DAY);
 	}
 
 	// ---------------------------------------------------------------- raids
@@ -1043,6 +1245,7 @@ public final class PopulationEngine {
 		group.assign(GroupObjective.RAID, raid.x(), raid.z(), now() + 4L * DAY);
 		group.subjectDiscovery = target.discovery();
 		group.raidId = raid.id();
+		group.watch = null;
 		group.scoutAttempts = 0;
 		group.recruitAttempts = 0;
 		this.state.count(Metric.RAIDS_LAUNCHED);
@@ -1196,6 +1399,8 @@ public final class PopulationEngine {
 	public boolean sawBase(UUID memberId, UUID survivor, int x, int y, int z) {
 		PopulationMember member = memberOf(memberId);
 		if (member == null || !MemoryRules.canRemember(member.tier(), PopulationMemory.Kind.BASE)) { return false; }
+		// Whoever was sent to watch brings back what they were sent for. Their visits must not add up to a raid.
+		if (visiting(this.state.groupOf(memberId))) { return false; }
 		PopulationMemory seen = new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.BASE, memberId,
 				survivor, x, y, z, now(), 0, 1.0F, 0);
 		PopulationMemory known = member.findSimilar(seen);
@@ -1212,6 +1417,9 @@ public final class PopulationEngine {
 		return true;
 	}
 
+	/** Watching a base, or on the way back from it. */
+	private static boolean visiting(PopulationGroup group) { return group.objective == GroupObjective.STALK || group.foundOccupied != null; }
+
 	/** A group has started fighting a player. Counted once per fight, by why the group was there. */
 	public void encounterStarted(UUID memberId) {
 		PopulationGroup group = this.state.groupOf(memberId);
@@ -1224,7 +1432,7 @@ public final class PopulationEngine {
 			this.state.count(Metric.RAIDS_ENGAGED);
 			this.state.count(Metric.ENCOUNTER_RAID);
 		} else if (fresh && raid == null) {
-			this.state.count(group.objective == GroupObjective.SCOUT || group.objective == GroupObjective.REPORT ? Metric.ENCOUNTER_SCOUT
+			this.state.count(group.objective == GroupObjective.SCOUT || group.objective == GroupObjective.REPORT || group.objective == GroupObjective.STALK ? Metric.ENCOUNTER_SCOUT
 					: group.size() >= 5 ? Metric.ENCOUNTER_PACK_ATTACK : Metric.ENCOUNTER_INCIDENTAL);
 		}
 	}
@@ -1234,7 +1442,7 @@ public final class PopulationEngine {
 		PopulationGroup group = this.state.groupOf(memberId);
 		PopulationMember member = group == null ? null : group.member(memberId);
 		if (member == null || !MemoryRules.canCommunicate(member.tier()) || group.raidId != null
-				|| best(member, PopulationMemory.Kind.BASE) == null || group.objective == GroupObjective.REPORT) {
+				|| best(member, PopulationMemory.Kind.BASE) == null || group.objective == GroupObjective.REPORT || visiting(group)) {
 			return false;
 		}
 		if (group.size() >= this.config.get().raids.minRaidMembers) {

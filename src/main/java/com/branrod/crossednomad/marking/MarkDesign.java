@@ -22,7 +22,18 @@ public enum MarkDesign {
 	CLAIM_THREE_CREWS(2, 2, Finish.CLAIM),
 	CLAIM_STRUCK_OUT(2, 2, Finish.CLAIM),
 	FACE_PRESS(1, 1, Finish.BLOOD),
-	BOOT_PRINTS(1, 2, Finish.BLOOD);
+	BOOT_PRINTS(1, 2, Finish.BLOOD),
+	NIGHT_TALLY(1, 1, Finish.SCRATCH),
+	HEADCOUNT(2, 1, Finish.BLOOD),
+	FLOOR_PLAN(2, 2, Finish.BLOOD),
+	CREW_HOUNDS(2, 2, Finish.BLOOD),
+	CREW_CROWS(2, 2, Finish.BLOOD),
+	CREW_WATCHERS(2, 2, Finish.BLOOD),
+	CREW_SERPENTS(2, 2, Finish.BLOOD),
+	CREW_REAPERS(2, 2, Finish.BLOOD),
+	CREW_BUTCHERS(2, 2, Finish.BLOOD),
+	CREW_KNIVES(2, 2, Finish.BLOOD),
+	CREW_FANGS(2, 2, Finish.BLOOD);
 
 	private final int width;
 	private final int height;
@@ -32,6 +43,17 @@ public enum MarkDesign {
 		this.width = width;
 		this.height = height;
 		this.finishes = finishes;
+	}
+
+	/** The signature of a crew with this family name, or null for crews that have none. */
+	public static MarkDesign signature(String family) {
+		String wanted = "crew_" + family;
+		for (MarkDesign design : values()) {
+			if (design.id().equals(wanted)) {
+				return design;
+			}
+		}
+		return null;
 	}
 
 	public int width() {

@@ -53,6 +53,9 @@ final class MarkCommands {
 				.requires(source -> source.hasPermissionLevel(2))
 				.then(place)
 				.then(stake)
+				.then(CommandManager.literal("watch")
+						.then(CommandManager.argument("level", IntegerArgumentType.integer(1, 4))
+								.executes(context -> watch(context.getSource(), IntegerArgumentType.getInteger(context, "level")))))
 				.then(CommandManager.literal("visit")
 						.then(CommandManager.argument("stage", IntegerArgumentType.integer(1, 4))
 								.executes(context -> visit(context.getSource(), IntegerArgumentType.getInteger(context, "stage")))))
@@ -96,6 +99,13 @@ final class MarkCommands {
 		}
 		source.sendFeedback(() -> Text.literal("Planted a stake with " + head.getName().getString() + "'s head."), true);
 		return 1;
+	}
+
+	private static int watch(ServerCommandSource source, int level) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		int made = MarkingPlan.paintWatch(source.getWorld(), player.getBlockPos(), level, java.util.UUID.randomUUID(), ConfigManager.get().warnings);
+		source.sendFeedback(() -> Text.literal("Somebody watching at level " + level + " left " + made + " signs around you."), true);
+		return made;
 	}
 
 	private static int visit(ServerCommandSource source, int stage) throws CommandSyntaxException {

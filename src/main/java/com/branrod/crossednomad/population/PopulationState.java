@@ -25,6 +25,7 @@ public final class PopulationState extends PersistentState {
 	public enum Metric {
 		RAIDS_LAUNCHED, RAIDS_ENGAGED, RAIDS_SUCCEEDED, RAIDS_REPELLED, RAIDS_NOBODY_FOUND, RAIDS_ABORTED,
 		WARNINGS_BEGUN, MARKING_VISITS,
+		WATCHES_BEGUN, WATCH_VISITS, WATCH_SIGNS, WATCH_SCOUTS_LOST,
 		SCOUTS_SENT, REPORTS_DELIVERED, DISCOVERIES_TOLD, BASES_DISCOVERED,
 		ENCOUNTER_INCIDENTAL, ENCOUNTER_PACK_ATTACK, ENCOUNTER_SCOUT, ENCOUNTER_RAID,
 		DEATHS, REPLENISHED, VILLAGES_FALLEN, VILLAGES_DEFENDED, VILLAGES_RESETTLED
@@ -43,6 +44,11 @@ public final class PopulationState extends PersistentState {
 	record Remains(int x, int y, int z, long at, int count) {
 	}
 
+	/** When a base last received any kind of mark, whoever left it, and how many signs of being watched it has had lately. */
+	record Marked(int x, int z, long at, int signs) {
+	}
+
+	final List<Marked> marked = new ArrayList<>();
 	final Map<UUID, PopulationGroup> groups = new LinkedHashMap<>();
 	final Map<UUID, PopulationGroup> memberIndex = new HashMap<>();
 	final Map<Long, Region> regions = new HashMap<>();
@@ -136,6 +142,16 @@ public final class PopulationState extends PersistentState {
 		NbtList markList = new NbtList();
 		for (PendingMarks marks : this.pendingMarks) { markList.add(marks.writeNbt()); }
 		nbt.put("PendingMarks", markList);
+		NbtList markedList = new NbtList();
+		for (Marked site : this.marked) {
+			NbtCompound entry = new NbtCompound();
+			entry.putInt("X", site.x());
+			entry.putInt("Z", site.z());
+			entry.putLong("At", site.at());
+			entry.putInt("Signs", site.signs());
+			markedList.add(entry);
+		}
+		nbt.put("Marked", markedList);
 		NbtCompound counters = new NbtCompound();
 		this.metrics.forEach((metric, value) -> counters.putInt(metric.name(), value));
 		nbt.put("Metrics", counters);
@@ -190,6 +206,11 @@ public final class PopulationState extends PersistentState {
 		for (int i = 0; i < markList.size(); i++) {
 			PendingMarks marks = PendingMarks.fromNbt(markList.getCompound(i));
 			if (marks != null) { state.pendingMarks.add(marks); }
+		}
+		NbtList markedList = nbt.getList("Marked", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < markedList.size(); i++) {
+			NbtCompound entry = markedList.getCompound(i);
+			state.marked.add(new Marked(entry.getInt("X"), entry.getInt("Z"), entry.getLong("At"), entry.getInt("Signs")));
 		}
 		NbtCompound counters = nbt.getCompound("Metrics");
 		for (Metric metric : Metric.values()) {
