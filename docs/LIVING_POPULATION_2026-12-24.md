@@ -50,7 +50,7 @@ Every Crossed in the Overworld is one record in `PopulationState` (saved as `cro
 
 ## Raids
 
-Only `PopulationEngine.considerIntelligence` can start one, from what that leader personally knows. `RaidJudgement` weighs age and confirmation of the news, strength, known deaths near the target, distance and temperament, and answers attack, scout, recruit, postpone or abandon. The raiders are the group itself, setting out from where it stands. Afterwards it rests 6-14 days, longer after losses, and drops or devalues the target.
+Only `PopulationEngine.considerIntelligence` can start one, from what that leader personally knows. `RaidJudgement` weighs age and confirmation of the news, strength, known deaths near the target, distance and temperament, and answers attack, scout, recruit, postpone or abandon. The raiders are the group itself, setting out from where it stands. Most attacks are announced first: see `docs/BASE_MARKINGS.md`. Afterwards it rests 6-14 days, longer after losses, and drops or devalues the target.
 
 The live raid takes over within 64 blocks. Before that the group walks by waypoints.
 
