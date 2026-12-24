@@ -1,5 +1,18 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - BASE MARKINGS PHASE 2 ON THE LIVING POPULATION, NOT INSTALLED
+
+The user chose the living population as the raid system. `claude/bold-curie-oimbnc` is merged, and a leader who decides to attack now usually marks the base on three nights first. Rules, settings, balance and commands: `docs/BASE_MARKINGS.md`.
+
+- **Full suites:** GameTests 655/655, build and JUnit passed on `416aa25` (Actions 51644876966, 51644879920). The rerun on `d961d89`, which adds the animal fix, had not finished when this was written.
+- **RED evidence:** with warnings, sleep handling and the outdoor check switched off, 2 JUnit tests and 3 GameTests fail. `somebodyOnAnErrandDoesNotHuntAnimals` failed before its fix.
+- **Bugs found on the way:** the camp took its own markers back in as they left (JUnit); markers stopped for good over a sheep (client). Withdrawing Crossed now fight only whoever has just hit them.
+- **Client (Xvfb, scripted, singleplayer, flat world):** camp, two Named walking about 230 blocks, marking by hand, return, leaving and rejoining between visits, two nights skipped by a time jump that stands in for sleeping, stake, raid setting out at dusk.
+- **Balance is a model**, not play: raids stay as frequent as without warnings.
+- **Not checked:** hand play, a real bed, the raid's arrival after a warning in the client, natural terrain, multiplayer, Sodium, shaders.
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `0f4ad1fd2f462387f4bf0841d41e5ea84efdec3d1e147318bac5efd62390e7e9`.
+- **Next:** Phase 3, crew signatures and the takeover rule.
+
 ## 2026-12-24 - BASE MARKINGS PHASE 1, NOT INSTALLED
 
 Marked blocks and head stakes work: carry, place, wash, explode, push, drop. Design, rules and commands: `docs/BASE_MARKINGS.md`.
@@ -9,7 +22,7 @@ Marked blocks and head stakes work: carry, place, wash, explode, push, drop. Des
 - **Client (Xvfb, software rendering, scripted, singleplayer):** wall, glass and floor marks, item icon, break, pick up, place back, wash, both stakes, night light, 35 blocks away, leaving and rejoining.
 - **Not checked:** hand play, multiplayer, Sodium, shaders, a real downloaded skin on a stake (the offline test account has a default one).
 - **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `714d7a165e1bf3b6d8b12164a5a27037f7b91d83b6e31c78ac2ee2edba3621a6`.
-- **Phase 2 conflict:** `claude/bold-curie-oimbnc` replaces Heat, Disturbance and the raid roll that the warnings are planned around. Ask the user which raid system stays before starting Phase 2.
+- **Phase 2:** built on the living population, see above.
 
 ## 2026-12-24 - BRUTE'S FIRST FIVE ANIMATIONS: 628/628, SEEN IN A CLOUD CLIENT, NOT INSTALLED
 
