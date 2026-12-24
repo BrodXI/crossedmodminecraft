@@ -259,11 +259,11 @@ final class BruteAnimator {
 
 		/** 0 below a walk, 1 from a jog up. */
 		float runWeight() {
-			return ramp(this.speed, 0.10F, 0.16F);
+			return ramp(this.speed, 0.14F, 0.18F);
 		}
 
 		float sprintWeight() {
-			return ramp(this.speed, 0.23F, 0.29F);
+			return ramp(this.speed, 0.20F, 0.25F);
 		}
 
 		float walkWeight() {

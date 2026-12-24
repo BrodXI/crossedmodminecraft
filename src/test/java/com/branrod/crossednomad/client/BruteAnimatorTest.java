@@ -99,6 +99,10 @@ class BruteAnimatorTest {
 		assertEquals(1.0F, settled(0.20F).runWeight(), 0.001F);
 		assertEquals(0.0F, settled(0.20F).sprintWeight(), 0.001F);
 		assertEquals(1.0F, settled(0.32F).sprintWeight(), 0.001F);
+		// His wander speed: a plain walk, not half a run cycle over it.
+		assertEquals(0.0F, settled(0.132F).runWeight(), 0.001F);
+		// His steady chase on flat ground, measured in a client: one clean gait, not half of each.
+		assertEquals(1.0F, settled(0.261F).sprintWeight(), 0.001F);
 	}
 
 	/** Bow, water, ladder, saddle and death keep the vanilla pose. */
