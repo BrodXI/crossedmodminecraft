@@ -185,6 +185,9 @@ final class PopulationWatchTest {
 		PopulationGroup scout = land.scout();
 		UUID member = scout.members().iterator().next().id();
 		assertFalse(land.engine.sawBase(member, PLAYER, 0, 64, 0));
+		land.engine.sawSurvivor(member, PLAYER, 0, 64, 0);
+		assertTrue(scout.member(member).memories().stream().noneMatch(memory -> memory.kind() == PopulationMemory.Kind.SURVIVOR && memory.hops() == 0),
+				"a sighting would send the whole group out searching");
 		land.engine.visitOver(scout, 1);
 		assertFalse(land.engine.sawBase(member, PLAYER, 0, 64, 0), "nor on the way back");
 		PopulationMemory known = crew.leader().memories().stream().filter(memory -> memory.kind() == PopulationMemory.Kind.BASE).findFirst().orElseThrow();

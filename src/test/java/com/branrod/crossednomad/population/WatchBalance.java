@@ -51,6 +51,7 @@ final class WatchBalance {
 						lives.stream().mapToInt(life -> life.world().signs.size()).max().orElse(0),
 						gaps.isEmpty() ? "-" : String.format("%.1f", gaps.get(gaps.size() / 2)), mean(lives, life -> life.world().signsAtOldHome),
 						mean(lives, life -> life.count(Metric.WARNINGS_BEGUN)), raids, spread, mean(lives, life -> life.count(Metric.RAIDS_ENGAGED)));
+				System.out.println("            raids per world " + lives.stream().map(life -> Integer.toString(life.count(Metric.RAIDS_LAUNCHED))).collect(java.util.stream.Collectors.joining(" ")));
 				if (watching) {
 					long besieged = lives.stream().filter(life -> !life.world().warnings.isEmpty()).count();
 					long foreseen = lives.stream().filter(life -> !life.world().warnings.isEmpty() && !life.world().signs.isEmpty()

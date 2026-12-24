@@ -1388,7 +1388,8 @@ public final class PopulationEngine {
 	/** This member can see that survivor right now. */
 	public void sawSurvivor(UUID memberId, UUID survivor, int x, int y, int z) {
 		PopulationMember member = memberOf(memberId);
-		if (member == null) { return; }
+		// Nor does a watcher who meets the survivor send everybody out searching next to the base.
+		if (member == null || visiting(this.state.groupOf(memberId))) { return; }
 		PopulationMemory seen = new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.SURVIVOR, memberId,
 				survivor, x, y, z, now(), 0, 1.0F, 0);
 		PopulationMemory known = member.findSimilar(seen);

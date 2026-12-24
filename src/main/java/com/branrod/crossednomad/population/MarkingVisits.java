@@ -91,7 +91,6 @@ final class MarkingVisits {
 			Vec3d house = new Vec3d(group.targetX() + 0.5D, here.get(0).getEyeY(), group.targetZ() + 0.5D);
 			for (Crossed body : here) {
 				body.setRoamDestination(null, 1.0D);
-				body.getNavigation().stop();
 				body.getLookControl().lookAt(house);
 			}
 			return true;
@@ -105,7 +104,7 @@ final class MarkingVisits {
 		return true;
 	}
 
-	/** Somebody has come out and is looking at them. */
+	/** Somebody has come close and has a clear view of them. */
 	private boolean caught(List<Crossed> here) {
 		for (Crossed body : here) {
 			for (ServerPlayerEntity player : this.world.getPlayers()) {
