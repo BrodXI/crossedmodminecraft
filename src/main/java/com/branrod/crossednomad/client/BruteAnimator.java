@@ -193,12 +193,18 @@ final class BruteAnimator {
 				back.mul(world, turned);
 				moved.sub(this.parent.place).rotate(back);
 			}
-			Vector3f angles = new Quaternionf().rotationZYX(this.part.roll, this.part.yaw, this.part.pitch)
-					.slerp(turned, weight).getEulerAnglesZYX(new Vector3f());
-			this.part.setAngles(angles.x, angles.y, angles.z);
+			turn(this.part, new Quaternionf().rotationZYX(this.part.roll, this.part.yaw, this.part.pitch)
+					.slerp(turned, weight).normalize());
 			this.part.setPivot(MathHelper.lerp(weight, this.part.pivotX, moved.x),
 					MathHelper.lerp(weight, this.part.pivotY, moved.y), MathHelper.lerp(weight, this.part.pivotZ, moved.z));
 		}
+	}
+
+	/** Model parts turn by roll, yaw, then pitch. JOML 1.10.5's getEulerAnglesZYX is wrong once two axes combine. */
+	private static void turn(ModelPart part, Quaternionf q) {
+		part.setAngles((float) Math.atan2(2.0F * (q.w * q.x + q.y * q.z), 1.0F - 2.0F * (q.x * q.x + q.y * q.y)),
+				(float) Math.asin(MathHelper.clamp(2.0F * (q.w * q.y - q.x * q.z), -1.0F, 1.0F)),
+				(float) Math.atan2(2.0F * (q.w * q.z + q.x * q.y), 1.0F - 2.0F * (q.y * q.y + q.z * q.z)));
 	}
 
 	/** What one Brute is doing. Advanced by render time, so it runs smoothly between ticks. */

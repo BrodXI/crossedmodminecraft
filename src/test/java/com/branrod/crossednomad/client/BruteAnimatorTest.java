@@ -167,7 +167,7 @@ class BruteAnimatorTest {
 			JsonArray point = element.getAsJsonArray();
 			Vector3f want = new Vector3f(point.get(0).getAsFloat(), point.get(1).getAsFloat(), point.get(2).getAsFloat());
 			Vector3f nearest = left.stream().min((a, b) -> Float.compare(a.distanceSquared(want), b.distanceSquared(want))).orElseThrow();
-			assertTrue(nearest.distance(want) < 0.06F, () -> label + ": no cube at " + want + ", nearest " + nearest);
+			assertTrue(nearest.distance(want) < 0.03F, () -> label + ": no cube at " + want + ", nearest " + nearest);
 			left.remove(nearest);
 		}
 	}
