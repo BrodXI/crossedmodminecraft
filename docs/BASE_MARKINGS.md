@@ -104,6 +104,22 @@ Whoever knows a base may keep an eye on it without meaning to attack. `Populatio
 - Nomadic: 1.93 of 2.48 signs were left at a camp already abandoned. Evacuating: 0.85 of 3.52 at the old house.
 - Nomadic moves every 5 days; evacuating leaves at the first warning or raid. How people move, fight and notice a visitor (30%) is assumed.
 
+### Measured with silent discovery
+
+Same method, 96 worlds per style. "Before" is without watching or silent discovery, "signs only" is the table above.
+
+| Play style | Raids before | Raids signs only | Raids now | Change from before (± standard error) | Signs now | Witnesses who got away |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ordinary | 0.28 | 0.38 | 0.30 | +0.02 ± 0.05 | 2.16 | 91% |
+| Exposed | 1.09 | 0.85 | 0.49 | -0.60 ± 0.11 | 4.47 | 98% |
+| Concealed | 0.06 | 0.03 | 0.05 | -0.01 ± 0.02 | 0.98 | 100% |
+| Aggressive | 0.08 | 0.07 | 0.09 | +0.01 ± 0.04 | 0.84 | 82% |
+| Nomadic | 0.29 | 0.26 | 0.29 | 0.00 ± 0.06 | 3.74 | 88% |
+| Evacuating | 0.85 | 0.74 | 0.44 | -0.42 ± 0.10 | 4.41 | 98% |
+
+- `silentGlimpseTrust` was chosen on these worlds: 0.65 raised raids on concealed and aggressive players. On 96 fresh worlds each, 0.55 gave concealed 0.01 / 0.02 and aggressive 0.15 / 0.05.
+- Exposed and evacuating players are now raided clearly less often. Raising `silentGlimpseTrust` brings that back, at the price above.
+
 ## Test commands
 
 - `/crossednomad mark place <design> [finish]`: the block you look at is the bottom left corner
