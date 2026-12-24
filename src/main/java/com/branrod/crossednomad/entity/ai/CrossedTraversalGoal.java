@@ -351,6 +351,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private final Map<BlockPos, BlockState> taskTerrain = new HashMap<>();
 	private long taskExpiresAt;
 	private long nextTerrainPlanAt;
+	private long breachUnwillingUntil;
 	private long lastFreshProbeAt = Long.MIN_VALUE;
 	private int constructionStarts;
 	private boolean sourceProbeReserved;
@@ -4048,7 +4049,18 @@ public final class CrossedTraversalGoal extends Goal {
 			if (!recertifyPendingFrontWallSource(world, now)) { return; }
 			stopOwnedPath();
 				TraversalObjective work = this.pendingBreachObjective == null ? this.objective : this.pendingBreachObjective;
-				if (service().start(work, this.pendingAction, this::mutationPermitted)) {
+				boolean breaking = this.pendingAction.type() == ActionType.BREAK;
+				if (breaking && !this.breach.decidesToBreak(work, now < this.breachUnwillingUntil)) {
+					// Nothing is claimed or begun, and a player shifting a block does not make it ask again any sooner.
+					if (now >= this.breachUnwillingUntil) {
+						this.breachUnwillingUntil = now + PressureSettings.getTerrainReplanCooldownTicks();
+					}
+					cancelTerrainTask("breaker-not-yet-willing");
+					this.nextTerrainPlanAt = Math.max(this.nextTerrainPlanAt, this.breachUnwillingUntil);
+					return;
+				}
+				if (breaking ? this.breach.startDecided(work, this.pendingAction, this::mutationPermitted)
+						: service().start(work, this.pendingAction, this::mutationPermitted)) {
 					if (this.pendingAction.type() == ActionType.BREAK) { this.breachStarts++; }
 					else if (CrossedOpeningService.isOpening(this.pendingAction.type())) { this.openingStarts++; }
 					else { this.constructionStarts++; }

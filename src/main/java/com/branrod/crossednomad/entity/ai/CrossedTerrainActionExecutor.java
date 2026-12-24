@@ -202,6 +202,23 @@ final class CrossedTerrainActionExecutor {
 		return true;
 	}
 
+	/** An urgent break is never put off; otherwise a member still {@code waiting} after a refusal is not asked again. */
+	boolean decidesToBreak(TraversalObjective work, boolean waiting) {
+		return isUrgentTerrainBreak(work) || !waiting && !declinesToBreak();
+	}
+
+	/** Begins a break its owner already decided on, so {@link #tickBreak} does not ask a second time. */
+	boolean beginDecidedBreak(TraversalObjective objective, TerrainAction action,
+			java.util.function.BooleanSupplier permit) {
+		boolean begun = beginTask(objective, action, permit);
+		this.breakAttemptChecked = begun;
+		return begun;
+	}
+
+	private boolean declinesToBreak() {
+		return this.mob.getRandom().nextFloat() > this.mob.getEffectiveBlockBreakAttemptChance();
+	}
+
 	boolean beginWaterExitRoute(TraversalObjective objective, TerrainPlan route) {
 		if (this.mode != Mode.WATER_EXIT || objective == null || route == null
 				|| route.actions().isEmpty()
@@ -890,8 +907,10 @@ final class CrossedTerrainActionExecutor {
 		return dx * dx + dz * dz;
 	}
 
-	private boolean isUrgentTerrainBreak() {
-		LivingEntity target = this.objective == null ? null : this.objective.target();
+	private boolean isUrgentTerrainBreak() { return isUrgentTerrainBreak(this.objective); }
+
+	private boolean isUrgentTerrainBreak(TraversalObjective work) {
+		LivingEntity target = work == null ? null : work.target();
 		return target != null
 				&& (this.mob.squaredDistanceTo(target) <= 25.0D
 						|| this.mob.getVisibilityCache().canSee(target));
@@ -1336,9 +1355,7 @@ final class CrossedTerrainActionExecutor {
 				return;
 			}
 
-			if (!urgent
-					&& !this.breakAttemptChecked
-					&& this.mob.getRandom().nextFloat() > this.mob.getEffectiveBlockBreakAttemptChance()) {
+			if (!urgent && !this.breakAttemptChecked && declinesToBreak()) {
 				this.breakAttemptChecked = true;
 				this.nextPlanAt = Math.max(
 					this.nextPlanAt,

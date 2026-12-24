@@ -2,6 +2,7 @@ package com.branrod.crossednomad.gametest;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import net.minecraft.entity.ai.pathing.Path;
@@ -1346,6 +1347,57 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
     public void actualCrowdWorkerDoesNotInheritFollowerYield(TestContext c) { runCrowdNegative(c, "worker"); }
 
     /**
+     * A breaker that decides not to dig yet has begun nothing, and waits out the cooldown before deciding again. A
+     * player shifting a block used to wipe that wait, so the same breach was begun again every few ticks.
+     */
+    @GameTest(templateName = ARENA, batchId = "reluctant_breaker", tickLimit = 260, required = true)
+    public void aReluctantBreakerWaitsBeforeDecidingAgain(TestContext c) {
+        for (int x = 1; x <= 30; x++) for (int z = 1; z <= 13; z++) for (int y = 1; y <= 10; y++) {
+            c.setBlockState(new BlockPos(x, y, z), Blocks.BEDROCK);
+        }
+        for (int x = 3; x <= 28; x++) for (int y = 2; y <= 3; y++) c.setBlockState(new BlockPos(x, y, 6), Blocks.AIR);
+        BlockPos wall = c.getAbsolutePos(new BlockPos(9, 3, 6));
+        c.getWorld().setBlockState(wall, Blocks.STONE.getDefaultState());
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(c.getAbsolute(new Vec3d(20.5, 2, 6.5)), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        boolean[] willing = {false};
+        int[] asked = {0};
+        List<Long> decisions = new java.util.ArrayList<>();
+        NamedCrewCrossedEntity mob = new NamedCrewCrossedEntity(ModEntities.NAMED_CREW_CROSSED, c.getWorld()) {
+            @Override public float getBlockBreakAttemptChance() {
+                asked[0]++;
+                decisions.add(c.getTick());
+                return willing[0] ? 1.0F : -1.0F;
+            }
+        };
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(8.5, 2, 6.5)), -90, 0);
+        c.getWorld().spawnEntity(mob);
+        prepare(mob, player);
+        c.runAtEveryTick(() -> {
+            player.move(MovementType.SELF, new Vec3d(c.getTick() % 12 < 6 ? 0.15 : -0.15, -0.08, 0));
+            boolean open = c.getWorld().getBlockState(wall).isAir();
+            int starts = mob.getTraversalGoal().getBreachStarts();
+            if (!willing[0]) {
+                c.assertTrue(!open, "an unwilling breaker dug anyway");
+                // Three refusals are plenty to show whether each one threw the plan away.
+                willing[0] = asked[0] >= 3;
+            }
+            if (open) {
+                for (int i = 1; i < decisions.size(); i++) {
+                    c.assertTrue(decisions.get(i) - decisions.get(i - 1) >= PressureSettings.getTerrainReplanCooldownTicks(),
+                            "decided again without waiting: " + decisions);
+                }
+                c.assertTrue(willing[0] && starts == 1, "one breach was begun " + starts + " times: " + decisions);
+                mob.discard(); player.discard(); c.complete();
+            } else if (c.getTick() >= 250) {
+                c.throwGameTestException("never broke through: starts=" + starts + " asked=" + asked[0]);
+            }
+        });
+    }
+
+    /**
      * Obtain a genuine autonomous yield before intervening. The foreign controls
      * issue real vanilla navigation or MoveControl commands, never a forged
      * request revision or yield timer. The active-worker control observes
@@ -2554,13 +2606,17 @@ public final class NamedCrewW11LowerRingRecoveryGameTests implements FabricGameT
 
     private static NamedCrewCrossedEntity spawn(TestContext c, BlockPos pos, PlayerEntity player) {
         NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, pos);
+        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(pos.getX()+0.5, pos.getY(), pos.getZ()+0.5)), -90, 0);
+        prepare(mob, player);
+        return mob;
+    }
+
+    private static void prepare(NamedCrewCrossedEntity mob, PlayerEntity player) {
         GameTestEntityAccess.restoreDefaultGoals(mob);
         GameTestEntityAccess.clearTargetGoals(mob);
-        mob.refreshPositionAndAngles(c.getAbsolute(new Vec3d(pos.getX()+0.5, pos.getY(), pos.getZ()+0.5)), -90, 0);
         mob.setPersistent();
         mob.setOnGround(true);
         mob.refreshBuildBlockBudget();
         mob.setTarget(player);
-        return mob;
     }
 }
