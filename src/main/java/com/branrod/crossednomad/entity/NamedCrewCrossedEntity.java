@@ -77,6 +77,10 @@ public class NamedCrewCrossedEntity extends Crossed {
 
 	public void setBrute(boolean brute) {
 		this.dataTracker.set(BRUTE, brute);
+		if (brute) {
+			// The club is part of the right arm; vanilla makes one mob in twenty left-handed.
+			this.setLeftHanded(false);
+		}
 	}
 
 	@Override

@@ -15,6 +15,12 @@ public class NamedCrewRenderer extends CrossedEntityRenderer<NamedCrewCrossedEnt
 		this.brute = new BruteRenderer(context);
 	}
 
+	/** The dispatcher asks only the registered renderer, so the Brute's shadow has to be answered here. */
+	@Override
+	protected float getShadowRadius(NamedCrewCrossedEntity entity) {
+		return entity.isBrute() ? BruteRenderer.SHADOW_RADIUS * entity.getScaleFactor() : super.getShadowRadius(entity);
+	}
+
 	@Override
 	public void render(NamedCrewCrossedEntity entity, float yaw, float tickDelta, MatrixStack matrices,
 			VertexConsumerProvider vertexConsumers, int light) {

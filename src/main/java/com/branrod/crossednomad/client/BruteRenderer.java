@@ -18,9 +18,10 @@ import net.minecraft.util.Identifier;
 /** Draws the Brute. Worn armor is not drawn: vanilla armor pieces are far too small for this body. */
 class BruteRenderer extends MobEntityRenderer<NamedCrewCrossedEntity, BruteModel> {
 	private static final Identifier TEXTURE = Identifier.of(CrossedNomad.MOD_ID, "textures/entity/crossed_brute.png");
+	static final float SHADOW_RADIUS = 0.8F;
 
 	BruteRenderer(EntityRendererFactory.Context context) {
-		super(context, new BruteModel(context.getPart(BruteModel.LAYER)), 0.8F);
+		super(context, new BruteModel(context.getPart(BruteModel.LAYER)), SHADOW_RADIUS);
 		this.addFeature(new HeldItems(this, context.getHeldItemRenderer()));
 	}
 

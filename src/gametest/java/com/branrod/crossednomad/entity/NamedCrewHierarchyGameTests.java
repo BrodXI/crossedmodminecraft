@@ -102,9 +102,16 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 					&& crew.stream().skip(1).noneMatch(NamedCrewCrossedEntity::isBrute), "only the leader is the brute");
 			NbtCompound nbt = new NbtCompound();
 			brute.writeNbt(nbt);
+			nbt.putBoolean("LeftHanded", true);
 			NamedCrewCrossedEntity loaded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
 			loaded.readNbt(nbt);
 			context.assertTrue(loaded.isBrute(), "the brute must survive saving");
+			context.assertTrue(!loaded.isLeftHanded(), "a saved left-handed brute must swing the arm that holds the club");
+			NamedCrewCrossedEntity leftHanded = ModEntities.NAMED_CREW_CROSSED.create(context.getWorld());
+			leftHanded.setLeftHanded(true);
+			leftHanded.makeCrewLeader(java.util.UUID.randomUUID());
+			context.assertTrue(leftHanded.isBrute() && !leftHanded.isLeftHanded(), "a new brute must be right-handed");
+			leftHanded.discard();
 			loaded.discard();
 			NamedCrewCrossedEntity heir = NamedCrewCrossedEntity.promoteSuccessor(brute.getUuid(), crew.subList(1, 4));
 			context.assertTrue(heir != null && heir.isCrewLeader() && !heir.isBrute(), "a successor keeps its own body");
