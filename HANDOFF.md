@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - BRUTE MERGED WITH THE PURSUIT FIXES: 628/628, NOT INSTALLED
+
+`feature/brute-crew-leader` at `5ec0d53` is merged into `merge/parkour-swimming`.
+
+- **JUnit:** 723/723. **GameTests:** 628/628 on the merged code, run in six shards, three at a time.
+- **Fixed in `5ec0d53`:** the Brute drew the ordinary 0.5 shadow instead of its 0.8, because the dispatcher asks only the registered `NamedCrewRenderer`. About one Brute in twenty was left-handed and swung an empty arm; `setBrute(true)` now makes it right-handed, saved ones included.
+- **Evidence:** `onlyARareCrewLeaderIsTheBrute` fails without the hand fix. A scripted cloud client (software rendering) reported shadow 0.8 for the Brute and 0.5 for an ordinary leader, and its screenshot looked right. No automated test covers the shadow.
+- **By design:** worn armor protects the Brute but is not drawn.
+- **Not done:** hand play, multiplayer, a real GPU, install.
+
 ## 2026-12-24 - PURSUIT STANDSTILLS AND CROWD COST: 627/627, NOT YET PLAYED LIVE
 
 Branch `merge/parkour-swimming`, code at `3227c15`. Supersedes the counts, crowd-yield and crowd-measurement notes in the entry below.
@@ -34,6 +44,22 @@ Branch `merge/parkour-swimming`, code at `3227c15`. Supersedes the counts, crowd
 5. About 80 `isChunkLoaded(long)` terrain checks are still unreviewed.
 6. `preservesNativePursuitOnSameDryBank` failed once in a loaded, sharded run, then passed 12/12 alone and in both full runs since.
 7. Live play before any install.
+
+## 2026-12-23 - BRUTE CREW LEADER: 624/624, SEEN IN A CLOUD CLIENT, NOT INSTALLED
+
+Branch `feature/brute-crew-leader`, from `merge/parkour-swimming` at `8d696ab`. A rare Named crew is led by the Brute, a bulky body with its own model and texture.
+
+- **Rarity:** `namedCrews.bruteLeaderChance` (default `0.25`) of Named crews, rolled from the crew id in `BruteCrew`, so no random draw is added.
+- **State:** `NamedCrewCrossedEntity.isBrute()` is synced and saved. It survives a broken crew and never passes to a successor.
+- **Client:** `NamedCrewRenderer` hands Brutes to `BruteRenderer`/`BruteModel`. Vanilla joints are kept, so existing animations drive it. The club replaces melee weapons; worn armor is not drawn. Hitbox, stats and AI are unchanged.
+- **Source model:** `research/models/crossed_brute/crossed_brute.bbmodel`.
+- **Test command:** `/crossednomad crew spawn brute`.
+- **JUnit:** 723/723, code at `8e5bc8d` (Actions run 51482157817; the push build 51481274380 is also green).
+- **GameTests:** 624/624 in one unsharded, unfiltered run of the same workflow on `8e5bc8d`. All 56 annotated classes are registered (624 methods) and 624 ran. `onlyARareCrewLeaderIsTheBrute` passes, after failing without the feature. The intermittent `actualCrowdWorkerDoesNotInheritFollowerYield` passed this time; its cause is still unknown.
+- **Real client (cloud, Xvfb, software rendering, scripted, singleplayer):** looked right beside a normal leader, running, striking, swimming, with crossbow, shield and red banner, and with armor (not drawn). Still the Brute after leaving and rejoining; followers normal; after his death the successor kept its own body. No code change was needed.
+- **Cosmetic, left alone:** the raised club overlaps his nameplate from some angles.
+- **Not done:** hand play, a second client or dedicated server, shader packs or a real GPU, a naturally spawned Brute crew, install.
+- **User rule:** do not run test suites or game clients on the user's PC; use GitHub or a cloud session.
 
 ## 2026-12-23 - PARKOUR + SWIMMING MERGE: 623/623, NOT YET PLAYED LIVE
 
