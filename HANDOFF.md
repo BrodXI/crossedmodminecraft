@@ -1,6 +1,6 @@
 # Crossed Nomad - Claude Handoff
 
-## 2026-12-23 - BRUTE CREW LEADER: CODED, GAMETESTS NOT FINISHED, NOT SEEN IN GAME
+## 2026-12-23 - BRUTE CREW LEADER: 624/624, SEEN IN A CLOUD CLIENT, NOT INSTALLED
 
 Branch `feature/brute-crew-leader`, from `merge/parkour-swimming` at `8d696ab`. A rare Named crew is led by the Brute, a bulky body with its own model and texture.
 
@@ -9,8 +9,11 @@ Branch `feature/brute-crew-leader`, from `merge/parkour-swimming` at `8d696ab`. 
 - **Client:** `NamedCrewRenderer` hands Brutes to `BruteRenderer`/`BruteModel`. Vanilla joints are kept, so existing animations drive it. The club replaces melee weapons; worn armor is not drawn. Hitbox, stats and AI are unchanged.
 - **Source model:** `research/models/crossed_brute/crossed_brute.bbmodel`.
 - **Test command:** `/crossednomad crew spawn brute`.
-- **JUnit:** full `test` task passed locally. **GameTests:** a full run was stopped partway at the user's request with no failures logged. `onlyARareCrewLeaderIsTheBrute` failed as intended without the feature; its pass is NOT confirmed.
-- **Not done:** full GameTests, live-client look, multiplayer, install.
+- **JUnit:** 723/723, code at `8e5bc8d` (Actions run 51482157817; the push build 51481274380 is also green).
+- **GameTests:** 624/624 in one unsharded, unfiltered run of the same workflow on `8e5bc8d`. All 56 annotated classes are registered (624 methods) and 624 ran. `onlyARareCrewLeaderIsTheBrute` passes, after failing without the feature. The intermittent `actualCrowdWorkerDoesNotInheritFollowerYield` passed this time; its cause is still unknown.
+- **Real client (cloud, Xvfb, software rendering, scripted, singleplayer):** looked right beside a normal leader, running, striking, swimming, with crossbow, shield and red banner, and with armor (not drawn). Still the Brute after leaving and rejoining; followers normal; after his death the successor kept its own body. No code change was needed.
+- **Cosmetic, left alone:** the raised club overlaps his nameplate from some angles.
+- **Not done:** hand play, a second client or dedicated server, shader packs or a real GPU, a naturally spawned Brute crew, install.
 - **User rule:** do not run test suites or game clients on the user's PC; use GitHub or a cloud session.
 
 ## 2026-12-23 - PARKOUR + SWIMMING MERGE: 623/623, NOT YET PLAYED LIVE
