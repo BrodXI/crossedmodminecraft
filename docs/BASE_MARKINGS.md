@@ -1,6 +1,6 @@
 # Base markings
 
-Art and rules: `research/models/base_markings/README.md`. Phases 1 (marks, stakes, drops) and 2 (warnings, marking visits, raids) are built. Phase 3 (crew signatures, takeover) is not.
+Art and rules: `research/models/base_markings/README.md`. Built: marks, stakes and drops; signs of being watched; warnings and raids; crew signatures. Not built: the takeover rule.
 
 ## How it works
 
@@ -38,7 +38,7 @@ Scattered and Pack never raid here, because they cannot remember a base, so thei
 2. Each night one to three of them go to the base (`MARK`), avoid fights unless hit, leave marks and return.
 3. The raid sets out at dusk on the night after the last visit.
 
-- **Visits escalate:** one hand, face or slash; then crosses with scratches or boot prints; last the ring and a hand, sometimes a stake with the survivor's own head (15% Hunter, 40% Named, needs `doMobGriefing`).
+- **Visits escalate:** a cross with a hand or a face; then crosses with scratches or boot prints; last the ring and a hand, sometimes a stake with the survivor's own head (15% Hunter, 40% Named, needs `doMobGriefing`). Every visit shows a cross in fresh blood. A named crew with its own sign adds it on the second visit.
 - **Where:** outside walls first, then logs and rock, then the ground. `MarkingPlan` never picks an indoor face.
 - **Near a player** somebody walks up and makes each mark by hand (`MarkingVisits` only names the place to stand; `CrossedTraversalGoal` moves them).
 - **With nobody there, or a night slept away,** the visit is a record. Its marks are painted once the place is loaded and out of every player's sight.
@@ -50,10 +50,42 @@ Scattered and Pack never raid here, because they cannot remember a base, so thei
 
 Balance, 24 seeds of 100 modelled days, raids launched per seed with warnings on / off: concealed 0 / 0, ordinary 0.29 / 0.25, aggressive 0.08 / 0.08, exposed 1.25 / 1.29.
 
+## Signs of being watched
+
+Whoever knows a base may keep an eye on it without meaning to attack. `PopulationEngine.considerWatching` starts it, `PopulationWatch` holds it, `STALK` is the errand.
+
+| | Watching | Raid warning |
+| --- | --- | --- |
+| Colour | Old, brown blood and carvings | Fresh, red blood |
+| Painted cross | Never | On every visit |
+| Pace | One visit every few days | Three nights in a row |
+| Followed by | Nothing | A raid on the next night |
+
+| Level | Reached after | Signs |
+| --- | --- | --- |
+| 1 | the discovery | One trace, on a tree or rock if there is one: boots, a scratch or a hand. Each crew has its habit |
+| 2 | one visit that found people home | Beside a window or the door: the crew's sign, a face on the glass, or a dragged hand |
+| 3 | two | Tally strokes counting nights, and a face or hand |
+| 4 | three | A plan of the house or a count of the people in it, with the crew's sign or more strokes |
+
+- **Who:** a Hunter or Named leader who was told of a base or saw it. 90% of Hunters and every Named leader start a watch, once per discovery.
+- **A real walk:** one scout leaves the group, arrives at night, makes the sign by hand if a player is near, looks at the house for a while and walks back. With a player within 10 blocks and a clear view of them, they leave at once. A lone survivor of a group goes in person.
+- **The report has to arrive.** A sign only becomes bolder once a scout is back and says that people live there. Two lost scouts, two empty visits, six visits or 45 days end the watch. So does the death of the one who knew.
+- **Rest:** a crew waits about 4 days between visits. A base gets no sign from anybody within 3 days of its last mark, and each sign it has had adds a third to that. Nobody watches while a raid or warning is on.
+- **Never a cause of raids:** a scout learns nothing that a leader judges an attack by, and marks are never read by anything.
+- **Moving away works:** the watch stays with the old place, finds it empty twice and ends.
+- **Signatures:** hounds, crows, watchers, serpents, reapers, butchers, knives and fangs. The other eight crew names have no approved sign and leave none.
+- Settings: `watching` in the config file.
+
+### Measured
+
+The final paired simulations are still running; results follow.
+
 ## Test commands
 
 - `/crossednomad mark place <design> [finish]`: the block you look at is the bottom left corner
 - `/crossednomad mark stake [fresh|old] [player]`
 - `/crossednomad mark clear [radius]`
 - `/crossednomad mark visit <1-4>`: every mark of one visit around you at once; 4 is what a raid on an empty house leaves
+- `/crossednomad mark watch <1-4>`: the signs of one level of being watched, by a random crew
 - `/crossednomad raid warn`: the nearest organized group camps, marks this place at night and then attacks
