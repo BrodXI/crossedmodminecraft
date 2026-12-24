@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.WeakHashMap;
 
 import com.branrod.crossednomad.entity.Crossed;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
@@ -94,7 +94,7 @@ final class CrossedVillageDisruptionService {
 				&& world.breakBlock(this.target, false, this.mob, 512);
 		if (broken) {
 			world.syncWorldEvent(null, BLOCK_BREAK_WORLD_EVENT, this.target, Block.getRawIdFromState(state));
-			DisturbanceManager.recordCrossedBlockBreak(world, this.target, state);
+			ActivitySignManager.recordCrossedBlockBreak(world, this.target, state);
 			recordSuccessfulCompletion(this.mob, this.target, world.getTime());
 		}
 		cancel();

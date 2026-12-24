@@ -1,0 +1,1326 @@
+package com.branrod.crossednomad.population;
+
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Supplier;
+import java.util.random.RandomGenerator;
+
+import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.population.PopulationState.Metric;
+import com.branrod.crossednomad.population.PopulationState.Region;
+import com.branrod.crossednomad.population.PopulationVillage.State;
+
+/**
+ * The living world itself: who exists, where they go, what they know and what they decide. It never touches Minecraft's
+ * world, so the 100-day balance simulations run exactly the code the game runs.
+ *
+ * <p>There is no score that rises with player activity. A raid starts only in {@link #considerIntelligence}, from a
+ * memory held by that group's own leader.</p>
+ */
+public final class PopulationEngine {
+	public static final int REGION_SIZE = 512;
+	public static final long DAY = MemoryRules.DAY;
+	private static final int SEED_REGIONS = 2;
+	private static final int ACTIVE_REGIONS = 3;
+	private static final long REGION_INTERVAL = 1200L;
+	private static final long VILLAGE_INTERVAL = 600L;
+	private static final double MEETING_DISTANCE = 72.0D;
+	private static final double ARRIVAL_DISTANCE = 20.0D;
+	private static final int MAX_GROUP = 50;
+	private static final int MAX_CREW = 18;
+	private static final int MAX_REMAINS = 256;
+	private static final long REMAINS_LIFETIME = 4L * DAY;
+
+	private final PopulationState state;
+	private final Supplier<CrossedNomadConfig> config;
+	private final PopulationWorld world;
+	private final RandomGenerator random;
+	private Listener listener = new Listener() { };
+	private long nextRegionPass;
+	private long nextVillagePass;
+	private int cursor;
+
+	/** Things the live side wants to hear about. */
+	public interface Listener {
+		default void raidStarted(PopulationRaid raid, PopulationGroup group) { }
+		default void raidFinished(PopulationRaid raid, PopulationRaid.Outcome outcome) { }
+		default void villageChanged(PopulationVillage village, State previous) { }
+	}
+
+	public PopulationEngine(PopulationState state, Supplier<CrossedNomadConfig> config, PopulationWorld world, RandomGenerator random) {
+		this.state = state;
+		this.config = config;
+		this.world = world;
+		this.random = random;
+	}
+
+	public PopulationState state() { return this.state; }
+	public void setListener(Listener listener) { this.listener = listener; }
+	private CrossedNomadConfig.Population settings() { return this.config.get().population; }
+	private long now() { return this.state.clock; }
+
+	// ---------------------------------------------------------------- time
+
+	public void step(long elapsed) {
+		this.state.clock += elapsed;
+		if (now() >= this.nextRegionPass) {
+			this.nextRegionPass = now() + REGION_INTERVAL;
+			updateRegions();
+			this.state.remains.removeIf(site -> now() - site.at() > REMAINS_LIFETIME);
+		}
+		updateGroups();
+		if (now() >= this.nextVillagePass) {
+			this.nextVillagePass = now() + VILLAGE_INTERVAL;
+			for (PopulationVillage village : new ArrayList<>(this.state.villages.values())) { updateVillage(village); }
+		}
+		this.state.markDirty();
+	}
+
+	/** Physical groups and groups near players every step; everyone else takes turns. */
+	private void updateGroups() {
+		List<PopulationGroup> all = new ArrayList<>(this.state.groups.values());
+		int budget = settings().groupUpdatesPerStep;
+		for (PopulationGroup group : all) {
+			if (group.physical() || group.raidId != null || nearestSurvivorSquared(group.x, group.z) < 384.0D * 384.0D) {
+				update(group);
+			}
+		}
+		for (int i = 0; i < Math.min(budget, all.size()); i++) {
+			this.cursor = (this.cursor + 1) % all.size();
+			PopulationGroup group = all.get(this.cursor);
+			if (group.lastUpdate < now()) { update(group); }
+		}
+	}
+
+	private void update(PopulationGroup group) {
+		if (this.state.groups.get(group.id()) != group) { return; }
+		long elapsed = Math.min(DAY, now() - group.lastUpdate);
+		if (elapsed <= 0L) { return; }
+		group.lastUpdate = now();
+		for (PopulationMember member : group.members()) {
+			member.forgetExpired(now());
+			// Lesser Crossed that have been out of sight for days are ordinary again; keep only what matters.
+			if (!member.physical() && member.saved() != null && !MemoryRules.canCommunicate(member.tier())
+					&& now() - member.foldedAt() > 3L * DAY) {
+				member.dropSaved();
+			}
+		}
+		boolean arrived = travel(group, elapsed);
+		if (!group.physical()) { shareWithin(group, elapsed); }
+		noticeSurroundings(group, elapsed);
+		if (this.state.groups.get(group.id()) != group) { return; }
+		act(group, arrived, elapsed);
+		if (this.state.groups.get(group.id()) == group && !group.physical() && now() >= group.nextSocialAt) {
+			group.nextSocialAt = now() + 2400L + this.random.nextInt(2400);
+			socialise(group);
+		}
+	}
+
+	// ---------------------------------------------------------------- regions
+
+	private double nearestSurvivorSquared(double x, double z) {
+		double best = Double.MAX_VALUE;
+		for (PopulationWorld.Survivor survivor : this.world.survivors()) {
+			double dx = survivor.x() - x;
+			double dz = survivor.z() - z;
+			best = Math.min(best, dx * dx + dz * dz);
+		}
+		return best;
+	}
+
+	private void updateRegions() {
+		CrossedNomadConfig.Population settings = settings();
+		List<Long> active = new ArrayList<>();
+		for (PopulationWorld.Survivor survivor : this.world.survivors()) {
+			int rx = (int) Math.floor(survivor.x() / REGION_SIZE);
+			int rz = (int) Math.floor(survivor.z() / REGION_SIZE);
+			for (int dx = -ACTIVE_REGIONS; dx <= ACTIVE_REGIONS; dx++) {
+				for (int dz = -ACTIVE_REGIONS; dz <= ACTIVE_REGIONS; dz++) {
+					long key = PopulationState.regionKey(rx + dx, rz + dz);
+					if (Math.abs(dx) <= SEED_REGIONS && Math.abs(dz) <= SEED_REGIONS && !this.state.regions.containsKey(key)) {
+						seedRegion(key, settings);
+					}
+					if (!active.contains(key) && this.state.regions.containsKey(key)) { active.add(key); }
+				}
+			}
+		}
+		for (long key : active) {
+			Region region = this.state.regions.get(key);
+			double days = Math.min(5.0D, (now() - region.updatedAt) / (double) DAY);
+			region.updatedAt = now();
+			region.recentLosses *= Math.pow(0.5D, days / settings.lossMemoryDays);
+			replenish(key, region, days, settings);
+		}
+	}
+
+	private double landQuality(long key) {
+		int baseX = PopulationState.regionX(key) * REGION_SIZE;
+		int baseZ = PopulationState.regionZ(key) * REGION_SIZE;
+		double sum = 0.0D;
+		for (int i = 0; i < 4; i++) {
+			for (int j = 0; j < 4; j++) { sum += this.world.suitability(baseX + 64 + i * 128, baseZ + 64 + j * 128); }
+		}
+		return sum / 16.0D;
+	}
+
+	private void seedRegion(long key, CrossedNomadConfig.Population settings) {
+		Region region = new Region();
+		region.capacity = settings.groupsPerRegion * landQuality(key);
+		region.updatedAt = now();
+		this.state.regions.put(key, region);
+		double target = region.capacity * (0.6D + this.random.nextDouble() * 0.8D);
+		int count = (int) target + (this.random.nextDouble() < target - Math.floor(target) ? 1 : 0);
+		for (int i = 0; i < count; i++) { place(key, settings.minStartDistance, settings); }
+	}
+
+	private PopulationGroup place(long key, int minimumPlayerDistance, CrossedNomadConfig.Population settings) {
+		if (this.state.population() >= settings.maxPopulation) { return null; }
+		for (int attempt = 0; attempt < 12; attempt++) {
+			int x = PopulationState.regionX(key) * REGION_SIZE + this.random.nextInt(REGION_SIZE);
+			int z = PopulationState.regionZ(key) * REGION_SIZE + this.random.nextInt(REGION_SIZE);
+			if (this.world.suitability(x, z) <= 0.0D || this.world.ticking(x, z)
+					|| nearestSurvivorSquared(x, z) < (double) minimumPlayerDistance * minimumPlayerDistance
+					|| peacefulVillageNear(x, z, 96) != null) {
+				continue;
+			}
+			PopulationSeeder.SizeClass size = PopulationSeeder.rollSize(settings, this.random);
+			// Mountains, badlands and riverbanks do not feed a horde.
+			if (this.world.suitability(x, z) < 0.55D && size.max > 9 && size != PopulationSeeder.SizeClass.CREW) { size = PopulationSeeder.SizeClass.PACK; }
+			PopulationGroup group = PopulationSeeder.create(size, x, z, now(), settings, this.random);
+			// Nobody starts life at the same moment of the same errand.
+			group.nextSocialAt = now() + this.random.nextInt(4800);
+			chooseRoutine(group);
+			this.state.add(group);
+			return group;
+		}
+		return null;
+	}
+
+	/** Roaming Crossed in a region, measured in average-sized groups so that merging or splitting never looks like loss. */
+	private double crowding(long key) {
+		int heads = 0;
+		for (PopulationGroup group : this.state.groups.values()) {
+			if (group.homeVillage == null && PopulationState.regionAt(group.x, group.z) == key) { heads += group.size(); }
+		}
+		return heads / PopulationSeeder.averageSize(settings());
+	}
+
+	private void replenish(long key, Region region, double days, CrossedNomadConfig.Population settings) {
+		double count = crowding(key);
+		// Newcomers fill a neighbourhood that is short of people, not one region whose group is out for a walk.
+		double nearbyCapacity = 0.0D;
+		double nearbyCount = 0.0D;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				long near = PopulationState.regionKey(PopulationState.regionX(key) + dx, PopulationState.regionZ(key) + dz);
+				Region neighbour = this.state.regions.get(near);
+				if (neighbour != null) {
+					nearbyCapacity += neighbour.capacity;
+					nearbyCount += crowding(near);
+				}
+			}
+		}
+		if (count < region.capacity && nearbyCount < nearbyCapacity) {
+			double centreX = (PopulationState.regionX(key) + 0.5D) * REGION_SIZE;
+			double centreZ = (PopulationState.regionZ(key) + 0.5D) * REGION_SIZE;
+			double chance = settings.replenishPerDay * days * (region.capacity - count) * Math.exp(-region.recentLosses / 9.0D);
+			if (nearestSurvivorSquared(centreX, centreZ) >= (double) settings.replenishMinDistance * settings.replenishMinDistance
+					&& this.random.nextDouble() < chance && place(key, settings.replenishMinDistance, settings) != null) {
+				this.state.count(Metric.REPLENISHED);
+			}
+		} else if (count > region.capacity * 1.6D + 1.0D && nearbyCount > nearbyCapacity * 1.1D && this.random.nextDouble() < 0.5D * days) {
+			// Overcrowded land starves its weakest band.
+			PopulationGroup weakest = null;
+			for (PopulationGroup group : this.state.groups.values()) {
+				if (group.homeVillage == null && !group.crew && !group.physical() && group.raidId == null
+						&& PopulationState.regionAt(group.x, group.z) == key
+						&& (weakest == null || group.size() < weakest.size())) {
+					weakest = group;
+				}
+			}
+			if (weakest != null) { this.state.removeMember(weakest, weakest.members().get(weakest.size() - 1)); }
+		}
+	}
+
+	private double lossesAt(double x, double z) {
+		Region region = this.state.regions.get(PopulationState.regionAt(x, z));
+		if (region == null) { return 0.0D; }
+		return region.recentLosses * Math.pow(0.5D, (now() - region.updatedAt) / (double) DAY / settings().lossMemoryDays);
+	}
+
+	// ---------------------------------------------------------------- movement
+
+	/** Moves a simulated group along its errand and reports arrival. Physical groups are moved by their own legs. */
+	private boolean travel(PopulationGroup group, long elapsed) {
+		if (!group.objective.travels()) { return false; }
+		double dx = group.targetX - group.x;
+		double dz = group.targetZ - group.z;
+		double distance = Math.sqrt(dx * dx + dz * dz);
+		if (distance <= ARRIVAL_DISTANCE) { return true; }
+		if (group.physical() || this.world.ticking(group.x, group.z)) { return false; }
+		double pace = group.objective == GroupObjective.RAID || group.objective == GroupObjective.REPORT ? 1.7D : 1.0D;
+		double reach = Math.min(distance, settings().travelSpeed * pace * elapsed);
+		for (double walked = 0.0D; walked < reach; ) {
+			double stride = Math.min(24.0D, reach - walked);
+			double nextX = group.x + dx / distance * stride;
+			double nextZ = group.z + dz / distance * stride;
+			if (this.world.ticking(nextX, nextZ)) {
+				// The edge of somebody's loaded world. From here they walk in for real.
+				return false;
+			}
+			if (this.world.suitability((int) nextX, (int) nextZ) <= 0.0D) {
+				// Water ahead: narrow water is crossed, open sea ends the errand.
+				double beyondX = group.x + dx / distance * 96.0D;
+				double beyondZ = group.z + dz / distance * 96.0D;
+				if (this.world.suitability((int) beyondX, (int) beyondZ) <= 0.0D && distance > 96.0D) {
+					giveUpErrand(group);
+					return false;
+				}
+			}
+			group.x = nextX;
+			group.z = nextZ;
+			walked += stride;
+		}
+		return distance - reach <= ARRIVAL_DISTANCE;
+	}
+
+	/** The way is blocked for good. */
+	void giveUpErrand(PopulationGroup group) {
+		if (group.raidId != null) {
+			finishRaid(group.raidId, PopulationRaid.Outcome.ABORTED);
+			return;
+		}
+		group.assign(GroupObjective.REST, group.x, group.z, now() + 1000L);
+	}
+
+	/** Called by the live side: where the physical part of a group really is. */
+	public void setPhysicalPosition(PopulationGroup group, double x, double z) {
+		group.x = x;
+		group.z = z;
+	}
+
+	// ---------------------------------------------------------------- noticing and talking
+
+	private void noticeSurroundings(PopulationGroup group, long elapsed) {
+		PopulationMember leader = group.leader();
+		if (leader == null) {
+			this.state.groups.remove(group.id());
+			return;
+		}
+		for (PopulationState.Remains site : this.state.remains) {
+			if (group.distanceSquared(site.x(), site.z()) <= 32.0D * 32.0D) {
+				rememberDanger(leader, site.x(), site.y(), site.z(), site.at(), Math.min(6, site.count()));
+			}
+		}
+		if (leader.tier() != CrossedArchetype.SCATTERED) {
+			for (PopulationVillage village : this.state.villages.values()) {
+				if (village.state.inhabited() && village.distanceSquared(group.x, group.z) <= 144.0D * 144.0D
+						&& this.random.nextDouble() < elapsed / 6000.0D) {
+					leader.learn(new PopulationMemory(village.id(), PopulationMemory.Kind.VILLAGE, leader.id(), null,
+							village.x(), village.y(), village.z(), now(), 0, 1.0F, 0), now());
+				}
+			}
+		}
+	}
+
+	private void rememberDanger(PopulationMember member, int x, int y, int z, long at, float weight) {
+		PopulationMemory fresh = new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.DANGER,
+				member.id(), null, x, y, z, at, 0, weight, 0);
+		PopulationMemory known = member.findSimilar(fresh);
+		if (known == null) {
+			member.learn(fresh, now());
+		} else if (known.observedAt() < at) {
+			known.refresh(x, y, z, at);
+			known.addWeight(weight);
+		}
+	}
+
+	private void shareWithin(PopulationGroup group, long elapsed) {
+		if (this.random.nextDouble() >= elapsed / 4000.0D) { return; }
+		PopulationMember leader = group.leader();
+		for (PopulationMember speaker : group.members()) {
+			if (speaker == leader || !MemoryRules.canCommunicate(speaker.tier())) { continue; }
+			tell(speaker, leader);
+		}
+	}
+
+	/**
+	 * One Crossed tells another everything it can put into words. Returns how many things were new. Only Hunters and
+	 * Named can tell, only first- or second-hand knowledge travels, and the listener keeps the original sighting time.
+	 */
+	public int tell(PopulationMember speaker, PopulationMember listener) {
+		return tell(speaker, listener, true);
+	}
+
+	private int tell(PopulationMember speaker, PopulationMember listener, boolean shareTargets) {
+		if (speaker == null || listener == null || speaker == listener || !MemoryRules.canCommunicate(speaker.tier())) { return 0; }
+		int told = 0;
+		for (PopulationMemory memory : new ArrayList<>(speaker.memories())) {
+			if (memory.hops() >= 3 || memory.kind() == PopulationMemory.Kind.BASE && !shareTargets) { continue; }
+			PopulationMemory known = listener.findSimilar(memory);
+			if (known != null && known.observedAt() >= memory.observedAt()) { continue; }
+			int error = memory.kind() == PopulationMemory.Kind.VILLAGE ? 0 : MemoryRules.retellingError(speaker.tier());
+			PopulationMemory retold = memory.retold(this.random.nextInt(error * 2 + 1) - error, this.random.nextInt(error * 2 + 1) - error);
+			if (listener.learn(retold, now()) == retold) {
+				told++;
+				this.state.count(Metric.DISCOVERIES_TOLD);
+			}
+		}
+		return told;
+	}
+
+	/** Everyone in {@code from} who can talk tells {@code to}'s leader. */
+	private int exchange(PopulationGroup from, PopulationGroup to) {
+		// A band that could take a place itself seldom gives it away to strangers.
+		boolean shareTargets = from.objective == GroupObjective.REPORT || to.id().equals(from.parent)
+				|| this.random.nextDouble() < (from.size() < this.config.get().raids.minRaidMembers ? 0.7D : 0.2D);
+		int told = 0;
+		for (PopulationMember speaker : from.members()) { told += tell(speaker, to.leader(), shareTargets); }
+		return told;
+	}
+
+	private void socialise(PopulationGroup group) {
+		PopulationGroup met = null;
+		double nearest = MEETING_DISTANCE * MEETING_DISTANCE;
+		for (PopulationGroup other : this.state.groups.values()) {
+			if (other != group && !other.physical() && other.distanceSquared(group.x, group.z) < nearest) {
+				met = other;
+				nearest = other.distanceSquared(group.x, group.z);
+			}
+		}
+		if (met != null) { meet(group, met); }
+	}
+
+	/** Two simulated groups cross paths. */
+	void meet(PopulationGroup group, PopulationGroup other) {
+		exchange(group, other);
+		exchange(other, group);
+		if (group.id().equals(other.parent)) { PopulationGroup swap = group; group = other; other = swap; }
+		if (other.id().equals(group.parent)) {
+			absorb(other, group);
+			return;
+		}
+		if (group.raidId != null || other.raidId != null || group.parent != null || other.parent != null
+				|| group.homeVillage != null && other.homeVillage != null) {
+			return;
+		}
+		PopulationGroup stronger = rank(group) >= rank(other) ? group : other;
+		PopulationGroup weaker = stronger == group ? other : group;
+		if (weaker.crew || weaker.homeVillage != null) { return; }
+		int combined = stronger.size() + weaker.size();
+		double chance;
+		if (stronger.crew || stronger.intelligent()) {
+			boolean recruiting = stronger.objective == GroupObjective.RECRUIT;
+			chance = combined > (stronger.crew ? MAX_CREW : 24) ? 0.0D : recruiting ? 0.75D : 0.03D;
+		} else {
+			chance = combined <= 4 ? 0.06D : combined <= 9 ? 0.03D : combined <= 20 ? 0.008D : combined <= MAX_GROUP ? 0.004D : 0.0D;
+		}
+		if (this.random.nextDouble() < chance) {
+			absorb(stronger, weaker);
+			if (stronger.objective == GroupObjective.RECRUIT) {
+				stronger.nextIntelAt = now();
+				stronger.assign(GroupObjective.REGROUP, stronger.x, stronger.z, now() + 1000L);
+			}
+		}
+	}
+
+	private static double rank(PopulationGroup group) {
+		return group.highestTier().ordinal() * 100.0D + (group.crew ? 1000.0D : 0.0D) + group.strength();
+	}
+
+	private void absorb(PopulationGroup into, PopulationGroup from) {
+		PopulationMember leader = into.leader();
+		for (PopulationMember member : new ArrayList<>(from.members())) {
+			tell(member, leader);
+			this.state.moveMember(from, into, member);
+		}
+		this.state.groups.remove(from.id());
+	}
+
+	private PopulationGroup detach(PopulationGroup group, List<PopulationMember> leaving) {
+		PopulationGroup band = new PopulationGroup(PopulationSeeder.uuid(this.random), group.x, group.z, now());
+		band.nextSocialAt = now() + 2400L + this.random.nextInt(2400);
+		this.state.groups.put(band.id(), band);
+		for (PopulationMember member : leaving) { this.state.moveMember(group, band, member); }
+		band.leader();
+		return band;
+	}
+
+	// ---------------------------------------------------------------- deciding
+
+	private void act(PopulationGroup group, boolean arrived, long elapsed) {
+		if (group.objective == GroupObjective.RAID) {
+			actRaid(group, arrived);
+			return;
+		}
+		if (group.objective == GroupObjective.INVADE_VILLAGE && arrived) {
+			invadeOffscreen(group, elapsed);
+			return;
+		}
+		if (arrived && group.arrivedAt < 0L) {
+			group.arrivedAt = now();
+			arrive(group);
+			return;
+		}
+		if (arrived && group.objective == GroupObjective.REPORT && deliverReport(group)) { return; }
+		if (now() >= group.nextIntelAt && considerIntelligence(group)) { return; }
+		if (now() >= group.objectiveUntil) {
+			if (group.physical() && group.arrivedAt >= 0L && group.lastEncounterAt < group.arrivedAt
+					&& (group.objective == GroupObjective.INVESTIGATE || group.objective == GroupObjective.SCOUT)) {
+				foundNobody(group);
+				if (group.objective == GroupObjective.REPORT) { return; }
+			}
+			splitIfUnwieldy(group, Math.max(elapsed, 1000L));
+			chooseRoutine(group);
+		}
+	}
+
+	private void arrive(PopulationGroup group) {
+		switch (group.objective) {
+			case INVESTIGATE, SCOUT -> {
+				// If a survivor were here this place would be loaded and the group physical. They look around and find it empty.
+				if (!group.physical()) { foundNobody(group); }
+				group.objectiveUntil = now() + 1200L + this.random.nextInt(1200);
+			}
+			case RECRUIT -> {
+				group.nextSocialAt = now();
+				group.objectiveUntil = now() + 6000L;
+			}
+			// The others may be out. A messenger waits at their camp for a day.
+			case REPORT -> group.objectiveUntil = now() + DAY;
+			case OCCUPY, RELOCATE, MIGRATE -> {
+				settle(group);
+				group.objectiveUntil = now() + Math.round((0.5D + this.random.nextDouble() * 1.5D) * DAY);
+			}
+			case RETREAT -> group.assign(GroupObjective.REGROUP, group.x, group.z,
+					Math.max(now() + 2000L, Math.min(group.recoveringUntil, now() + DAY)));
+			default -> group.objectiveUntil = now() + 400L + this.random.nextInt(2400);
+		}
+	}
+
+	private boolean deliverReport(PopulationGroup group) {
+		if (group.physical()) { return false; }
+		for (PopulationGroup other : this.state.groups.values()) {
+			if (other != group && !other.physical() && other.intelligent() && other.raidId == null
+					&& (other.id().equals(group.parent) || other.size() >= this.config.get().raids.minRaidMembers)
+					&& other.distanceSquared(group.x, group.z) < 100.0D * 100.0D) {
+				if (exchange(group, other) > 0) { this.state.count(Metric.REPORTS_DELIVERED); }
+				other.nextIntelAt = Math.min(other.nextIntelAt, now() + 3000L);
+				meet(other, group);
+				if (this.state.groups.get(group.id()) == group) { chooseRoutine(group); }
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Looked where a survivor was supposed to be, saw nothing: that lead is worth much less now. */
+	private void foundNobody(PopulationGroup group) {
+		UUID discovery = group.subjectDiscovery;
+		for (PopulationMember member : group.members()) {
+			member.memories().removeIf(memory -> memory.kind() == PopulationMemory.Kind.SURVIVOR
+					&& memory.distanceSquared(group.x, group.z) < 96.0D * 96.0D
+					|| memory.discovery().equals(discovery) && this.random.nextDouble() < 0.6D);
+		}
+		PopulationGroup parent = this.state.group(group.parent);
+		if (parent != null) { returnTo(group, parent); }
+	}
+
+	private void returnTo(PopulationGroup scout, PopulationGroup parent) {
+		scout.assign(GroupObjective.REPORT, parent.territoryX, parent.territoryZ, now() + 2L * DAY);
+	}
+
+	private void settle(PopulationGroup group) {
+		group.territoryX = group.x;
+		group.territoryZ = group.z;
+		for (PopulationVillage village : this.state.villages.values()) {
+			if (village.state == State.OVERRUN && village.contains(group.x, group.z, 24)
+					&& (group.objective == GroupObjective.OCCUPY || village.id().equals(group.homeVillage))) {
+				group.homeVillage = village.id();
+				return;
+			}
+			if (village.state == State.CLEARED && village.contains(group.x, group.z, 24) && !this.world.ticking(village.x(), village.z())
+					&& nearestSurvivorSquared(village.x(), village.z()) > 256.0D * 256.0D) {
+				group.homeVillage = village.id();
+				village.lastCrossedSeen = now();
+				change(village, State.OVERRUN);
+				return;
+			}
+		}
+		group.homeVillage = null;
+	}
+
+	/**
+	 * The only place a raid can begin. The leader reviews what it personally knows; no other group's knowledge, no player
+	 * position and no elapsed-time rule takes part.
+	 */
+	private boolean considerIntelligence(PopulationGroup group) {
+		group.nextIntelAt = now() + 5000L + this.random.nextInt(9000);
+		if (now() < group.recoveringUntil || group.objective == GroupObjective.RETREAT
+				|| group.objective == GroupObjective.SCOUT || group.objective == GroupObjective.REPORT) {
+			return false;
+		}
+		PopulationMember leader = group.leader();
+		if (leader == null) { return false; }
+		CrossedNomadConfig.Raids raids = this.config.get().raids;
+		PopulationMemory base = best(leader, PopulationMemory.Kind.BASE);
+		if (base != null && MemoryRules.canCommunicate(leader.tier()) && raids.raidsEnabled && raids.raidBaseTargetingEnabled) {
+			if (group.size() < raids.minRaidMembers && !group.crew) { return report(group); }
+			double distance = Math.sqrt(base.distanceSquared(group.x, group.z));
+			double danger = 0.0D;
+			for (PopulationMemory memory : leader.memories()) {
+				if (memory.kind() == PopulationMemory.Kind.DANGER && memory.distanceSquared(base.x(), base.z()) < 128.0D * 128.0D) {
+					danger += memory.weight() * MemoryRules.confidence(memory, now());
+				}
+			}
+			PopulationMember scout = spareScout(group);
+			RaidJudgement judgement = RaidJudgement.judge(base, now(), group.strength(), group.size(), distance, danger,
+					group.aggression(), group.scoutAttempts, group.recruitAttempts, scout != null && !group.physical(), raids);
+			switch (judgement.decision()) {
+				case ATTACK -> {
+					// A plan that looks good is still not carried out the moment it is made.
+					if (this.random.nextDouble() < 0.5D) { return startRaid(group, base) != null; }
+					return false;
+				}
+				case SCOUT -> {
+					group.scoutAttempts++;
+					PopulationGroup detail = detach(group, List.of(scout));
+					detail.parent = group.id();
+					detail.assign(GroupObjective.SCOUT, base.x(), base.z(), now() + 2L * DAY);
+					detail.subjectDiscovery = base.discovery();
+					this.state.count(Metric.SCOUTS_SENT);
+					return false;
+				}
+				case RECRUIT -> {
+					group.recruitAttempts++;
+					return recruit(group);
+				}
+				case ABANDON -> {
+					leader.memories().remove(base);
+					group.scoutAttempts = 0;
+					group.recruitAttempts = 0;
+				}
+				case POSTPONE -> { }
+			}
+		}
+		PopulationMemory sighting = best(leader, PopulationMemory.Kind.SURVIVOR);
+		if (sighting != null && leader.tier() != CrossedArchetype.SCATTERED
+				&& MemoryRules.confidence(sighting, now()) > 0.35D
+				&& sighting.distanceSquared(group.x, group.z) < 700.0D * 700.0D
+				&& this.random.nextDouble() < 0.25D + group.aggression() * 0.4D) {
+			group.assign(GroupObjective.INVESTIGATE, sighting.x(), sighting.z(), now() + 12000L);
+			group.subjectDiscovery = sighting.discovery();
+			return true;
+		}
+		PopulationMemory settlement = best(leader, PopulationMemory.Kind.VILLAGE);
+		if (settlement != null && this.config.get().villages.invasionsEnabled && group.size() >= 4) {
+			PopulationVillage village = this.state.village(settlement.discovery());
+			double defence = village == null ? 0.0D : 2.0D + village.golems * 2.5D + village.villagers * 0.1D;
+			if (village == null || !village.state.inhabited() || settlement.failedAttacks() > 1) {
+				leader.memories().remove(settlement);
+			} else if (group.strength() > defence && this.random.nextDouble() < 0.10D + 0.25D * group.aggression()) {
+				group.assign(GroupObjective.INVADE_VILLAGE, village.x(), village.z(), now() + 2L * DAY);
+				group.subjectDiscovery = village.id();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private PopulationMemory best(PopulationMember member, PopulationMemory.Kind kind) {
+		PopulationMemory best = null;
+		for (PopulationMemory memory : member.memories()) {
+			if (memory.kind() == kind && (best == null
+					|| MemoryRules.confidence(memory, now()) > MemoryRules.confidence(best, now()))) {
+				best = memory;
+			}
+		}
+		return best;
+	}
+
+	private static PopulationMember spareScout(PopulationGroup group) {
+		if (group.size() < 6) { return null; }
+		PopulationMember leader = group.leader();
+		for (PopulationMember member : group.members()) {
+			if (member != leader && MemoryRules.canCommunicate(member.tier())) { return member; }
+		}
+		return null;
+	}
+
+	/** Too few to act alone: take the news to a crew whose ground this group knows about. */
+	private boolean report(PopulationGroup group) {
+		PopulationGroup best = null;
+		double nearest = 1500.0D * 1500.0D;
+		for (PopulationGroup other : this.state.groups.values()) {
+			if (other == group || !other.intelligent() || other.size() < this.config.get().raids.minRaidMembers || other.raidId != null) { continue; }
+			double dx = other.territoryX - group.x;
+			double dz = other.territoryZ - group.z;
+			if (dx * dx + dz * dz < nearest) {
+				nearest = dx * dx + dz * dz;
+				best = other;
+			}
+		}
+		if (best == null) { return false; }
+		group.assign(GroupObjective.REPORT, best.territoryX, best.territoryZ, now() + 3L * DAY);
+		return true;
+	}
+
+	private boolean recruit(PopulationGroup group) {
+		PopulationGroup best = null;
+		double nearest = 900.0D * 900.0D;
+		for (PopulationGroup other : this.state.groups.values()) {
+			if (other == group || other.crew || other.homeVillage != null || other.raidId != null || other.parent != null
+					|| rank(other) >= rank(group) || other.size() + group.size() > (group.crew ? MAX_CREW : 24)) { continue; }
+			double distance = other.distanceSquared(group.x, group.z);
+			if (distance < nearest) {
+				nearest = distance;
+				best = other;
+			}
+		}
+		if (best == null) { return false; }
+		group.assign(GroupObjective.RECRUIT, best.x, best.z, now() + 18000L);
+		return true;
+	}
+
+	/** Large bands without a planner fall apart over time, which keeps group sizes where they started. */
+	private void splitIfUnwieldy(PopulationGroup group, long elapsed) {
+		if (group.crew || group.physical() || group.raidId != null || group.parent != null || group.size() < 5) { return; }
+		double perDay = group.homeVillage != null ? 0.02D : group.size() > 20 ? 0.12D : group.size() > 9 ? 0.09D : 0.05D;
+		if (this.random.nextDouble() >= perDay * Math.min(1.5D, elapsed / (double) DAY + 0.25D)) { return; }
+		int leaving = Math.max(1, Math.min(group.size() / 2, 1 + this.random.nextInt(Math.max(2, group.size() / 3))));
+		List<PopulationMember> band = new ArrayList<>();
+		PopulationMember leader = group.leader();
+		for (int i = group.size() - 1; i >= 0 && band.size() < leaving; i--) {
+			if (group.members().get(i) != leader) { band.add(group.members().get(i)); }
+		}
+		chooseRoutine(detach(group, band));
+	}
+
+	/** Everyday life. Nothing here depends on players. */
+	void chooseRoutine(PopulationGroup group) {
+		PopulationGroup parent = this.state.group(group.parent);
+		if (parent != null) {
+			returnTo(group, parent);
+			return;
+		}
+		group.parent = null;
+		double roll = this.random.nextDouble();
+		PopulationMember leader = group.leader();
+		PopulationMemory danger = leader == null ? null : best(leader, PopulationMemory.Kind.DANGER);
+		if (danger != null && group.homeVillage == null && now() - danger.observedAt() < DAY
+				&& danger.distanceSquared(group.x, group.z) < 200.0D * 200.0D && roll < 0.6D) {
+			double angle = Math.atan2(group.z - danger.z(), group.x - danger.x()) + (this.random.nextDouble() - 0.5D);
+			head(group, GroupObjective.RELOCATE, group.x, group.z, angle, 250.0D + this.random.nextInt(350), DAY);
+			return;
+		}
+		PopulationVillage home = this.state.village(group.homeVillage);
+		if (home != null) {
+			if (roll < 0.003D && !group.crew) {
+				group.homeVillage = null;
+				migrate(group);
+			} else if (roll < 0.25D && group.crew) {
+				head(group, GroupObjective.PATROL, home.x(), home.z(), this.random.nextDouble() * Math.PI * 2.0D, 60.0D + this.random.nextInt(140), 9000L);
+			} else {
+				group.assign(GroupObjective.OCCUPY, home.x(), home.z(), now() + DAY / 2L);
+			}
+			return;
+		}
+		if (group.crew) {
+			if (now() < group.recoveringUntil || roll < 0.30D) {
+				if (group.distanceSquared(group.territoryX, group.territoryZ) > 64.0D * 64.0D) {
+					group.assign(GroupObjective.PATROL, group.territoryX, group.territoryZ, now() + DAY);
+				} else {
+					group.assign(GroupObjective.REST, group.x, group.z, now() + 4000L + this.random.nextInt(8000));
+				}
+			} else if (group.size() < 8 && roll < 0.42D && recruit(group)) {
+				return;
+			} else if (roll < 0.46D) {
+				migrate(group);
+				if (group.objective == GroupObjective.MIGRATE) { group.objective = GroupObjective.RELOCATE; }
+			} else {
+				head(group, GroupObjective.PATROL, group.territoryX, group.territoryZ, this.random.nextDouble() * Math.PI * 2.0D,
+						80.0D + this.random.nextInt(260), DAY);
+			}
+			return;
+		}
+		if (now() < group.recoveringUntil || roll < 0.45D) {
+			group.assign(GroupObjective.REST, group.x, group.z, now() + 3000L + this.random.nextInt(12000));
+		} else if (roll < (crowding(PopulationState.regionAt(group.x, group.z)) > settings().groupsPerRegion * 1.5D ? 0.94D : 0.975D)) {
+			// Around the ground they know. Only a migration moves that ground, so emptied land does not refill by drift.
+			head(group, GroupObjective.ROAM, group.territoryX, group.territoryZ, this.random.nextDouble() * Math.PI * 2.0D,
+					60.0D + this.random.nextInt(340), DAY);
+		} else if (roll < 0.99D || !occupyRuin(group)) {
+			migrate(group);
+		}
+	}
+
+	private void head(PopulationGroup group, GroupObjective objective, double fromX, double fromZ, double angle, double distance, long duration) {
+		for (int attempt = 0; attempt < 8; attempt++) {
+			double x = fromX + Math.cos(angle) * distance;
+			double z = fromZ + Math.sin(angle) * distance;
+			// Nobody sets out for a living village by accident; finding one is a discovery of its own.
+			// Ground that reeks of dead Crossed is mostly left alone.
+			boolean shunned = objective != GroupObjective.RETREAT && lossesAt(x, z) > 9.0D && this.random.nextDouble() < 0.85D;
+			if (!shunned && this.state.regions.containsKey(PopulationState.regionAt(x, z))
+					&& this.world.suitability((int) x, (int) z) > 0.0D && peacefulVillageNear(x, z, 48) == null) {
+				group.assign(objective, x, z, now() + duration);
+				return;
+			}
+			angle += 0.8D;
+		}
+		group.assign(GroupObjective.REST, group.x, group.z, now() + 4000L);
+	}
+
+	/** Toward the neighbouring region with the most room, avoiding where many recently died. */
+	private void migrate(PopulationGroup group) {
+		int rx = (int) Math.floor(group.x / REGION_SIZE);
+		int rz = (int) Math.floor(group.z / REGION_SIZE);
+		double bestRoom = -Double.MAX_VALUE;
+		int bestX = 0;
+		int bestZ = 0;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				long key = PopulationState.regionKey(rx + dx, rz + dz);
+				Region region = this.state.regions.get(key);
+				if (dx == 0 && dz == 0 || region == null || region.capacity < 0.3D) { continue; }
+				double room = (region.capacity - crowding(key)) / region.capacity
+						- lossesAt((rx + dx + 0.5D) * REGION_SIZE, (rz + dz + 0.5D) * REGION_SIZE) / 9.0D + this.random.nextDouble() * 0.7D;
+				if (room > bestRoom) {
+					bestRoom = room;
+					bestX = rx + dx;
+					bestZ = rz + dz;
+				}
+			}
+		}
+		if (bestRoom < 0.0D) {
+			head(group, GroupObjective.ROAM, group.x, group.z, this.random.nextDouble() * Math.PI * 2.0D, 200.0D, DAY);
+			return;
+		}
+		double targetX = (bestX + 0.15D + this.random.nextDouble() * 0.7D) * REGION_SIZE;
+		double targetZ = (bestZ + 0.15D + this.random.nextDouble() * 0.7D) * REGION_SIZE;
+		if (this.world.suitability((int) targetX, (int) targetZ) <= 0.0D || peacefulVillageNear(targetX, targetZ, 48) != null) {
+			group.assign(GroupObjective.REST, group.x, group.z, now() + 3000L);
+			return;
+		}
+		group.assign(GroupObjective.MIGRATE, targetX, targetZ, now() + 2L * DAY);
+	}
+
+	private boolean occupyRuin(PopulationGroup group) {
+		if (group.size() < 3) { return false; }
+		for (PopulationVillage village : this.state.villages.values()) {
+			if (village.state == State.CLEARED && village.distanceSquared(group.x, group.z) < 700.0D * 700.0D
+					&& lossesAt(village.x(), village.z()) < 3.0D) {
+				group.assign(GroupObjective.OCCUPY, village.x(), village.z(), now() + 2L * DAY);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// ---------------------------------------------------------------- raids
+
+	PopulationRaid startRaid(PopulationGroup group, PopulationMemory target) {
+		CrossedNomadConfig.Raids raids = this.config.get().raids;
+		if (group.raidId != null || this.state.raids.size() >= raids.maxActiveRaids || group.size() < raids.minRaidMembers) { return null; }
+		for (PopulationRaid other : this.state.raids.values()) {
+			if (target.distanceSquared(other.x(), other.z()) < 256.0D * 256.0D) { return null; }
+		}
+		if (group.size() > raids.maxRaidSize) {
+			List<PopulationMember> staying = new ArrayList<>();
+			PopulationMember leader = group.leader();
+			for (int i = group.size() - 1; i >= 0 && group.size() - staying.size() > raids.maxRaidSize; i--) {
+				if (group.members().get(i) != leader) { staying.add(group.members().get(i)); }
+			}
+			PopulationGroup garrison = detach(group, staying);
+			garrison.homeVillage = group.homeVillage;
+			chooseRoutine(garrison);
+		}
+		PopulationRaid raid = new PopulationRaid(PopulationSeeder.uuid(this.random), group.id(), target.discovery(),
+				target.witness(), target.subject(), target.x(), target.y(), target.z(), now(), group.size());
+		this.state.raids.put(raid.id(), raid);
+		group.assign(GroupObjective.RAID, raid.x(), raid.z(), now() + 4L * DAY);
+		group.subjectDiscovery = target.discovery();
+		group.raidId = raid.id();
+		group.scoutAttempts = 0;
+		group.recruitAttempts = 0;
+		this.state.count(Metric.RAIDS_LAUNCHED);
+		this.listener.raidStarted(raid, group);
+		return raid;
+	}
+
+	/** Debug entry: sends the nearest capable group, if any exists, after a place it is told about. */
+	public PopulationRaid orderRaid(PopulationGroup group, UUID subject, int x, int y, int z) {
+		PopulationMember leader = group.leader();
+		if (leader == null || !MemoryRules.canCommunicate(leader.tier())) { return null; }
+		return startRaid(group, new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.BASE, leader.id(),
+				subject, x, y, z, now(), 0, 1.0F, 0));
+	}
+
+	private void actRaid(PopulationGroup group, boolean arrived) {
+		PopulationRaid raid = this.state.raid(group.raidId);
+		if (raid == null) {
+			group.raidId = null;
+			chooseRoutine(group);
+			return;
+		}
+		if (raid.broken()) {
+			finishRaid(raid.id(), PopulationRaid.Outcome.REPELLED);
+		} else if (now() >= group.objectiveUntil) {
+			finishRaid(raid.id(), PopulationRaid.Outcome.ABORTED);
+		} else if (arrived) {
+			if (group.arrivedAt < 0L) {
+				group.arrivedAt = now();
+			} else if (!(group.physical() && raid.engaged()) && now() - group.arrivedAt > (group.physical() ? 6000L : 1500L)) {
+				finishRaid(raid.id(), PopulationRaid.Outcome.NOBODY_FOUND);
+			}
+		}
+	}
+
+	/** Ends a raid and turns its result into what the attackers now know, how long they rest and where they go. */
+	public void finishRaid(UUID raidId, PopulationRaid.Outcome outcome) {
+		PopulationRaid raid = this.state.raids.remove(raidId);
+		if (raid == null) { return; }
+		this.state.count(switch (outcome) {
+			case SUCCEEDED -> Metric.RAIDS_SUCCEEDED;
+			case REPELLED -> Metric.RAIDS_REPELLED;
+			case NOBODY_FOUND -> Metric.RAIDS_NOBODY_FOUND;
+			case ABORTED -> Metric.RAIDS_ABORTED;
+		});
+		PopulationGroup group = this.state.group(raid.group());
+		if (group != null) {
+			CrossedNomadConfig.Raids raids = this.config.get().raids;
+			double lossShare = raid.deaths / (double) Math.max(1, raid.initialMembers());
+			double days = raids.minRecoveryDays + this.random.nextDouble() * (raids.maxRecoveryDays - raids.minRecoveryDays);
+			group.raidId = null;
+			group.recoveringUntil = now() + Math.round(days * (0.7D + lossShare) * DAY);
+			for (PopulationMember member : group.members()) {
+				Iterator<PopulationMemory> iterator = member.memories().iterator();
+				while (iterator.hasNext()) {
+					PopulationMemory memory = iterator.next();
+					boolean aboutThis = memory.discovery().equals(raid.discovery())
+							|| memory.kind() == PopulationMemory.Kind.BASE && memory.distanceSquared(raid.x(), raid.z()) < 64.0D * 64.0D;
+					if (!aboutThis) { continue; }
+					switch (outcome) {
+						// Nothing left worth taking, or nobody there at all.
+						case SUCCEEDED, NOBODY_FOUND -> iterator.remove();
+						case REPELLED, ABORTED -> memory.recordFailedAttack();
+					}
+				}
+			}
+			PopulationMember leader = group.leader();
+			if (leader != null && raid.deaths > 0) {
+				rememberDanger(leader, raid.x(), raid.y(), raid.z(), now(), raid.deaths);
+			}
+			double angle = Math.atan2(group.territoryZ - raid.z(), group.territoryX - raid.x());
+			double away = Math.hypot(group.territoryX - raid.x(), group.territoryZ - raid.z());
+			if (away > 256.0D) {
+				group.assign(GroupObjective.RETREAT, group.territoryX, group.territoryZ, now() + 2L * DAY);
+			} else {
+				head(group, GroupObjective.RETREAT, raid.x(), raid.z(), angle, 400.0D, 2L * DAY);
+			}
+		}
+		this.listener.raidFinished(raid, outcome);
+	}
+
+	// ---------------------------------------------------------------- live events
+
+	/** A Crossed died for good. Its record, and everything only it knew, is gone. */
+	public void memberDied(UUID memberId, int x, int y, int z) {
+		PopulationGroup group = this.state.groupOf(memberId);
+		if (group == null) { return; }
+		PopulationMember dead = group.member(memberId);
+		boolean wasLeader = memberId.equals(group.leader);
+		this.state.removeMember(group, dead);
+		this.state.count(Metric.DEATHS);
+		recordLoss(x, y, z, 1);
+		PopulationRaid raid = this.state.raid(group.raidId);
+		if (raid != null) {
+			raid.deaths++;
+			if (group.members().isEmpty() || raid.broken()) { finishRaid(raid.id(), PopulationRaid.Outcome.REPELLED); }
+		}
+		if (wasLeader && !group.members().isEmpty() && group.objective != GroupObjective.RETREAT) {
+			group.nextIntelAt = Math.max(group.nextIntelAt, now() + 3000L);
+		}
+		if (group.crew && group.highestTier() != CrossedArchetype.NAMED_CREW) { group.crew = false; }
+		this.state.markDirty();
+	}
+
+	private void recordLoss(int x, int y, int z, int count) {
+		Region region = this.state.regions.get(PopulationState.regionAt(x, z));
+		if (region != null) { region.recentLosses += count; }
+		for (int i = 0; i < this.state.remains.size(); i++) {
+			PopulationState.Remains site = this.state.remains.get(i);
+			double dx = site.x() - x;
+			double dz = site.z() - z;
+			if (dx * dx + dz * dz < 24.0D * 24.0D) {
+				this.state.remains.set(i, new PopulationState.Remains(site.x(), site.y(), site.z(), now(), site.count() + count));
+				return;
+			}
+		}
+		if (this.state.remains.size() >= MAX_REMAINS) { this.state.remains.remove(0); }
+		this.state.remains.add(new PopulationState.Remains(x, y, z, now(), count));
+	}
+
+	/** Takes somebody out of the population without a death, for example into another dimension. */
+	public void memberLeft(UUID memberId) {
+		PopulationGroup group = this.state.groupOf(memberId);
+		if (group == null) { return; }
+		this.state.removeMember(group, group.member(memberId));
+		if (group.members().isEmpty() && group.raidId != null) { finishRaid(group.raidId, PopulationRaid.Outcome.ABORTED); }
+		this.state.markDirty();
+	}
+
+	/** This member personally watched a comrade die here. */
+	public void witnessedDeath(UUID memberId, int x, int y, int z) {
+		PopulationMember member = memberOf(memberId);
+		if (member != null) { rememberDanger(member, x, y, z, now(), 1.0F); }
+	}
+
+	/** This member can see that survivor right now. */
+	public void sawSurvivor(UUID memberId, UUID survivor, int x, int y, int z) {
+		PopulationMember member = memberOf(memberId);
+		if (member == null) { return; }
+		PopulationMemory seen = new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.SURVIVOR, memberId,
+				survivor, x, y, z, now(), 0, 1.0F, 0);
+		PopulationMemory known = member.findSimilar(seen);
+		if (known != null) { known.refresh(x, y, z, now()); } else { member.learn(seen, now()); }
+	}
+
+	/** This member watched a survivor use a place they evidently live in. Returns true if that was news to it. */
+	public boolean sawBase(UUID memberId, UUID survivor, int x, int y, int z) {
+		PopulationMember member = memberOf(memberId);
+		if (member == null || !MemoryRules.canRemember(member.tier(), PopulationMemory.Kind.BASE)) { return false; }
+		PopulationMemory seen = new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.BASE, memberId,
+				survivor, x, y, z, now(), 0, 1.0F, 0);
+		PopulationMemory known = member.findSimilar(seen);
+		if (known != null) {
+			// Seen again on another occasion, not just for another second.
+			if (now() - known.observedAt() > 2400L) { known.addWeight(1.0F); }
+			known.refresh(known.x(), known.y(), known.z(), now());
+			return false;
+		}
+		if (member.learn(seen, now()) != seen) { return false; }
+		this.state.count(Metric.BASES_DISCOVERED);
+		PopulationGroup group = this.state.groupOf(memberId);
+		group.nextIntelAt = Math.min(group.nextIntelAt, now() + 2000L);
+		return true;
+	}
+
+	/** A group has started fighting a player. Counted once per fight, by why the group was there. */
+	public void encounterStarted(UUID memberId) {
+		PopulationGroup group = this.state.groupOf(memberId);
+		if (group == null) { return; }
+		boolean fresh = now() - group.lastEncounterAt > 1200L;
+		group.lastEncounterAt = now();
+		PopulationRaid raid = this.state.raid(group.raidId);
+		if (raid != null && !raid.engaged) {
+			raid.engaged = true;
+			this.state.count(Metric.RAIDS_ENGAGED);
+			this.state.count(Metric.ENCOUNTER_RAID);
+		} else if (fresh && raid == null) {
+			this.state.count(group.objective == GroupObjective.SCOUT || group.objective == GroupObjective.REPORT ? Metric.ENCOUNTER_SCOUT
+					: group.size() >= 5 ? Metric.ENCOUNTER_PACK_ATTACK : Metric.ENCOUNTER_INCIDENTAL);
+		}
+	}
+
+	/** A witness alone with a discovery worth more than the fight: break off and take it to somebody. */
+	public boolean breakOffToReport(UUID memberId) {
+		PopulationGroup group = this.state.groupOf(memberId);
+		PopulationMember member = group == null ? null : group.member(memberId);
+		if (member == null || !MemoryRules.canCommunicate(member.tier()) || group.raidId != null
+				|| best(member, PopulationMemory.Kind.BASE) == null || group.objective == GroupObjective.REPORT) {
+			return false;
+		}
+		if (group.size() >= this.config.get().raids.minRaidMembers) {
+			if (member == group.leader()) { return false; }
+			PopulationGroup runner = detach(group, List.of(member));
+			runner.parent = group.id();
+			returnTo(runner, group);
+			return true;
+		}
+		if (group.size() > 1) {
+			PopulationGroup runner = detach(group, List.of(member));
+			if (report(runner)) { return true; }
+			fleeFrom(runner);
+			return true;
+		}
+		if (!report(group)) { fleeFrom(group); }
+		return true;
+	}
+
+	private void fleeFrom(PopulationGroup group) {
+		PopulationMemory base = best(group.leader(), PopulationMemory.Kind.BASE);
+		double angle = Math.atan2(group.z - base.z(), group.x - base.x()) + (this.random.nextDouble() - 0.5D) * 0.6D;
+		head(group, GroupObjective.RETREAT, group.x, group.z, angle, 260.0D + this.random.nextInt(200), DAY);
+	}
+
+	private PopulationMember memberOf(UUID memberId) {
+		PopulationGroup group = this.state.groupOf(memberId);
+		return group == null ? null : group.member(memberId);
+	}
+
+	/** Brings an individual that exists outside the population into it, joining {@code preferred} when that has room. */
+	public PopulationMember adopt(UUID memberId, CrossedArchetype tier, UUID preferred, double x, double y, double z) {
+		PopulationMember existing = memberOf(memberId);
+		if (existing != null) { return existing; }
+		PopulationGroup group = this.state.group(preferred);
+		if (group == null && preferred == null) {
+			for (PopulationGroup other : this.state.groups.values()) {
+				if (other.size() < 9 && !other.crew && other.raidId == null && other.parent == null
+						&& other.distanceSquared(x, z) < 40.0D * 40.0D) {
+					group = other;
+					break;
+				}
+			}
+		}
+		if (group == null || group.size() >= MAX_GROUP) {
+			group = new PopulationGroup(preferred != null && group == null ? preferred : PopulationSeeder.uuid(this.random), x, z, now());
+			group.crew = tier == CrossedArchetype.NAMED_CREW && preferred != null;
+			this.state.groups.put(group.id(), group);
+			chooseRoutine(group);
+		}
+		PopulationMember member = new PopulationMember(memberId, tier);
+		member.setPosition(x, y, z);
+		this.state.addMember(group, member);
+		this.state.markDirty();
+		return member;
+	}
+
+	// ---------------------------------------------------------------- villages
+
+	private PopulationVillage peacefulVillageNear(double x, double z, int margin) {
+		for (PopulationVillage village : this.state.villages.values()) {
+			if ((village.state == State.PEACEFUL || village.state == State.RESETTLED) && village.contains(x, z, margin)) { return village; }
+		}
+		return null;
+	}
+
+	public PopulationVillage villageAt(double x, double z, int margin) {
+		for (PopulationVillage village : this.state.villages.values()) {
+			if (village.contains(x, z, margin)) { return village; }
+		}
+		return null;
+	}
+
+	/**
+	 * Records a village the first time its centre exists. A new abandoned one gets its occupants here, once; one that
+	 * predates the system is only noted.
+	 */
+	public PopulationVillage registerVillage(UUID id, int x, int y, int z, int radius, int houses, boolean abandoned, boolean predates) {
+		PopulationVillage known = this.state.villages.get(id);
+		if (known != null) { return known; }
+		CrossedNomadConfig.Villages settings = this.config.get().villages;
+		PopulationVillage village = new PopulationVillage(id, x, y, z, radius, houses, predates,
+				abandoned ? predates ? State.CLEARED : State.OVERRUN : State.PEACEFUL, now());
+		this.state.villages.put(id, village);
+		if (!abandoned) {
+			village.villagers = Math.max(1, houses);
+			village.golems = houses >= 6 ? 1 : 0;
+			// Groups placed before anyone knew a village stood here make room for it.
+			for (PopulationGroup group : this.state.groups.values()) {
+				if (!group.physical() && village.contains(group.x, group.z, 64)) {
+					double angle = Math.atan2(group.z - z, group.x - x);
+					group.x = x + Math.cos(angle) * (radius + 128.0D);
+					group.z = z + Math.sin(angle) * (radius + 128.0D);
+					chooseRoutine(group);
+				}
+			}
+		} else if (!predates) {
+			int residents = (int) Math.round(houses * settings.occupantsPerHouse) + this.random.nextInt(4);
+			residents = Math.max(settings.minOccupants, Math.min(settings.maxOccupants, residents));
+			village.headquarters = residents >= 8 && this.random.nextDouble() < settings.headquartersChance;
+			if (village.headquarters) {
+				int crewSize = Math.min(9, Math.max(5, residents / 3));
+				occupy(village, PopulationSeeder.SizeClass.CREW, crewSize);
+				residents -= crewSize;
+			}
+			if (residents > 0) {
+				occupy(village, residents <= 4 ? PopulationSeeder.SizeClass.SMALL : residents <= 9 ? PopulationSeeder.SizeClass.PACK
+						: residents <= 20 ? PopulationSeeder.SizeClass.LARGE : PopulationSeeder.SizeClass.HORDE, residents);
+			}
+			village.lastCrossedSeen = now();
+		}
+		this.state.markDirty();
+		return village;
+	}
+
+	private void occupy(PopulationVillage village, PopulationSeeder.SizeClass size, int count) {
+		PopulationGroup group = PopulationSeeder.create(size, count, village.x(), village.z(), now(), settings(), this.random);
+		group.homeVillage = village.id();
+		group.assign(GroupObjective.OCCUPY, village.x(), village.z(), now() + DAY);
+		group.arrivedAt = now();
+		this.state.add(group);
+	}
+
+	private int crossedAt(PopulationVillage village) {
+		int count = 0;
+		for (PopulationGroup group : this.state.groups.values()) {
+			if (village.id().equals(group.homeVillage) || village.contains(group.x, group.z, 16)) { count += group.size(); }
+		}
+		return count;
+	}
+
+	/** What somebody standing there can count. Only this, never a timer, changes a loaded village. */
+	public void census(PopulationVillage village, int villagers, int golems, int crossed) {
+		village.villagers = villagers;
+		village.golems = golems;
+		if (crossed > 0) { village.lastCrossedSeen = now(); }
+		State next = village.state;
+		if (villagers > 0) {
+			if (crossed > 0) {
+				next = village.state == State.OVERRUN && crossed > villagers * 4 ? State.OVERRUN : State.UNDER_INVASION;
+			} else if (now() - village.lastCrossedSeen > 600L) {
+				if (village.state == State.UNDER_INVASION) {
+					this.state.count(Metric.VILLAGES_DEFENDED);
+					next = State.PEACEFUL;
+				} else if (village.state == State.OVERRUN || village.state == State.CLEARED) {
+					next = State.RESETTLED;
+				}
+			}
+		} else if (crossed > 0) {
+			if (village.state.inhabited()) {
+				this.state.count(Metric.VILLAGES_FALLEN);
+				for (PopulationGroup group : this.state.groups.values()) {
+					if (group.homeVillage == null && group.raidId == null && village.contains(group.x, group.z, 16)) {
+						group.homeVillage = village.id();
+						group.assign(GroupObjective.OCCUPY, village.x(), village.z(), now() + DAY);
+					}
+				}
+			}
+			next = State.OVERRUN;
+		} else if (now() - village.lastCrossedSeen > 600L && crossedAt(village) == 0) {
+			next = State.CLEARED;
+		}
+		change(village, next);
+	}
+
+	private void change(PopulationVillage village, State next) {
+		State previous = village.state;
+		if (village.become(next, now())) {
+			this.state.markDirty();
+			this.listener.villageChanged(village, previous);
+		}
+	}
+
+	private void updateVillage(PopulationVillage village) {
+		if (this.world.ticking(village.x(), village.z())) { return; }
+		int crossed = crossedAt(village);
+		if (crossed > 0) { village.lastCrossedSeen = now(); }
+		boolean quiet = now() - village.lastCrossedSeen > 2400L;
+		if (village.state == State.OVERRUN && quiet) {
+			change(village, State.CLEARED);
+		} else if (village.state == State.UNDER_INVASION && quiet) {
+			this.state.count(Metric.VILLAGES_DEFENDED);
+			change(village, State.PEACEFUL);
+		} else if (village.state == State.CLEARED && now() - village.stateSince > 5L * DAY
+				&& this.random.nextDouble() < this.config.get().villages.resettleChancePerDay * VILLAGE_INTERVAL / DAY
+				&& lossesAt(village.x(), village.z()) < 12.0D && !crossedWithin(village, 256.0D)) {
+			village.settlersPending = 2 + this.random.nextInt(3);
+			village.villagers = village.settlersPending;
+			this.state.count(Metric.VILLAGES_RESETTLED);
+			change(village, State.RESETTLED);
+		} else if ((village.state == State.PEACEFUL || village.state == State.RESETTLED) && village.villagers > 0
+				&& village.villagers < village.houses() && this.random.nextDouble() < 0.4D * VILLAGE_INTERVAL / DAY) {
+			// Bookkeeping estimate only; the villagers a player meets are always the real ones.
+			village.villagers++;
+		}
+	}
+
+	private boolean crossedWithin(PopulationVillage village, double distance) {
+		for (PopulationGroup group : this.state.groups.values()) {
+			if (village.distanceSquared(group.x, group.z) < distance * distance) { return true; }
+		}
+		return false;
+	}
+
+	/** An attack on a village nobody is watching, resolved by strength instead of by a countdown. */
+	private void invadeOffscreen(PopulationGroup group, long elapsed) {
+		PopulationVillage village = this.state.village(group.subjectDiscovery);
+		if (village == null || group.physical() || this.world.ticking(village.x(), village.z())) {
+			if (now() >= group.objectiveUntil) { chooseRoutine(group); }
+			return;
+		}
+		if (!this.config.get().villages.offscreenInvasions || village.predatesUpdate() || !village.state.inhabited()) {
+			group.leader().memories().removeIf(memory -> memory.discovery().equals(village.id()));
+			chooseRoutine(group);
+			return;
+		}
+		change(village, State.UNDER_INVASION);
+		village.lastCrossedSeen = now();
+		if (group.arrivedAt < 0L) {
+			group.arrivedAt = now();
+			group.objectiveUntil = now() + DAY;
+			group.invadersAtStart = group.size();
+		}
+		int startedWith = Math.max(1, group.invadersAtStart);
+		int rounds = (int) Math.min(40L, Math.max(1L, elapsed / 200L));
+		int turned = 0;
+		for (int i = 0; i < rounds && village.villagers > 0 && !group.members().isEmpty(); i++) {
+			if (village.golems > 0) {
+				if (this.random.nextDouble() < 0.16D * village.golems) {
+					PopulationMember victim = group.members().get(this.random.nextInt(group.size()));
+					this.state.removeMember(group, victim);
+					this.state.count(Metric.DEATHS);
+					recordLoss(village.x(), village.y(), village.z(), 1);
+				}
+				if (this.random.nextDouble() < group.strength() * 0.012D) { village.golems--; }
+			}
+			if (this.random.nextDouble() < group.strength() * 0.02D / (1.0D + village.golems)) {
+				village.villagers--;
+				if (this.random.nextDouble() < 0.35D) { turned++; }
+			}
+		}
+		if (group.members().isEmpty()) {
+			this.state.count(Metric.VILLAGES_DEFENDED);
+			change(village, State.PEACEFUL);
+			return;
+		}
+		for (int i = 0; i < turned && group.size() < 30; i++) {
+			this.state.addMember(group, new PopulationMember(PopulationSeeder.uuid(this.random), CrossedArchetype.SCATTERED));
+		}
+		if (village.villagers <= 0) {
+			village.villagers = 0;
+			village.golems = 0;
+			village.settlersPending = 0;
+			for (int cx = village.x() - village.radius() >> 4; cx <= village.x() + village.radius() >> 4; cx++) {
+				for (int cz = village.z() - village.radius() >> 4; cz <= village.z() + village.radius() >> 4; cz++) {
+					village.fallenChunks.add(cx & 0xFFFFFFFFL | (cz & 0xFFFFFFFFL) << 32);
+				}
+			}
+			this.state.count(Metric.VILLAGES_FALLEN);
+			change(village, State.OVERRUN);
+			group.homeVillage = village.id();
+			group.assign(GroupObjective.OCCUPY, village.x(), village.z(), now() + DAY);
+		} else if (group.size() * 5 < startedWith * 3 || now() >= group.objectiveUntil) {
+			for (PopulationMemory memory : group.leader().memories()) {
+				if (memory.discovery().equals(village.id())) { memory.recordFailedAttack(); }
+			}
+			group.recoveringUntil = now() + 3L * DAY;
+			head(group, GroupObjective.RETREAT, village.x(), village.z(), this.random.nextDouble() * Math.PI * 2.0D, 320.0D, DAY);
+		}
+	}
+
+	public void settlersArrived(PopulationVillage village) {
+		village.settlersPending = 0;
+		this.state.markDirty();
+	}
+
+	// ---------------------------------------------------------------- invariants
+
+	/** Every individual belongs to exactly one group, and every index entry is real. For tests and the debug command. */
+	public String checkConsistency() {
+		int counted = 0;
+		for (PopulationGroup group : this.state.groups.values()) {
+			if (group.members().isEmpty()) { return "empty group " + group.id(); }
+			for (PopulationMember member : group.members()) {
+				counted++;
+				if (this.state.memberIndex.get(member.id()) != group) { return "member " + member.id() + " indexed elsewhere"; }
+			}
+			if (group.raidId != null && !this.state.raids.containsKey(group.raidId)) { return "group in a finished raid"; }
+		}
+		return counted == this.state.memberIndex.size() ? null : "index has " + this.state.memberIndex.size() + " entries for " + counted;
+	}
+}

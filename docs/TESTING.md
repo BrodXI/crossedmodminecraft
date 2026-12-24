@@ -61,6 +61,18 @@ python3 tools/pursuit_bench/analyze.py before=/dir/a after=/dir/b
 
 `-Pbench.mob=hunter_crossed` (or `pack_crossed`, `scattered_crossed`) changes the pursuer. `tools/pursuit_bench/stalls.py DIR` lists long stalls. Use the same seed for both trees, and run crowd scenarios alone when comparing tick times. `-PgametestClasses=<class,...>` limits a normal GameTest run to selected classes.
 
+## Living population (opt-in checks)
+
+`SurvivalBalanceTest` runs the shipped population rules for 100 days over several seeds and is part of the normal JUnit run. For the full table (it is a model of player behaviour, not gameplay evidence), run `SurvivalSimulation <seeds> <days>` from the test classpath.
+
+`PopulationSoak` drives a real dedicated server with natural terrain and a scripted player. It asserts nothing in the build; read its `[Soak] RESULT` line.
+
+```bash
+bash gradlew runPopulationSoak -Psoak=raid -Psoak.ticks=9000 -Psoak.seed=11
+```
+
+Scenarios: `walk`, `villages`, `raid`, and `off-walk` (population disabled, for tick-time comparison). The run's world under `build/run/soak-<name>` is deleted and regenerated each time unless `-Psoak.keep` is given, which also makes it a restart check.
+
 ## Parkour acceptance evidence
 
 When claiming a physical jump, use evidence appropriate to the scenario:

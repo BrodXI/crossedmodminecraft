@@ -219,12 +219,7 @@ public final class VillagerConversionManager {
 			crossed.setEquipmentDropChance(slot, 0.0F);
 		}
 
-		if (world.spawnEntity(crossed)) {
-			DisturbanceManager.recordVillagerConversion(world, pos);
-			return true;
-		}
-
-		return false;
+		return world.spawnEntity(crossed);
 	}
 
 	private static Optional<BlockPos> findSpawnPos(ServerWorld world, BlockPos deathPos) {

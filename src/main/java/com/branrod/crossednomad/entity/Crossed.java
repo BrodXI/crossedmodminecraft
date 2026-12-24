@@ -106,6 +106,7 @@ import net.minecraft.util.math.MathHelper;
 	private static final double HUNTING_TRAVEL_PLAYER_NOTICE_RANGE = 18.0D;
 	private static final double HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE = 24.0D;
 	private static final double SNEAKING_NOTICE_MULTIPLIER = 0.55D;
+	private static final double WITHDRAWAL_FIGHT_DISTANCE_SQUARED = 4.0D * 4.0D;
 	private static final int TERRAIN_CLAIM_WAIT_ALLOWANCE_TICKS = 400;
 	private static final int TERRAIN_OBJECTIVE_TRANSITION_ALLOWANCE_TICKS = 40;
 	private static final int TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS = 4200;
@@ -149,6 +150,11 @@ import net.minecraft.util.math.MathHelper;
 	private UUID priorityCivilianTargetUuid;
 	private BlockPos priorityCivilianTargetPos;
 	private long priorityCivilianTargetUntil = -1L;
+	/** Which copy of its population record this body is, or -1 for a Crossed nobody keeps a record of. */
+	private int populationGeneration = -1;
+	private BlockPos roamDestination;
+	private double roamSpeed = 1.0D;
+	private boolean withdrawing;
 	private UUID crewId;
 	private UUID crewLeaderUuid;
 	private CrewRole crewRole = CrewRole.NORMAL;
@@ -1238,6 +1244,61 @@ import net.minecraft.util.math.MathHelper;
 		}
 	}
 
+	/**
+	 * Puts an individual back into a crew it already belonged to, or moves it to another one, without the stats, healing
+	 * and equipment a first assignment gives.
+	 */
+	public void restoreCrewMembership(UUID crewId, UUID leaderUuid, CrewRole role) {
+		if (!java.util.Objects.equals(crewId, this.crewId) || !java.util.Objects.equals(leaderUuid, this.crewLeaderUuid)) { this.traversalEvidenceRevision++; }
+		this.crewId = crewId;
+		this.crewLeaderUuid = leaderUuid;
+		this.crewRole = role == null ? CrewRole.NORMAL : role;
+		onCrewMembershipRestored();
+	}
+
+	protected void onCrewMembershipRestored() {
+	}
+
+	public int getPopulationGeneration() {
+		return this.populationGeneration;
+	}
+
+	public void setPopulationGeneration(int generation) {
+		this.populationGeneration = generation;
+	}
+
+	/** Next waypoint of this individual's group, walked by the ordinary traversal goal when nothing else matters more. */
+	public void setRoamDestination(BlockPos destination, double speed) {
+		this.roamDestination = destination == null ? null : destination.toImmutable();
+		this.roamSpeed = speed;
+	}
+
+	public BlockPos getRoamDestination() {
+		return this.roamDestination;
+	}
+
+	public double getRoamSpeed() {
+		return this.roamSpeed;
+	}
+
+	public boolean isWithdrawing() {
+		return this.withdrawing;
+	}
+
+	/** Breaking contact: only a player who has just hit them stays a target until the group is done leaving. */
+	public void setWithdrawing(boolean withdrawing) {
+		if (withdrawing && !this.withdrawing) {
+			clearLastKnownTargetSearch();
+			this.rememberedPlayerTargetUuid = null;
+		}
+		this.withdrawing = withdrawing;
+		if (withdrawing && super.getTarget() instanceof PlayerEntity player && !canTrackLiveTarget(player)) {
+			super.setTarget(null);
+			this.traversalTargetRevision++;
+			clearLastKnownTargetSearch();
+		}
+	}
+
 	public boolean isCrewLeader() {
 		return this.crewRole == CrewRole.LEADER && this.crewLeaderUuid != null && this.crewLeaderUuid.equals(this.getUuid());
 	}
@@ -1360,6 +1421,9 @@ import net.minecraft.util.math.MathHelper;
 			}
 			return false;
 		}
+		if (this.withdrawing && target instanceof PlayerEntity && !isCorneredBy(target)) {
+			return false;
+		}
 		if (this.traversalGoal != null && this.traversalGoal.isCertifiedConfinedBreachFor(target)) {
 			return true;
 		}
@@ -1367,6 +1431,12 @@ import net.minecraft.util.math.MathHelper;
 					|| this.huntingPartyPlayerTargetUuid == null
 					|| !player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
 					|| canObserveAssignedPlayer(player);
+	}
+
+	/** Somebody leaving a fight only turns on a player who is right there and has just hit them. */
+	private boolean isCorneredBy(LivingEntity target) {
+		return this.squaredDistanceTo(target) <= WITHDRAWAL_FIGHT_DISTANCE_SQUARED
+				&& this.getAttacker() == target && this.age - this.getLastAttackedTime() < 60;
 	}
 
 	/** True when V2 admission already proved fresh LOS for this exact assigned player reference. */
@@ -1387,7 +1457,7 @@ import net.minecraft.util.math.MathHelper;
 			this.traversalTargetRevision++;
 			super.setTarget(null);
 			if (isValidLiveTarget(target)) {
-				startSearchFromRememberedPlayer();
+				if (!this.withdrawing) { startSearchFromRememberedPlayer(); }
 				this.rememberedPlayerTargetUuid = null;
 			}
 			if (target instanceof PlayerEntity player && (player.isCreative() || player.isSpectator())) {
@@ -2247,6 +2317,9 @@ import net.minecraft.util.math.MathHelper;
 		nbt.putString("CrossedRole", this.crossedRole.name());
 		nbt.putBoolean("HuntLeaderStatsApplied", this.huntLeaderStatsApplied);
 		nbt.putInt("CohesionValue", this.persistedCohesionValue);
+		if (this.populationGeneration >= 0) {
+			nbt.putInt("PopulationGeneration", this.populationGeneration);
+		}
 
 		if (this.huntingPartyId != null) {
 			nbt.putUuid("HuntingPartyId", this.huntingPartyId);
@@ -2355,6 +2428,7 @@ import net.minecraft.util.math.MathHelper;
 		this.persistedCohesionValue = nbt.contains("CohesionValue")
 				? Math.max(CrewCohesionData.MIN_COHESION, Math.min(CrewCohesionData.MAX_COHESION, nbt.getInt("CohesionValue")))
 				: CrewCohesionData.MAX_COHESION;
+		this.populationGeneration = nbt.contains("PopulationGeneration") ? nbt.getInt("PopulationGeneration") : -1;
 		this.huntingPartyId = nbt.containsUuid("HuntingPartyId") ? nbt.getUuid("HuntingPartyId") : null;
 		this.activeRaidId = nbt.containsUuid("ActiveRaidId") ? nbt.getUuid("ActiveRaidId") : null;
 		setHuntingPartyPlayerTargetUuid(this.activeRaidId == null && nbt.containsUuid("HuntingPartyPlayerTarget")

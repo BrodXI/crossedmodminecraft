@@ -14,7 +14,7 @@ import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
@@ -1440,7 +1440,7 @@ final class CrossedTerrainActionExecutor {
 
 		if (world instanceof ServerWorld serverWorld) {
 			serverWorld.syncWorldEvent(null, BLOCK_BREAK_WORLD_EVENT, action.blockPos(), Block.getRawIdFromState(state));
-			DisturbanceManager.recordCrossedBlockBreak(serverWorld, action.blockPos(), state);
+			ActivitySignManager.recordCrossedBlockBreak(serverWorld, action.blockPos(), state);
 		}
 
 		this.mob.recordTerrainBreak();

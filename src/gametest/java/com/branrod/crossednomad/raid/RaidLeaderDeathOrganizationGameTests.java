@@ -91,9 +91,7 @@ public final class RaidLeaderDeathOrganizationGameTests implements FabricGameTes
 				new CrossedRaidTarget(
 						context.getWorld().getRegistryKey(),
 						context.getAbsolutePos(new BlockPos(6, 2, 2)),
-						CrossedRaidTarget.Source.DEBUG,
-						0.0D,
-						0.0D),
+						CrossedRaidTarget.Source.DEBUG),
 				CrossedRaid.Tier.MEDIUM,
 				List.of(leader.getUuid(), first.getUuid(), second.getUuid()),
 				leader.getUuid(),

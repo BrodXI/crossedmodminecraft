@@ -8,18 +8,12 @@ import java.util.Locale;
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.population.PopulationDirector;
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
-import com.branrod.crossednomad.pressure.HuntingPartyCooldowns;
-import com.branrod.crossednomad.pressure.HuntingPartyManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
-import com.branrod.crossednomad.pressure.TraceManager;
-import com.branrod.crossednomad.pressure.TraceResidueManager;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
@@ -30,7 +24,6 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.Heightmap;
 
 public final class CrossedNomadCommands {
@@ -43,11 +36,13 @@ public final class CrossedNomadCommands {
 
 	private static void registerCommands(CommandDispatcher<ServerCommandSource> dispatcher) {
 		dispatcher.register(CommandManager.literal("crossednomad")
-				.then(CommandManager.literal("pressure")
-						.executes(context -> executePressure(context.getSource())))
-				.then(CommandManager.literal("area")
+				.then(CommandManager.literal("population")
 						.requires(source -> source.hasPermissionLevel(2))
-						.executes(context -> executeArea(context.getSource())))
+						.executes(context -> executePopulation(context.getSource()))
+						.then(CommandManager.literal("groups")
+								.executes(context -> executePopulationGroups(context.getSource())))
+						.then(CommandManager.literal("villages")
+								.executes(context -> executePopulationVillages(context.getSource()))))
 				.then(CommandManager.literal("cohesion")
 						.requires(source -> source.hasPermissionLevel(2))
 						.executes(context -> executeCohesion(context.getSource())))
@@ -65,14 +60,6 @@ public final class CrossedNomadCommands {
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("nearby")
 								.executes(context -> executeActivityNearby(context.getSource()))))
-				.then(CommandManager.literal("hunt")
-						.requires(source -> source.hasPermissionLevel(2))
-						.then(CommandManager.literal("spawn")
-								.executes(context -> executeHuntSpawn(context.getSource())))
-						.then(CommandManager.literal("cooldown")
-								.executes(context -> executeHuntCooldown(context.getSource())))
-						.then(CommandManager.literal("clearcooldown")
-								.executes(context -> executeHuntClearCooldown(context.getSource()))))
 				.then(MarkCommands.create())
 				.then(CommandManager.literal("crew")
 						.requires(source -> source.hasPermissionLevel(2))
@@ -92,51 +79,30 @@ public final class CrossedNomadCommands {
 						.then(CommandManager.literal("status")
 								.executes(context -> executeRaidStatus(context.getSource())))
 						.then(CommandManager.literal("stop")
-								.executes(context -> executeRaidStop(context.getSource()))))
-				.then(CommandManager.literal("heat")
-						.requires(source -> source.hasPermissionLevel(2))
-						.then(CommandManager.literal("get")
-								.executes(context -> executeHeatGet(context.getSource())))
-						.then(CommandManager.literal("set")
-								.then(CommandManager.argument("amount", DoubleArgumentType.doubleArg(0.0D, PressureSettings.getMaxHeat()))
-										.executes(context -> executeHeatSet(context.getSource(), DoubleArgumentType.getDouble(context, "amount")))))
-						.then(CommandManager.literal("add")
-								.then(CommandManager.argument("amount", DoubleArgumentType.doubleArg(0.0D, PressureSettings.getMaxHeat()))
-										.executes(context -> executeHeatAdd(context.getSource(), DoubleArgumentType.getDouble(context, "amount")))))
-						.then(CommandManager.literal("clear")
-								.executes(context -> executeHeatClear(context.getSource()))))
-				.then(CommandManager.literal("disturbance")
-						.requires(source -> source.hasPermissionLevel(2))
-						.then(CommandManager.literal("get")
-								.executes(context -> executeDisturbanceGet(context.getSource())))
-						.then(CommandManager.literal("set")
-								.then(CommandManager.argument("amount", DoubleArgumentType.doubleArg(0.0D, PressureSettings.getMaxDisturbance()))
-										.executes(context -> executeDisturbanceSet(context.getSource(), DoubleArgumentType.getDouble(context, "amount")))))
-						.then(CommandManager.literal("add")
-								.then(CommandManager.argument("amount", DoubleArgumentType.doubleArg(0.0D, PressureSettings.getMaxDisturbance()))
-										.executes(context -> executeDisturbanceAdd(context.getSource(), DoubleArgumentType.getDouble(context, "amount")))))
-						.then(CommandManager.literal("clear")
-								.executes(context -> executeDisturbanceClear(context.getSource())))));
+								.executes(context -> executeRaidStop(context.getSource())))));
 	}
 
-	private static int executePressure(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
+	private static int executePopulation(ServerCommandSource source) {
+		return sendLines(source, PopulationDirector.get() == null ? List.of() : PopulationDirector.get().summary());
+	}
 
+	private static int executePopulationGroups(ServerCommandSource source) throws CommandSyntaxException {
 		ServerPlayerEntity player = source.getPlayerOrThrow();
-		HuntingPartyCooldowns huntCooldowns = HuntingPartyManager.getCooldowns(player);
+		return sendLines(source, PopulationDirector.get() == null ? List.of() : PopulationDirector.get().describeNear(player, 8));
+	}
 
-		source.sendFeedback(() -> Text.literal("Crossed Nomad Pressure"), false);
-		source.sendFeedback(() -> Text.literal("Trace: " + format(TraceManager.getTrace(player)) + "/" + format(PressureSettings.getMaxTrace()) + " (" + TraceManager.getDangerLevel(player) + ")"), false);
-		source.sendFeedback(() -> Text.literal("Current chunk Heat: " + format(HeatManager.getHeat(player)) + "/" + format(PressureSettings.getMaxHeat()) + " (" + HeatManager.getHeatLevel(player).getLabel() + ")"), false);
-		source.sendFeedback(() -> Text.literal("Current chunk Disturbance: " + format(DisturbanceManager.getDisturbance(player)) + "/" + format(PressureSettings.getMaxDisturbance()) + " (" + DisturbanceManager.getDisturbanceLevel(player).getLabel() + ")"), false);
-		source.sendFeedback(() -> Text.literal("Hunting party cooldown: " + huntCooldowns.getFormattedRemaining()), false);
-		source.sendFeedback(() -> Text.literal("Raid cooldown: " + CrossedRaidManager.getCooldownText(player)), false);
-		CrossedRaidManager.getNearbyRaidPressureLine(player)
-				.ifPresent(line -> source.sendFeedback(() -> Text.literal(line), false));
+	private static int executePopulationVillages(ServerCommandSource source) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		return sendLines(source, PopulationDirector.get() == null ? List.of() : PopulationDirector.get().villageLines(player, 8));
+	}
 
-		return 1;
+	private static int sendLines(ServerCommandSource source, List<String> lines) {
+		if (lines.isEmpty()) {
+			source.sendFeedback(() -> Text.literal("Nobody is known here."), false);
+			return 0;
+		}
+		lines.forEach(line -> source.sendFeedback(() -> Text.literal(line), false));
+		return lines.size();
 	}
 
 	private static int executeCohesion(ServerCommandSource source) throws CommandSyntaxException {
@@ -259,115 +225,18 @@ public final class CrossedNomadCommands {
 		return 1;
 	}
 
-	private static int executeArea(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		ServerWorld world = player.getServerWorld();
-		ChunkPos center = player.getChunkPos();
-		int radius = PressureSettings.getAreaDebugRadius();
-		int shown = 0;
-
-		source.sendFeedback(() -> Text.literal("Crossed Nomad Area around chunk [" + center.x + ", " + center.z + "] radius " + radius), false);
-
-		for (int dz = -radius; dz <= radius; dz++) {
-			for (int dx = -radius; dx <= radius; dx++) {
-				ChunkPos chunk = new ChunkPos(center.x + dx, center.z + dz);
-				double heat = HeatManager.getHeat(world, chunk);
-				double disturbance = DisturbanceManager.getDisturbance(world, chunk);
-				double traceResidue = TraceResidueManager.getResidue(world, chunk);
-
-				if ((dx != 0 || dz != 0) && heat < 0.05D && disturbance < 0.05D && traceResidue < 0.05D) {
-					continue;
-				}
-
-				int offsetX = dx;
-				int offsetZ = dz;
-				double shownHeat = heat;
-				double shownDisturbance = disturbance;
-				double shownTraceResidue = traceResidue;
-				shown++;
-				source.sendFeedback(() -> Text.literal(
-						"[" + signed(offsetX) + ", " + signed(offsetZ) + "] Heat "
-								+ format(shownHeat)
-								+ " | Disturbance "
-								+ format(shownDisturbance)
-								+ " | Trace residue "
-								+ format(shownTraceResidue)), false);
-			}
-		}
-
-		if (shown == 0) {
-			source.sendFeedback(() -> Text.literal("No nearby pressure values."), false);
-		}
-
-		return 1;
-	}
-
-	private static int executeHuntSpawn(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugHuntCommandsEnabled()) {
-			return commandDisabled(source, "Hunt debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		int spawned = HuntingPartyManager.spawnDebugParty(player);
-
-		if (spawned > 0) {
-			source.sendFeedback(() -> Text.literal("Spawned hunting party members: " + spawned), true);
-		} else {
-			source.sendFeedback(() -> Text.literal("No hunting party spawned. Check difficulty, mob spawning, cooldown, and nearby valid spawn space."), false);
-		}
-
-		return spawned > 0 ? 1 : 0;
-	}
-
-	private static int executeHuntCooldown(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugHuntCommandsEnabled()) {
-			return commandDisabled(source, "Hunt debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		HuntingPartyCooldowns cooldowns = HuntingPartyManager.getCooldowns(player);
-
-		source.sendFeedback(() -> Text.literal(
-				"Hunting party cooldown: "
-						+ cooldowns.getFormattedRemaining()
-						+ " (area "
-						+ formatTicks(cooldowns.getAreaRemainingTicks())
-						+ ", player "
-						+ formatTicks(cooldowns.getPlayerRemainingTicks())
-						+ ")"), false);
-
-		return 1;
-	}
-
-	private static int executeHuntClearCooldown(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugHuntCommandsEnabled()) {
-			return commandDisabled(source, "Hunt debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		HuntingPartyManager.clearCooldown(player);
-
-		source.sendFeedback(() -> Text.literal("Cleared hunting party cooldown for this player and nearby area."), true);
-
-		return 1;
-	}
-
 	private static int executeRaidStart(ServerCommandSource source) throws CommandSyntaxException {
 		if (!PressureSettings.areDebugRaidCommandsEnabled()) {
 			return commandDisabled(source, "Raid debug commands");
 		}
 
 		ServerPlayerEntity player = source.getPlayerOrThrow();
-		int spawned = CrossedRaidManager.spawnDebugRaid(player);
+		int spawned = PopulationDirector.get() == null ? 0 : PopulationDirector.get().orderRaidOn(player);
 
 		if (spawned > 0) {
-			source.sendFeedback(() -> Text.literal("Spawned raid members: " + spawned), true);
+			source.sendFeedback(() -> Text.literal("The nearest organized group of " + spawned + " is on its way here on foot."), true);
 		} else {
-			source.sendFeedback(() -> Text.literal("No raid spawned. Check difficulty, mob spawning, active raid limit, and nearby valid spawn space."), false);
+			source.sendFeedback(() -> Text.literal("No existing group is able to organize a raid right now."), false);
 		}
 
 		return spawned > 0 ? 1 : 0;
@@ -405,115 +274,9 @@ public final class CrossedNomadCommands {
 		return stopped > 0 ? 1 : 0;
 	}
 
-	private static int executeHeatGet(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-
-		source.sendFeedback(() -> Text.literal("Current chunk Heat: " + format(HeatManager.getHeat(player)) + "/" + format(PressureSettings.getMaxHeat()) + " (" + HeatManager.getHeatLevel(player).getLabel() + ")"), false);
-
-		return 1;
-	}
-
-	private static int executeHeatSet(ServerCommandSource source, double amount) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		HeatManager.setHeat(player, amount);
-
-		source.sendFeedback(() -> Text.literal("Set current chunk Heat to " + format(HeatManager.getHeat(player)) + "/" + format(PressureSettings.getMaxHeat()) + " (" + HeatManager.getHeatLevel(player).getLabel() + ")"), true);
-
-		return 1;
-	}
-
-	private static int executeHeatAdd(ServerCommandSource source, double amount) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		HeatManager.addHeat(player, amount);
-
-		source.sendFeedback(() -> Text.literal("Current chunk Heat: " + format(HeatManager.getHeat(player)) + "/" + format(PressureSettings.getMaxHeat()) + " (" + HeatManager.getHeatLevel(player).getLabel() + ")"), true);
-
-		return 1;
-	}
-
-	private static int executeHeatClear(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		HeatManager.clearHeat(player);
-
-		source.sendFeedback(() -> Text.literal("Cleared current chunk Heat."), true);
-
-		return 1;
-	}
-
-	private static int executeDisturbanceGet(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-
-		source.sendFeedback(() -> Text.literal("Current chunk Disturbance: " + format(DisturbanceManager.getDisturbance(player)) + "/" + format(PressureSettings.getMaxDisturbance()) + " (" + DisturbanceManager.getDisturbanceLevel(player).getLabel() + ")"), false);
-
-		return 1;
-	}
-
-	private static int executeDisturbanceSet(ServerCommandSource source, double amount) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		DisturbanceManager.setDisturbance(player, amount);
-
-		source.sendFeedback(() -> Text.literal("Set current chunk Disturbance to " + format(DisturbanceManager.getDisturbance(player)) + "/" + format(PressureSettings.getMaxDisturbance()) + " (" + DisturbanceManager.getDisturbanceLevel(player).getLabel() + ")"), true);
-
-		return 1;
-	}
-
-	private static int executeDisturbanceAdd(ServerCommandSource source, double amount) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		DisturbanceManager.addDisturbance(player, amount);
-
-		source.sendFeedback(() -> Text.literal("Current chunk Disturbance: " + format(DisturbanceManager.getDisturbance(player)) + "/" + format(PressureSettings.getMaxDisturbance()) + " (" + DisturbanceManager.getDisturbanceLevel(player).getLabel() + ")"), true);
-
-		return 1;
-	}
-
-	private static int executeDisturbanceClear(ServerCommandSource source) throws CommandSyntaxException {
-		if (!PressureSettings.areDebugPressureCommandsEnabled()) {
-			return commandDisabled(source, "Pressure debug commands");
-		}
-
-		ServerPlayerEntity player = source.getPlayerOrThrow();
-		DisturbanceManager.clearDisturbance(player);
-
-		source.sendFeedback(() -> Text.literal("Cleared current chunk Disturbance."), true);
-
-		return 1;
-	}
-
 	private static int commandDisabled(ServerCommandSource source, String label) {
 		source.sendFeedback(() -> Text.literal(label + " are disabled in config/crossed_nomad.json."), false);
 		return 0;
-	}
-
-	private static String signed(int value) {
-		return value >= 0 ? "+" + value : Integer.toString(value);
 	}
 
 	private static String format(double value) {

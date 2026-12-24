@@ -13,10 +13,7 @@ import java.util.UUID;
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.network.DebugOverlayPayload;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
-import com.branrod.crossednomad.pressure.HuntingPartyManager;
-import com.branrod.crossednomad.pressure.TraceManager;
+import com.branrod.crossednomad.population.PopulationDirector;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -149,15 +146,15 @@ public final class CrossedDebugManager {
 		List<String> lines = new ArrayList<>(MAX_PAYLOAD_LINES);
 
 		lines.add("Crossed Debug");
-		lines.add("Trace " + format(TraceManager.getTrace(player)) + " " + TraceManager.getDangerLevel(player)
-				+ " | Heat " + format(HeatManager.getHeat(player)) + " " + HeatManager.getHeatLevel(player).getLabel()
-				+ " | Dist " + format(DisturbanceManager.getDisturbance(player)) + " " + DisturbanceManager.getDisturbanceLevel(player).getLabel());
-		lines.add("Cooldowns: hunt " + HuntingPartyManager.getCooldownText(player) + " | raid " + CrossedRaidManager.getCooldownText(player));
+		PopulationDirector population = PopulationDirector.get();
+		if (population != null) {
+			lines.add(population.summary().get(0));
+			lines.addAll(population.describeNear(player, 3));
+		}
 		List<Crossed> nearbyCrossed = getNearbyCrossed(player);
 		lines.add(buildNearbyCrossedLine(nearbyCrossed));
 		lines.addAll(buildNearestTerrainLines(player, nearbyCrossed));
 		lines.addAll(CrossedRaidManager.getNearestOverlayLines(player, RAID_DEBUG_RANGE));
-		lines.addAll(HuntingPartyManager.getNearestOverlayLines(player, GROUP_DEBUG_RANGE));
 		lines.addAll(CrewCohesionManager.getNearestOverlayLines(player, GROUP_DEBUG_RANGE));
 
 		if (lines.size() > MAX_PAYLOAD_LINES) {
@@ -232,10 +229,6 @@ public final class CrossedDebugManager {
 		}
 
 		return events;
-	}
-
-	private static String format(double value) {
-		return String.format(Locale.ROOT, "%.0f", value);
 	}
 
 	private static String formatTicks(long ticks) {

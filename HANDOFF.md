@@ -175,6 +175,17 @@ Source `4a71514` on `claude/stoic-bell-a721p1`, built and installed locally at t
 - **Replaced:** 1,041,550 bytes, SHA256 `1BCA68A29897ADFDADFEB2CAEDD5E8A8535E68FB02ADD9A96D2C3B0F33C70198`, dated 2026-12-17 and not previously recorded here. Backup, hash verified: `crossed/crossed-nomad-backups/20261223-010047262-crossed-nomad-0.1.0.jar`.
 - **Diverged source:** the replaced JAR's top-level classes match `origin/parkour-2026-12-16`, which has 200 commits this branch lacks (merge base `b3880e8`). That work is not in the installed build.
 - **Not done:** no client launch or live play with this build yet.
+## 2026-12-24 - LIVING POPULATION REPLACES HEAT, TRACE, DISTURBANCE AND SCHEDULED RAIDS, CLOUD-VALIDATED, NOT DEPLOYED
+
+Every Overworld Crossed is one persistent record that is either simulated or a loaded body. Groups roam, migrate, merge, split, occupy villages and tell each other what they saw. A raid starts only from what a leader personally knows, and only with people who already exist and walk there. Rules, tables and limits: `docs/LIVING_POPULATION_2026-12-24.md`.
+
+- **GameTests:** 432/433 (144/145, 144/144, 144/144), same pre-existing failure as below.
+- **JUnit:** 652/652.
+- **Balance:** 24 seeds of 100 modelled days per survival style; table in the design doc. This is a model of player behaviour, not play.
+- **Real server:** `runPopulationSoak` with natural terrain, a scripted player, a restart and ordered raids. No consistency faults. Rough mountain targets can make a raid turn back.
+- **Removed:** hunting parties, player progression stages, wilderness spawn weights, the pressure HUD and their commands and saved data. Old saves load; the old data is ignored.
+- **Not done:** hand play, multiplayer, real 100-day play, Prism deployment.
+- **Next:** play a new world, then an old one. Judge encounter frequency (`population.groupsPerRegion`) first.
 
 ## 2026-12-23 - SWIMMING PURSUIT FOR HUNTER AND NAMED, CLOUD-VALIDATED, NOT DEPLOYED
 

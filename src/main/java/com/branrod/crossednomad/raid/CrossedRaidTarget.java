@@ -7,17 +7,15 @@ import net.minecraft.world.World;
 public record CrossedRaidTarget(
 		RegistryKey<World> dimension,
 		BlockPos center,
-		Source source,
-		double heat,
-		double disturbance) {
+		Source source) {
 	public CrossedRaidTarget {
 		center = center.toImmutable();
 	}
 
 	public enum Source {
 		VILLAGE("Village"),
-		HIGH_HEAT("High Heat"),
-		HIGH_DISTURBANCE("High Disturbance"),
+		/** A place survivors were seen living in. */
+		BASE("Survivor base"),
 		DEBUG("Debug");
 
 		private final String label;

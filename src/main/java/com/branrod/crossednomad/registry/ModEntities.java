@@ -6,10 +6,7 @@ import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.PackCrossedEntity;
 import com.branrod.crossednomad.entity.ScatteredCrossedEntity;
-import com.branrod.crossednomad.pressure.PressureSettings;
 
-import net.fabricmc.fabric.api.biome.v1.BiomeModifications;
-import net.fabricmc.fabric.api.biome.v1.BiomeSelectors;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnGroup;
@@ -32,15 +29,11 @@ public final class ModEntities {
 	}
 
 	public static void register() {
-		// Wilderness encounters stay rare relative to vanilla monsters. Default
-		// group-size-adjusted weights yield about 90% Scattered individual mobs.
-		int wildWeight = PressureSettings.getWildCrossedSpawnWeight();
-		int packWeight = wildWeight == 0 ? 0 : Math.max(1, Math.round(wildWeight / 19.0F));
-		int scatteredWeight = Math.max(0, wildWeight - packWeight);
-		registerArchetype(SCATTERED_CROSSED, ScatteredCrossedEntity.createAttributes(), scatteredWeight, 1, PressureSettings.getMaxScatteredGroupSize());
-		registerArchetype(PACK_CROSSED, PackCrossedEntity.createAttributes(), packWeight, 2, PressureSettings.getMaxPackGroupSize());
-		registerArchetype(HUNTER_CROSSED, HunterCrossedEntity.createAttributes(), 0, 3, PressureSettings.getMaxHunterGroupSize());
-		registerArchetype(NAMED_CREW_CROSSED, NamedCrewCrossedEntity.createAttributes(), 0, 4, PressureSettings.getMaxNamedCrewGroupSize());
+		// Nobody spawns through the biome lists: the population system decides who exists and where they are.
+		registerArchetype(SCATTERED_CROSSED, ScatteredCrossedEntity.createAttributes());
+		registerArchetype(PACK_CROSSED, PackCrossedEntity.createAttributes());
+		registerArchetype(HUNTER_CROSSED, HunterCrossedEntity.createAttributes());
+		registerArchetype(NAMED_CREW_CROSSED, NamedCrewCrossedEntity.createAttributes());
 	}
 
 	private static <T extends Crossed> EntityType<T> registerType(String name, EntityType.EntityFactory<T> factory) {
@@ -54,30 +47,11 @@ public final class ModEntities {
 						.build(null));
 	}
 
-	private static <T extends Crossed> void registerArchetype(
-			EntityType<T> entityType,
-			DefaultAttributeContainer.Builder attributes,
-			int spawnWeight,
-			int minGroupSize,
-			int maxGroupSize) {
+	private static <T extends Crossed> void registerArchetype(EntityType<T> entityType, DefaultAttributeContainer.Builder attributes) {
 		FabricDefaultAttributeRegistry.register(entityType, attributes);
-		SpawnRestriction.register(
-				entityType,
-				SpawnLocationTypes.ON_GROUND,
-				Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,
-					HostileEntity::canSpawnInDark);
-		if (spawnWeight <= 0 || maxGroupSize <= 0) {
-			return;
-		}
-
-		minGroupSize = Math.max(1, Math.min(minGroupSize, maxGroupSize));
-		BiomeModifications.addSpawn(
-				BiomeSelectors.foundInOverworld(),
-				SpawnGroup.MONSTER,
-				entityType,
-				spawnWeight,
-				minGroupSize,
-				maxGroupSize);
+		// Day or night, lit or dark: Crossed are people and do not depend on darkness.
+		SpawnRestriction.register(entityType, SpawnLocationTypes.ON_GROUND, Heightmap.Type.MOTION_BLOCKING_NO_LEAVES,
+				HostileEntity::canSpawnIgnoreLightLevel);
 	}
 
 	private static Identifier id(String path) {

@@ -563,6 +563,26 @@ public class NamedCrewCrossedEntity extends Crossed {
 		refreshNamedCrewIdentity();
 	}
 
+	@Override
+	protected void onCrewMembershipRestored() {
+		refreshNamedCrewIdentity();
+	}
+
+	/** First assignment of an individual that has never been out in the world before. */
+	void enterCrew(UUID crewId, UUID leaderUuid, int index) {
+		if (leaderUuid == null || leaderUuid.equals(this.getUuid())) {
+			makeCrewLeader(crewId);
+		} else {
+			assignCrewRole(crewId, leaderUuid, roleAt(Math.max(0, index - 1)));
+			rollCrewSkills(this.getRandom());
+		}
+	}
+
+	/** Command of the crew has passed to this one while nobody was watching. */
+	void succeedAsLeader(UUID crewId) {
+		assumeCommand(crewId);
+	}
+
 	/** A crew name belongs to every member, but only its leader wears a nameplate. */
 	public String getNamedCrewName() {
 		return NamedCrewNames.crew(this.getCrewId());
@@ -617,29 +637,6 @@ public class NamedCrewCrossedEntity extends Crossed {
 
 	public boolean isHoldingRangedCrewWeapon() {
 		return this.isHoldingRangedWeapon();
-	}
-
-	/** Players just reaching iron face iron-equipped Named rather than surprise diamond weapons. */
-	public void limitEquipmentToIron() {
-		for (EquipmentSlot slot : new EquipmentSlot[] {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
-				EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
-			var stack = this.getEquippedStack(slot);
-			var item = stack.getItem();
-			var replacement = switch (slot) {
-				case MAINHAND, OFFHAND -> item == Items.DIAMOND_SWORD || item == Items.NETHERITE_SWORD
-						? Items.IRON_SWORD : item == Items.DIAMOND_AXE || item == Items.NETHERITE_AXE
-						? Items.IRON_AXE : item == Items.DIAMOND_PICKAXE || item == Items.NETHERITE_PICKAXE
-						? Items.IRON_PICKAXE : null;
-				case HEAD -> item == Items.DIAMOND_HELMET || item == Items.NETHERITE_HELMET ? Items.IRON_HELMET : null;
-				case CHEST -> item == Items.DIAMOND_CHESTPLATE || item == Items.NETHERITE_CHESTPLATE ? Items.IRON_CHESTPLATE : null;
-				case LEGS -> item == Items.DIAMOND_LEGGINGS || item == Items.NETHERITE_LEGGINGS ? Items.IRON_LEGGINGS : null;
-				case FEET -> item == Items.DIAMOND_BOOTS || item == Items.NETHERITE_BOOTS ? Items.IRON_BOOTS : null;
-				default -> null;
-			};
-			if (replacement != null) {
-				this.equipStack(slot, damagedStack(replacement, this.getRandom()));
-			}
-		}
 	}
 
 	public static void assignHuntingPartyCrewRoles(List<Crossed> spawned, Crossed partyLeader, Random random) {

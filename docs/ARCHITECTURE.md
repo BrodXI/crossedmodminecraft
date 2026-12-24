@@ -16,6 +16,12 @@ In a chase that involves water, `CrossedShoreRoute` may supply a waypoint along 
 
 While a Hunter or Named chases a player through water, `CrossedSwimSteering` proposes a velocity, `CrossedTraversalGoal` decides whether it applies, and `Crossed.travel` moves the body with normal collision. It is not a second movement owner. See `SWIMMING_PURSUIT_2026-12-23.md`.
 
+## Population ownership
+
+`PopulationState` is the only record of who exists in the Overworld. `PopulationEngine` holds every population, knowledge and raid rule and has no Minecraft world access; `PopulationDirector` turns records into entities and back. Nothing else may create Crossed in the Overworld on its own initiative, and nothing may start a raid except the engine, from what a leader personally knows. There is no aggression score of any kind.
+
+The population only proposes roaming destinations through `CrossedObjectiveProviders`; it never moves a body, builds or breaks. See `LIVING_POPULATION_2026-12-24.md`.
+
 ## Decision hierarchy
 
 Complete safe vanilla navigation is the authoritative default. Parkour or terrain modification should not replace a valid complete route merely because another option looks more direct.

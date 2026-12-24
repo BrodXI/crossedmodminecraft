@@ -13,6 +13,9 @@
 		"NativePathContextCallbackMixin",
 		"PistonBlockMarkingMixin",
 		"ServerWorldParkourTerrainRevisionMixin",
+		"SinglePoolElementAccessor",
+		"SinglePoolElementMixin",
+		"StructurePoolBasedGeneratorMixin",
 		"VillagerEntityMixin",
 		"WorldChunkMarkingMixin"
 	],
