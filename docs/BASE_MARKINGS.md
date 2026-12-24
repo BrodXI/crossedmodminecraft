@@ -79,7 +79,22 @@ Whoever knows a base may keep an eye on it without meaning to attack. `Populatio
 
 ### Measured
 
-The final paired simulations are still running; results follow.
+`WatchBalance` plays the same seeds with watching off (before) and on (after), 100 modelled days each. With it off, 24 of 24 worlds matched the old code counter for counter. Numbers are per world.
+
+| Play style | Worlds | Signs before / after | Worlds with a sign | Most in one world | Raid warnings | Raids | Raid change (± standard error) | Witnesses who got away |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ordinary | 192 | 0 / 1.74 | 46% | 8 | 0.29 / 0.33 | 0.28 / 0.32 | +0.04 ± 0.04 | 87% / 87% |
+| Exposed | 96 | 0 / 3.52 | 75% | 9 | 1.07 / 0.88 | 1.09 / 0.85 | -0.24 ± 0.10 | 97% / 96% |
+| Concealed | 96 | 0 / 0.52 | 13% | 6 | 0.06 / 0.03 | 0.06 / 0.03 | -0.03 ± 0.02 | 100% / 100% |
+| Aggressive | 96 | 0 / 0.54 | 16% | 7 | 0.09 / 0.08 | 0.08 / 0.07 | -0.01 ± 0.02 | 76% / 76% |
+| Nomadic | 96 | 0 / 2.48 | 54% | 11 | 0.24 / 0.25 | 0.29 / 0.26 | -0.03 ± 0.05 | 83% / 82% |
+| Evacuating | 96 | 0 / 3.52 | 72% | 12 | 0.76 / 0.74 | 0.85 / 0.74 | -0.11 ± 0.09 | 96% / 96% |
+
+- No style shows a clear rise in raids. The drop for exposed players may be real; the likely reason, not tested, is that a crew with a scout out or lost is weaker.
+- Signs at one world come about 7 days apart (median).
+- A sign came before the first warning in 29 of 53 warned ordinary worlds and 32 of 52 exposed ones. In the others the leader decided to raid first.
+- Nomadic: 1.93 of 2.48 signs were left at a camp already abandoned. Evacuating: 0.85 of 3.52 at the old house.
+- Nomadic moves every 5 days; evacuating leaves at the first warning or raid. How people move, fight and notice a visitor (30%) is assumed.
 
 ## Test commands
 

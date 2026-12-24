@@ -1,5 +1,16 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - SIGNS OF BEING WATCHED, NOT INSTALLED
+
+A leader who knows a base now sends a scout back every few days to leave old blood and carvings, without this leading to a raid. Raid warnings are unchanged except that every visit shows a cross in fresh blood and named crews may sign. Rules, settings, commands and the before/after table: `docs/BASE_MARKINGS.md`.
+
+- **Full suites on `1aef9f8`:** GameTests 658/658, build and JUnit passed (Actions 51659000330, 51659003881). Only documents changed after it.
+- **Bugs found on the way, each with a test that failed first:** a visit in person put the base's rest period on the scout's camp; a scout who met the survivor could send the group out searching beside the base.
+- **Client (Xvfb, scripted, flat world, raids off):** two scouts walked about 230 blocks, marked by hand and left; the first got home and reported, the run ended before the second did. Marks were the same after two reloads. The four levels were also painted by the debug painter for pictures. This ran before the second bug fix.
+- **Not checked:** hand play, natural terrain, multiplayer, Sodium, shaders.
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `6d71f547fd1639203e46a671fadeb8276fe0156fcbe71e5b0470f13b19d3b71c`.
+- **Next:** the takeover rule. Crew signatures are done for the eight crews with approved art.
+
 ## 2026-12-24 - BASE MARKINGS PHASE 2 ON THE LIVING POPULATION, NOT INSTALLED
 
 The user chose the living population as the raid system. `claude/bold-curie-oimbnc` is merged, and a leader who decides to attack now usually marks the base on three nights first. Rules, settings, balance and commands: `docs/BASE_MARKINGS.md`.
@@ -11,7 +22,6 @@ The user chose the living population as the raid system. `claude/bold-curie-oimb
 - **Balance is a model**, not play: raids stay as frequent as without warnings.
 - **Not checked:** hand play, a real bed, the raid's arrival after a warning in the client, natural terrain, multiplayer, Sodium, shaders.
 - **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `0f4ad1fd2f462387f4bf0841d41e5ea84efdec3d1e147318bac5efd62390e7e9`.
-- **Next:** Phase 3, crew signatures and the takeover rule.
 
 ## 2026-12-24 - BASE MARKINGS PHASE 1, NOT INSTALLED
 
