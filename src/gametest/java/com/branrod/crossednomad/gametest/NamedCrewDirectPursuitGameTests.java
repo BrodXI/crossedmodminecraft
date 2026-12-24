@@ -301,6 +301,38 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 		replay(context, new Vec3d(2.92D, 6.0D, 6.61D), track);
 	}
 
+	/**
+	 * No walk ends in the air, so a player hopping on open ground made the way to them look incomplete and every
+	 * search for it was followed by a full search for jumps, about ten milliseconds each.
+	 */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_hopping_player", tickLimit = 170, required = true)
+	public void walksToAHoppingPlayerWithoutPlanningJumps(TestContext context) {
+		lane(context, x -> 2, false);
+		for (int z = 2; z <= 10; z++) {
+			for (int y = 2; y <= 5; y++) {
+				context.setBlockState(new BlockPos(14, y, z), Blocks.STONE_BRICKS);
+			}
+		}
+		// Beyond the six blocks within which a jump over the wall is rightly weighed against the way round.
+		PlayerEntity player = player(context, 23.5D, 2);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, 8.5D, 2, player);
+		// Heights of a vanilla jump, tick by tick.
+		double[] hop = {0.0D, 0.42D, 0.753D, 1.001D, 1.166D, 1.249D, 1.252D, 1.177D, 1.024D, 0.796D, 0.495D, 0.121D};
+		context.runAtEveryTick(() -> {
+			double height = hop[(int) (context.getTick() % hop.length)];
+			player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(23.5D, 2.0D + height, LANE + 0.5D)), 0.0F, 0.0F);
+			player.setOnGround(height == 0.0D);
+			int plans = named.getTraversalGoal().getAutonomousParkourRoutePlans();
+			if (context.getRelative(named.getPos()).x >= 16.0D) {
+				context.assertTrue(plans == 0, "planned jumps " + plans + " times on open ground");
+				finish(context, named, player);
+			} else if (context.getTick() == 165L) {
+				context.throwGameTestException("never reached the hopping player: "
+						+ context.getRelative(named.getPos()) + " plans=" + plans);
+			}
+		});
+	}
+
 	/** Moves the player along {tick, x, y, z} key points and allows no standstill while they are out of reach. */
 	private static void replay(TestContext context, Vec3d start, double[][] track) {
 		PlayerEntity player = player(context, track[0][1], (int) track[0][2]);

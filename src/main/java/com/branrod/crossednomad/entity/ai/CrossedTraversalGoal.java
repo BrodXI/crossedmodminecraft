@@ -56,6 +56,8 @@ import net.minecraft.util.math.Vec3d;
 public final class CrossedTraversalGoal extends Goal {
 	private static final String GROUND_PURSUIT_DEBUG_TAG = "crossed_nomad.ground_pursuit_debug";
 	private static final int PROBE_INTERVAL = 10;
+	/** How far below a jumping or stepping-down player their ground is still looked for. */
+	private static final int MAX_HOP_ABOVE_GROUND = 3;
 	/** Least spacing when a good route ran out before the ordinary interval did. */
 	private static final int USED_UP_ROUTE_INTERVAL = 3;
 	private static final int MAX_PLANS_PER_SERVER_TICK = 4;
@@ -1472,7 +1474,7 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 				if (usefulPartial
 						&& shouldAttemptParkourReplay(complete, true, this.lastProbe)
-						&& tryStartParkourReplay(world, next, now)) {
+						&& tryStartParkourReplay(world, next, fresh, now)) {
 					return;
 				}
 				if (usefulPartial && tryStartCustomClimb(world, next, now)) {
@@ -1528,7 +1530,7 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 						}
 						if (shouldAttemptParkourReplay(complete, false, this.lastProbe)
-								&& tryStartParkourReplay(world, next, now)) {
+								&& tryStartParkourReplay(world, next, fresh, now)) {
 							return;
 						}
 						if (tryStartCustomClimb(world, next, now)) {
@@ -6468,7 +6470,26 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 	}
 
-	private boolean tryStartParkourReplay(ServerWorld world, TraversalObjective next, long now) {
+	/**
+	 * A walk cannot end in the air, so every hop or step of the player makes a perfectly good one look
+	 * incomplete. When it ends on or beside the ground right below them there is nothing for a jump to add.
+	 */
+	private boolean walksToGroundUnder(ServerWorld world, Path walk, PlayerEntity player) {
+		if (walk == null || walk.getEnd() == null || player.isOnGround() || player.isInFluid() || player.isClimbing()) {
+			return false;
+		}
+		BlockPos end = walk.getEnd().getBlockPos();
+		BlockPos feet = player.getBlockPos();
+		if (Math.abs(end.getX() - feet.getX()) > 1 || Math.abs(end.getZ() - feet.getZ()) > 1) { return false; }
+		for (int drop = 0; drop <= MAX_HOP_ABOVE_GROUND; drop++) {
+			if (isSafeParkourStand(world, feet.down(drop))) {
+				return Math.abs(end.getY() - (feet.getY() - drop)) <= 1;
+			}
+		}
+		return false;
+	}
+
+	private boolean tryStartParkourReplay(ServerWorld world, TraversalObjective next, Path walk, long now) {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 					|| next.kind() != TraversalObjective.Kind.PURSUIT
 					|| !(next.target() instanceof PlayerEntity)
@@ -6481,6 +6502,8 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.parkourRoute.isActive() && tryStartAutonomousParkour(world, next, now, false)) {
 			return true;
 		}
+
+		if (walksToGroundUnder(world, walk, (PlayerEntity) next.target())) { return false; }
 
 		// V2 demonstrations are route-planning evidence, not player-input replay.
 		// Named must find and execute its own physically certified route. Recorded
