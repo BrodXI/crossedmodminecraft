@@ -192,9 +192,7 @@ final class CrossedRaidTest {
 		CrossedRaidTarget target = new CrossedRaidTarget(
 				world,
 				new BlockPos(100, 64, 100),
-				CrossedRaidTarget.Source.DEBUG,
-				100.0D,
-				100.0D);
+				CrossedRaidTarget.Source.DEBUG);
 		return new CrossedRaid(
 				UUID.randomUUID(),
 				target,

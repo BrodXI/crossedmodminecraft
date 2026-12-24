@@ -1,5 +1,17 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - LIVING POPULATION REPLACES HEAT, TRACE, DISTURBANCE AND SCHEDULED RAIDS, CLOUD-VALIDATED, NOT DEPLOYED
+
+Every Overworld Crossed is one persistent record that is either simulated or a loaded body. Groups roam, migrate, merge, split, occupy villages and tell each other what they saw. A raid starts only from what a leader personally knows, and only with people who already exist and walk there. Rules, tables and limits: `docs/LIVING_POPULATION_2026-12-24.md`.
+
+- **GameTests:** 432/433 (144/145, 144/144, 144/144), same pre-existing failure as below.
+- **JUnit:** 652/652.
+- **Balance:** 24 seeds of 100 modelled days per survival style; table in the design doc. This is a model of player behaviour, not play.
+- **Real server:** `runPopulationSoak` with natural terrain, a scripted player, a restart and ordered raids. No consistency faults. Rough mountain targets can make a raid turn back.
+- **Removed:** hunting parties, player progression stages, wilderness spawn weights, the pressure HUD and their commands and saved data. Old saves load; the old data is ignored.
+- **Not done:** hand play, multiplayer, real 100-day play, Prism deployment.
+- **Next:** play a new world, then an old one. Judge encounter frequency (`population.groupsPerRegion`) first.
+
 ## 2026-12-23 - SWIMMING PURSUIT FOR HUNTER AND NAMED, CLOUD-VALIDATED, NOT DEPLOYED
 
 Hunter and Named swim after players in three dimensions with a Drowned-style stroke, dive, surface for air, pass underwater gaps and climb out running. Pack and Scattered are unchanged. Design, numbers and limits: `docs/SWIMMING_PURSUIT_2026-12-23.md`.

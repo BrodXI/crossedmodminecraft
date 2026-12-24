@@ -468,7 +468,7 @@ public final class CrossedTraversalParityGameTests implements FabricGameTest {
 					context.assertTrue(!hunter.hasActiveVillageWarningInvestigation(),
 							"lower-priority warning provider must not activate before Hunter activity");
 					context.assertTrue(objective.position().getSquaredDistance(context.getAbsolutePos(bellPos)) <= 196.0D,
-							"Hunter activity must come from the warning-created disturbance evidence");
+							"Hunter activity must come from the warning-created activity evidence");
 					hunter.discard(); context.complete();
 				}
 			} else if (context.getTick() == 80L) {
@@ -921,7 +921,7 @@ public final class CrossedTraversalParityGameTests implements FabricGameTest {
 		context.assertTrue(VillagePressureManager.findRecentWarning(context.getWorld(), absoluteBell, 4).isPresent(),
 				"overlap fixture must create a real recent bell warning");
 		context.assertTrue(ActivitySignManager.getNearbySigns(context.getWorld(), absoluteBell, 16, 64).stream()
-				.anyMatch(sign -> sign.getType() == ActivitySign.Type.DISTURBANCE),
+				.anyMatch(sign -> sign.getType() == ActivitySign.Type.ALARM),
 				"the same bell warning must create overlapping activity evidence");
 		ActivitySignManager.recordSign(context.getWorld(), absoluteBell, ActivitySign.Type.COMBAT, 100.0D);
 		villager.discard();

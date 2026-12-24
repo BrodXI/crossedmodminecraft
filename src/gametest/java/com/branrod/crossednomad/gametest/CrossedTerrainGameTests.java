@@ -22,8 +22,6 @@ import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.PackCrossedEntity;
 import com.branrod.crossednomad.entity.ScatteredCrossedEntity;
 import com.branrod.crossednomad.entity.ai.VillagerFleeCrossedGoal;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.raid.CrossedRaid;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.branrod.crossednomad.raid.CrossedRaidState;
@@ -2738,9 +2736,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		threat.setAiDisabled(true);
 		ServerWorld world = context.getWorld();
 		BlockPos absoluteBell = context.getAbsolutePos(bell);
-		ChunkPos bellChunk = new ChunkPos(absoluteBell);
-		double heatBefore = HeatManager.getHeat(world, bellChunk);
-		double disturbanceBefore = DisturbanceManager.getDisturbance(world, bellChunk);
+		double alarmBefore = VillageWarningEvidenceIsolation.alarmStrengthAt(world, absoluteBell);
 		int pathProbesBefore = VillageWarningEvidenceIsolation.currentVillagerPathProbeBudgetUsed(world);
 
 		VillagePressureManager.tryWarnFromVillager(villager, threat);
@@ -2750,10 +2746,8 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 				"sealed-bell negative must execute a fresh path probe instead of passing because a shared probe budget was already exhausted");
 		context.assertTrue(VillagePressureManager.findRecentWarning(world, absoluteBell, 0).isEmpty(),
 				"a bell with no valid reachable stand must not create a warning");
-		context.assertTrue(Math.abs(HeatManager.getHeat(world, bellChunk) - heatBefore) < 0.0001D,
-				"an unreachable bell must not add heat");
-		context.assertTrue(Math.abs(DisturbanceManager.getDisturbance(world, bellChunk) - disturbanceBefore) < 0.0001D,
-				"an unreachable bell must not add disturbance");
+		context.assertTrue(Math.abs(VillageWarningEvidenceIsolation.alarmStrengthAt(world, absoluteBell) - alarmBefore) < 0.0001D,
+				"an unreachable bell must not raise an alarm");
 		villager.discard();
 		threat.discard();
 		context.complete();
@@ -2789,18 +2783,14 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 			context.setBlockState(blocker.up(), Blocks.BEDROCK);
 			ServerWorld world = context.getWorld();
 			BlockPos absoluteBell = context.getAbsolutePos(bell);
-			ChunkPos bellChunk = new ChunkPos(absoluteBell);
-			double heatBefore = HeatManager.getHeat(world, bellChunk);
-			double disturbanceBefore = DisturbanceManager.getDisturbance(world, bellChunk);
+			double alarmBefore = VillageWarningEvidenceIsolation.alarmStrengthAt(world, absoluteBell);
 
 			VillagePressureManager.tryWarnFromVillager(villager, threat);
 
 			context.assertTrue(VillagePressureManager.findRecentWarning(world, absoluteBell, 0).isEmpty(),
 					"fresh reachability must reject a current path made stale by sealing the stand");
-			context.assertTrue(Math.abs(HeatManager.getHeat(world, bellChunk) - heatBefore) < 0.0001D,
-					"stale bell navigation must not add heat");
-			context.assertTrue(Math.abs(DisturbanceManager.getDisturbance(world, bellChunk) - disturbanceBefore) < 0.0001D,
-					"stale bell navigation must not add disturbance");
+			context.assertTrue(Math.abs(VillageWarningEvidenceIsolation.alarmStrengthAt(world, absoluteBell) - alarmBefore) < 0.0001D,
+					"stale bell navigation must not raise an alarm");
 			villager.discard();
 			threat.discard();
 			context.complete();
@@ -6904,9 +6894,7 @@ public final class CrossedTerrainGameTests implements FabricGameTest {
 		CrossedRaidTarget target = new CrossedRaidTarget(
 				context.getWorld().getRegistryKey(),
 				objective,
-				CrossedRaidTarget.Source.DEBUG,
-				0.0D,
-				0.0D);
+				CrossedRaidTarget.Source.DEBUG);
 		CrossedRaid raid = new CrossedRaid(
 				raidId,
 				target,

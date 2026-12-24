@@ -3,7 +3,6 @@ package com.branrod.crossednomad.raid;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -13,24 +12,13 @@ import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
-import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
-import com.branrod.crossednomad.entity.CrossedTierGroups;
-import com.branrod.crossednomad.pressure.ActivitySign;
-import com.branrod.crossednomad.pressure.ActivitySignManager;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
-import com.branrod.crossednomad.pressure.PlayerProgressionManager;
-import com.branrod.crossednomad.registry.ModEntities;
-import com.branrod.crossednomad.util.CrossedSpawnHelper;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import com.branrod.crossednomad.village.VillagePressureManager;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
@@ -41,19 +29,13 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.Difficulty;
-import net.minecraft.world.GameRules;
 import net.minecraft.world.PersistentState;
 import net.minecraft.world.World;
 
 public final class CrossedRaidManager {
 	private static final String STATE_KEY = "crossed_nomad_raids";
 	private static final int RAID_UPDATE_INTERVAL_TICKS = 100;
-	private static final int RAID_EVALUATION_INTERVAL_TICKS = 1200;
-	private static final int AREA_COOLDOWN_RADIUS = 4;
-	private static final int ACTIVE_RAID_EXCLUSION_RADIUS = 192;
+	private static final int RAID_SEARCH_LIMIT_TICKS = 2400;
 	private static final int RAID_TARGET_REACHED_DISTANCE_SQUARED = 18 * 18;
 	private static final int RAID_PLAYER_KEEPALIVE_DISTANCE_SQUARED = 192 * 192;
 	private static final int RAID_UNREACHABLE_TICKS = 2400;
@@ -66,6 +48,7 @@ public final class CrossedRaidManager {
 	private static final int RAID_TERRAIN_GRACE_ABSOLUTE_CAP_TICKS = 4800;
 	private static final Map<UUID, CrossedRaid> ACTIVE_RAIDS = new HashMap<>();
 	private static boolean registered;
+	private static EndListener endListener = (world, raidId, reachedTarget, reason) -> { };
 
 	private CrossedRaidManager() {
 	}
@@ -94,7 +77,7 @@ public final class CrossedRaidManager {
 		}
 
 		if (crossed.getWorld() instanceof ServerWorld world) {
-			RaidCooldownState state = getState(world.getServer());
+			RaidState state = getState(world.getServer());
 			state.putActiveRaid(raid);
 			state.markDirty();
 		}
@@ -124,8 +107,76 @@ public final class CrossedRaidManager {
 				&& !raid.getMemberUuids().isEmpty();
 	}
 
-	public static int spawnDebugRaid(ServerPlayerEntity player) {
-		return trySpawnForPlayer(player, true);
+	/** Hears how a live raid ended; the population decides what that means for the people in it. */
+	@FunctionalInterface
+	public interface EndListener {
+		void raidEnded(ServerWorld world, UUID raidId, boolean reachedTarget, String reason);
+	}
+
+	public static void setEndListener(EndListener listener) {
+		endListener = listener;
+	}
+
+	/**
+	 * Turns a raiding party that has physically come within reach of its target into a live raid. Nobody is spawned:
+	 * the members already exist and walked here.
+	 */
+	public static CrossedRaid begin(ServerWorld world, UUID raidId, BlockPos target, CrossedRaidTarget.Source source,
+			CrossedArchetype faction, List<? extends Crossed> members, Crossed leader, int plannedSize) {
+		CrossedRaid existing = ACTIVE_RAIDS.get(raidId);
+		if (existing != null) {
+			return existing;
+		}
+		if (members.isEmpty() || leader == null) {
+			return null;
+		}
+		long worldTime = world.getTime();
+		CrossedRaid.Tier tier = plannedSize <= 6 ? CrossedRaid.Tier.SMALL : plannedSize <= 10 ? CrossedRaid.Tier.MEDIUM : CrossedRaid.Tier.LARGE;
+		CrossedRaid raid = new CrossedRaid(raidId, new CrossedRaidTarget(world.getRegistryKey(), target, source), tier, faction,
+				List.of(), leader.getUuid(), worldTime);
+		ACTIVE_RAIDS.put(raidId, raid);
+		if (!leader.isHuntLeader()) {
+			leader.makeHuntLeader(world.getRandom(), faction == CrossedArchetype.NAMED_CREW);
+		}
+		for (Crossed member : members) {
+			join(world, raidId, member, leader);
+		}
+		transitionRaid(world, raid, CrossedRaidState.APPROACHING, worldTime);
+		RaidState state = getState(world.getServer());
+		state.putActiveRaid(raid);
+		state.markDirty();
+		CrossedDebugManager.announce(world, "Raid arriving: " + faction + " " + tier + " " + members.size() + "/" + plannedSize
+				+ " -> " + target.toShortString() + " (" + source.getLabel() + ")");
+		return raid;
+	}
+
+	/** Adds a raider that arrived later, or restores the assignment of one that was unloaded. */
+	public static boolean join(ServerWorld world, UUID raidId, Crossed member, Crossed leader) {
+		CrossedRaid raid = ACTIVE_RAIDS.get(raidId);
+		if (raid == null || raid.getState() == CrossedRaidState.ENDING || !world.getRegistryKey().equals(raid.getTarget().dimension())) {
+			return false;
+		}
+		raid.addMember(member.getUuid());
+		if (!raidId.equals(member.getActiveRaidId())) {
+			member.setActiveRaidId(raidId);
+			if (member != leader && leader != null) {
+				member.setHuntingPartyLeader(leader);
+			}
+			member.setHuntingPartyInvestigationTarget(raid.getTarget().center(), PressureSettings.getRaidInvestigationDurationTicks());
+		}
+		return true;
+	}
+
+	/** Ends a live raid whose outcome was already decided elsewhere. The listener is not told again. */
+	public static void end(ServerWorld world, UUID raidId, String reason) {
+		CrossedRaid raid = raidId == null ? null : ACTIVE_RAIDS.remove(raidId);
+		if (raid == null) {
+			return;
+		}
+		finishRaid(world, raid, reason, world.getTime());
+		RaidState state = getState(world.getServer());
+		state.removeActiveRaid(raidId);
+		state.markDirty();
 	}
 
 	public static int stopNearestRaid(ServerPlayerEntity player) {
@@ -136,47 +187,16 @@ public final class CrossedRaidManager {
 		}
 
 		ServerWorld world = player.getServerWorld();
-		finishRaid(world, raid.get(), "stopped by command", world.getTime());
-		ACTIVE_RAIDS.remove(raid.get().getId());
-		RaidCooldownState state = getState(player.getServer());
-		state.removeActiveRaid(raid.get().getId());
-		state.markDirty();
+		end(world, raid.get().getId(), "stopped by command");
+		endListener.raidEnded(world, raid.get().getId(), raid.get().hasReachedTargetArea(), "stopped by command");
 		return 1;
-	}
-
-	public static String getCooldownText(ServerPlayerEntity player) {
-		RaidCooldownState state = getState(player.getServer());
-		long worldTime = player.getWorld().getTime();
-		RaidChunkKey key = RaidChunkKey.from(player.getServerWorld(), player.getBlockPos());
-		long areaRemaining = state.getAreaCooldownRemaining(key, worldTime);
-		long playerRemaining = state.getPlayerCooldownRemaining(player.getUuid(), worldTime);
-
-		if (areaRemaining <= 0L && playerRemaining <= 0L) {
-			return "ready";
-		}
-
-		return "area " + formatTicks(areaRemaining) + ", player " + formatTicks(playerRemaining);
-	}
-
-	public static Optional<String> getNearbyRaidPressureLine(ServerPlayerEntity player) {
-		return findNearestRaid(player, 192).map(raid -> "Nearby raid: "
-				+ raid.getState()
-				+ " "
-				+ raid.getTier()
-					+ " " + raid.getFactionLabel()
-				+ " at "
-				+ raid.getTarget().center().toShortString()
-				+ " | alive "
-				+ raid.getLastAliveMemberCount()
-				+ "/"
-				+ raid.getInitialMemberCount());
 	}
 
 	public static List<String> getNearestOverlayLines(ServerPlayerEntity player, int rangeBlocks) {
 		Optional<CrossedRaid> nearest = findNearestRaid(player, rangeBlocks);
 
 		if (nearest.isEmpty()) {
-			return List.of("Raid: none in " + rangeBlocks + " | cd " + getCooldownText(player));
+			return List.of("Raid: none in " + rangeBlocks);
 		}
 
 		CrossedRaid raid = nearest.get();
@@ -194,7 +214,6 @@ public final class CrossedRaidManager {
 
 		if (nearest.isEmpty()) {
 			lines.add("No active raid within " + rangeBlocks + " blocks.");
-			lines.add("Raid cooldown: " + getCooldownText(player));
 			return lines;
 		}
 
@@ -204,241 +223,37 @@ public final class CrossedRaidManager {
 		lines.add("Raid: " + shortUuid(raid.getId()) + " | State: " + raid.getState()
 				+ " | Faction: " + raid.getFactionLabel() + " | Size: " + raid.getTier());
 		lines.add("Target: " + center.toShortString() + " | Source: " + raid.getTarget().source().getLabel() + " | Distance: " + distance);
-		lines.add("Pressure: Heat " + format(raid.getTarget().heat()) + " | Disturbance " + format(raid.getTarget().disturbance()));
 		lines.add("Raiders loaded: " + raid.getLastAliveMemberCount() + "/" + raid.getInitialMemberCount() + " | Leader: " + (raid.hasLeader() ? shortUuid(raid.getLeaderUuid()) : "none"));
-		lines.add("Age: " + formatTicks(player.getWorld().getTime() - raid.getStartedTick()) + " | Cooldown: " + getCooldownText(player));
+		lines.add("Age: " + formatTicks(player.getWorld().getTime() - raid.getStartedTick()));
 		lines.add("Last end reason: " + raid.getEndReason());
 		return lines;
 	}
 
 	private static void tick(MinecraftServer server) {
-		if (server.getTicks() % RAID_UPDATE_INTERVAL_TICKS == 0) {
+		if (server.getTicks() % RAID_UPDATE_INTERVAL_TICKS == 0 && !ACTIVE_RAIDS.isEmpty()) {
 			updateActiveRaids(server);
 		}
-
-		if (server.getTicks() % RAID_EVALUATION_INTERVAL_TICKS != 0) {
-			return;
-		}
-
-		RaidCooldownState state = getState(server);
-
-		if (state.removeExpired(server.getOverworld().getTime())) {
-			state.markDirty();
-		}
-
-		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			if (!player.isSpectator() && PressureSettings.areRaidsEnabled()) {
-				trySpawnForPlayer(player, false);
-			}
-		}
-	}
-
-	private static int trySpawnForPlayer(ServerPlayerEntity player, boolean forced) {
-		ServerWorld world = player.getServerWorld();
-
-		if (!canSpawnRaids(world) || ACTIVE_RAIDS.size() >= PressureSettings.getRaidMaxActive()) {
-			return 0;
-		}
-
-		RaidCooldownState state = getState(player.getServer());
-		long worldTime = world.getTime();
-		Optional<TargetCandidate> candidate = forced ? getDebugTarget(player) : findRaidTarget(player);
-
-		if (candidate.isEmpty()) {
-			return 0;
-		}
-
-		CrossedRaidTarget target = candidate.get().target();
-		CrossedRaid.Tier tier = forced && candidate.get().tier() == null ? CrossedRaid.Tier.MEDIUM : candidate.get().tier();
-
-		if (tier == null) {
-			return 0;
-		}
-			PlayerProgressionManager.Stage progression = forced
-					? PlayerProgressionManager.Stage.ADVANCED : PlayerProgressionManager.getStage(player);
-			if (!forced) {
-				PlayerProgressionManager.Stage stage = progression;
-				if (stage == PlayerProgressionManager.Stage.EARLY) {
-					tier = CrossedRaid.Tier.SMALL;
-				} else if (!stage.atLeast(PlayerProgressionManager.Stage.IRON)
-						&& tier == CrossedRaid.Tier.LARGE) {
-					tier = CrossedRaid.Tier.MEDIUM;
-				}
-			}
-
-		RaidChunkKey targetKey = RaidChunkKey.from(world, target.center());
-
-		if (!forced) {
-			long areaCooldown = state.getAreaCooldownRemaining(targetKey, worldTime);
-			long playerCooldown = state.getPlayerCooldownRemaining(player.getUuid(), worldTime);
-
-			if (areaCooldown > 0L || playerCooldown > 0L || hasActiveRaidNear(world, target.center(), ACTIVE_RAID_EXCLUSION_RADIUS)) {
-				return 0;
-			}
-
-			if (world.getRandom().nextDouble() > getSpawnChance(tier, target.heat(), target.disturbance())) {
-				return 0;
-			}
-		}
-
-		Optional<BlockPos> spawnPos = CrossedSpawnHelper.findRaidSpawn(world, player, target.center(), world.getRandom());
-
-		if (spawnPos.isEmpty()) {
-			return 0;
-		}
-
-			CrossedArchetype faction = RaidComposition.choose(tier, progression,
-					PressureSettings.isNamedCrewsEnabled(), world.getRandom().nextFloat());
-			SpawnedRaidGroup group = spawnGroup(world, spawnPos.get(), target.center(), faction, progression, world.getRandom());
-
-		if (group.members().isEmpty()) {
-			return 0;
-		}
-
-		UUID raidId = UUID.randomUUID();
-
-		for (Crossed member : group.members()) {
-			member.setActiveRaidId(raidId);
-		}
-
-		CrossedRaid raid = new CrossedRaid(
-				raidId,
-				target,
-				tier,
-					faction,
-				group.members().stream().map(Entity::getUuid).toList(),
-				group.leaderUuid(),
-				worldTime);
-		transitionRaid(world, raid, CrossedRaidState.APPROACHING, worldTime);
-		ACTIVE_RAIDS.put(raidId, raid);
-		state.putActiveRaid(raid);
-
-		long cooldownUntil = worldTime + getCooldownTicks(tier, target.heat(), target.disturbance(), world.getRandom());
-		state.setAreaCooldown(targetKey, cooldownUntil);
-		state.setPlayerCooldown(player.getUuid(), cooldownUntil);
-		state.markDirty();
-		ActivitySignManager.recordSign(world, target.center(), ActivitySign.Type.HUNT_GOAL, getRaidSignStrength(tier));
-		CrossedDebugManager.announce(
-				world,
-				"Raid spawned: "
-							+ faction + " " + tier
-						+ " "
-						+ group.members().size()
-						+ " raiders -> "
-						+ target.center().toShortString()
-						+ " ("
-						+ target.source().getLabel()
-						+ ")");
-		return group.members().size();
-	}
-
-	private static Optional<TargetCandidate> getDebugTarget(ServerPlayerEntity player) {
-		ServerWorld world = player.getServerWorld();
-		ChunkPos chunk = player.getChunkPos();
-		BlockPos targetPos = getTargetAreaPos(world, chunk, player.getBlockY());
-		double heat = HeatManager.getHeat(world, chunk);
-		double disturbance = DisturbanceManager.getDisturbance(world, chunk);
-		CrossedRaid.Tier tier = tierFor(heat, disturbance).orElse(CrossedRaid.Tier.MEDIUM);
-		CrossedRaidTarget target = new CrossedRaidTarget(world.getRegistryKey(), targetPos, CrossedRaidTarget.Source.DEBUG, heat, disturbance);
-		return Optional.of(new TargetCandidate(target, tier, heat + disturbance));
-	}
-
-	private static Optional<TargetCandidate> findRaidTarget(ServerPlayerEntity player) {
-		boolean baseTargeting = PressureSettings.isRaidBaseTargetingEnabled();
-		boolean villageTargeting = PressureSettings.isRaidVillageTargetingEnabled();
-		if (!baseTargeting && !villageTargeting) {
-			return Optional.empty();
-		}
-
-		ServerWorld world = player.getServerWorld();
-		ChunkPos center = player.getChunkPos();
-		int radius = PressureSettings.getRaidTargetScanChunkRadius();
-		TargetCandidate best = null;
-
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				ChunkPos chunk = new ChunkPos(center.x + dx, center.z + dz);
-
-				if (!world.isChunkLoaded(chunk.toLong())) {
-					continue;
-				}
-
-				double heat = HeatManager.getHeat(world, chunk);
-				double disturbance = DisturbanceManager.getDisturbance(world, chunk);
-				Optional<CrossedRaid.Tier> tier = tierFor(heat, disturbance);
-
-				if (tier.isEmpty()) {
-					continue;
-				}
-
-				BlockPos targetPos = getTargetAreaPos(world, chunk, player.getBlockY());
-					// When base targeting is enabled, village presence does not participate in
-					// candidate eligibility or ranking. Defer that expensive block-volume scan
-					// until after the best pressure candidate is known. Village-only mode still
-					// has to qualify each candidate here.
-					boolean villageTarget = !baseTargeting && villageTargeting
-							&& VillagePressureManager.hasNearbyVillageSign(world, targetPos, PressureSettings.getRaidVillageScanRadius());
-
-					if (!baseTargeting && !villageTarget) {
-						continue;
-					}
-
-				double score = heat + disturbance * 1.05D - Math.sqrt(targetPos.getSquaredDistance(player.getBlockPos())) * 0.35D;
-
-				if (best == null || score > best.score()) {
-					CrossedRaidTarget.Source source = villageTarget
-							? CrossedRaidTarget.Source.VILLAGE
-							: heat >= disturbance ? CrossedRaidTarget.Source.HIGH_HEAT : CrossedRaidTarget.Source.HIGH_DISTURBANCE;
-					CrossedRaidTarget target = new CrossedRaidTarget(world.getRegistryKey(), targetPos, source, heat, disturbance);
-					best = new TargetCandidate(target, tier.get(), score);
-				}
-			}
-		}
-
-		if (best == null) {
-			return Optional.empty();
-		}
-
-		CrossedRaidTarget target = best.target();
-
-		if (baseTargeting && villageTargeting
-				&& VillagePressureManager.hasNearbyVillageSign(world, target.center(), PressureSettings.getRaidVillageScanRadius())) {
-			target = new CrossedRaidTarget(target.dimension(), target.center(), CrossedRaidTarget.Source.VILLAGE, target.heat(), target.disturbance());
-			best = new TargetCandidate(target, best.tier(), best.score());
-		}
-
-		return Optional.of(best);
 	}
 
 	private static void updateActiveRaids(MinecraftServer server) {
-		RaidCooldownState state = getState(server);
-		boolean changed = false;
-		Iterator<CrossedRaid> iterator = ACTIVE_RAIDS.values().iterator();
-
-		while (iterator.hasNext()) {
-			CrossedRaid raid = iterator.next();
+		RaidState state = getState(server);
+		for (CrossedRaid raid : new ArrayList<>(ACTIVE_RAIDS.values())) {
 			ServerWorld world = server.getWorld(raid.getTarget().dimension());
 
 			if (world == null) {
 				state.removeActiveRaid(raid.getId());
-				iterator.remove();
-				changed = true;
+				ACTIVE_RAIDS.remove(raid.getId());
 				continue;
 			}
 
 			Optional<String> endReason = updateRaid(world, raid);
 
 			if (endReason.isPresent()) {
-				finishRaid(world, raid, endReason.get(), world.getTime());
-				state.removeActiveRaid(raid.getId());
-				iterator.remove();
-				changed = true;
+				end(world, raid.getId(), endReason.get());
+				endListener.raidEnded(world, raid.getId(), raid.hasReachedTargetArea(), endReason.get());
 			}
 		}
-
-		if (changed || !ACTIVE_RAIDS.isEmpty()) {
-			state.markDirty();
-		}
+		state.markDirty();
 	}
 
 	private static Optional<String> updateRaid(ServerWorld world, CrossedRaid raid) {
@@ -559,6 +374,11 @@ public final class CrossedRaidManager {
 			transitionRaid(world, raid, CrossedRaidState.ATTACKING, worldTime);
 		}
 
+		if (raid.getState() == CrossedRaidState.SEARCHING
+				&& worldTime - raid.getStateStartedTick() > RAID_SEARCH_LIMIT_TICKS) {
+			return Optional.of("nobody found");
+		}
+
 		refreshRaidObjectives(raid, aliveMembers);
 		return Optional.empty();
 	}
@@ -662,20 +482,6 @@ public final class CrossedRaidManager {
 		return false;
 	}
 
-	private static boolean hasActiveRaidNear(ServerWorld world, BlockPos pos, int radiusBlocks) {
-		double radiusSquared = radiusBlocks * radiusBlocks;
-
-		for (CrossedRaid raid : ACTIVE_RAIDS.values()) {
-			if (raid.getState() != CrossedRaidState.ENDING
-					&& world.getRegistryKey().equals(raid.getTarget().dimension())
-					&& raid.getTarget().center().getSquaredDistance(pos) <= radiusSquared) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
 	private static Optional<CrossedRaid> findNearestRaid(ServerPlayerEntity player, int rangeBlocks) {
 		double rangeSquared = rangeBlocks * rangeBlocks;
 		BlockPos playerPos = player.getBlockPos();
@@ -684,126 +490,6 @@ public final class CrossedRaidManager {
 				.filter(raid -> player.getWorld().getRegistryKey().equals(raid.getTarget().dimension()))
 				.filter(raid -> raid.getTarget().center().getSquaredDistance(playerPos) <= rangeSquared)
 				.min(Comparator.comparingDouble(raid -> raid.getTarget().center().getSquaredDistance(playerPos)));
-	}
-
-	private static boolean canSpawnRaids(ServerWorld world) {
-		return PressureSettings.areRaidsEnabled()
-				&& world.getDifficulty() != Difficulty.PEACEFUL
-				&& world.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING);
-	}
-
-	static SpawnedRaidGroup spawnGroup(ServerWorld world, BlockPos spawnOrigin, BlockPos targetPos,
-			CrossedArchetype faction, PlayerProgressionManager.Stage progression, Random random) {
-		int progressionCap = switch (progression) {
-			case EARLY -> 4;
-			case STONE -> 6;
-			case IRON -> 9;
-			case ADVANCED -> PressureSettings.getRaidMaxGroupSize();
-		};
-		int count = Math.min(RaidComposition.groupSize(faction, random),
-				Math.min(PressureSettings.getRaidMaxGroupSize(), progressionCap));
-		List<Crossed> members = new ArrayList<>();
-		if (count < 2) {
-			return new SpawnedRaidGroup(List.of(), null);
-		}
-		EntityType<? extends Crossed> type = entityTypeFor(faction);
-		Crossed leader = spawnMember(world, type, spawnOrigin, targetPos, random);
-		if (leader == null) {
-			return new SpawnedRaidGroup(List.of(), null);
-		}
-		leader.makeHuntLeader(random, faction == CrossedArchetype.NAMED_CREW);
-		members.add(leader);
-
-		for (int i = 1; i < count; i++) {
-			Crossed member = spawnMember(world, type, spawnOrigin, targetPos, random);
-
-			if (member == null) {
-				continue;
-			}
-
-			member.setHuntingPartyLeader(leader);
-
-			members.add(member);
-		}
-
-		if (members.size() < 2) {
-			leader.discard();
-			return new SpawnedRaidGroup(List.of(), null);
-		}
-		CrossedTierGroups.assignOrganizedGroup(members);
-		NamedCrewCrossedEntity.assignHuntingPartyCrewRoles(members, leader, random);
-		if (progression == PlayerProgressionManager.Stage.IRON) {
-			for (Crossed member : members) {
-				if (member instanceof NamedCrewCrossedEntity named) {
-					named.limitEquipmentToIron();
-				}
-			}
-		}
-		return new SpawnedRaidGroup(members, leader.getUuid());
-	}
-
-	private static Crossed spawnMember(
-			ServerWorld world,
-			EntityType<? extends Crossed> type,
-			BlockPos spawnOrigin,
-			BlockPos targetPos,
-			Random random) {
-		Optional<BlockPos> memberPos = CrossedSpawnHelper.findNearbyMemberSpawn(world, spawnOrigin, random);
-		long durationTicks = PressureSettings.getRaidInvestigationDurationTicks() + random.nextBetween(-600, 1200);
-		return memberPos.map(pos -> CrossedSpawnHelper.spawnCrossed(world, type, pos, targetPos, random, durationTicks)).orElse(null);
-	}
-
-	private static EntityType<? extends Crossed> entityTypeFor(CrossedArchetype faction) {
-		return switch (faction) {
-			case SCATTERED -> ModEntities.SCATTERED_CROSSED;
-			case PACK -> ModEntities.PACK_CROSSED;
-			case HUNTER -> ModEntities.HUNTER_CROSSED;
-			case NAMED_CREW -> ModEntities.NAMED_CREW_CROSSED;
-		};
-	}
-
-	private static Optional<CrossedRaid.Tier> tierFor(double heat, double disturbance) {
-		int minHeat = PressureSettings.getRaidMinHeat();
-		int minDisturbance = PressureSettings.getRaidMinDisturbance();
-
-		if (heat >= Math.max(800.0D, minHeat) && disturbance >= Math.max(600.0D, minDisturbance)) {
-			return Optional.of(CrossedRaid.Tier.LARGE);
-		}
-
-		if (heat >= Math.max(600.0D, minHeat) || disturbance >= Math.max(600.0D, minDisturbance)) {
-			return Optional.of(CrossedRaid.Tier.MEDIUM);
-		}
-
-		if (heat >= minHeat || disturbance >= minDisturbance) {
-			return Optional.of(CrossedRaid.Tier.SMALL);
-		}
-
-		return Optional.empty();
-	}
-
-	private static double getSpawnChance(CrossedRaid.Tier tier, double heat, double disturbance) {
-		double baseChance = switch (tier) {
-			case SMALL -> 0.010D;
-			case MEDIUM -> 0.030D;
-			case LARGE -> 0.060D;
-		};
-		double pressureBonus = Math.min(0.025D, Math.max(heat, disturbance) / 1000.0D * 0.015D);
-		return baseChance + pressureBonus;
-	}
-
-	private static long getCooldownTicks(CrossedRaid.Tier tier, double heat, double disturbance, Random random) {
-		int minCooldown = PressureSettings.getRaidMinCooldownTicks();
-		int maxCooldown = PressureSettings.getRaidMaxCooldownTicks();
-		double pressure = Math.max(heat, disturbance) / 1000.0D;
-		double tierReduction = switch (tier) {
-			case LARGE -> 0.22D;
-			case MEDIUM -> 0.14D;
-			case SMALL -> 0.06D;
-		};
-		double reduction = Math.min(0.35D, pressure * 0.12D + tierReduction);
-		int range = Math.max(1, maxCooldown - minCooldown);
-		long cooldown = maxCooldown - Math.round(range * reduction);
-		return Math.max(minCooldown, cooldown + random.nextBetween(-1200, 1200));
 	}
 
 	private static int getRaidDurationLimitTicks(CrossedRaid.Tier tier) {
@@ -833,23 +519,8 @@ public final class CrossedRaidManager {
 				Math.min(RAID_TERRAIN_GRACE_ABSOLUTE_CAP_TICKS, configuredGrace));
 	}
 
-	private static double getRaidSignStrength(CrossedRaid.Tier tier) {
-		return switch (tier) {
-			case SMALL -> 12.0D;
-			case MEDIUM -> 18.0D;
-			case LARGE -> 24.0D;
-		};
-	}
-
-	private static BlockPos getTargetAreaPos(ServerWorld world, ChunkPos chunk, int fallbackY) {
-		int x = chunk.getStartX() + 8;
-		int z = chunk.getStartZ() + 8;
-		BlockPos surface = CrossedSpawnHelper.getSurfacePos(world, x, z);
-		return surface.getY() > world.getBottomY() ? surface : new BlockPos(x, fallbackY, z);
-	}
-
-	private static RaidCooldownState getState(MinecraftServer server) {
-		return server.getOverworld().getPersistentStateManager().getOrCreate(RaidCooldownState.TYPE, STATE_KEY);
+	private static RaidState getState(MinecraftServer server) {
+		return server.getOverworld().getPersistentStateManager().getOrCreate(RaidState.TYPE, STATE_KEY);
 	}
 
 	private static void loadActiveRaids(MinecraftServer server) {
@@ -866,10 +537,6 @@ public final class CrossedRaidManager {
 		return (seconds / 60L) + "m " + (seconds % 60L) + "s";
 	}
 
-	private static String format(double value) {
-		return String.format(java.util.Locale.ROOT, "%.1f", value);
-	}
-
 	private static String shortUuid(UUID uuid) {
 		if (uuid == null) {
 			return "none";
@@ -879,37 +546,9 @@ public final class CrossedRaidManager {
 		return value.substring(0, Math.min(8, value.length()));
 	}
 
-	private record TargetCandidate(CrossedRaidTarget target, CrossedRaid.Tier tier, double score) {
-	}
+	private static final class RaidState extends PersistentState {
+		private static final Type<RaidState> TYPE = new Type<>(RaidState::new, RaidState::fromNbt, null);
 
-	static record SpawnedRaidGroup(List<Crossed> members, UUID leaderUuid) {
-	}
-
-	private record RaidChunkKey(String dimension, long chunkPos) {
-		private static RaidChunkKey from(ServerWorld world, BlockPos pos) {
-			return new RaidChunkKey(world.getRegistryKey().getValue().toString(), new ChunkPos(pos).toLong());
-		}
-
-		private static RaidChunkKey fromNbt(NbtCompound nbt) {
-			return new RaidChunkKey(nbt.getString("Dimension"), nbt.getLong("Chunk"));
-		}
-
-		private void writeNbt(NbtCompound nbt) {
-			nbt.putString("Dimension", this.dimension);
-			nbt.putLong("Chunk", this.chunkPos);
-		}
-
-		private RaidChunkKey offset(int dx, int dz) {
-			ChunkPos chunk = new ChunkPos(this.chunkPos);
-			return new RaidChunkKey(this.dimension, new ChunkPos(chunk.x + dx, chunk.z + dz).toLong());
-		}
-	}
-
-	private static final class RaidCooldownState extends PersistentState {
-		private static final Type<RaidCooldownState> TYPE = new Type<>(RaidCooldownState::new, RaidCooldownState::fromNbt, null);
-
-		private final Map<RaidChunkKey, Long> areaCooldowns = new HashMap<>();
-		private final Map<UUID, Long> playerCooldowns = new HashMap<>();
 		private final Map<UUID, CrossedRaid> activeRaids = new HashMap<>();
 
 		private Map<UUID, CrossedRaid> getActiveRaids() {
@@ -924,79 +563,8 @@ public final class CrossedRaidManager {
 			this.activeRaids.remove(raidId);
 		}
 
-		private long getAreaCooldownRemaining(RaidChunkKey center, long worldTime) {
-			long cooldownUntil = 0L;
-
-			for (int dx = -AREA_COOLDOWN_RADIUS; dx <= AREA_COOLDOWN_RADIUS; dx++) {
-				for (int dz = -AREA_COOLDOWN_RADIUS; dz <= AREA_COOLDOWN_RADIUS; dz++) {
-					cooldownUntil = Math.max(cooldownUntil, this.areaCooldowns.getOrDefault(center.offset(dx, dz), 0L));
-				}
-			}
-
-			return Math.max(0L, cooldownUntil - worldTime);
-		}
-
-		private long getPlayerCooldownRemaining(UUID playerUuid, long worldTime) {
-			return Math.max(0L, this.playerCooldowns.getOrDefault(playerUuid, 0L) - worldTime);
-		}
-
-		private void setAreaCooldown(RaidChunkKey center, long cooldownUntil) {
-			for (int dx = -AREA_COOLDOWN_RADIUS; dx <= AREA_COOLDOWN_RADIUS; dx++) {
-				for (int dz = -AREA_COOLDOWN_RADIUS; dz <= AREA_COOLDOWN_RADIUS; dz++) {
-					this.areaCooldowns.put(center.offset(dx, dz), cooldownUntil);
-				}
-			}
-		}
-
-		private void setPlayerCooldown(UUID playerUuid, long cooldownUntil) {
-			this.playerCooldowns.put(playerUuid, cooldownUntil);
-		}
-
-		private boolean removeExpired(long worldTime) {
-			boolean changed = false;
-			Iterator<Map.Entry<RaidChunkKey, Long>> areaIterator = this.areaCooldowns.entrySet().iterator();
-
-			while (areaIterator.hasNext()) {
-				if (areaIterator.next().getValue() <= worldTime) {
-					areaIterator.remove();
-					changed = true;
-				}
-			}
-
-			Iterator<Map.Entry<UUID, Long>> playerIterator = this.playerCooldowns.entrySet().iterator();
-
-			while (playerIterator.hasNext()) {
-				if (playerIterator.next().getValue() <= worldTime) {
-					playerIterator.remove();
-					changed = true;
-				}
-			}
-
-			return changed;
-		}
-
 		@Override
 		public NbtCompound writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
-			NbtList areaList = new NbtList();
-
-			for (Map.Entry<RaidChunkKey, Long> entry : this.areaCooldowns.entrySet()) {
-				NbtCompound areaNbt = new NbtCompound();
-				entry.getKey().writeNbt(areaNbt);
-				areaNbt.putLong("CooldownUntil", entry.getValue());
-				areaList.add(areaNbt);
-			}
-
-			NbtList playerList = new NbtList();
-
-			for (Map.Entry<UUID, Long> entry : this.playerCooldowns.entrySet()) {
-				NbtCompound playerNbt = new NbtCompound();
-				playerNbt.putUuid("Player", entry.getKey());
-				playerNbt.putLong("CooldownUntil", entry.getValue());
-				playerList.add(playerNbt);
-			}
-
-			nbt.put("AreaCooldowns", areaList);
-			nbt.put("PlayerCooldowns", playerList);
 			NbtList activeRaidList = new NbtList();
 			for (CrossedRaid raid : this.activeRaids.values()) {
 				activeRaidList.add(raid.writeNbt());
@@ -1005,28 +573,8 @@ public final class CrossedRaidManager {
 			return nbt;
 		}
 
-		private static RaidCooldownState fromNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
-			RaidCooldownState state = new RaidCooldownState();
-			NbtList areaList = nbt.getList("AreaCooldowns", NbtElement.COMPOUND_TYPE);
-
-			for (int i = 0; i < areaList.size(); i++) {
-				NbtCompound areaNbt = areaList.getCompound(i);
-
-				if (areaNbt.contains("Dimension") && areaNbt.contains("Chunk")) {
-					state.areaCooldowns.put(RaidChunkKey.fromNbt(areaNbt), areaNbt.getLong("CooldownUntil"));
-				}
-			}
-
-			NbtList playerList = nbt.getList("PlayerCooldowns", NbtElement.COMPOUND_TYPE);
-
-			for (int i = 0; i < playerList.size(); i++) {
-				NbtCompound playerNbt = playerList.getCompound(i);
-
-				if (playerNbt.containsUuid("Player")) {
-					state.playerCooldowns.put(playerNbt.getUuid("Player"), playerNbt.getLong("CooldownUntil"));
-				}
-			}
-
+		private static RaidState fromNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
+			RaidState state = new RaidState();
 			NbtList activeRaidList = nbt.getList("ActiveRaids", NbtElement.COMPOUND_TYPE);
 			for (int i = 0; i < activeRaidList.size(); i++) {
 				CrossedRaid raid = CrossedRaid.fromNbt(activeRaidList.getCompound(i));
@@ -1034,7 +582,6 @@ public final class CrossedRaidManager {
 					state.activeRaids.put(raid.getId(), raid);
 				}
 			}
-
 			return state;
 		}
 	}

@@ -7,6 +7,9 @@
 		"EntityNavigationRequestMixin",
 		"MoveControlAccessor",
 		"ServerWorldParkourTerrainRevisionMixin",
+		"SinglePoolElementAccessor",
+		"SinglePoolElementMixin",
+		"StructurePoolBasedGeneratorMixin",
 		"VillagerEntityMixin"
 	],
 	"injectors": {

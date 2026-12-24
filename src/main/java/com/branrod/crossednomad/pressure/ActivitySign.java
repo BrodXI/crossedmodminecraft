@@ -99,8 +99,12 @@ public final class ActivitySign {
 		return nbt;
 	}
 
+	/** Returns null when the sign is of a kind that no longer exists. */
 	public static ActivitySign fromNbt(NbtCompound nbt) {
 		Type type = Type.fromName(nbt.getString("Type"));
+		if (type == null) {
+			return null;
+		}
 		UUID playerUuid = nbt.containsUuid("Player") ? nbt.getUuid("Player") : null;
 		return new ActivitySign(
 				nbt.getString("Dimension"),
@@ -120,22 +124,12 @@ public final class ActivitySign {
 		return Math.max(0.0D, Math.min(100.0D, value));
 	}
 
+	/** Only things that are loud or obvious where they happen. Quiet living leaves no sign. */
 	public enum Type {
-		TRACE("Trace"),
-		TRACE_RESIDUE("Trace residue"),
-		HEAT("Heat"),
-		DISTURBANCE("Disturbance"),
-		BLOCK_PLACE("Placed blocks"),
-		BLOCK_BREAK("Broken blocks"),
 		COMBAT("Fight"),
 		MOB_KILL("Kill"),
 		EXPLOSION("Explosion"),
-		BED("Bed"),
-		STORAGE("Storage"),
-		FURNACE("Furnace"),
-		LIGHT("Light"),
-		FARM("Farm"),
-		HUNT_GOAL("Hunt goal"),
+		ALARM("Alarm bell"),
 		CROSSED_BREAK("Crossed breach");
 
 		private final String label;
@@ -148,12 +142,14 @@ public final class ActivitySign {
 			return this.label;
 		}
 
+		/** Null for the retired kinds found in older saves. */
 		private static Type fromName(String name) {
-			try {
-				return name == null || name.isBlank() ? TRACE : Type.valueOf(name);
-			} catch (IllegalArgumentException ignored) {
-				return TRACE;
+			for (Type type : values()) {
+				if (type.name().equals(name)) {
+					return type;
+				}
 			}
+			return null;
 		}
 	}
 }

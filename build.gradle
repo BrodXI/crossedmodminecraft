@@ -56,6 +56,33 @@ tasks.named("processGametestResources").configure {
 	}
 }
 
+//   runPopulationSoak -Psoak=<walk|villages|raid|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
+def soak = providers.gradleProperty("soak").orNull
+def soakRunDirectory = layout.buildDirectory.dir("run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none"))
+loom {
+	runs {
+		populationSoak {
+			server()
+			source sourceSets.gametest
+			runDir "build/run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none")
+		}
+	}
+}
+tasks.named("runPopulationSoak").configure {
+	systemProperty "crossed.soak", soak ?: "walk"
+	systemProperty "crossed.soak.ticks", providers.gradleProperty("soak.ticks").getOrElse("12000")
+	doFirst {
+		def runDirectory = soakRunDirectory.get().asFile
+		if (!providers.gradleProperty("soak.keep").present) { project.delete(new File(runDirectory, "world")) }
+		runDirectory.mkdirs()
+		new File(runDirectory, "eula.txt").setText("eula=true\n", "UTF-8")
+		new File(runDirectory, "server.properties").setText(
+				"online-mode=false\nserver-ip=127.0.0.1\nserver-port=" + providers.gradleProperty("soak.port").getOrElse("25673")
+				+ "\nlevel-name=world\nspawn-protection=0\nmax-tick-time=-1\nlevel-seed="
+				+ providers.gradleProperty("soak.seed").getOrElse("1234") + "\n", "UTF-8")
+	}
+}
+
 def gameTestRunDirectory = layout.buildDirectory.dir("run/gameTest")
 tasks.named("runGameTest").configure {
 	if (pursuitBench != null) {

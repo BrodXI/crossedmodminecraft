@@ -1,0 +1,907 @@
+package com.branrod.crossednomad.population;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.config.ConfigManager;
+import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.debug.CrossedDebugManager;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.entity.CrossedTierGroups;
+import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.CrossedRaidTarget;
+import com.branrod.crossednomad.registry.ModEntities;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
+
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.SpawnReason;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.GameRules;
+import net.minecraft.world.Heightmap;
+import net.minecraft.world.World;
+
+/**
+ * Connects the simulated population to a real world. A group that comes within reach of a player walks in as entities;
+ * one that is left behind goes back to being a record. Each individual is always exactly one of the two.
+ */
+public final class PopulationDirector {
+	private static final int PULSE_TICKS = 20;
+	private static final int STEP_TICKS = 100;
+	/** A body is kept a little beyond the range at which it would be created, so nobody flickers at the edge. */
+	private static final double KEEP_RANGE = OverworldTerrain.PHYSICAL_RANGE + 32.0D;
+	private static final int MISSING_LIMIT_TICKS = 200;
+	private static final int ARRIVALS_PER_PULSE = 10;
+	private static final int ARRIVAL_ATTEMPTS = 12;
+	private static final int REENTRY_DELAY_TICKS = 200;
+	private static final double RAID_RANGE = 160.0D;
+	/** A live raid asks for one path to its target, which only works over a distance the ground can be searched for. */
+	private static final double RAID_HANDOVER_RANGE = 64.0D;
+	private static final double STRAGGLER_RANGE = 72.0D;
+	/** Slower than any of them walks. */
+	private static final int GO_ROUND_TICKS = 500;
+	private static final double GO_ROUND_BLOCKS = 40.0D;
+	private static final double WAYPOINT_STRIDE = 28.0D;
+	private static final double NOTICE_RANGE = 64.0D;
+
+	private static final List<PopulationDirector> DIRECTORS = new ArrayList<>();
+	private static PopulationDirector primary;
+	private static boolean registered;
+
+	private final ServerWorld world;
+	private final PopulationState state;
+	private final Supplier<CrossedNomadConfig> config;
+	private final boolean alwaysActive;
+	private final OverworldTerrain terrain;
+	private final PopulationEngine engine;
+	private final VillageWatcher villages;
+	private final BaseEvidence evidence;
+	/** Live bodies of members, by member id. */
+	private final Map<UUID, Crossed> bodies = new LinkedHashMap<>();
+	private final Deque<Crossed> arrivals = new ArrayDeque<>();
+	private final List<Crossed> strangers = new ArrayList<>();
+	private final Map<UUID, Integer> missing = new HashMap<>();
+	private final Map<UUID, Travel> travels = new HashMap<>();
+	private final Map<UUID, Long> nextEntry = new HashMap<>();
+	private final Map<UUID, Integer> failedEntries = new HashMap<>();
+	private final Map<UUID, Long> lastFight = new HashMap<>();
+	private long ticks;
+
+	/** Where a physical group is walking next. */
+	private static final class Travel {
+		BlockPos waypoint;
+		double goalX;
+		double goalZ;
+		double startDistance;
+		long since;
+		int blocked;
+	}
+
+	public PopulationDirector(ServerWorld world, PopulationState state, Supplier<CrossedNomadConfig> config, long seed, boolean alwaysActive) {
+		this.world = world;
+		this.state = state;
+		this.config = config;
+		this.alwaysActive = alwaysActive;
+		this.terrain = new OverworldTerrain(world);
+		this.engine = new PopulationEngine(state, config, this.terrain, new java.util.SplittableRandom(seed));
+		this.villages = new VillageWatcher(world, this.engine);
+		this.evidence = new BaseEvidence(world);
+		state.setBeforeSave(ignored -> captureBodies());
+		this.engine.setListener(new PopulationEngine.Listener() {
+			@Override
+			public void raidStarted(PopulationRaid raid, PopulationGroup group) {
+				CrossedDebugManager.announce(world, "Raid decided: " + group.size() + " led by " + group.highestTier() + " -> "
+						+ raid.x() + ", " + raid.z() + " (seen " + (raid.witness() == null ? "?" : raid.witness().toString().substring(0, 8)) + ")");
+			}
+
+			@Override
+			public void raidFinished(PopulationRaid raid, PopulationRaid.Outcome outcome) {
+				CrossedRaidManager.end(world, raid.id(), outcome.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' '));
+				CrossedDebugManager.announce(world, "Raid over: " + outcome + ", " + raid.deaths() + "/" + raid.initialMembers() + " lost");
+			}
+
+			@Override
+			public void villageChanged(PopulationVillage village, PopulationVillage.State previous) {
+				CrossedDebugManager.announce(world, "Village at " + village.x() + ", " + village.z() + ": " + previous + " -> " + village.state());
+			}
+		});
+	}
+
+	// ---------------------------------------------------------------- wiring
+
+	public static void register() {
+		if (registered) { return; }
+		registered = true;
+		ServerWorldEvents.LOAD.register((server, world) -> {
+			if (world.getRegistryKey() == World.OVERWORLD) {
+				PopulationState state = world.getPersistentStateManager().getOrCreate(PopulationState.TYPE, PopulationState.KEY);
+				primary = new PopulationDirector(world, state, ConfigManager::get, world.getRandom().nextLong(), false);
+				DIRECTORS.add(primary);
+			}
+		});
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+			DIRECTORS.clear();
+			primary = null;
+		});
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			for (PopulationDirector director : List.copyOf(DIRECTORS)) { director.tick(); }
+		});
+		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
+			if (entity instanceof Crossed crossed) { entered(crossed, world); }
+		});
+		ServerEntityEvents.ENTITY_UNLOAD.register((entity, world) -> {
+			if (entity instanceof Crossed crossed) {
+				for (PopulationDirector director : DIRECTORS) { director.bodyLeft(crossed); }
+			}
+		});
+		ServerChunkEvents.CHUNK_GENERATE.register((world, chunk) -> {
+			if (primary != null && primary.world == world) { primary.villages.chunkArrived(chunk, true); }
+		});
+		ServerChunkEvents.CHUNK_LOAD.register((world, chunk) -> {
+			if (primary != null && primary.world == world) { primary.villages.chunkArrived(chunk, false); }
+		});
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+			for (PopulationDirector director : DIRECTORS) {
+				if (entity instanceof Crossed crossed) {
+					director.crossedDied(crossed);
+				} else if (entity instanceof ServerPlayerEntity player) {
+					director.survivorDied(player, source);
+				}
+			}
+		});
+		CrossedRaidManager.setEndListener((world, raidId, reachedTarget, reason) -> {
+			for (PopulationDirector director : DIRECTORS) { director.liveRaidEnded(raidId, reachedTarget, reason); }
+		});
+	}
+
+	/** The overworld's population, or null while no server runs. */
+	public static PopulationDirector get() { return primary; }
+
+	/** For tests: a population of its own that ignores everybody it did not create or adopt. */
+	public static void attach(PopulationDirector director) { DIRECTORS.add(director); }
+
+	public static void detach(PopulationDirector director) { DIRECTORS.remove(director); }
+
+	private static void entered(Crossed crossed, ServerWorld world) {
+		for (PopulationDirector director : DIRECTORS) {
+			if (director.world == world && director.state.groupOf(crossed.getUuid()) != null) {
+				director.arrivals.add(crossed);
+				return;
+			}
+		}
+		if (primary != null && primary.world == world) {
+			primary.arrivals.add(crossed);
+		} else if (crossed.getPopulationGeneration() >= 0) {
+			// Somewhere no population is kept. They live there as ordinary mobs until they come back.
+			crossed.setPopulationGeneration(-1);
+		}
+	}
+
+	public PopulationEngine engine() { return this.engine; }
+	public PopulationState state() { return this.state; }
+	VillageWatcher villages() { return this.villages; }
+	public int bodyCount() { return this.bodies.size(); }
+	public Crossed body(UUID memberId) { return this.bodies.get(memberId); }
+
+	public boolean active() {
+		if (this.alwaysActive) { return true; }
+		if (!this.config.get().spawning.crossedSpawningEnabled || this.world.getDifficulty() == Difficulty.PEACEFUL
+				|| !this.world.getGameRules().getBoolean(GameRules.DO_MOB_SPAWNING)) {
+			return false;
+		}
+		return this.world.getServer().getCurrentPlayerCount() > 0;
+	}
+
+	// ---------------------------------------------------------------- time
+
+	public void tick() {
+		boolean active = active();
+		processArrivals(active);
+		if (!active) { return; }
+		this.ticks++;
+		if (this.ticks % PULSE_TICKS == 0L) { pulse(); }
+		if (this.ticks % STEP_TICKS == STEP_TICKS / 2) { this.engine.step(STEP_TICKS); }
+		if (this.ticks % 10L == 3L) {
+			this.villages.registerFound();
+			this.villages.clearFallen();
+		}
+		if (this.ticks % 200L == 150L) { this.villages.census(); }
+	}
+
+	/** One full round of upkeep, observation and movement. */
+	void pulse() {
+		this.terrain.refreshSurvivors();
+		upkeepBodies();
+		foldTheMissing();
+		Map<PopulationGroup, List<Crossed>> present = new LinkedHashMap<>();
+		for (Map.Entry<UUID, Crossed> entry : this.bodies.entrySet()) {
+			PopulationGroup group = this.state.groupOf(entry.getKey());
+			if (group != null) { present.computeIfAbsent(group, ignored -> new ArrayList<>()).add(entry.getValue()); }
+		}
+		present.forEach(this::conduct);
+		for (Crossed body : List.copyOf(this.bodies.values())) { observe(body); }
+		if (this.ticks % STEP_TICKS == 0L) {
+			talk(present);
+			this.travels.keySet().removeIf(id -> this.state.group(id) == null);
+			this.nextEntry.keySet().removeIf(id -> this.state.group(id) == null);
+			this.failedEntries.keySet().removeIf(id -> this.state.group(id) == null);
+			this.lastFight.keySet().retainAll(this.bodies.keySet());
+		}
+		bringIn();
+	}
+
+	// ---------------------------------------------------------------- who is where
+
+	private void processArrivals(boolean active) {
+		Crossed crossed;
+		while ((crossed = this.arrivals.poll()) != null) {
+			if (crossed.isRemoved() || !crossed.isAlive()) { continue; }
+			if (crossed.getPopulationGeneration() < 0) {
+				this.strangers.add(crossed);
+				continue;
+			}
+			PopulationGroup group = this.state.groupOf(crossed.getUuid());
+			PopulationMember member = group == null ? null : group.member(crossed.getUuid());
+			if (member != null && member.generation() == crossed.getPopulationGeneration()) {
+				take(member, crossed);
+			} else if (member != null || DIRECTORS.size() == 1) {
+				// This individual has moved on, or died, since the chunk with this old copy was saved.
+				crossed.discard();
+			}
+		}
+		if (active && !this.strangers.isEmpty()) {
+			for (Crossed stranger : List.copyOf(this.strangers)) {
+				if (stranger.isAlive() && !stranger.isRemoved()) { adopt(stranger); }
+			}
+			this.strangers.clear();
+		} else if (!active) {
+			this.strangers.removeIf(Entity::isRemoved);
+		}
+	}
+
+	private void take(PopulationMember member, Crossed body) {
+		member.markPhysical();
+		member.setPosition(body.getX(), body.getY(), body.getZ());
+		body.setPersistent();
+		this.bodies.put(member.id(), body);
+		this.missing.remove(member.id());
+	}
+
+	/** Spawn eggs, converted villagers, commands and Crossed from before this system all join the living world. */
+	public PopulationMember adopt(Crossed body) {
+		UUID crew = body.getCrewId();
+		PopulationMember member = this.engine.adopt(body.getUuid(), body.getArchetype(), crew, body.getX(), body.getY(), body.getZ());
+		body.setPopulationGeneration(member.generation());
+		take(member, body);
+		if (body.isCrewLeader()) { this.state.groupOf(member.id()).leader = member.id(); }
+		return member;
+	}
+
+	private void bodyLeft(Crossed body) {
+		if (this.bodies.get(body.getUuid()) != body) { return; }
+		this.bodies.remove(body.getUuid());
+		PopulationGroup group = this.state.groupOf(body.getUuid());
+		PopulationMember member = group == null ? null : group.member(body.getUuid());
+		if (member == null) { return; }
+		member.setPosition(body.getX(), body.getY(), body.getZ());
+		Entity.RemovalReason reason = body.getRemovalReason();
+		if (reason == Entity.RemovalReason.CHANGED_DIMENSION || reason == Entity.RemovalReason.KILLED) {
+			this.engine.memberLeft(member.id());
+		} else if (reason == Entity.RemovalReason.DISCARDED) {
+			// Something else took the body away, such as a switch to Peaceful. The person still exists.
+			member.fold(captured(body), this.state.clock());
+		} else {
+			// Saved with its chunk. If that chunk comes back soon the same body simply carries on.
+			member.capture(captured(body));
+		}
+	}
+
+	private static NbtCompound captured(Crossed body) {
+		NbtCompound nbt = body.writeNbt(new NbtCompound());
+		nbt.remove("Passengers");
+		nbt.remove("Motion");
+		return nbt;
+	}
+
+	private void captureBodies() {
+		for (Map.Entry<UUID, Crossed> entry : this.bodies.entrySet()) {
+			PopulationGroup group = this.state.groupOf(entry.getKey());
+			PopulationMember member = group == null ? null : group.member(entry.getKey());
+			if (member != null) {
+				member.setPosition(entry.getValue().getX(), entry.getValue().getY(), entry.getValue().getZ());
+				member.capture(captured(entry.getValue()));
+			}
+		}
+	}
+
+	/** Turns a body back into a record. Everything it carries and remembers goes with it. */
+	void fold(PopulationMember member, Crossed body) {
+		this.bodies.remove(member.id());
+		body.stopRiding();
+		body.removeAllPassengers();
+		member.setPosition(body.getX(), body.getY(), body.getZ());
+		member.fold(captured(body), this.state.clock());
+		body.discard();
+	}
+
+	private void upkeepBodies() {
+		boolean anybodyHere = !this.terrain.survivors().isEmpty();
+		for (Map.Entry<UUID, Crossed> entry : List.copyOf(this.bodies.entrySet())) {
+			Crossed body = entry.getValue();
+			PopulationGroup group = this.state.groupOf(entry.getKey());
+			PopulationMember member = group == null ? null : group.member(entry.getKey());
+			if (member == null || body.isRemoved() || !body.isAlive()) {
+				this.bodies.remove(entry.getKey());
+				continue;
+			}
+			member.setPosition(body.getX(), body.getY(), body.getZ());
+			if (anybodyHere && (!this.world.shouldTickEntity(body.getBlockPos())
+					|| this.terrain.nearestSurvivorSquared(body.getX(), body.getZ()) > KEEP_RANGE * KEEP_RANGE)) {
+				fold(member, body);
+				this.nextEntry.put(group.id(), this.ticks + REENTRY_DELAY_TICKS);
+			}
+		}
+	}
+
+	/** Records that say "physical" while no body is loaded: wait for the chunk a moment, then bring the person back as a record. */
+	private void foldTheMissing() {
+		Set<UUID> stillMissing = new HashSet<>();
+		for (PopulationGroup group : this.state.groups()) {
+			for (PopulationMember member : group.members()) {
+				if (!member.physical() || this.bodies.containsKey(member.id())) { continue; }
+				int waited = this.missing.merge(member.id(), PULSE_TICKS, Integer::sum);
+				// Right after joining, the chunks around a player can take a while. Do not give up on anybody in them early.
+				boolean expected = this.terrain.nearestSurvivorSquared(member.x(), member.z()) < 144.0D * 144.0D;
+				if (waited >= (expected ? MISSING_LIMIT_TICKS * 6 : MISSING_LIMIT_TICKS)) {
+					member.fold(null, this.state.clock());
+				} else {
+					stillMissing.add(member.id());
+				}
+			}
+		}
+		this.missing.keySet().retainAll(stillMissing);
+	}
+
+	// ---------------------------------------------------------------- walking in
+
+	private void bringIn() {
+		int budget = ARRIVALS_PER_PULSE;
+		CrossedNomadConfig.Population limits = this.config.get().population;
+		if (this.terrain.survivors().isEmpty()) { return; }
+		for (PopulationGroup group : List.copyOf(this.state.groups())) {
+			if (budget <= 0 || this.bodies.size() >= limits.maxPhysicalTotal) { return; }
+			if (group.physicalCount() == group.size() || this.nextEntry.getOrDefault(group.id(), 0L) > this.ticks) { continue; }
+			double[] entry = entrance(group);
+			if (entry == null) { continue; }
+			if (crowdedAround(entry[0], entry[1], limits.maxPhysicalPerPlayer)) { continue; }
+			boolean already = group.physical();
+			int came = bringIn(group, entry[0], entry[1], budget);
+			budget -= came;
+			if (came > 0) {
+				this.failedEntries.remove(group.id());
+			} else {
+				this.nextEntry.put(group.id(), this.ticks + 3L * PULSE_TICKS);
+				if (!already && this.failedEntries.merge(group.id(), 1, Integer::sum) >= 10) {
+					this.failedEntries.remove(group.id());
+					stepAside(group);
+				}
+			}
+		}
+	}
+
+	/** Where this group crosses into the part of the world that is really running, or null if it does not. */
+	private double[] entrance(PopulationGroup group) {
+		if (this.terrain.ticking(group.x, group.z)) { return new double[] {group.x, group.z}; }
+		if (!group.objective().travels()) { return null; }
+		double dx = group.targetX() - group.x;
+		double dz = group.targetZ() - group.z;
+		double distance = Math.sqrt(dx * dx + dz * dz);
+		if (distance < 16.0D) { return null; }
+		for (double ahead = 8.0D; ahead <= Math.min(40.0D, distance); ahead += 8.0D) {
+			double x = group.x + dx / distance * ahead;
+			double z = group.z + dz / distance * ahead;
+			if (this.terrain.ticking(x, z)) { return new double[] {x, z}; }
+		}
+		return null;
+	}
+
+	private boolean crowdedAround(double x, double z, int limit) {
+		for (PopulationWorld.Survivor survivor : this.terrain.survivors()) {
+			double dx = survivor.x() - x;
+			double dz = survivor.z() - z;
+			if (dx * dx + dz * dz > KEEP_RANGE * KEEP_RANGE) { continue; }
+			int near = 0;
+			for (Crossed body : this.bodies.values()) {
+				if (body.squaredDistanceTo(survivor.x(), body.getY(), survivor.z()) <= KEEP_RANGE * KEEP_RANGE) { near++; }
+			}
+			if (near >= limit) { return true; }
+		}
+		return false;
+	}
+
+	private int bringIn(PopulationGroup group, double x, double z, int budget) {
+		PopulationVillage home = this.state.village(group.homeVillage());
+		boolean atHome = home != null && home.contains(x, z, 16);
+		int spread = atHome ? Math.max(12, home.radius() * 2 / 3) : 5 + (int) Math.sqrt(group.size()) * 2 + (group.physical() ? 12 : 0);
+		double minimum = this.config.get().population.minAppearDistance;
+		int came = 0;
+		List<PopulationMember> waiting = new ArrayList<>();
+		PopulationMember leader = group.leader();
+		for (PopulationMember member : group.members()) {
+			if (!member.physical()) { waiting.add(member); }
+		}
+		waiting.sort(Comparator.comparing(member -> member != leader));
+		for (PopulationMember member : waiting) {
+			if (came >= budget) { break; }
+			for (int attempt = 0; attempt < ARRIVAL_ATTEMPTS; attempt++) {
+				BlockPos spot = HiddenGround.at(this.world, (int) x + this.world.getRandom().nextBetween(-spread, spread),
+						(int) z + this.world.getRandom().nextBetween(-spread, spread));
+				if (spot != null && HiddenGround.unseen(this.world, spot, minimum) && (atHome || !HiddenGround.nearHome(this.world, spot))) {
+					if (embody(group, member, spot) != null) { came++; }
+					break;
+				}
+			}
+			if (came == 0) { break; }
+		}
+		return came;
+	}
+
+	/** Creates the body of a member that is only a record right now. */
+	Crossed embody(PopulationGroup group, PopulationMember member, BlockPos spot) {
+		Crossed body = typeOf(member.tier()).create(this.world);
+		if (body == null) { return null; }
+		boolean first = member.saved() == null;
+		float yaw = this.world.getRandom().nextFloat() * 360.0F;
+		if (first) {
+			body.setUuid(member.id());
+			body.refreshPositionAndAngles(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, yaw, 0.0F);
+			body.initialize(this.world, this.world.getLocalDifficulty(spot), SpawnReason.EVENT, null);
+		} else {
+			body.readNbt(member.saved());
+			body.setUuid(member.id());
+			body.refreshPositionAndAngles(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, yaw, 0.0F);
+			body.finishRaidAssignment();
+			body.clearLastKnownTargetSearch();
+			body.heal((this.state.clock() - member.foldedAt()) / 200.0F);
+			if (this.state.clock() - member.foldedAt() > 1200L) { body.setPersistedCohesionValue(100); }
+			body.fallDistance = 0.0F;
+			body.setFireTicks(0);
+		}
+		body.setPopulationGeneration(member.generation());
+		if (body.getHealth() <= 0.0F || !this.world.spawnEntity(body)) { return null; }
+		take(member, body);
+		joinSquad(group, member, body, first);
+		return body;
+	}
+
+	private static EntityType<? extends Crossed> typeOf(CrossedArchetype tier) {
+		return switch (tier) {
+			case SCATTERED -> ModEntities.SCATTERED_CROSSED;
+			case PACK -> ModEntities.PACK_CROSSED;
+			case HUNTER -> ModEntities.HUNTER_CROSSED;
+			case NAMED_CREW -> ModEntities.NAMED_CREW_CROSSED;
+		};
+	}
+
+	/** The one place this group could not come in; it waits just outside and tries again from another side. */
+	private void stepAside(PopulationGroup group) {
+		PopulationWorld.Survivor nearest = null;
+		double best = Double.MAX_VALUE;
+		for (PopulationWorld.Survivor survivor : this.terrain.survivors()) {
+			double distance = group.distanceSquared(survivor.x(), survivor.z());
+			if (distance < best) {
+				best = distance;
+				nearest = survivor;
+			}
+		}
+		if (nearest == null) { return; }
+		double angle = Math.atan2(group.z - nearest.z(), group.x - nearest.x()) + (this.world.getRandom().nextDouble() - 0.5D);
+		for (double out = 48.0D; out <= OverworldTerrain.PHYSICAL_RANGE + 24.0D; out += 16.0D) {
+			double x = nearest.x() + Math.cos(angle) * out;
+			double z = nearest.z() + Math.sin(angle) * out;
+			if (out * out > best && !this.terrain.ticking(x, z)) {
+				this.engine.setPhysicalPosition(group, x, z);
+				if (group.raidId() == null) { this.engine.chooseRoutine(group); }
+				return;
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- a physical group's life
+
+	private void joinSquad(PopulationGroup group, PopulationMember member, Crossed body, boolean first) {
+		UUID squad = group.squadId(member.tier(), member.squad());
+		PopulationMember squadLeader = null;
+		int index = 0;
+		for (PopulationMember other : group.members()) {
+			if (other.tier() != member.tier() || other.squad() != member.squad()) { continue; }
+			if (other == member) { index = squadLeader == null ? 0 : Math.max(1, index); }
+			if (squadLeader == null || other.id().equals(group.leaderId())) { squadLeader = other; }
+			if (other != member) { index++; }
+		}
+		// Somebody on their own is not a crew of one.
+		if (index > 0 || hasSquadMates(group, member)) { CrossedTierGroups.joinSquad(body, squad, squadLeader.id(), index, first); }
+	}
+
+	private static boolean hasSquadMates(PopulationGroup group, PopulationMember member) {
+		for (PopulationMember other : group.members()) {
+			if (other != member && other.tier() == member.tier() && other.squad() == member.squad()) { return true; }
+		}
+		return false;
+	}
+
+	private void conduct(PopulationGroup group, List<Crossed> present) {
+		PopulationMember leader = group.leader();
+		Crossed lead = leader == null ? null : this.bodies.get(leader.id());
+		if (lead == null) { lead = present.get(0); }
+		this.engine.setPhysicalPosition(group, lead.getX(), lead.getZ());
+
+		boolean leaderAway = !lead.getUuid().equals(group.leaderId());
+		boolean evasive = group.objective().evasive();
+		List<Crossed> here = new ArrayList<>();
+		for (Crossed body : present) {
+			PopulationMember member = group.member(body.getUuid());
+			// Left behind out of sight, or led by somebody who has already gone: they catch up as records.
+			if ((leaderAway || body.squaredDistanceTo(lead) > 96.0D * 96.0D) && body.getTarget() == null
+					&& this.terrain.nearestSurvivorSquared(body.getX(), body.getZ()) > STRAGGLER_RANGE * STRAGGLER_RANGE
+					&& HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) {
+				fold(member, body);
+				continue;
+			}
+			// Succession inside a crew that is out in the world is the crew's own business, and one whose nerve broke stays
+			// broken for as long as anybody is looking. Only somebody who changed groups is told where they belong.
+			UUID squad = group.squadId(member.tier(), member.squad());
+			if (squad.equals(group.id()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
+				group.leader = member.id();
+			} else if (!squad.equals(body.getCrewId()) && !body.hasBrokenCohesion()) {
+				joinSquad(group, member, body, false);
+			}
+			body.setWithdrawing(evasive);
+			here.add(body);
+		}
+		if (here.isEmpty()) { return; }
+		if (group.raidId() != null && raidAtHand(group, here, lead)) {
+			for (Crossed body : here) { body.setRoamDestination(null, 1.0D); }
+			return;
+		}
+		walk(group, lead, here);
+	}
+
+	/** Within reach of the target and with somebody there to defend it, the raid takes over. */
+	private boolean raidAtHand(PopulationGroup group, List<Crossed> here, Crossed lead) {
+		PopulationRaid raid = this.state.raid(group.raidId());
+		if (raid == null) { return false; }
+		boolean live = CrossedRaidManager.isRaidActive(raid.id());
+		if (!live && (group.distanceSquared(raid.x(), raid.z()) > RAID_HANDOVER_RANGE * RAID_HANDOVER_RANGE
+				|| this.terrain.nearestSurvivorSquared(raid.x(), raid.z()) > RAID_RANGE * RAID_RANGE
+				|| !this.terrain.ticking(raid.x(), raid.z()))) {
+			return false;
+		}
+		if (!live) {
+			CrossedRaidManager.begin(this.world, raid.id(), new BlockPos(raid.x(), raid.y(), raid.z()), CrossedRaidTarget.Source.BASE,
+					group.highestTier(), here, lead, group.size());
+			return true;
+		}
+		for (Crossed body : here) {
+			if (!raid.id().equals(body.getActiveRaidId())) { CrossedRaidManager.join(this.world, raid.id(), body, lead); }
+		}
+		return true;
+	}
+
+	private void walk(PopulationGroup group, Crossed lead, List<Crossed> here) {
+		double goalX = group.targetX();
+		double goalZ = group.targetZ();
+		if (!group.objective().travels() || group.distanceSquared(goalX, goalZ) <= 20.0D * 20.0D) {
+			// Nowhere to be. Ordinary wandering takes over, but nobody drifts away from the others.
+			this.travels.remove(group.id());
+			for (Crossed body : here) {
+				boolean strayed = body != lead && body.squaredDistanceTo(lead) > 28.0D * 28.0D;
+				body.setRoamDestination(strayed ? ground(lead.getX(), lead.getY(), lead.getZ()) : null, 0.95D);
+			}
+			return;
+		}
+		Travel travel = this.travels.computeIfAbsent(group.id(), ignored -> new Travel());
+		boolean changedMind = travel.waypoint != null && (travel.goalX != goalX || travel.goalZ != goalZ);
+		double distance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.squaredDistanceTo(
+				travel.waypoint.getX() + 0.5D, travel.waypoint.getY(), travel.waypoint.getZ() + 0.5D));
+		boolean reached = travel.waypoint != null && distance <= 6.0D;
+		long tried = this.ticks - travel.since;
+		boolean stuck = travel.waypoint != null && !reached && distance > travel.startDistance - 4.0D
+				&& (tried > 240L || tried > 100L && lead.getTarget() == null && lead.getNavigation().isIdle());
+		if (stuck && !(lead.getTarget() instanceof ServerPlayerEntity)) { travel.blocked++; }
+		if (stuck && travel.blocked >= 3 && goRound(group, here)) { return; }
+		if (stuck && lead.getTarget() == null && travel.blocked >= 6) {
+			this.travels.remove(group.id());
+			this.engine.giveUpErrand(group);
+			return;
+		}
+		// One good step does not mean the obstacle is behind them.
+		if (reached && travel.blocked > 0) { travel.blocked--; }
+		if (travel.waypoint == null || changedMind || reached || stuck || this.ticks - travel.since > 600L) {
+			travel.goalX = goalX;
+			travel.goalZ = goalZ;
+			travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0);
+			travel.since = this.ticks;
+			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
+		}
+		double pace = switch (group.objective()) {
+			case RAID, REPORT, RETREAT, INVADE_VILLAGE -> 1.12D;
+			case ROAM, PATROL, MIGRATE, RELOCATE, OCCUPY -> 0.92D;
+			default -> 1.0D;
+		};
+		int index = 0;
+		for (Crossed body : here) {
+			BlockPos own = travel.waypoint;
+			if (own != null && body != lead) {
+				double angle = index * 2.4D;
+				double ring = 1.5D + Math.sqrt(index);
+				own = ground(own.getX() + Math.cos(angle) * ring, own.getY(), own.getZ() + Math.sin(angle) * ring);
+			}
+			if (own == null || !own.equals(body.getRoamDestination())) { body.setRoamDestination(own == null ? travel.waypoint : own, pace); }
+			index++;
+		}
+	}
+
+	/**
+	 * Boxed in by terrain, or held up by some animal out of reach, with no player anywhere near: they find their way round
+	 * as records, at the same walking pace as any group out of sight, and come back as bodies farther along.
+	 */
+	private boolean goRound(PopulationGroup group, List<Crossed> here) {
+		for (Crossed body : here) {
+			if (body.getTarget() instanceof ServerPlayerEntity
+					|| !HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) {
+				return false;
+			}
+		}
+		double dx = group.targetX() - group.x;
+		double dz = group.targetZ() - group.z;
+		double distance = Math.hypot(dx, dz);
+		double onward = Math.min(distance, GO_ROUND_BLOCKS);
+		double x = group.x + dx / distance * onward;
+		double z = group.z + dz / distance * onward;
+		if (this.terrain.nearestSurvivorSquared(x, z) < STRAGGLER_RANGE * STRAGGLER_RANGE) { return false; }
+		for (Crossed body : here) { fold(group.member(body.getUuid()), body); }
+		this.engine.setPhysicalPosition(group, x, z);
+		this.travels.remove(group.id());
+		this.nextEntry.put(group.id(), this.ticks + GO_ROUND_TICKS);
+		return true;
+	}
+
+	private BlockPos nextWaypoint(Crossed lead, double goalX, double goalZ, int blocked) {
+		double heading = Math.atan2(goalZ - lead.getZ(), goalX - lead.getX());
+		double left = Math.hypot(goalX - lead.getX(), goalZ - lead.getZ());
+		// Blocked ahead: try ever wider detours on alternating sides.
+		double detour = blocked == 0 ? 0.0D : (blocked % 2 == 0 ? 1 : -1) * (0.5D + blocked * 0.35D);
+		for (double turn : new double[] {0.0D, 0.6D, -0.6D, 1.2D, -1.2D, 1.9D, -1.9D}) {
+			for (double stride = Math.min(left, WAYPOINT_STRIDE); stride >= 10.0D || stride == left; stride -= 9.0D) {
+				double angle = heading + detour + turn;
+				double x = lead.getX() + Math.cos(angle) * stride;
+				double z = lead.getZ() + Math.sin(angle) * stride;
+				BlockPos spot = this.world.isChunkLoaded(ChunkPos.toLong(BlockPos.ofFloored(x, 0.0D, z)))
+						? ground(x, this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, (int) Math.floor(x), (int) Math.floor(z)), z) : null;
+				if (spot != null && Math.abs(spot.getY() - lead.getY()) <= 14.0D) { return spot; }
+				if (stride == left && left < 10.0D) { break; }
+			}
+		}
+		return null;
+	}
+
+	private BlockPos ground(double x, double y, double z) {
+		return CrossedNavigationHelper.findNearestLoadedGroundPos(this.world, BlockPos.ofFloored(x, y, z), 3, 4).orElse(null);
+	}
+
+	// ---------------------------------------------------------------- seeing and telling
+
+	private void observe(Crossed body) {
+		if (!(body.getTarget() instanceof ServerPlayerEntity player) || body.squaredDistanceTo(player) > NOTICE_RANGE * NOTICE_RANGE
+				|| !body.getVisibilityCache().canSee(player)) {
+			if (body.getTarget() != null) { this.lastFight.put(body.getUuid(), this.ticks); }
+			return;
+		}
+		UUID id = body.getUuid();
+		this.lastFight.put(id, this.ticks);
+		BlockPos at = player.getBlockPos();
+		this.engine.sawSurvivor(id, player.getUuid(), at.getX(), at.getY(), at.getZ());
+		this.engine.encounterStarted(id);
+		if (!MemoryRules.canCommunicate(body.getArchetype())) { return; }
+		BlockPos home = livesInVillageHouses(player) ? null : this.evidence.seenBy(body, player);
+		boolean news = home != null && this.engine.sawBase(id, player.getUuid(), home.getX(), home.getY(), home.getZ());
+		PopulationGroup group = this.state.groupOf(id);
+		if (news) {
+			CrossedDebugManager.announce(this.world, body.getArchetype() + " " + id.toString().substring(0, 8) + " found a base at " + home.toShortString());
+			boolean alone = group.size() < this.config.get().raids.minRaidMembers;
+			if (this.world.getRandom().nextFloat() < (alone ? 0.8F : 0.35F)) { this.engine.breakOffToReport(id); }
+		} else if (body.getHealth() < body.getMaxHealth() * 0.4F) {
+			this.engine.breakOffToReport(id);
+		}
+	}
+
+	/** Beds and doors in a village are the village's. They only point at a player who has settled down there. */
+	private boolean livesInVillageHouses(ServerPlayerEntity player) {
+		if (this.engine.villageAt(player.getX(), player.getZ(), 0) == null) { return false; }
+		BlockPos bed = player.getSpawnPointDimension() == this.world.getRegistryKey() ? player.getSpawnPointPosition() : null;
+		return bed == null || bed.getSquaredDistance(player.getBlockPos()) > 24.0D * 24.0D;
+	}
+
+	/** Standing together with nobody to fight, those who can put things into words do. */
+	private void talk(Map<PopulationGroup, List<Crossed>> present) {
+		List<PopulationGroup> free = new ArrayList<>();
+		for (Map.Entry<PopulationGroup, List<Crossed>> entry : present.entrySet()) {
+			PopulationGroup group = entry.getKey();
+			if (this.state.group(group.id()) != group || group.leader() == null) { continue; }
+			Crossed lead = this.bodies.get(group.leaderId());
+			if (lead == null || !atPeace(lead)) { continue; }
+			free.add(group);
+			for (Crossed body : entry.getValue()) {
+				PopulationMember member = group.member(body.getUuid());
+				if (member == null || body == lead || !atPeace(body) || body.squaredDistanceTo(lead) > 16.0D * 16.0D) { continue; }
+				this.engine.tell(member, group.leader());
+				if (MemoryRules.canCommunicate(member.tier())) { this.engine.tell(group.leader(), member); }
+			}
+		}
+		for (int i = 0; i < free.size(); i++) {
+			for (int j = i + 1; j < free.size(); j++) {
+				PopulationGroup one = free.get(i);
+				PopulationGroup other = free.get(j);
+				if (this.state.group(one.id()) != one || this.state.group(other.id()) != other
+						|| one.nextSocialAt > this.state.clock() || one.distanceSquared(other.x, other.z) > 24.0D * 24.0D) { continue; }
+				one.nextSocialAt = this.state.clock() + 2400L;
+				this.engine.meet(one, other);
+			}
+		}
+	}
+
+	private boolean atPeace(Crossed body) {
+		return body.getTarget() == null && this.ticks - this.lastFight.getOrDefault(body.getUuid(), -MISSING_LIMIT_TICKS - 1L) > 200L;
+	}
+
+	// ---------------------------------------------------------------- deaths and raids
+
+	private void crossedDied(Crossed dead) {
+		if (this.bodies.get(dead.getUuid()) != dead) { return; }
+		this.bodies.remove(dead.getUuid());
+		for (Crossed witness : this.bodies.values()) {
+			if (witness.squaredDistanceTo(dead) <= 24.0D * 24.0D && witness.canSee(dead)) {
+				this.engine.witnessedDeath(witness.getUuid(), dead.getBlockX(), dead.getBlockY(), dead.getBlockZ());
+			}
+		}
+		dead.setPopulationGeneration(-1);
+		this.engine.memberDied(dead.getUuid(), dead.getBlockX(), dead.getBlockY(), dead.getBlockZ());
+	}
+
+	private void survivorDied(ServerPlayerEntity player, DamageSource source) {
+		if (!(source.getAttacker() instanceof Crossed killer)) { return; }
+		PopulationGroup group = this.state.groupOf(killer.getUuid());
+		PopulationRaid raid = group == null ? null : this.state.raid(group.raidId());
+		if (raid != null && (player.getUuid().equals(raid.subject())
+				|| player.squaredDistanceTo(raid.x(), player.getY(), raid.z()) <= 64.0D * 64.0D)) {
+			this.engine.finishRaid(raid.id(), PopulationRaid.Outcome.SUCCEEDED);
+		}
+	}
+
+	private void liveRaidEnded(UUID raidId, boolean reachedTarget, String reason) {
+		CrossedNomad.LOGGER.info("[Population] raid {} ended: {} (reached target: {})", raidId, reason, reachedTarget);
+		PopulationRaid raid = this.state.raid(raidId);
+		if (raid == null) { return; }
+		switch (reason) {
+			// Out of everybody's sight again. The raid itself goes on as records.
+			case "no loaded raiders", "players left area" -> { }
+			case "most raiders dead", "cohesion collapsed" -> this.engine.finishRaid(raidId, PopulationRaid.Outcome.REPELLED);
+			case "nobody found" -> this.engine.finishRaid(raidId, PopulationRaid.Outcome.NOBODY_FOUND);
+			case "timer expired" -> this.engine.finishRaid(raidId, reachedTarget && !raid.engaged()
+					? PopulationRaid.Outcome.NOBODY_FOUND : PopulationRaid.Outcome.ABORTED);
+			default -> this.engine.finishRaid(raidId, PopulationRaid.Outcome.ABORTED);
+		}
+	}
+
+	/** Debug: sends the nearest group able to organize a raid after this player. Returns its size, 0 if nobody is able. */
+	public int orderRaidOn(ServerPlayerEntity player) {
+		PopulationGroup best = null;
+		for (PopulationGroup group : this.state.groups()) {
+			if (group.intelligent() && group.raidId() == null && group.size() >= this.config.get().raids.minRaidMembers
+					&& (best == null || group.distanceSquared(player.getX(), player.getZ()) < best.distanceSquared(player.getX(), player.getZ()))) {
+				best = group;
+			}
+		}
+		BlockPos at = player.getBlockPos();
+		PopulationRaid raid = best == null ? null : this.engine.orderRaid(best, player.getUuid(), at.getX(), at.getY(), at.getZ());
+		return raid == null ? 0 : raid.initialMembers();
+	}
+
+	// ---------------------------------------------------------------- inspection
+
+	/** Null while records and bodies agree; otherwise the first disagreement. */
+	public String checkConsistency() {
+		String records = this.engine.checkConsistency();
+		if (records != null) { return records; }
+		for (Map.Entry<UUID, Crossed> entry : this.bodies.entrySet()) {
+			PopulationGroup group = this.state.groupOf(entry.getKey());
+			if (group == null) { return "body without a record " + entry.getKey(); }
+			if (!group.member(entry.getKey()).physical()) { return "body of somebody recorded as simulated " + entry.getKey(); }
+			if (entry.getValue().getPopulationGeneration() != group.member(entry.getKey()).generation()) { return "stale body " + entry.getKey(); }
+		}
+		return null;
+	}
+
+	public List<String> describeNear(ServerPlayerEntity player, int limit) {
+		List<PopulationGroup> nearest = new ArrayList<>(this.state.groups());
+		nearest.sort(Comparator.comparingDouble(group -> group.distanceSquared(player.getX(), player.getZ())));
+		List<String> lines = new ArrayList<>();
+		Iterator<PopulationGroup> iterator = nearest.iterator();
+		while (iterator.hasNext() && lines.size() < limit) {
+			PopulationGroup group = iterator.next();
+			int bases = 0;
+			for (PopulationMemory memory : group.leader().memories()) {
+				if (memory.kind() == PopulationMemory.Kind.BASE) { bases++; }
+			}
+			lines.add(PopulationSeeder.SizeClass.of(group) + " of " + group.size() + " (" + group.highestTier() + ") "
+					+ group.objective() + " at " + (int) group.x() + ", " + (int) group.z()
+					+ " | " + (int) Math.sqrt(group.distanceSquared(player.getX(), player.getZ())) + " blocks | here "
+					+ group.physicalCount() + (bases > 0 ? " | knows " + bases + " base" : ""));
+		}
+		return lines;
+	}
+
+	public List<String> summary() {
+		int crews = 0;
+		int hunters = 0;
+		int named = 0;
+		for (PopulationGroup group : this.state.groups()) {
+			if (group.crew()) { crews++; }
+			for (PopulationMember member : group.members()) {
+				if (member.tier() == CrossedArchetype.HUNTER) { hunters++; }
+				if (member.tier() == CrossedArchetype.NAMED_CREW) { named++; }
+			}
+		}
+		List<String> lines = new ArrayList<>();
+		lines.add("Population " + this.state.population() + " in " + this.state.groups().size() + " groups | crews " + crews
+				+ " | Hunters " + hunters + " | Named " + named + " | physical " + this.bodies.size());
+		lines.add("Encounters: incidental " + this.state.metric(PopulationState.Metric.ENCOUNTER_INCIDENTAL) + ", pack "
+				+ this.state.metric(PopulationState.Metric.ENCOUNTER_PACK_ATTACK) + ", scouts " + this.state.metric(PopulationState.Metric.ENCOUNTER_SCOUT)
+				+ " | bases found " + this.state.metric(PopulationState.Metric.BASES_DISCOVERED));
+		lines.add("Raids: decided " + this.state.metric(PopulationState.Metric.RAIDS_LAUNCHED) + ", fought "
+				+ this.state.metric(PopulationState.Metric.RAIDS_ENGAGED) + ", repelled " + this.state.metric(PopulationState.Metric.RAIDS_REPELLED)
+				+ " | under way " + this.state.raids().size());
+		if (!active()) { lines.add("Paused: spawning is off, the world is peaceful or nobody is online."); }
+		String fault = checkConsistency();
+		if (fault != null) {
+			lines.add("INCONSISTENT: " + fault);
+			CrossedNomad.LOGGER.warn("Population records disagree: {}", fault);
+		}
+		return lines;
+	}
+
+	public List<String> villageLines(ServerPlayerEntity player, int limit) {
+		return this.state.villages().stream()
+				.sorted(Comparator.comparingDouble(village -> village.distanceSquared(player.getX(), player.getZ())))
+				.limit(limit)
+				.map(village -> village.state() + (village.headquarters() ? " crew headquarters" : "") + " at " + village.x() + ", " + village.z()
+						+ " | houses " + village.houses() + " | villagers " + village.villagers() + " | golems " + village.golems())
+				.toList();
+	}
+}

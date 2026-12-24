@@ -40,10 +40,22 @@ public final class CrossedObjectiveProviders {
 	}
 
 	public static List<CrossedObjectiveProvider> defaults() {
-		return List.of(pursuitProvider(), formationProvider(),
+		return List.of(pursuitProvider(), formationProvider(), CrossedObjectiveProviders::withdrawal,
 				CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
-				new VillageDisruptionProvider());
+				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
+	}
+
+	/** Leaving a fight outranks everything, keeping formation included, except whoever keeps hitting them. */
+	private static TraversalObjective withdrawal(Crossed mob) {
+		return mob.isWithdrawing() ? roaming(mob) : null;
+	}
+
+	/** Everyday travel of the living population. Never builds or breaks anything. */
+	private static TraversalObjective roaming(Crossed mob) {
+		BlockPos destination = mob.getRoamDestination();
+		return destination == null || mob.getTarget() != null ? null : coordinate(mob, TraversalObjective.Kind.ACTIVITY,
+				null, destination, 6.25D, false, mob.getRoamSpeed());
 	}
 
 	static void retireCompletedLocalVillageWarning(
@@ -135,12 +147,12 @@ public final class CrossedObjectiveProviders {
 		return new CrossedObjectiveProvider() {
 			@Override
 			public TraversalObjective currentObjective(Crossed mob) {
-				return formation(mob, TargetSnapshot.capture(mob, false));
+				return mob.isWithdrawing() ? null : formation(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
 			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
-				return formation(mob, targetSnapshot);
+				return mob.isWithdrawing() ? null : formation(mob, targetSnapshot);
 			}
 		};
 	}

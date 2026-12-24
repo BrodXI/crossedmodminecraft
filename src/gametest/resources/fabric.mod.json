@@ -5,6 +5,9 @@
   "name": "Crossed Nomad Game Tests",
   "environment": "*",
   "entrypoints": {
+    "main": [
+      "com.branrod.crossednomad.population.PopulationSoak"
+    ],
     "fabric-gametest": [
       "com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
       "com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
@@ -24,7 +27,8 @@
       "com.branrod.crossednomad.gametest.CrossedWorldModificationPolicyGameTests",
       "com.branrod.crossednomad.entity.ai.OperationIdentityPrecedenceGameTests",
       "com.branrod.crossednomad.raid.RaidLeaderDeathOrganizationGameTests",
-      "com.branrod.crossednomad.raid.RaidFactionGameTests",
+      "com.branrod.crossednomad.population.PopulationGameTests",
+      "com.branrod.crossednomad.population.GroupFactionGameTests",
       "com.branrod.crossednomad.entity.NamedCrewNaturalRoleGameTests",
       "com.branrod.crossednomad.entity.CrossedEncounterGameTests",
       "com.branrod.crossednomad.entity.ai.TraversalIssues789GameTests",

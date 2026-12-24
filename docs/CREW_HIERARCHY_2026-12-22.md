@@ -1,6 +1,6 @@
 # Named crew hierarchy (2026-12-22)
 
-Every Named crew that spawns naturally, in a hunting party or in a raid has one leader. The leader is the best fighter and pursuer in the crew, and followers are individuals with their own grades.
+Every Named crew that exists has one leader. The leader is the best fighter and pursuer in the crew, and followers are individuals with their own grades.
 
 ## Grades
 
