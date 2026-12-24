@@ -24,6 +24,7 @@ public final class PopulationState extends PersistentState {
 	/** Counters for balancing and for {@code /crossednomad population}. */
 	public enum Metric {
 		RAIDS_LAUNCHED, RAIDS_ENGAGED, RAIDS_SUCCEEDED, RAIDS_REPELLED, RAIDS_NOBODY_FOUND, RAIDS_ABORTED,
+		WARNINGS_BEGUN, MARKING_VISITS,
 		SCOUTS_SENT, REPORTS_DELIVERED, DISCOVERIES_TOLD, BASES_DISCOVERED,
 		ENCOUNTER_INCIDENTAL, ENCOUNTER_PACK_ATTACK, ENCOUNTER_SCOUT, ENCOUNTER_RAID,
 		DEATHS, REPLENISHED, VILLAGES_FALLEN, VILLAGES_DEFENDED, VILLAGES_RESETTLED
@@ -48,6 +49,7 @@ public final class PopulationState extends PersistentState {
 	final Map<UUID, PopulationVillage> villages = new LinkedHashMap<>();
 	final Map<UUID, PopulationRaid> raids = new LinkedHashMap<>();
 	final List<Remains> remains = new ArrayList<>();
+	final List<PendingMarks> pendingMarks = new ArrayList<>();
 	final Map<Metric, Integer> metrics = new EnumMap<>(Metric.class);
 	long clock;
 	private Consumer<PopulationState> beforeSave;
@@ -131,6 +133,9 @@ public final class PopulationState extends PersistentState {
 			remainsList.add(entry);
 		}
 		nbt.put("Remains", remainsList);
+		NbtList markList = new NbtList();
+		for (PendingMarks marks : this.pendingMarks) { markList.add(marks.writeNbt()); }
+		nbt.put("PendingMarks", markList);
 		NbtCompound counters = new NbtCompound();
 		this.metrics.forEach((metric, value) -> counters.putInt(metric.name(), value));
 		nbt.put("Metrics", counters);
@@ -180,6 +185,11 @@ public final class PopulationState extends PersistentState {
 			if (pos.length == 4) {
 				state.remains.add(new Remains(pos[0], pos[1], pos[2], remainsList.getCompound(i).getLong("At"), pos[3]));
 			}
+		}
+		NbtList markList = nbt.getList("PendingMarks", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < markList.size(); i++) {
+			PendingMarks marks = PendingMarks.fromNbt(markList.getCompound(i));
+			if (marks != null) { state.pendingMarks.add(marks); }
 		}
 		NbtCompound counters = nbt.getCompound("Metrics");
 		for (Metric metric : Metric.values()) {

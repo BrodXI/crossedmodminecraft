@@ -18,7 +18,11 @@ public enum GroupObjective {
 	INVADE_VILLAGE(true),
 	RETREAT(true),
 	REGROUP(false),
-	RELOCATE(true);
+	RELOCATE(true),
+	/** Waiting out of sight near a base that has been, or is about to be, marked. */
+	CAMP(true),
+	/** A few of the camp on their way to mark the base. */
+	MARK(true);
 
 	private final boolean travels;
 
@@ -27,7 +31,7 @@ public enum GroupObjective {
 	public boolean travels() { return this.travels; }
 
 	/** Avoiding a fight matters more than finding one. */
-	public boolean evasive() { return this == REPORT || this == RETREAT; }
+	public boolean evasive() { return this == REPORT || this == RETREAT || this == MARK; }
 
 	static GroupObjective read(int ordinal) {
 		return ordinal >= 0 && ordinal < values().length ? values()[ordinal] : REST;

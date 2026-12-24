@@ -125,6 +125,20 @@ public final class BaseMarkings {
 	 */
 	public static boolean paint(ServerWorld world, BlockPos corner, Direction face, Direction up, MarkDesign design,
 			String finish) {
+		Map<BlockPos, MarkPiece> pieces = pieces(world, corner, face, up, design, finish);
+		pieces.forEach((pos, piece) -> store(world.getWorldChunk(pos), pos, get(world, pos).with(face, piece)));
+		return !pieces.isEmpty();
+	}
+
+	/** True when the whole design fits here and would not cover another mark. */
+	public static boolean hasRoom(ServerWorld world, BlockPos corner, Direction face, Direction up, MarkDesign design) {
+		Map<BlockPos, MarkPiece> pieces = pieces(world, corner, face, up, design, design.finishes().getFirst());
+		return !pieces.isEmpty() && pieces.keySet().stream().noneMatch(pos -> get(world, pos).faces().containsKey(face));
+	}
+
+	/** Every tile of the design by block, or nothing if any block it needs cannot hold it. */
+	private static Map<BlockPos, MarkPiece> pieces(ServerWorld world, BlockPos corner, Direction face, Direction up,
+			MarkDesign design, String finish) {
 		boolean wall = face.getAxis().isHorizontal();
 		Direction top = wall ? Direction.UP : up;
 		Direction right = wall ? face.rotateYCounterclockwise()
@@ -136,13 +150,12 @@ public final class BaseMarkings {
 				BlockPos front = pos.offset(face);
 				if (!canHold(world.getBlockState(pos), face)
 						|| world.getBlockState(front).isSideSolidFullSquare(world, front, face.getOpposite())) {
-					return false;
+					return Map.of();
 				}
 				pieces.put(pos, design.piece(finish, column, row, wall ? 0 : MarkPiece.turnsTo(up)));
 			}
 		}
-		pieces.forEach((pos, piece) -> store(world.getWorldChunk(pos), pos, get(world, pos).with(face, piece)));
-		return true;
+		return pieces;
 	}
 
 	/** Cleans every face of one block. */

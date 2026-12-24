@@ -76,6 +76,8 @@ public final class CrossedNomadCommands {
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("start")
 								.executes(context -> executeRaidStart(context.getSource())))
+						.then(CommandManager.literal("warn")
+								.executes(context -> executeRaidWarn(context.getSource())))
 						.then(CommandManager.literal("status")
 								.executes(context -> executeRaidStatus(context.getSource())))
 						.then(CommandManager.literal("stop")
@@ -223,6 +225,16 @@ public final class CrossedNomadCommands {
 		}
 
 		return 1;
+	}
+
+	private static int executeRaidWarn(ServerCommandSource source) throws CommandSyntaxException {
+		if (!PressureSettings.areDebugRaidCommandsEnabled()) {
+			return commandDisabled(source, "Raid debug commands");
+		}
+		int size = PopulationDirector.get() == null ? 0 : PopulationDirector.get().orderWarningOn(source.getPlayerOrThrow());
+		source.sendFeedback(() -> Text.literal(size > 0 ? "The nearest organized group of " + size + " will camp nearby, mark this place at night and then attack."
+				: "No existing group is able to organize a raid here right now."), size > 0);
+		return size > 0 ? 1 : 0;
 	}
 
 	private static int executeRaidStart(ServerCommandSource source) throws CommandSyntaxException {

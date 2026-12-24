@@ -1,0 +1,242 @@
+package com.branrod.crossednomad.population;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.SplittableRandom;
+import java.util.UUID;
+
+import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.marking.BaseMarkings;
+import com.branrod.crossednomad.marking.HeadStakeBlock;
+import com.branrod.crossednomad.marking.HeadStakeBlockEntity;
+import com.branrod.crossednomad.registry.ModBlocks;
+import com.mojang.authlib.GameProfile;
+
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
+import net.minecraft.network.ClientConnection;
+import net.minecraft.network.NetworkSide;
+import net.minecraft.server.network.ConnectedClientData;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameMode;
+
+/** Marking visits against a real hut: outside walls only, made by hand by somebody who walked there, or found after a night. */
+public final class MarkingVisitGameTests implements FabricGameTest {
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("marking_visits", Comparator.comparingLong(ChunkPos::toLong), 1200);
+	private static final int HALF = 18;
+
+	/** A plank hut on a stone deck high above the other tests, so that nothing else is in reach. */
+	private static final class Site {
+		final ServerWorld world;
+		final BlockPos centre;
+		final PopulationState state = new PopulationState();
+		final CrossedNomadConfig config = CrossedNomadConfig.createDefault();
+		final SplittableRandom random = new SplittableRandom(5L);
+		PopulationDirector director;
+		PopulationGroup crew;
+
+		Site(TestContext context) {
+			this.world = context.getWorld();
+			this.centre = context.getAbsolutePos(new BlockPos(4, 60, 4));
+			for (int dx = -48; dx <= 48; dx += 16) {
+				for (int dz = -48; dz <= 48; dz += 16) {
+					ChunkPos chunk = new ChunkPos(this.centre.add(dx, 0, dz));
+					this.world.getChunkManager().addTicket(TICKET, chunk, 2, chunk);
+					this.world.getChunk(chunk.x, chunk.z);
+				}
+			}
+			for (BlockPos pos : BlockPos.iterate(this.centre.add(-HALF, -1, -HALF), this.centre.add(HALF, -1, HALF))) { this.world.setBlockState(pos, Blocks.STONE.getDefaultState()); }
+			for (BlockPos pos : BlockPos.iterate(this.centre.add(-3, 0, -3), this.centre.add(3, 3, 3))) {
+				boolean shell = Math.abs(pos.getX() - this.centre.getX()) == 3 || Math.abs(pos.getZ() - this.centre.getZ()) == 3 || pos.getY() == this.centre.getY() + 3;
+				this.world.setBlockState(pos, shell ? Blocks.OAK_PLANKS.getDefaultState() : Blocks.AIR.getDefaultState());
+			}
+		}
+
+		void crewCampedAt(double x, double z) {
+			this.director = new PopulationDirector(this.world, this.state, () -> this.config, 1L, true);
+			this.crew = new PopulationGroup(PopulationSeeder.uuid(this.random), x, z, 0L);
+			for (int i = 0; i < 6; i++) { PopulationSeeder.add(this.crew, CrossedArchetype.HUNTER, this.random); }
+			this.crew.leader();
+			this.state.add(this.crew);
+		}
+
+		PopulationMemory base(UUID survivor) {
+			return new PopulationMemory(PopulationSeeder.uuid(this.random), PopulationMemory.Kind.BASE, this.crew.leaderId(), survivor,
+					this.centre.getX(), this.centre.getY(), this.centre.getZ(), 0L, 0, 1.0F, 0);
+		}
+
+		boolean insideHut(BlockPos pos) {
+			return Math.abs(pos.getX() - this.centre.getX()) < 3 && Math.abs(pos.getZ() - this.centre.getZ()) < 3;
+		}
+
+		/** Marked faces around the hut, by block. Fails on any mark that faces into the hut. */
+		Map<BlockPos, List<Direction>> marks(TestContext context) {
+			Map<BlockPos, List<Direction>> found = new HashMap<>();
+			for (BlockPos pos : BlockPos.iterate(this.centre.add(-HALF, -1, -HALF), this.centre.add(HALF, 5, HALF))) {
+				for (Direction face : BaseMarkings.get(this.world, pos).faces().keySet()) {
+					context.assertTrue(!insideHut(pos.offset(face)), "nobody may mark the inside of a closed hut");
+					found.computeIfAbsent(pos.toImmutable(), ignored -> new ArrayList<>()).add(face);
+				}
+			}
+			return found;
+		}
+
+		void clear() {
+			for (BlockPos pos : BlockPos.iterate(this.centre.add(-HALF, -1, -HALF), this.centre.add(HALF, 6, HALF))) {
+				if (!this.world.getBlockState(pos).isAir()) { this.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+			}
+		}
+	}
+
+	private record Guest(ServerPlayerEntity player, EmbeddedChannel channel) {
+		static Guest join(ServerWorld world, Vec3d at, float yaw) {
+			var client = ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(), "marked-one"), false);
+			var player = new ServerPlayerEntity(world.getServer(), world, client.gameProfile(), client.syncedOptions());
+			var connection = new ClientConnection(NetworkSide.SERVERBOUND);
+			var channel = new EmbeddedChannel(connection);
+			world.getServer().getPlayerManager().onPlayerConnect(connection, player, client);
+			player.changeGameMode(GameMode.CREATIVE);
+			player.setNoGravity(true);
+			player.refreshPositionAndAngles(at.x, at.y, at.z, yaw, 0.0F);
+			return new Guest(player, channel);
+		}
+
+		void leave() {
+			this.player.getServer().getPlayerManager().remove(this.player);
+			this.channel.finishAndReleaseAll();
+		}
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "marking_plan", required = true)
+	public void everyStageMarksOnlyTheOutside(TestContext context) {
+		Site site = new Site(context);
+		for (int stage = 1; stage <= 4; stage++) {
+			for (int round = 0; round < 6; round++) {
+				int made = MarkingPlan.paintVisit(site.world, site.centre, stage, null, site.config.warnings);
+				Map<BlockPos, List<Direction>> marks = site.marks(context);
+				context.assertTrue(made > 0 && !marks.isEmpty(), "stage " + stage + " must leave something");
+				if (stage == 3) {
+					context.assertTrue(marks.entrySet().stream().filter(entry -> site.world.getBlockState(entry.getKey()).isOf(Blocks.OAK_PLANKS)).count() >= 4,
+							"the last visit leaves the whole ring on the house");
+				}
+				for (BlockPos pos : marks.keySet()) { BaseMarkings.wash(site.world, pos); }
+			}
+		}
+		site.clear();
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "marking_stake", required = true)
+	public void theLastVisitCanLeaveTheSurvivorsOwnHead(TestContext context) {
+		Site site = new Site(context);
+		site.config.warnings.namedStakeChance = 1.0D;
+		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(site.centre), 0.0F);
+		try {
+			MarkingPlan.paintVisit(site.world, site.centre, 3, guest.player().getUuid(), site.config.warnings);
+			BlockPos stake = null;
+			for (BlockPos pos : BlockPos.iterate(site.centre.add(-HALF, 0, -HALF), site.centre.add(HALF, 0, HALF))) {
+				if (site.world.getBlockState(pos).isOf(ModBlocks.HEAD_STAKE)) { stake = pos.toImmutable(); }
+			}
+			context.assertTrue(stake != null, "the last visit must plant its stake");
+			NbtOwner.assertOwner(context, (HeadStakeBlockEntity) site.world.getBlockEntity(stake), guest.player());
+			Direction looks = site.world.getBlockState(stake).get(HeadStakeBlock.FACING);
+			BlockPos ahead = stake.offset(looks, 4);
+			context.assertTrue(site.world.getBlockState(ahead).isOf(Blocks.OAK_PLANKS), "the head must look at the house");
+		} finally {
+			guest.leave();
+			site.clear();
+		}
+		context.complete();
+	}
+
+	private static final class NbtOwner {
+		static void assertOwner(TestContext context, HeadStakeBlockEntity stake, ServerPlayerEntity player) {
+			var profile = stake.createNbt(context.getWorld().getRegistryManager()).getCompound("profile");
+			context.assertEquals(profile.getString("name"), player.getGameProfile().getName(), "the head must be the survivor's");
+		}
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "marking_by_hand", tickLimit = 900, required = true)
+	public void somebodyWalksUpAndMarksTheWallByHand(TestContext context) {
+		Site site = new Site(context);
+		site.crewCampedAt(site.centre.getX() + 240.0D, site.centre.getZ());
+		PopulationMemory base = site.base(null);
+		site.crew.warning = new PopulationWarning(base, 3, 0L);
+		PopulationGroup detail = new PopulationGroup(PopulationSeeder.uuid(site.random), site.centre.getX() - 15, site.centre.getZ(), 0L);
+		site.state.groups.put(detail.id(), detail);
+		site.state.moveMember(site.crew, detail, site.crew.members().get(5));
+		detail.parent = site.crew.id();
+		detail.markStage = 2;
+		detail.assign(GroupObjective.MARK, base.x(), base.z(), 1_000_000L);
+		site.crew.warning.detail = detail.id();
+		site.crew.warning.lastNight = Math.floorDiv(site.world.getTimeOfDay(), PopulationEngine.DAY);
+		site.crew.assign(GroupObjective.CAMP, site.crew.x, site.crew.z, 1_000_000L);
+		PopulationDirector.attach(site.director);
+		Crossed body = site.director.embody(detail, detail.leader(), site.centre.add(-15, 0, 0));
+		Vec3d[] last = {body.getPos()};
+		int[] known = {0};
+		context.runAtEveryTick(() -> {
+			context.assertTrue(body.isAlive(), "the visitor must survive the visit");
+			context.assertTrue(body.getPos().distanceTo(last[0]) < 1.0D, "nobody may teleport");
+			last[0] = body.getPos();
+			if (context.getTick() % 20 == 0) {
+				Map<BlockPos, List<Direction>> marks = site.marks(context);
+				if (marks.size() > known[0]) {
+					known[0] = marks.size();
+					context.assertTrue(marks.keySet().stream().anyMatch(pos -> body.getPos().isInRange(Vec3d.ofCenter(pos), 5.5D)), "marks are only made within arm's reach");
+				}
+			}
+			if (detail.objective() != GroupObjective.MARK) {
+				context.assertTrue(known[0] > 0, "the visitor must have marked something");
+				context.assertEquals(detail.objective(), GroupObjective.REPORT, "afterwards they go back to the camp");
+				PopulationDirector.detach(site.director);
+				body.discard();
+				site.clear();
+				context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "marking_overnight", tickLimit = 100, required = true)
+	public void marksFromAnUnwatchedNightAreNeverPaintedInFrontOfSomebody(TestContext context) {
+		Site site = new Site(context);
+		site.crewCampedAt(site.centre.getX() + 240.0D, site.centre.getZ());
+		// A bare deck and somebody hovering over the middle of it sees every place there is.
+		for (BlockPos pos : BlockPos.iterate(site.centre.add(-3, 0, -3), site.centre.add(3, 3, 3))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState()); }
+		for (BlockPos pos : BlockPos.iterate(site.centre.add(6, 0, -1), site.centre.add(6, 3, 1))) { site.world.setBlockState(pos, Blocks.OAK_PLANKS.getDefaultState()); }
+		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(site.centre.add(0, 8, 0)), 0.0F);
+		MarkingVisits visits = new MarkingVisits(site.world, site.state, site.director.engine(), () -> site.config);
+		try {
+			site.state.pendingMarks.add(new PendingMarks(site.centre.getX(), site.centre.getY(), site.centre.getZ(), 1, false, false, null, 0L));
+			for (int pulse = 0; pulse < 10; pulse++) { visits.settle(); }
+			int seen = 0;
+			for (BlockPos pos : BlockPos.iterate(site.centre.add(-HALF, -1, -HALF), site.centre.add(HALF, 5, HALF))) {
+				for (Direction face : BaseMarkings.get(site.world, pos).faces().keySet()) {
+					if (face == Direction.UP || face == Direction.WEST) { seen++; }
+				}
+			}
+			context.assertEquals(seen, 0, "nothing may appear on a wall somebody is looking at");
+		} finally {
+			guest.leave();
+		}
+		if (!site.state.pendingMarks.isEmpty()) { visits.settle(); }
+		context.assertTrue(site.state.pendingMarks.isEmpty(), "once nobody looks the marks are there");
+		context.assertTrue(!site.marks(context).isEmpty(), "the night must have left a trace");
+		site.clear();
+		context.complete();
+	}
+}

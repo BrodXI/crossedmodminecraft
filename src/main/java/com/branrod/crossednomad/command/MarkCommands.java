@@ -4,6 +4,8 @@ import com.branrod.crossednomad.marking.BaseMarkings;
 import com.branrod.crossednomad.marking.BlockMarks;
 import com.branrod.crossednomad.marking.HeadStakeBlock;
 import com.branrod.crossednomad.marking.MarkDesign;
+import com.branrod.crossednomad.config.ConfigManager;
+import com.branrod.crossednomad.population.MarkingPlan;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -51,6 +53,9 @@ final class MarkCommands {
 				.requires(source -> source.hasPermissionLevel(2))
 				.then(place)
 				.then(stake)
+				.then(CommandManager.literal("visit")
+						.then(CommandManager.argument("stage", IntegerArgumentType.integer(1, 4))
+								.executes(context -> visit(context.getSource(), IntegerArgumentType.getInteger(context, "stage")))))
 				.then(CommandManager.literal("clear")
 						.executes(context -> clear(context.getSource(), DEFAULT_CLEAR_RADIUS))
 						.then(CommandManager.argument("radius", IntegerArgumentType.integer(0, 32))
@@ -91,6 +96,13 @@ final class MarkCommands {
 		}
 		source.sendFeedback(() -> Text.literal("Planted a stake with " + head.getName().getString() + "'s head."), true);
 		return 1;
+	}
+
+	private static int visit(ServerCommandSource source, int stage) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		int made = MarkingPlan.paintVisit(source.getWorld(), player.getBlockPos(), stage, player.getUuid(), ConfigManager.get().warnings);
+		source.sendFeedback(() -> Text.literal("A visit of stage " + stage + " left " + made + " marks around you."), true);
+		return made;
 	}
 
 	private static int clear(ServerCommandSource source, int radius) {

@@ -40,6 +40,10 @@ public final class PopulationGroup {
 	int invadersAtStart;
 	long lastEncounterAt = -24000L;
 	int scoutAttempts;
+	/** The attack this group is announcing, or null. */
+	PopulationWarning warning;
+	/** For those sent to mark a base: how far the threat has come. */
+	int markStage;
 
 	public PopulationGroup(UUID id, double x, double z, long now) {
 		this.id = id;
@@ -66,6 +70,8 @@ public final class PopulationGroup {
 	public UUID homeVillage() { return this.homeVillage; }
 	public UUID raidId() { return this.raidId; }
 	public long recoveringUntil() { return this.recoveringUntil; }
+	public PopulationWarning warning() { return this.warning; }
+	public int markStage() { return this.markStage; }
 	public UUID parent() { return this.parent; }
 	public UUID subjectDiscovery() { return this.subjectDiscovery; }
 
@@ -119,6 +125,12 @@ public final class PopulationGroup {
 	public CrossedArchetype highestTier() {
 		PopulationMember leader = leader();
 		return leader == null ? CrossedArchetype.SCATTERED : leader.tier();
+	}
+
+	/** Only known once that leader has had a body. */
+	boolean ledByBrute() {
+		PopulationMember leader = leader();
+		return leader != null && leader.saved() != null && leader.saved().getBoolean("Brute");
 	}
 
 	/** A stable temperament in 0..1, so different leaders really do decide differently. */
@@ -188,6 +200,8 @@ public final class PopulationGroup {
 		nbt.putByte("ScoutAttempts", (byte) this.scoutAttempts);
 		nbt.putByte("Invaders", (byte) this.invadersAtStart);
 		nbt.putLong("Encounter", this.lastEncounterAt);
+		if (this.warning != null) { nbt.put("Warning", this.warning.writeNbt()); }
+		nbt.putByte("MarkStage", (byte) this.markStage);
 		NbtList list = new NbtList();
 		for (PopulationMember member : this.members) { list.add(member.writeNbt()); }
 		nbt.put("Members", list);
@@ -217,6 +231,8 @@ public final class PopulationGroup {
 		group.scoutAttempts = nbt.getByte("ScoutAttempts");
 		group.invadersAtStart = nbt.getByte("Invaders");
 		group.lastEncounterAt = nbt.getLong("Encounter");
+		if (nbt.contains("Warning")) { group.warning = PopulationWarning.fromNbt(nbt.getCompound("Warning")); }
+		group.markStage = nbt.getByte("MarkStage");
 		NbtList list = nbt.getList("Members", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < list.size(); i++) {
 			PopulationMember member = PopulationMember.fromNbt(list.getCompound(i));

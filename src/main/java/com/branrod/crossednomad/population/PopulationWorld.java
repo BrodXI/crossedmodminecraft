@@ -16,6 +16,9 @@ public interface PopulationWorld {
 	/** True where entities really tick. Simulated groups stop at the edge of such an area and become physical. */
 	boolean ticking(double x, double z);
 
+	/** The world's own time of day, counting days. A slept-through night makes it jump. */
+	default long timeOfDay(long populationClock) { return populationClock; }
+
 	record Survivor(UUID id, double x, double y, double z) {
 	}
 }

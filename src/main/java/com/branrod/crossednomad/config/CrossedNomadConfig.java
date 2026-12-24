@@ -10,6 +10,7 @@ public final class CrossedNomadConfig {
 	public HunterTracking hunterTracking = new HunterTracking();
 	public NamedCrews namedCrews = new NamedCrews();
 	public Raids raids = new Raids();
+	public Warnings warnings = new Warnings();
 	public Debug debug = new Debug();
 
 	public static CrossedNomadConfig createDefault() {
@@ -55,6 +56,10 @@ public final class CrossedNomadConfig {
 			this.raids = new Raids();
 		}
 
+		if (this.warnings == null) {
+			this.warnings = new Warnings();
+		}
+
 		if (this.debug == null) {
 			this.debug = new Debug();
 		}
@@ -68,6 +73,7 @@ public final class CrossedNomadConfig {
 		this.hunterTracking.validate();
 		this.namedCrews.validate();
 		this.raids.validate();
+		this.warnings.validate();
 		this.targeting.normalizePriorities();
 	}
 
@@ -199,6 +205,29 @@ public final class CrossedNomadConfig {
 			this.maxRaidDistance = clampInt(this.maxRaidDistance, 1800, 128, 10000);
 			this.minRecoveryDays = clampDouble(this.minRecoveryDays, 6.0D, 0.0D, 100.0D);
 			this.maxRecoveryDays = clampDouble(this.maxRecoveryDays, 14.0D, this.minRecoveryDays, 200.0D);
+		}
+	}
+
+	/** How a leader announces an attack by marking the base first. */
+	public static final class Warnings {
+		public boolean warningsEnabled = true;
+		/** Chance that the raid comes without any warning. */
+		public double hunterNoWarningChance = 0.12D;
+		public double namedNoWarningChance = 0.05D;
+		/** Nights on which the base is marked. The raid follows on the night after. */
+		public int hunterMarkingNights = 3;
+		public int namedMarkingNights = 3;
+		/** Chance that the last visit leaves a head on a stake. */
+		public double hunterStakeChance = 0.15D;
+		public double namedStakeChance = 0.40D;
+
+		private void validate() {
+			this.hunterNoWarningChance = clampDouble(this.hunterNoWarningChance, 0.12D, 0.0D, 1.0D);
+			this.namedNoWarningChance = clampDouble(this.namedNoWarningChance, 0.05D, 0.0D, 1.0D);
+			this.hunterMarkingNights = clampInt(this.hunterMarkingNights, 3, 1, 7);
+			this.namedMarkingNights = clampInt(this.namedMarkingNights, 3, 1, 7);
+			this.hunterStakeChance = clampDouble(this.hunterStakeChance, 0.15D, 0.0D, 1.0D);
+			this.namedStakeChance = clampDouble(this.namedStakeChance, 0.40D, 0.0D, 1.0D);
 		}
 	}
 

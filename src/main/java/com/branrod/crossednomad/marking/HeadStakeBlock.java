@@ -66,8 +66,7 @@ public final class HeadStakeBlock extends BlockWithEntity {
 	/** Plants a stake, or returns false when there is no room or no firm ground. */
 	public static boolean plant(ServerWorld world, BlockPos pos, Direction facing, Style style, ProfileComponent owner) {
 		BlockState lower = ModBlocks.HEAD_STAKE.getDefaultState().with(FACING, facing).with(STYLE, style);
-		if (world.isOutOfHeightLimit(pos.up()) || !isFree(world, pos) || !isFree(world, pos.up())
-				|| !lower.canPlaceAt(world, pos)) {
+		if (!hasRoom(world, pos)) {
 			return false;
 		}
 		// The first half must not update its neighbours yet, or it would notice the missing one.
@@ -78,6 +77,11 @@ public final class HeadStakeBlock extends BlockWithEntity {
 		}
 		world.updateNeighbors(pos, ModBlocks.HEAD_STAKE);
 		return true;
+	}
+
+	public static boolean hasRoom(ServerWorld world, BlockPos pos) {
+		return !world.isOutOfHeightLimit(pos.up()) && isFree(world, pos) && isFree(world, pos.up())
+				&& ModBlocks.HEAD_STAKE.getDefaultState().canPlaceAt(world, pos);
 	}
 
 	private static boolean isFree(ServerWorld world, BlockPos pos) {

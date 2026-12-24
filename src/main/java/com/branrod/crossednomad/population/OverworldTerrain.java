@@ -44,6 +44,9 @@ final class OverworldTerrain implements PopulationWorld {
 		return nearestSurvivorSquared(x, z) <= PHYSICAL_RANGE * PHYSICAL_RANGE && this.world.shouldTickEntity(BlockPos.ofFloored(x, 64.0D, z));
 	}
 
+	@Override
+	public long timeOfDay(long populationClock) { return this.world.getTimeOfDay(); }
+
 	double nearestSurvivorSquared(double x, double z) {
 		double best = Double.MAX_VALUE;
 		for (Survivor survivor : this.survivors) {

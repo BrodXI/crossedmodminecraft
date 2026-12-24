@@ -81,6 +81,7 @@ public final class PopulationDirector {
 	private final PopulationEngine engine;
 	private final VillageWatcher villages;
 	private final BaseEvidence evidence;
+	private final MarkingVisits markings;
 	/** Live bodies of members, by member id. */
 	private final Map<UUID, Crossed> bodies = new LinkedHashMap<>();
 	private final Deque<Crossed> arrivals = new ArrayDeque<>();
@@ -111,8 +112,15 @@ public final class PopulationDirector {
 		this.engine = new PopulationEngine(state, config, this.terrain, new java.util.SplittableRandom(seed));
 		this.villages = new VillageWatcher(world, this.engine);
 		this.evidence = new BaseEvidence(world);
+		this.markings = new MarkingVisits(world, state, this.engine, config);
 		state.setBeforeSave(ignored -> captureBodies());
 		this.engine.setListener(new PopulationEngine.Listener() {
+			@Override
+			public void warningStarted(PopulationWarning warning, PopulationGroup group) {
+				CrossedDebugManager.announce(world, "Attack announced: " + group.size() + " led by " + group.highestTier() + " will mark "
+						+ warning.target().x() + ", " + warning.target().z() + " on " + warning.nights() + " nights");
+			}
+
 			@Override
 			public void raidStarted(PopulationRaid raid, PopulationGroup group) {
 				CrossedDebugManager.announce(world, "Raid decided: " + group.size() + " led by " + group.highestTier() + " -> "
@@ -252,6 +260,7 @@ public final class PopulationDirector {
 			this.failedEntries.keySet().removeIf(id -> this.state.group(id) == null);
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
 		}
+		this.markings.settle();
 		bringIn();
 	}
 
@@ -526,7 +535,7 @@ public final class PopulationDirector {
 			double z = nearest.z() + Math.sin(angle) * out;
 			if (out * out > best && !this.terrain.ticking(x, z)) {
 				this.engine.setPhysicalPosition(group, x, z);
-				if (group.raidId() == null) { this.engine.chooseRoutine(group); }
+				if (group.raidId() == null && group.warning() == null && group.objective() != GroupObjective.MARK) { this.engine.chooseRoutine(group); }
 				return;
 			}
 		}
@@ -587,6 +596,10 @@ public final class PopulationDirector {
 		if (here.isEmpty()) { return; }
 		if (group.raidId() != null && raidAtHand(group, here, lead)) {
 			for (Crossed body : here) { body.setRoamDestination(null, 1.0D); }
+			return;
+		}
+		if (this.markings.work(group, here, this.ticks)) {
+			this.travels.remove(group.id());
 			return;
 		}
 		walk(group, lead, here);
@@ -650,7 +663,7 @@ public final class PopulationDirector {
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
 		}
 		double pace = switch (group.objective()) {
-			case RAID, REPORT, RETREAT, INVADE_VILLAGE -> 1.12D;
+			case RAID, REPORT, RETREAT, MARK, INVADE_VILLAGE -> 1.12D;
 			case ROAM, PATROL, MIGRATE, RELOCATE, OCCUPY -> 0.92D;
 			default -> 1.0D;
 		};
@@ -821,16 +834,28 @@ public final class PopulationDirector {
 
 	/** Debug: sends the nearest group able to organize a raid after this player. Returns its size, 0 if nobody is able. */
 	public int orderRaidOn(ServerPlayerEntity player) {
+		PopulationGroup best = nearestAbleGroup(player);
+		BlockPos at = player.getBlockPos();
+		PopulationRaid raid = best == null ? null : this.engine.orderRaid(best, player.getUuid(), at.getX(), at.getY(), at.getZ());
+		return raid == null ? 0 : raid.initialMembers();
+	}
+
+	/** Debug: the same group, but it marks this place first. */
+	public int orderWarningOn(ServerPlayerEntity player) {
+		PopulationGroup best = nearestAbleGroup(player);
+		BlockPos at = player.getBlockPos();
+		return best == null || this.engine.orderWarning(best, player.getUuid(), at.getX(), at.getY(), at.getZ()) == null ? 0 : best.size();
+	}
+
+	private PopulationGroup nearestAbleGroup(ServerPlayerEntity player) {
 		PopulationGroup best = null;
 		for (PopulationGroup group : this.state.groups()) {
-			if (group.intelligent() && group.raidId() == null && group.size() >= this.config.get().raids.minRaidMembers
+			if (group.intelligent() && group.raidId() == null && group.warning() == null && group.size() >= this.config.get().raids.minRaidMembers
 					&& (best == null || group.distanceSquared(player.getX(), player.getZ()) < best.distanceSquared(player.getX(), player.getZ()))) {
 				best = group;
 			}
 		}
-		BlockPos at = player.getBlockPos();
-		PopulationRaid raid = best == null ? null : this.engine.orderRaid(best, player.getUuid(), at.getX(), at.getY(), at.getZ());
-		return raid == null ? 0 : raid.initialMembers();
+		return best;
 	}
 
 	// ---------------------------------------------------------------- inspection
@@ -862,7 +887,7 @@ public final class PopulationDirector {
 			lines.add(PopulationSeeder.SizeClass.of(group) + " of " + group.size() + " (" + group.highestTier() + ") "
 					+ group.objective() + " at " + (int) group.x() + ", " + (int) group.z()
 					+ " | " + (int) Math.sqrt(group.distanceSquared(player.getX(), player.getZ())) + " blocks | here "
-					+ group.physicalCount() + (bases > 0 ? " | knows " + bases + " base" : ""));
+					+ group.physicalCount() + (group.warning() != null ? " | marking, visit " + group.warning().visits() + " of " + group.warning().nights() : "") + (bases > 0 ? " | knows " + bases + " base" : ""));
 		}
 		return lines;
 	}
@@ -886,7 +911,8 @@ public final class PopulationDirector {
 				+ " | bases found " + this.state.metric(PopulationState.Metric.BASES_DISCOVERED));
 		lines.add("Raids: decided " + this.state.metric(PopulationState.Metric.RAIDS_LAUNCHED) + ", fought "
 				+ this.state.metric(PopulationState.Metric.RAIDS_ENGAGED) + ", repelled " + this.state.metric(PopulationState.Metric.RAIDS_REPELLED)
-				+ " | under way " + this.state.raids().size());
+				+ " | under way " + this.state.raids().size() + " | announced " + this.state.metric(PopulationState.Metric.WARNINGS_BEGUN)
+				+ ", marking visits " + this.state.metric(PopulationState.Metric.MARKING_VISITS));
 		if (!active()) { lines.add("Paused: spawning is off, the world is peaceful or nobody is online."); }
 		String fault = checkConsistency();
 		if (fault != null) {

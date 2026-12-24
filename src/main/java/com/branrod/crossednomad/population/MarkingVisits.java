@@ -1,0 +1,114 @@
+package com.branrod.crossednomad.population;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.entity.Crossed;
+
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.Hand;
+import net.minecraft.util.math.Vec3d;
+
+/** The live side of marking a base. It only says where to stand; the ordinary traversal goal does the walking. */
+final class MarkingVisits {
+	static final double WORK_RANGE = 40.0D;
+	private static final double ARM = 2.75D;
+	private static final int SPOT_TICKS = 400;
+	private static final int UNSEEN_ATTEMPTS = 30;
+
+	private static final class Visit {
+		final Deque<MarkingPlan.Spot> left;
+		long since;
+
+		Visit(List<MarkingPlan.Spot> spots, long now) {
+			this.left = new ArrayDeque<>(spots);
+			this.since = now;
+		}
+	}
+
+	private final ServerWorld world;
+	private final PopulationState state;
+	private final PopulationEngine engine;
+	private final Supplier<CrossedNomadConfig> config;
+	private final Map<UUID, Visit> visits = new HashMap<>();
+	private final Map<PendingMarks, Integer> attempts = new HashMap<>();
+
+	MarkingVisits(ServerWorld world, PopulationState state, PopulationEngine engine, Supplier<CrossedNomadConfig> config) {
+		this.world = world;
+		this.state = state;
+		this.engine = engine;
+		this.config = config;
+	}
+
+	/** Returns true while this group is busy at the base and needs no waypoint. */
+	boolean work(PopulationGroup group, List<Crossed> here, long now) {
+		if (group.objective() != GroupObjective.MARK
+				|| group.distanceSquared(group.targetX(), group.targetZ()) > WORK_RANGE * WORK_RANGE) { return false; }
+		Visit visit = this.visits.get(group.id());
+		if (visit == null) {
+			PopulationGroup parent = this.state.group(group.parent());
+			if (parent == null || parent.warning() == null || !MarkingPlan.loaded(this.world, (int) group.targetX(), (int) group.targetZ())) { return false; }
+			PopulationMemory base = parent.warning().target();
+			visit = new Visit(MarkingPlan.choose(this.world, new PendingMarks(base.x(), base.y(), base.z(), group.markStage(),
+					parent.highestTier() == com.branrod.crossednomad.entity.CrossedArchetype.NAMED_CREW, parent.ledByBrute(),
+					base.subject(), this.state.clock()), false, this.config.get().warnings), now);
+			this.visits.put(group.id(), visit);
+		}
+		MarkingPlan.Spot spot = visit.left.peek();
+		if (spot != null) {
+			Vec3d stand = Vec3d.ofBottomCenter(spot.stand());
+			for (Crossed body : here) {
+				// Whoever is being hit defends themselves first.
+				if (body.getTarget() == null && body.getPos().isInRange(stand, ARM)) {
+					body.getLookControl().lookAt(Vec3d.ofCenter(spot.corner()));
+					body.swingHand(Hand.MAIN_HAND);
+					spot.make(this.world);
+					next(visit, now);
+					break;
+				}
+			}
+			if (visit.left.peek() == spot && now - visit.since > SPOT_TICKS) { next(visit, now); }
+			spot = visit.left.peek();
+		}
+		if (spot == null) {
+			this.visits.remove(group.id());
+			this.engine.finishMarking(group, false);
+			return false;
+		}
+		for (Crossed body : here) { body.setRoamDestination(spot.stand(), 1.0D); }
+		return true;
+	}
+
+	private static void next(Visit visit, long now) {
+		visit.left.poll();
+		visit.since = now;
+	}
+
+	/** Paints what was left while nobody was there or everybody slept, never in front of somebody. */
+	void settle() {
+		this.visits.keySet().removeIf(id -> this.state.group(id) == null || this.state.group(id).objective() != GroupObjective.MARK);
+		if (this.state.pendingMarks.isEmpty()) { return; }
+		for (PendingMarks marks : List.copyOf(this.state.pendingMarks)) {
+			if (!MarkingPlan.loaded(this.world, marks.x(), marks.z())) { continue; }
+			boolean old = this.state.clock() - marks.at() > PopulationEngine.DAY;
+			List<MarkingPlan.Spot> spots = MarkingPlan.choose(this.world, marks, old, this.config.get().warnings);
+			boolean hidden = spots.stream().allMatch(this::unseen);
+			// Somebody keeps watch. Whatever is out of their sight will have to do.
+			if (!hidden && this.attempts.merge(marks, 1, Integer::sum) < UNSEEN_ATTEMPTS) { continue; }
+			for (MarkingPlan.Spot spot : spots) {
+				if (unseen(spot)) { spot.make(this.world); }
+			}
+			this.attempts.remove(marks);
+			this.state.pendingMarks.remove(marks);
+			this.state.markDirty();
+		}
+	}
+
+	private boolean unseen(MarkingPlan.Spot spot) { return HiddenGround.unseen(this.world, spot.stand(), 3.0D); }
+}
