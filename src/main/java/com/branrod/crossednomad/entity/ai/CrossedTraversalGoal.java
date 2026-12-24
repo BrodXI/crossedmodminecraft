@@ -6383,15 +6383,16 @@ public final class CrossedTraversalGoal extends Goal {
 		ParkourProbeBounds probed = new ParkourProbeBounds(launch);
 		AutonomousParkourPlanner.View view = createAutonomousParkourView(world, now, probed);
 		this.autonomousParkourRoutePlans++;
+		// Only one jump straight onto the player's stand can qualify, so longer routes are not searched for here.
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, currentTarget, now)
-				.withMaxHops(this.mob.getParkourPlanHops())
+				.withMaxHops(1)
 				.withRejected(link -> isRejectedAutonomousParkour(link, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
 				.withDemonstratedStands(demonstratedParkourStands(now));
 		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRouteOrdinaryFirst(view, request)
 				.orElse(null);
 		if (route == null) {
-			noteFailedParkourPlan(world, launch, currentTarget, now, probed);
+			// Not a failed plan: a longer route may still exist for the search that is allowed to use one.
 			return false;
 		}
 		// A bounded search's best progress frontier is NOT evidence of reaching the player.
