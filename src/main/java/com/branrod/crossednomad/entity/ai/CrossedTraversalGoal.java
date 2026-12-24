@@ -56,6 +56,8 @@ import net.minecraft.util.math.Vec3d;
 public final class CrossedTraversalGoal extends Goal {
 	private static final String GROUND_PURSUIT_DEBUG_TAG = "crossed_nomad.ground_pursuit_debug";
 	private static final int PROBE_INTERVAL = 10;
+	/** Least spacing when a good route ran out before the ordinary interval did. */
+	private static final int USED_UP_ROUTE_INTERVAL = 3;
 	private static final int MAX_PLANS_PER_SERVER_TICK = 4;
 	private static final Map<MinecraftServer, CrossedFairPlannerBudget> PLANNER_BUDGETS = new WeakHashMap<>();
 	// Isolated p43 physical GameTest bridge. Never affects admission decisions,
@@ -234,6 +236,9 @@ public final class CrossedTraversalGoal extends Goal {
 	private SupportedTreadCenter supportedTreadCenter;
 	private long nextSupportedTreadCenterAt;
 	private long nextProbeAt;
+	/** Where the body and its quarry stood at the last admitted search. */
+	private BlockPos probedFrom;
+	private BlockPos probedTarget;
 	private long freshProbeCount;
 	// A blocked actor's already scheduled observation, never a cached path or
 	// permission to mutate. The geometry witness is only an early-wakeup trigger.
@@ -1052,6 +1057,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 
+		if (hasOutrunUsedUpRoute(next, live, now)) { this.nextProbeAt = now; }
 		if (now < this.nextProbeAt || now < this.probeDeniedUntil) {
 			return;
 		}
@@ -1101,6 +1107,8 @@ public final class CrossedTraversalGoal extends Goal {
 			return;
 		}
 
+		this.probedFrom = this.mob.getBlockPos().toImmutable();
+		this.probedTarget = next.position().toImmutable();
 		this.nextProbeAt = now + PROBE_INTERVAL;
 		// Every admitted observation retires the prior blocked-clock witness.
 		// Only a freshly classified FAILED result may arm another one.
@@ -1587,6 +1595,19 @@ public final class CrossedTraversalGoal extends Goal {
 	 * Local steering may only act for an ordinary grounded or falling chase of the current player.
 	 * Committed jumps, climbs, terrain work, ranged spacing and edge holds keep exclusive control.
 	 */
+	/**
+	 * A route that was good when searched has been walked to its end and the player has moved on. Waiting out the
+	 * ordinary interval would leave the body standing in the open, so the next search is due at once.
+	 */
+	private boolean hasOutrunUsedUpRoute(TraversalObjective next, Path live, long now) {
+		return next.kind() == TraversalObjective.Kind.PURSUIT && next.target() instanceof PlayerEntity
+				&& (live == null || live.isFinished()) && !this.arrived && this.pendingAction == null
+				&& this.lastProbe == TraversalEscalation.Probe.USABLE
+				&& now - this.lastFreshProbeAt >= USED_UP_ROUTE_INTERVAL
+				&& this.mob.isOnGround() && !this.mob.isInFluid()
+				&& (!next.position().equals(this.probedTarget) || !this.mob.getBlockPos().equals(this.probedFrom));
+	}
+
 	private boolean canSteerPursuit() {
 		return this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
 				&& this.objective.target() instanceof PlayerEntity player

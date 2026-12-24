@@ -254,6 +254,56 @@ public final class NamedCrewDirectPursuitGameTests implements FabricGameTest {
 		});
 	}
 
+	/**
+	 * A player slips through a doorway and turns away along the wall, so the route ends in the doorway with no
+	 * straight line onward. The body used to stand there until the ordinary search interval ran out.
+	 */
+	@GameTest(templateName = ARENA, batchId = "direct_pursuit_doorway", tickLimit = 100, required = true)
+	public void runsOnThroughADoorwayWhenThePlayerTurnsAway(TestContext context) {
+		lane(context, x -> 2, false);
+		for (int z = LANE - 5; z <= LANE + 6; z++) {
+			for (int y = 2; y <= 5; y++) {
+				if (z != LANE) { context.setBlockState(new BlockPos(12, y, z), Blocks.STONE_BRICKS); }
+			}
+		}
+		// Recorded from a benchmark chase: along the wall, through the doorway, then off on the diagonal.
+		double[][] track = {{0, 11.36, 2, 9.58}, {10, 11.51, 2, 7.89}, {15, 12.15, 2, 7.53}, {21, 13.17, 2, 7.49},
+				{27, 14.01, 2, 8.03}, {46, 16.33, 2, 10.33}};
+		replay(context, new Vec3d(8.54D, 2.0D, 12.43D), track);
+	}
+
+	/** Moves the player along {tick, x, y, z} key points and allows no standstill while they are out of reach. */
+	private static void replay(TestContext context, Vec3d start, double[][] track) {
+		PlayerEntity player = player(context, track[0][1], (int) track[0][2]);
+		player.refreshPositionAndAngles(context.getAbsolute(new Vec3d(track[0][1], track[0][2], track[0][3])), 0.0F, 0.0F);
+		Crossed named = pursuer(context, ModEntities.NAMED_CREW_CROSSED, start.x, (int) start.y, player);
+		named.refreshPositionAndAngles(context.getAbsolute(start), -90.0F, 0.0F);
+		Vec3d[] previous = {named.getPos()};
+		int[] still = {0, 0};
+		context.runAtEveryTick(() -> {
+			double tick = context.getTick();
+			for (int i = 1; i < track.length; i++) {
+				if (tick <= track[i][0]) {
+					double part = (tick - track[i - 1][0]) / (track[i][0] - track[i - 1][0]);
+					Vec3d at = new Vec3d(track[i - 1][1], track[i - 1][2], track[i - 1][3])
+							.lerp(new Vec3d(track[i][1], track[i][2], track[i][3]), part);
+					player.refreshPositionAndAngles(context.getAbsolute(at), 0.0F, 0.0F);
+					player.setOnGround(track[i][2] == track[i - 1][2]);
+					break;
+				}
+			}
+			double moved = named.getPos().subtract(previous[0]).horizontalLength();
+			previous[0] = named.getPos();
+			// The first ticks are the start from rest.
+			still[0] = tick > 12 && moved < 0.04D && named.squaredDistanceTo(player) > 6.25D ? still[0] + 1 : 0;
+			still[1] = Math.max(still[1], still[0]);
+			context.assertTrue(still[1] <= 3, "stood still in the open at " + context.getRelative(named.getPos()));
+			if (tick >= track[track.length - 1][0]) {
+				finish(context, named, player);
+			}
+		});
+	}
+
 	/** Lane of solid columns whose standing height is {@code feet}, two blocks either side of the middle. */
 	private static void lane(TestContext context, IntUnaryOperator feet, boolean foliage) {
 		for (int x = 0; x < 32; x++) {
