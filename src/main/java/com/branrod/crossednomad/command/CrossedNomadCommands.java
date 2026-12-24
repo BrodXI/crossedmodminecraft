@@ -190,7 +190,7 @@ public final class CrossedNomadCommands {
 	private static void sendCrewLine(ServerCommandSource source, NamedCrewCrossedEntity member) {
 		String crew = member.getCrewId() == null ? "no crew" : member.getNamedCrewName();
 		source.sendFeedback(() -> Text.literal((member.isCrewLeader() ? "* " : "- ") + crew + " | " + member.getCrewRole()
-				+ (member.isBrute() ? " (Brute)" : "")
+				+ (member.isBrute() ? " (Horsecock)" : "")
 				+ " | strength " + member.getCrewStrength().label() + " | intelligence " + member.getCrewIntelligence().label()
 				+ " | health " + format(member.getHealth()) + "/" + format(member.getMaxHealth())), false);
 	}
