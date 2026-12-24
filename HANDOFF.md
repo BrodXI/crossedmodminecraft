@@ -1,5 +1,29 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-24 - BRUTE'S FIRST FIVE ANIMATIONS: 628/628, SEEN IN A CLOUD CLIENT, NOT INSTALLED
+
+Code at `e3710f1` on `merge/parkour-swimming` (`feature/brute-crew-leader` at `f548f1f`). Supersedes the animation and banner notes below.
+
+- **JUnit:** 731/731. **GameTests:** 628/628 on `e3710f1`, six shards, three at a time.
+- **Animations:** `BruteAnimator` plays combat idle, run, sprint, swing right and swing left from `brute_clips.json` over the vanilla pose. Bow, water, ladder, riding and death stay vanilla. The other 44 clips in `research/models/crossed_brute/animation/README.md` are not wired in.
+- **Speeds (`ea6e444`):** measured in the client, he chases at 0.261 blocks a tick and wanders at 0.140. Both sat inside a blend; run now starts at 0.14 to 0.18 and sprint at 0.20 to 0.25. `speedChoosesStanceRunAndSprint` covers both.
+- **Damage timing:** damage lands on the tick the swing starts, so the wind-up is mostly skipped and the club arrives about 3 ticks later. Showing the wind-up means delaying damage: ask the user first, it is a balance change.
+- **Banner (`286e269`, `f548f1f`):** he no longer carries the red banner; saved Brutes lose it on load, other leaders keep theirs. `onlyARareCrewLeaderIsTheBrute` covers the server side. Telling nearby players when it comes off after he has joined was checked only in the client.
+- **Fixtures (`286e269`):** `namedNaturalCrewHasOneVisibleNamedLeaderAndSmartUnbadgedMembers` and `namedRaidHasOnlyNamedAndItsOwnLeader` failed whenever their random crew rolled a Brute (25%). They now set `bruteLeaderChance` to 0; no assertion changed.
+- **Client (Xvfb, software rendering, scripted, singleplayer):** idle, wander, run, sprint, swings standing and running, a fight, breaking a wall, shield, crossbow, jump, ladder, water, death, two Brutes at once, and an ordinary leader beside him. No joint gaps, no club or arm through head or body, no pose leaking. `/crossednomad crew spawn brute` was used. His fist can poke through a wall he is breaking.
+- **Not checked:** hand play, multiplayer, a real GPU, riding, shader packs.
+
+### The two failures on `4e61a1a` (Actions 51513581219: 622/624)
+
+A second run on the same commit, 51514887833, passed 624/624.
+
+1. `actualCrowdWorkerDoesNotInheritFollowerYield`: the known flake, fixed by `53473ac`, which that branch did not have yet.
+2. `realMovingSurvivalPlayerRevealsActualStarvationOrDuplicateWork` (`P43_INFRA_INVALID`): vanilla entity cramming. The test packs 56 Named into one spot and the limit is 24. With damage logged, every hit was `cramming` for 6 with no attacker, and one actor died in one of 8 repeats on both `4e61a1a` and the merged code. Not caused by the animations. The test is unchanged, so it can still fail this way.
+
+### Install
+
+Not installed: the user's PC was not reachable from the cloud session. JAR built from `e3710f1`, SHA-256 `7b39a70edc307fc3b932091fd34e6263a37337de2fad0147ec8792514f55b0e7`. Follow `docs/DEPLOYMENT.md`.
+
 ## 2026-12-24 - BRUTE MERGED WITH THE PURSUIT FIXES: 628/628, NOT INSTALLED
 
 `feature/brute-crew-leader` at `5ec0d53` is merged into `merge/parkour-swimming`.
