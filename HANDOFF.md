@@ -4,6 +4,7 @@
 
 Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.
 
+- **Full suites on `1105ac3`:** GameTests 679/679 (Actions 51779038256), build and JUnit passed (51779046109). A run in the cloud session failed only `fourIndependentPartiesShareOneNarrowBridgeWithoutConstructionFights`. That one is rare and older than the camps: 3 of 600 repetitions on the code before them, 1 of 300 now. Not fixed.
 - **Full suites on `b41f350`:** GameTests 678/678 (Actions 51768082930, and twice in the cloud session), build and JUnit passed (51768090804). On `f38c71d` one of two runs left four people on the sleeping platform in `everybodyWalksOutOfEveryCornerThemselves` (Actions 51765951462). They had gone to bed right beside the spot they were put at, which the test took for being stuck; it now wakes them once and they have to walk out from there.
 - **New tests:** `CampLifeGameTests` (11) and `CampEngineTest`. The 11 were repeated locally until 10 runs in a row passed.
 - **Bugs found and fixed on the way:** people trapped between log and fire, one of them burning to death; parties running into the fence instead of using the gate; stragglers pulled back by the older formation rule and then standing still; companions killing each other over a stray arrow (`RevengeGoal` now ignores other Crossed); a crash when a party thought again after its home was gone.
