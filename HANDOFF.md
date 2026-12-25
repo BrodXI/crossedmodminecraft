@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
+
+Pull request 3 (jointed people and `CrossedMotion`) is merged into the camp branch as `63e9ccf`. No conflicts, nothing changed by hand.
+
+- **Tests on `63e9ccf`:** GitHub GameTests run 51837578032 and build/JUnit run 51837585236, both green.
+- **Client (Xvfb, software rendering):** all camp activities with the new people and with the Brute, and a populated camp by day and night with armor. Still pictures only.
+- **Not a bug:** in a test scene with AI switched off and a spectator camera, a whole band can vanish. `PopulationDirector.goRound` folds a stuck band no player can see, and spectators do not count.
+- **Not checked:** real graphics card, Sodium, shaders, several players, hand play.
+- **Install:** not installed. JAR SHA-256 `a85ddfd83f50bb1dfb02c44a62f3a007ed956406383640a92e2c2f223cba4db6`, built in the cloud from `63e9ccf`.
+
 ## 2026-12-25 - LIVELIER CROSSED, NOT INSTALLED
 
 The user found the first version of the animations too stiff. Still client only: AI, damage, hitboxes and damage timing unchanged.
