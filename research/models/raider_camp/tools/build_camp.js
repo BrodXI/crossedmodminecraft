@@ -21,8 +21,8 @@ const [,,spec,out,dir,scale='1']=process.argv,k=+scale;
   for(let z=0;z<n[2];z++)for(let y=0;y<n[1];y++)for(let x=0;x<n[0];x++){const d=Math.hypot(x+mn[0]+.5,y+mn[1]+.5-1,z+mn[2]+.5-.6);a[i++]=255;a[i++]=Math.min(255,Math.max(0,255*(17-d*.8)/15));a[i++]=255;a[i++]=255}
   let s='';for(const v of a)s+=String.fromCharCode(v);const light={data:btoa(s),size:n,min:mn};
   const S=(o,eye,look,fov,night)=>({out:dir+'/'+o+'.png',eye,look,fov,night,w:1600*k,h:900*k});
-  await L.render([S('1_overview_day',[10.5,10,16.5],[.2,2.9,-.6],44),S('2_entrance_day',[.6,1.7,12.4],[-.4,3.1,0],66),S('4_planning_board',[-1.7,2.1,5],[-4.1,2,2.1],50),S('5_shelter',[1.6,2.3,4.4],[4.3,1.6,-2],58),S('6_behind',[-12,9.5,-15.5],[0,3,0],45),S('7_tower_view',[-1.9,7.3,-1.35],[.9,0,3.2],74)],null,{fog:90});
-  await L.render([S('3_entrance_night',[.6,1.7,12.4],[-.4,3.1,0],66,true),S('8_overview_night',[10.5,10,16.5],[.2,2.9,-.6],44,true)],light,{fog:90});
+  await L.render([S('1_overview_day',[11.5,11,18],[.2,2.5,-.4],44),S('2_entrance_day',[.6,1.7,14],[-.4,3.1,0],66),S('4_planning_board',[-1.7,2.1,5],[-4.1,2,2.1],50),S('5_shelter',[2.2,2.4,5.2],[4.9,1.6,-1.4],58),S('6_behind',[-13,10.5,-17],[0,2.6,0],45),S('9_cross_close',[.4,5.2,1.2],[1.9,4.2,-4.3],50),S('10_tower_side',[.5,6.5,1.5],[-3.4,4.8,-3.1],52),S('7_tower_view',[-1.5,7.3,-.95],[1.2,0,3.4],74)],null,{fog:90});
+  await L.render([S('3_entrance_night',[.6,1.7,14],[-.4,3.1,0],66,true),S('8_overview_night',[11.5,11,18],[.2,2.5,-.4],44,true)],light,{fog:90});
   return {cubes:Cube.all.length,groups:Group.all.length,textures:Texture.all.length,v:Blockbench.version}},{lib,J:JSON.parse(fs.readFileSync(spec)),out,dir,k});
  // reopen the saved file in the editor itself
  const re=await p.evaluate(async t=>{for(const q of ModelProject.all.slice()){q.saved=true;await q.close(true)}Codecs.project.load(JSON.parse(t),{path:'raider_camp.bbmodel',name:'raider_camp.bbmodel'});await new Promise(r=>setTimeout(r,2500));
