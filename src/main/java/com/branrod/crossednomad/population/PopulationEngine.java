@@ -83,7 +83,7 @@ public final class PopulationEngine {
 
 	public void step(long elapsed) {
 		this.state.clock += elapsed;
-		if (now() >= this.nextRegionPass) {
+		if (now() >= this.nextRegionPass || somebodyIsNewHere()) {
 			this.nextRegionPass = now() + REGION_INTERVAL;
 			updateRegions();
 			this.state.remains.removeIf(site -> now() - site.at() > REMAINS_LIFETIME);
@@ -147,6 +147,14 @@ public final class PopulationEngine {
 			best = Math.min(best, dx * dx + dz * dz);
 		}
 		return best;
+	}
+
+	/** After a teleport or a portal the land around a survivor may never have been peopled. */
+	private boolean somebodyIsNewHere() {
+		for (PopulationWorld.Survivor survivor : this.world.survivors()) {
+			if (!this.state.regions.containsKey(PopulationState.regionAt(survivor.x(), survivor.z()))) { return true; }
+		}
+		return false;
 	}
 
 	private void updateRegions() {

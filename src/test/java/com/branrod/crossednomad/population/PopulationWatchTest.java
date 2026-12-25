@@ -276,4 +276,20 @@ final class PopulationWatchTest {
 		assertEquals(GroupObjective.RETREAT, lone.objective());
 		assertTrue(Math.hypot(lone.targetX(), lone.targetZ()) > 100.0D, "away from the house");
 	}
+
+	/** Somebody who has just been teleported far away must not find a land without people or places to go. */
+	@Test
+	void landIsPeopledAsSoonAsSomebodyArrives() {
+		Land land = new Land(3L);
+		land.config.watching.hunterSilentChance = 1.0D;
+		land.engine.step(100L);
+		land.state.groups.clear();
+		land.state.regions.clear();
+		PopulationGroup lone = land.crew(40.0D, 1);
+		assertTrue(land.engine.spyOn(lone.leaderId(), PLAYER, 0, 64, 0));
+		land.engine.step(100L);
+		assertTrue(land.state.regions.containsKey(PopulationState.regionAt(0.0D, 0.0D)), "nobody waits a minute for that");
+		if (lone.objective() == GroupObjective.SPY) { land.engine.slipAway(lone); }
+		assertTrue(lone.objective() == GroupObjective.REPORT || lone.objective() == GroupObjective.RETREAT, "but it is " + lone.objective());
+	}
 }
