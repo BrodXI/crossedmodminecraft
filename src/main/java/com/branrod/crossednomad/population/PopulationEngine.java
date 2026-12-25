@@ -44,6 +44,10 @@ public final class PopulationEngine {
 	private static final long DUSK = 12000L;
 	private static final long NIGHTFALL = 13000L;
 	private static final long DAWN = 23000L;
+	private static final double AT_CAMP = 40.0D;
+	/** Two bands do not put up camps next door to each other. */
+	private static final double NEIGHBOURS = 200.0D;
+	private static final int MAX_CAMPS = 256;
 	private static final int MAX_PENDING_MARKS = 32;
 	private static final int MAX_REMAINS = 256;
 	private static final long REMAINS_LIFETIME = 4L * DAY;
@@ -62,6 +66,7 @@ public final class PopulationEngine {
 	/** Things the live side wants to hear about. */
 	public interface Listener {
 		default void warningStarted(PopulationWarning warning, PopulationGroup group) { }
+		default void partyReturned(PopulationGroup party, PopulationGroup home) { }
 		default void raidStarted(PopulationRaid raid, PopulationGroup group) { }
 		default void raidFinished(PopulationRaid raid, PopulationRaid.Outcome outcome) { }
 		default void villageChanged(PopulationVillage village, State previous) { }
@@ -86,6 +91,7 @@ public final class PopulationEngine {
 		if (now() >= this.nextRegionPass || somebodyIsNewHere()) {
 			this.nextRegionPass = now() + REGION_INTERVAL;
 			updateRegions();
+			visitCamps();
 			this.state.remains.removeIf(site -> now() - site.at() > REMAINS_LIFETIME);
 		}
 		noticeSleep(elapsed);
@@ -130,6 +136,7 @@ public final class PopulationEngine {
 		if (!group.physical()) { shareWithin(group, elapsed); }
 		noticeSurroundings(group, elapsed);
 		if (this.state.groups.get(group.id()) != group) { return; }
+		keepCamp(group);
 		act(group, arrived, elapsed);
 		if (this.state.groups.get(group.id()) == group && !group.physical() && now() >= group.nextSocialAt) {
 			group.nextSocialAt = now() + 2400L + this.random.nextInt(2400);
@@ -261,7 +268,7 @@ public final class PopulationEngine {
 			// Overcrowded land starves its weakest band.
 			PopulationGroup weakest = null;
 			for (PopulationGroup group : this.state.groups.values()) {
-				if (group.homeVillage == null && !group.crew && !group.physical() && group.raidId == null
+				if (group.homeVillage == null && !group.crew && !group.foraging && !group.physical() && group.raidId == null
 						&& group.warning == null && !group.objective.visits()
 						&& PopulationState.regionAt(group.x, group.z) == key
 						&& (weakest == null || group.size() < weakest.size())) {
@@ -433,6 +440,8 @@ public final class PopulationEngine {
 		exchange(other, group);
 		// On their way to the base, not back from it.
 		if (group.objective.visits() || other.objective.visits()) { return; }
+		// A party is home when it gets to the camp, not when it is within earshot of it.
+		if (group.foraging || other.foraging) { return; }
 		if (group.id().equals(other.parent)) { PopulationGroup swap = group; group = other; other = swap; }
 		if (other.id().equals(group.parent)) {
 			absorb(other, group);
@@ -480,6 +489,9 @@ public final class PopulationEngine {
 			this.state.moveMember(from, into, member);
 		}
 		this.state.groups.remove(from.id());
+		for (PopulationGroup party : this.state.groups.values()) {
+			if (party.foraging && from.id().equals(party.parent)) { party.parent = into.id(); }
+		}
 	}
 
 	private PopulationGroup detach(PopulationGroup group, List<PopulationMember> leaving) {
@@ -527,14 +539,16 @@ public final class PopulationEngine {
 			invadeOffscreen(group, elapsed);
 			return;
 		}
+		if (group.foraging && forage(group, arrived)) { return; }
 		if (arrived && group.arrivedAt < 0L) {
 			group.arrivedAt = now();
 			arrive(group);
 			return;
 		}
 		if (arrived && group.objective == GroupObjective.REPORT && deliverReport(group)) { return; }
-		if (now() >= group.nextIntelAt && considerIntelligence(group)) { return; }
+		if (!group.foraging && now() >= group.nextIntelAt && considerIntelligence(group)) { return; }
 		if (considerWatching(group)) { return; }
+		considerParty(group);
 		if (now() >= group.objectiveUntil) {
 			if (group.physical() && group.arrivedAt >= 0L && group.lastEncounterAt < group.arrivedAt
 					&& (group.objective == GroupObjective.INVESTIGATE || group.objective == GroupObjective.SCOUT)) {
@@ -557,6 +571,7 @@ public final class PopulationEngine {
 				group.nextSocialAt = now();
 				group.objectiveUntil = now() + 6000L;
 			}
+			case SCAVENGE -> group.objectiveUntil = now() + 600L + this.random.nextInt(1800);
 			// The others may be out. A messenger waits at their camp for a day.
 			case REPORT -> group.objectiveUntil = now() + DAY;
 			case OCCUPY, RELOCATE, MIGRATE -> {
@@ -598,6 +613,11 @@ public final class PopulationEngine {
 	}
 
 	private void returnTo(PopulationGroup scout, PopulationGroup parent) {
+		if (scout.foraging) {
+			PopulationCamp camp = campOf(parent);
+			scout.assign(GroupObjective.HAUL, camp == null ? parent.territoryX : camp.x, camp == null ? parent.territoryZ : camp.z, now() + DAY);
+			return;
+		}
 		boolean camped = parent.warning != null;
 		scout.assign(GroupObjective.REPORT, camped ? parent.x : parent.territoryX, camped ? parent.z : parent.territoryZ, now() + 2L * DAY);
 	}
@@ -637,7 +657,15 @@ public final class PopulationEngine {
 		CrossedNomadConfig.Raids raids = this.config.get().raids;
 		PopulationMemory base = best(leader, PopulationMemory.Kind.BASE);
 		if (base != null && MemoryRules.canCommunicate(leader.tier()) && raids.raidsEnabled && raids.raidBaseTargetingEnabled) {
-			if (group.size() < raids.minRaidMembers && !group.crew) { return report(group); }
+			int out = away(group);
+			if (group.size() + out < raids.minRaidMembers && !group.crew) { return report(group); }
+			if (out > 0) {
+				// Nothing is decided before everybody is back, and until then nobody else goes.
+				PopulationCamp camp = campOf(group);
+				if (camp != null) { camp.nextPartyAt = Math.max(camp.nextPartyAt, now() + 6000L); }
+				group.nextIntelAt = now() + 1200L;
+				return false;
+			}
 			double distance = Math.sqrt(base.distanceSquared(group.x, group.z));
 			double danger = 0.0D;
 			for (PopulationMemory memory : leader.memories()) {
@@ -722,6 +750,15 @@ public final class PopulationEngine {
 
 	/** Too few to act alone: take the news to a crew whose ground this group knows about. */
 	private boolean report(PopulationGroup group) {
+		if (group.foraging) {
+			PopulationGroup home = this.state.group(group.parent);
+			if (home != null) {
+				returnTo(group, home);
+				// Quietly, and without stopping for anything.
+				group.objective = GroupObjective.REPORT;
+				return true;
+			}
+		}
 		PopulationGroup best = null;
 		double nearest = 1500.0D * 1500.0D;
 		for (PopulationGroup other : this.state.groups.values()) {
@@ -777,6 +814,10 @@ public final class PopulationEngine {
 			returnTo(group, parent);
 			return;
 		}
+		if (group.foraging && group.parent != null) {
+			inherit(group);
+			return;
+		}
 		group.parent = null;
 		double roll = this.random.nextDouble();
 		PopulationMember leader = group.leader();
@@ -797,6 +838,11 @@ public final class PopulationEngine {
 			} else {
 				group.assign(GroupObjective.OCCUPY, home.x(), home.z(), now() + DAY / 2L);
 			}
+			return;
+		}
+		PopulationCamp camp = campOf(group);
+		if (camp != null) {
+			liveAt(group, camp, roll);
 			return;
 		}
 		if (group.crew) {
@@ -909,7 +955,7 @@ public final class PopulationEngine {
 	}
 
 	PopulationWarning beginWarning(PopulationGroup group, PopulationMemory base) {
-		if (group.raidId != null || group.warning != null || group.size() < this.config.get().raids.minRaidMembers) { return null; }
+		if (group.raidId != null || group.warning != null || group.size() + away(group) < this.config.get().raids.minRaidMembers) { return null; }
 		for (PopulationRaid raid : this.state.raids.values()) {
 			if (base.distanceSquared(raid.x(), raid.z()) < 256.0D * 256.0D) { return null; }
 		}
@@ -929,6 +975,15 @@ public final class PopulationEngine {
 			if (this.world.suitability((int) campX, (int) campZ) > 0.0D && peacefulVillageNear(campX, campZ, 48) == null) {
 				x = campX;
 				z = campZ;
+				break;
+			}
+		}
+		// Somebody has camped near here before.
+		for (PopulationCamp left : this.state.camps) {
+			double away = Math.sqrt(left.distanceSquared(base.x(), base.z()));
+			if (left.abandoned && left.built && away >= CAMP_DISTANCE - 40.0D && away <= CAMP_DISTANCE + 80.0D) {
+				x = left.x;
+				z = left.z;
 				break;
 			}
 		}
@@ -960,7 +1015,7 @@ public final class PopulationEngine {
 		PopulationWarning warning = group.warning;
 		PopulationGroup detail = this.state.group(warning.detail);
 		if (detail == null) { warning.detail = null; }
-		int able = group.size() + (detail == null ? 0 : detail.size());
+		int able = group.size() + (detail == null ? 0 : detail.size()) + away(group);
 		if (!group.intelligent() || able < this.config.get().raids.minRaidMembers || !this.config.get().raids.raidsEnabled
 				|| now() - warning.startedAt() > WARNING_LIFETIME) {
 			dropWarning(group);
@@ -980,6 +1035,7 @@ public final class PopulationEngine {
 		long hour = Math.floorMod(time, DAY);
 		boolean marking = warning.visits < warning.nights();
 		boolean dark = night != warning.lastNight && hour >= (marking ? NIGHTFALL : DUSK) && hour < DAWN;
+		considerParty(group);
 		// Where the sun never sets they do not wait for ever.
 		if (!dark && now() - warning.lastActAt <= DAY + DAY / 2L) { return; }
 		if (marking) { sendMarkers(group, night); } else { launch(group, detail, night); }
@@ -1041,6 +1097,7 @@ public final class PopulationEngine {
 		PopulationWarning warning = group.warning;
 		// The last ones out are still on their way back.
 		if (group.size() < this.config.get().raids.minRaidMembers && detail != null) { return; }
+		if (away(group) > 0 && now() - warning.lastActAt < 2L * DAY) { return; }
 		if (startRaid(group, warning.target()) != null) {
 			group.warning = null;
 		} else {
@@ -1233,6 +1290,252 @@ public final class PopulationEngine {
 
 	private void restBetweenVisits(PopulationWatch watch) {
 		watch.nextVisitAt = now() + Math.round(this.config.get().watching.crewCooldownDays * (0.75D + watchChance(watch.holder()) * 0.5D) * DAY);
+	}
+
+	// ---------------------------------------------------------------- camps
+
+	/** The camp this group lives at now: before an attack the one near the base, otherwise its home. Null if it has none. */
+	public PopulationCamp campOf(PopulationGroup group) {
+		if (group == null) { return null; }
+		UUID owner = group.foraging ? group.parent : group.id();
+		PopulationGroup household = this.state.group(owner);
+		if (household == null) { return null; }
+		for (PopulationCamp camp : this.state.camps) {
+			if (!camp.abandoned && camp.owner.equals(owner) && camp.siege == (household.warning != null)) { return camp; }
+		}
+		return null;
+	}
+
+	/** Has nothing to do but live here. */
+	public boolean athome(PopulationGroup group, PopulationCamp camp) {
+		return camp != null && group.raidId == null && camp.distanceSquared(group.x, group.z) <= AT_CAMP * AT_CAMP
+				&& (group.objective.idle() || group.objective == GroupObjective.CAMP || group.objective == GroupObjective.HAUL);
+	}
+
+	/** How many are out scavenging. */
+	int away(PopulationGroup group) {
+		int out = 0;
+		for (PopulationGroup party : this.state.groups.values()) {
+			if (party.foraging && group.id().equals(party.parent)) { out += party.size(); }
+		}
+		return out;
+	}
+
+	private void keepCamp(PopulationGroup group) {
+		CrossedNomadConfig.Camps settings = this.config.get().camps;
+		if (group.foraging || group.raidId != null || group.parent != null && group.warning == null) { return; }
+		PopulationCamp camp = campOf(group);
+		if (group.warning != null) {
+			if (camp == null && settings.campsEnabled && group.objective == GroupObjective.CAMP && group.arrivedAt >= 0L) { camp = pitch(group, true, group.x, group.z); }
+		} else {
+			boolean leaves = !settings.campsEnabled || group.homeVillage != null;
+			for (PopulationCamp own : new ArrayList<>(this.state.camps)) {
+				if (!own.abandoned && own.owner.equals(group.id())
+						&& (own.siege || leaves || own.distanceSquared(group.territoryX, group.territoryZ) > 64.0D * 64.0D)) { leave(own); }
+			}
+			camp = campOf(group);
+			if (camp == null && !leaves && group.intelligent() && group.size() >= settings.minGroupSize && group.size() <= settings.maxGroupSize
+					&& group.objective.idle() && group.distanceSquared(group.territoryX, group.territoryZ) <= 64.0D * 64.0D) {
+				camp = pitch(group, false, group.territoryX, group.territoryZ);
+			}
+		}
+		if (camp != null && now() >= camp.moodUntil) {
+			boolean loss = group.leader() != null && best(group.leader(), PopulationMemory.Kind.DANGER) != null;
+			camp.mood = CampRoutine.mood(Math.floorMod(this.world.timeOfDay(now()), DAY), group.aggression(), loss, this.random);
+			camp.moodUntil = now() + 1600L + this.random.nextInt(7000);
+		}
+	}
+
+	private PopulationCamp pitch(PopulationGroup group, boolean siege, double x, double z) {
+		if (villageAt(x, z, 96) != null) { return null; }
+		for (PopulationCamp camp : this.state.camps) {
+			double distance = camp.distanceSquared(x, z);
+			if (camp.abandoned && distance <= 64.0D * 64.0D) {
+				// Whoever finds a deserted camp moves in.
+				camp.abandoned = false;
+				camp.owner = group.id();
+				camp.siege = siege;
+				moveIn(group, camp);
+				return camp;
+			}
+			if (!camp.abandoned && !siege && distance <= NEIGHBOURS * NEIGHBOURS) { return null; }
+		}
+		if (this.state.camps.size() >= MAX_CAMPS) {
+			for (PopulationCamp camp : this.state.camps) {
+				if (camp.abandoned) {
+					this.state.camps.remove(camp);
+					break;
+				}
+			}
+		}
+		PopulationCamp camp = new PopulationCamp(group.id(), siege, x, z);
+		camp.nextPartyAt = now() + this.random.nextInt(5000);
+		this.state.camps.add(camp);
+		this.state.count(Metric.CAMPS_PITCHED);
+		return camp;
+	}
+
+	/** The camp stands, or has been found standing. This is where they are from now on. */
+	void moveIn(PopulationGroup group, PopulationCamp camp) {
+		if (camp.siege) {
+			group.targetX = camp.x;
+			group.targetZ = camp.z;
+		} else {
+			group.territoryX = camp.x;
+			group.territoryZ = camp.z;
+		}
+	}
+
+	private void leave(PopulationCamp camp) {
+		camp.abandoned = true;
+		if (!camp.built) { this.state.camps.remove(camp); }
+	}
+
+	private void visitCamps() {
+		for (PopulationCamp camp : new ArrayList<>(this.state.camps)) {
+			if (camp.abandoned || this.state.group(camp.owner) != null) { continue; }
+			PopulationGroup heir = null;
+			for (PopulationGroup party : this.state.groups.values()) {
+				if (party.foraging && camp.owner.equals(party.parent)) { heir = party; }
+			}
+			if (heir == null) { leave(camp); } else { inherit(heir); }
+		}
+	}
+
+	/** Those they went out for are gone. What is left of the camp is theirs. */
+	private void inherit(PopulationGroup group) {
+		UUID gone = group.parent;
+		group.parent = null;
+		group.foraging = false;
+		group.crew = group.highestTier() == CrossedArchetype.NAMED_CREW;
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.abandoned || !camp.owner.equals(gone)) { continue; }
+			camp.owner = group.id();
+			if (!camp.siege) { moveIn(group, camp); }
+		}
+		for (PopulationGroup party : this.state.groups.values()) {
+			if (party.foraging && gone.equals(party.parent)) { party.parent = group.id(); }
+		}
+		chooseRoutine(group);
+	}
+
+	/** Everyday life of those who have a camp. The parties do the walking. */
+	private void liveAt(PopulationGroup group, PopulationCamp camp, double roll) {
+		if (camp.distanceSquared(group.x, group.z) > AT_CAMP * AT_CAMP) {
+			group.assign(GroupObjective.PATROL, camp.x, camp.z, now() + DAY);
+			return;
+		}
+		if (now() >= group.recoveringUntil && away(group) == 0) {
+			if (group.size() < 8 && roll < 0.12D && recruit(group)) { return; }
+			if (roll < 0.14D) {
+				migrate(group);
+				if (group.objective == GroupObjective.MIGRATE) { group.objective = GroupObjective.RELOCATE; }
+				return;
+			}
+			if (roll < 0.42D) {
+				// All of them at once. Nobody minds the fire.
+				head(group, GroupObjective.PATROL, camp.x, camp.z, this.random.nextDouble() * Math.PI * 2.0D, 80.0D + this.random.nextInt(220), DAY);
+				return;
+			}
+		}
+		group.assign(GroupObjective.REST, group.x, group.z, now() + 3000L + this.random.nextInt(7000));
+	}
+
+	/** Now and then a few of them get up and go. When, how many and where to is never quite the same. */
+	private void considerParty(PopulationGroup group) {
+		PopulationCamp camp = this.config.get().camps.scavengingEnabled && group.size() >= 3 ? campOf(group) : null;
+		if (camp == null || now() < camp.nextPartyAt || group.foraging || !athome(group, camp)
+				|| group.physical() && now() - group.lastEncounterAt < 2400L) { return; }
+		camp.nextPartyAt = now() + CampRoutine.untilNextParty(this.random);
+		long hour = Math.floorMod(this.world.timeOfDay(now()), DAY);
+		// Before an attack everybody has to be back by dusk.
+		if (camp.siege && (hour < 500L || hour > 6000L)) { return; }
+		int parties = 0;
+		for (PopulationGroup party : this.state.groups.values()) {
+			if (party.foraging && group.id().equals(party.parent)) { parties++; }
+		}
+		int size = CampRoutine.partySize(group.size(), parties, hour, this.random);
+		if (size > 0) { sendParty(group, camp, size); }
+	}
+
+	PopulationGroup sendParty(PopulationGroup group, PopulationCamp camp, int size) {
+		double distance = now() < group.recoveringUntil ? 32.0D + this.random.nextInt(40) : 50.0D + this.random.nextInt(110)
+				+ (!camp.siege && this.random.nextDouble() < 0.4D ? this.random.nextInt(200) : 0);
+		double[] place = placeAround(group, camp.x, camp.z, distance);
+		if (place == null) { return null; }
+		List<PopulationMember> able = new ArrayList<>();
+		PopulationMember leader = group.leader();
+		for (PopulationMember member : group.members()) {
+			if (member != leader && (group.watch == null || !member.id().equals(group.watch.holder()))) { able.add(member); }
+		}
+		while (able.size() > size) { able.remove(this.random.nextInt(able.size())); }
+		if (able.isEmpty()) { return null; }
+		PopulationGroup party = detach(group, able);
+		party.parent = group.id();
+		party.foraging = true;
+		party.territoryX = camp.x;
+		party.territoryZ = camp.z;
+		party.recoveringUntil = group.recoveringUntil;
+		party.assign(GroupObjective.SCAVENGE, place[0], place[1], now() + DAY / 2L);
+		this.state.count(Metric.PARTIES_SENT);
+		return party;
+	}
+
+	private double[] placeAround(PopulationGroup group, double fromX, double fromZ, double distance) {
+		double angle = this.random.nextDouble() * Math.PI * 2.0D;
+		for (int attempt = 0; attempt < 8; attempt++, angle += 0.8D) {
+			double x = fromX + Math.cos(angle) * distance;
+			double z = fromZ + Math.sin(angle) * distance;
+			// They do not go and rummage in front of the very base they mean to surprise.
+			boolean spoils = group.warning != null && near(x, z, group.warning.target().x(), group.warning.target().z(), 160.0D);
+			if (!spoils && this.state.regions.containsKey(PopulationState.regionAt(x, z)) && this.world.suitability((int) x, (int) z) > 0.0D
+					&& peacefulVillageNear(x, z, 48) == null) { return new double[] {x, z}; }
+		}
+		return null;
+	}
+
+	/** Out for the camp. Returns true if that settles what they do now. */
+	private boolean forage(PopulationGroup party, boolean arrived) {
+		PopulationGroup home = this.state.group(party.parent);
+		if (home == null) {
+			inherit(party);
+			return true;
+		}
+		if (party.objective == GroupObjective.SCAVENGE) {
+			// Whoever has found somebody's home has better things to carry back than bones.
+			if (MemoryRules.canCommunicate(party.leader().tier()) && best(party.leader(), PopulationMemory.Kind.BASE) != null) {
+				returnTo(party, home);
+				return true;
+			}
+			if (party.arrivedAt >= 0L && now() >= party.objectiveUntil) {
+				double[] next = this.random.nextDouble() < 0.3D && home.warning == null
+						? placeAround(home, party.x, party.z, 30.0D + this.random.nextInt(50)) : null;
+				if (next == null) { returnTo(party, home); } else { party.assign(GroupObjective.SCAVENGE, next[0], next[1], now() + DAY / 2L); }
+				return true;
+			}
+			return false;
+		}
+		if (party.objective != GroupObjective.HAUL && party.objective != GroupObjective.REPORT) { return false; }
+		PopulationCamp camp = campOf(home);
+		double x = camp == null ? home.territoryX : camp.x;
+		double z = camp == null ? home.territoryZ : camp.z;
+		if (!near(x, z, party.targetX, party.targetZ, 1.0D)) {
+			// They have moved while these were out.
+			GroupObjective errand = party.objective;
+			returnTo(party, home);
+			party.objective = errand;
+			return true;
+		}
+		if (arrived && home.distanceSquared(party.x, party.z) <= AT_CAMP * AT_CAMP && home.raidId == null) {
+			if (camp != null) { camp.hauls = Math.min(12, camp.hauls + 1); }
+			this.state.count(Metric.PARTIES_RETURNED);
+			this.listener.partyReturned(party, home);
+			absorb(home, party);
+			return true;
+		}
+		// Nobody home. They wait by the fire, unless it is the way there that never ends.
+		if (arrived) { party.objectiveUntil = now() + DAY; }
+		return arrived || now() < party.objectiveUntil;
 	}
 
 	// ---------------------------------------------------------------- raids
@@ -1560,6 +1863,8 @@ public final class PopulationEngine {
 		}
 		if (group.size() > 1) {
 			PopulationGroup runner = detach(group, List.of(member));
+			runner.foraging = group.foraging;
+			runner.parent = group.foraging ? group.parent : null;
 			if (report(runner)) { return true; }
 			fleeFrom(runner);
 			return true;

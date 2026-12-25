@@ -12,6 +12,7 @@ public final class CrossedNomadConfig {
 	public Raids raids = new Raids();
 	public Warnings warnings = new Warnings();
 	public Watching watching = new Watching();
+	public Camps camps = new Camps();
 	public Heat heat = new Heat();
 	public Debug debug = new Debug();
 
@@ -68,6 +69,9 @@ public final class CrossedNomadConfig {
 		if (this.watching == null) {
 			this.watching = new Watching();
 		}
+		if (this.camps == null) {
+			this.camps = new Camps();
+		}
 
 		if (this.debug == null) {
 			this.debug = new Debug();
@@ -84,6 +88,7 @@ public final class CrossedNomadConfig {
 		this.raids.validate();
 		this.warnings.validate();
 		this.watching.validate();
+		this.camps.validate();
 		this.heat.validate();
 		this.targeting.normalizePriorities();
 	}
@@ -299,6 +304,22 @@ public final class CrossedNomadConfig {
 			this.crewCooldownDays = clampDouble(this.crewCooldownDays, 4.0D, 0.5D, 100.0D);
 			this.maxVisits = clampInt(this.maxVisits, 6, 1, 50);
 			this.maxDistance = clampInt(this.maxDistance, 1000, 64, 10000);
+		}
+	}
+
+	/** Where bands with somebody clever enough to lead them live, and what they do there all day. */
+	public static final class Camps {
+		public boolean campsEnabled = true;
+		/** Put up real camps on natural ground. Off: they still live in one place, but around nothing. */
+		public boolean structuresEnabled = true;
+		/** Send small parties out to scavenge. */
+		public boolean scavengingEnabled = true;
+		public int minGroupSize = 5;
+		public int maxGroupSize = 16;
+
+		private void validate() {
+			this.minGroupSize = clampInt(this.minGroupSize, 5, 2, 30);
+			this.maxGroupSize = Math.max(this.minGroupSize, clampInt(this.maxGroupSize, 16, 2, 50));
 		}
 	}
 

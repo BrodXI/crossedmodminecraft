@@ -1,6 +1,7 @@
 package com.branrod.crossednomad;
 
 import com.branrod.crossednomad.client.BruteModel;
+import com.branrod.crossednomad.client.CampModels;
 import com.branrod.crossednomad.client.CrossedEntityModel;
 import com.branrod.crossednomad.client.CrossedEntityRenderer;
 import com.branrod.crossednomad.client.CrossedNomadHud;
@@ -26,6 +27,8 @@ public final class CrossedNomadClient implements ClientModInitializer {
 		ClientNetworking.register();
 		CrossedNomadHud.register();
 		MarkingRenderer.register();
+		CampModels.register();
+		BlockRenderLayerMap.INSTANCE.putBlocks(RenderLayer.getCutout(), ModBlocks.CAMP_PART, ModBlocks.CAMP_CRATE, ModBlocks.CAMP_LADDER, ModBlocks.CAMP_FIRE);
 		EntityModelLayerRegistry.registerModelLayer(HeadStakeRenderer.LAYER, HeadStakeRenderer::model);
 		BlockEntityRendererFactories.register(ModBlocks.HEAD_STAKE_ENTITY, HeadStakeRenderer::new);
 		BlockRenderLayerMap.INSTANCE.putBlock(ModBlocks.HEAD_STAKE, RenderLayer.getCutout());

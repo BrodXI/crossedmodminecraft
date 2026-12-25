@@ -53,6 +53,9 @@ public class CrossedPlayerTargetGoal extends ActiveTargetGoal<PlayerEntity> {
 
 		double noticeRange = mob.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
 
+		// Somebody arguing or asleep by their own fire is easily watched.
+		if (mob instanceof Crossed crossed) { noticeRange *= crossed.getCampActivity().attention(); }
+
 		if (player.isSneaking()) {
 			noticeRange *= SNEAKING_NOTICE_MULTIPLIER;
 		}

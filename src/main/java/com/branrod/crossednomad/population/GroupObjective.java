@@ -26,7 +26,11 @@ public enum GroupObjective {
 	/** One of them on the way to look at a base again and leave a sign of it. Never leads to a raid. */
 	STALK(true),
 	/** Found where a survivor lives and watching from a distance, without a sound, before slipping away with the news. */
-	SPY(false);
+	SPY(false),
+	/** Out from the camp to see what the land has to offer. */
+	SCAVENGE(true),
+	/** Back to the camp with whatever they found. */
+	HAUL(true);
 
 	private final boolean travels;
 

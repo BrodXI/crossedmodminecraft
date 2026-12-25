@@ -11,6 +11,7 @@
     "fabric-gametest": [
       "com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
       "com.branrod.crossednomad.population.MarkingVisitGameTests",
+      "com.branrod.crossednomad.population.CampLifeGameTests",
       "com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
       "com.branrod.crossednomad.gametest.CrossedBaseMigrationSaveCompatGameTests",
       "com.branrod.crossednomad.gametest.VillagePressureGameTests",

@@ -20,6 +20,7 @@ final class WatchBalance {
 			world.config.watching.watchingEnabled = watching;
 			if (!watching) { world.config.watching.hunterSilentChance = world.config.watching.namedSilentChance = 0.0D; }
 			world.config.raids.silentGlimpseTrust = Double.parseDouble(System.getProperty("trust", Double.toString(world.config.raids.silentGlimpseTrust)));
+			world.config.camps.campsEnabled = !Boolean.getBoolean("nocamps");
 			world.config.heat.heatEnabled = !Boolean.getBoolean("noheat");
 			world.config.heat.resolveBonus = Double.parseDouble(System.getProperty("bonus", Double.toString(world.config.heat.resolveBonus)));
 			world.run(100);

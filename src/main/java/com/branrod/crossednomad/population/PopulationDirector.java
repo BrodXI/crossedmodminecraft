@@ -36,9 +36,11 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.Difficulty;
@@ -83,6 +85,7 @@ public final class PopulationDirector {
 	private final VillageWatcher villages;
 	private final BaseEvidence evidence;
 	private final MarkingVisits markings;
+	private final CampLife camps;
 	/** Live bodies of members, by member id. */
 	private final Map<UUID, Crossed> bodies = new LinkedHashMap<>();
 	private final Deque<Crossed> arrivals = new ArrayDeque<>();
@@ -116,6 +119,7 @@ public final class PopulationDirector {
 		this.evidence = new BaseEvidence(world);
 		this.sneaking = new Sneaking(world);
 		this.markings = new MarkingVisits(world, state, this.engine, config, this.sneaking);
+		this.camps = new CampLife(world, state, this.engine, config);
 		state.setBeforeSave(ignored -> captureBodies());
 		this.engine.setListener(new PopulationEngine.Listener() {
 			@Override
@@ -264,8 +268,10 @@ public final class PopulationDirector {
 			this.sneaking.forget(id -> this.state.group(id) == null || !this.state.group(id).objective().evasive());
 			this.failedEntries.keySet().removeIf(id -> this.state.group(id) == null);
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
+			this.camps.forget(this.bodies.keySet());
 		}
 		this.markings.settle();
+		this.camps.raise(this, this.ticks);
 		bringIn();
 	}
 
@@ -410,11 +416,15 @@ public final class PopulationDirector {
 		for (PopulationGroup group : List.copyOf(this.state.groups())) {
 			if (budget <= 0 || this.bodies.size() >= limits.maxPhysicalTotal) { return; }
 			if (group.physicalCount() == group.size() || this.nextEntry.getOrDefault(group.id(), 0L) > this.ticks) { continue; }
-			double[] entry = entrance(group);
+			PopulationCamp camp = this.engine.campOf(group);
+			boolean athome = this.engine.athome(group, camp);
+			// Their camp first, then they.
+			if (athome && this.camps.pending(camp) && this.terrain.nearestSurvivorSquared(camp.x, camp.z) > 96.0D * 96.0D) { continue; }
+			double[] entry = athome && this.terrain.ticking(camp.x, camp.z) ? new double[] {camp.x, camp.z} : entrance(group);
 			if (entry == null) { continue; }
 			if (crowdedAround(entry[0], entry[1], limits.maxPhysicalPerPlayer)) { continue; }
 			boolean already = group.physical();
-			int came = bringIn(group, entry[0], entry[1], budget);
+			int came = bringIn(group, athome ? camp : null, entry[0], entry[1], budget);
 			budget -= came;
 			if (came > 0) {
 				this.failedEntries.remove(group.id());
@@ -458,7 +468,7 @@ public final class PopulationDirector {
 		return false;
 	}
 
-	private int bringIn(PopulationGroup group, double x, double z, int budget) {
+	private int bringIn(PopulationGroup group, PopulationCamp camp, double x, double z, int budget) {
 		PopulationVillage home = this.state.village(group.homeVillage());
 		boolean atHome = home != null && home.contains(x, z, 16);
 		int spread = atHome ? Math.max(12, home.radius() * 2 / 3) : 5 + (int) Math.sqrt(group.size()) * 2 + (group.physical() ? 12 : 0);
@@ -473,6 +483,16 @@ public final class PopulationDirector {
 		for (PopulationMember member : waiting) {
 			if (came >= budget) { break; }
 			for (int attempt = 0; attempt < ARRIVAL_ATTEMPTS; attempt++) {
+				if (camp != null && camp.built()) {
+					BlockPos at = this.camps.arrivalSpot(camp);
+					if (at == null || !HiddenGround.unseen(this.world, at, minimum)) { continue; }
+					Crossed body = embody(group, member, at);
+					if (body != null) {
+						this.camps.startInPlace(group, camp, body, minimum);
+						came++;
+					}
+					break;
+				}
 				BlockPos spot = HiddenGround.at(this.world, (int) x + this.world.getRandom().nextBetween(-spread, spread),
 						(int) z + this.world.getRandom().nextBetween(-spread, spread));
 				if (spot != null && HiddenGround.unseen(this.world, spot, minimum) && (atHome || !HiddenGround.nearHome(this.world, spot))) {
@@ -600,12 +620,18 @@ public final class PopulationDirector {
 		}
 		if (here.isEmpty()) { return; }
 		if (group.raidId() != null && raidAtHand(group, here, lead)) {
-			for (Crossed body : here) { body.setRoamDestination(null, 1.0D); }
+			for (Crossed body : here) {
+				this.camps.release(body);
+				body.setRoamDestination(null, 1.0D);
+			}
 			return;
 		}
 		boolean close = group.objective() == GroupObjective.SPY || group.objective().visits()
 				&& group.distanceSquared(group.targetX(), group.targetZ()) <= Sneaking.CROUCH_RANGE * Sneaking.CROUCH_RANGE;
-		for (Crossed body : here) { body.setSneaking(close); }
+		for (Crossed body : here) {
+			body.setSneaking(close);
+			if (close || group.raidId() != null) { this.camps.release(body); }
+		}
 		if (group.objective() == GroupObjective.SPY) {
 			spy(group, here);
 			return;
@@ -624,7 +650,36 @@ public final class PopulationDirector {
 			this.travels.remove(group.id());
 			return;
 		}
+		if (liveInCamp(group, lead, here)) { return; }
 		walk(group, lead, here);
+	}
+
+	/** At home, or poking around out in the wild for those at home. Returns false if they have somewhere to go. */
+	private boolean liveInCamp(PopulationGroup group, Crossed lead, List<Crossed> here) {
+		PopulationCamp camp = this.engine.campOf(group);
+		boolean rummaging = group.objective() == GroupObjective.SCAVENGE && group.distanceSquared(group.targetX(), group.targetZ()) <= 20.0D * 20.0D;
+		if (rummaging || this.engine.athome(group, camp)) {
+			this.travels.remove(group.id());
+			if (rummaging) { this.camps.pokeAround(group, lead, here, this.ticks); } else { this.camps.live(group, camp, here, this.ticks); }
+			return true;
+		}
+		for (Crossed body : here) { this.camps.release(body); }
+		return false;
+	}
+
+	String campBusiness(Crossed body) { return this.camps.describe(body); }
+
+	/** Makes room for a camp that is about to be put up. Returns false while somebody of ours stands there in plain sight. */
+	boolean clearOut(BlockPos middle, double radius) {
+		List<Crossed> there = this.bodies.values().stream().filter(body -> body.getBlockPos().isWithinDistance(middle, radius)).toList();
+		for (Crossed body : there) {
+			if (body.getTarget() != null || !HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) { return false; }
+		}
+		for (Crossed body : there) {
+			PopulationGroup group = this.state.groupOf(body.getUuid());
+			fold(group.member(body.getUuid()), body);
+		}
+		return true;
 	}
 
 	/** Within reach of the target and with somebody there to defend it, the raid takes over. */
@@ -744,7 +799,7 @@ public final class PopulationDirector {
 		}
 		double pace = switch (group.objective()) {
 			case RAID, REPORT, RETREAT, MARK, STALK, SPY, INVADE_VILLAGE -> 1.12D;
-			case ROAM, PATROL, MIGRATE, RELOCATE, OCCUPY -> 0.92D;
+			case ROAM, PATROL, MIGRATE, RELOCATE, OCCUPY, SCAVENGE, HAUL -> 0.92D;
 			default -> 1.0D;
 		};
 		if (lead.isSneaking()) { pace = Sneaking.PACE; }
@@ -946,6 +1001,35 @@ public final class PopulationDirector {
 	}
 
 	// ---------------------------------------------------------------- inspection
+
+	/** What somebody can make out on the planning board of the camp around {@code middle}. */
+	public List<Text> readBoard(BlockPos middle, PlayerEntity reader) {
+		for (PopulationCamp camp : this.state.camps()) {
+			if (!camp.built() || camp.abandoned() || !camp.middle().equals(middle)) { continue; }
+			PopulationGroup crew = this.state.group(camp.owner());
+			PopulationMember leader = crew == null ? null : crew.leader();
+			PopulationMemory target = null;
+			if (crew != null && crew.warning() != null) {
+				target = crew.warning().target();
+			} else if (leader != null) {
+				for (PopulationMemory memory : leader.memories()) {
+					if (memory.kind() == PopulationMemory.Kind.BASE && (target == null || memory.observedAt() > target.observedAt())) { target = memory; }
+				}
+			}
+			if (target == null) { return List.of(); }
+			List<Text> lines = new ArrayList<>();
+			boolean yours = reader.getUuid().equals(target.subject());
+			// Nobody here writes down numbers more exactly than they need them.
+			lines.add(Text.translatable("block.crossed_nomad.camp_board." + (yours ? "yours" : "other"), Math.round(target.x() / 10.0F) * 10, Math.round(target.z() / 10.0F) * 10));
+			if (crew.warning() != null) {
+				lines.add(Text.translatable("block.crossed_nomad.camp_board.nights", crew.warning().visits(), crew.warning().nights()));
+			} else if (crew.watch() != null && crew.watch().confirmed() > 0) {
+				lines.add(Text.translatable("block.crossed_nomad.camp_board.watched", crew.watch().confirmed()));
+			}
+			return lines;
+		}
+		return List.of();
+	}
 
 	/** Null while records and bodies agree; otherwise the first disagreement. */
 	public String checkConsistency() {
