@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - SIX FACES FOR THE ORDINARY CROSSED, NOT INSTALLED
+
+Scattered and Pack Crossed are now one of six modelled people, chosen by UUID, instead of the flat placeholder. Rules and how to rebuild: `research/models/crossed_people/README.md`. Client only; no AI, spawning, saving or networking changed.
+
+- **Armor bug fixed on the way:** the armor layers of all Crossed were declared 64x64 although vanilla armor textures are 64x32, so armor was drawn garbled. This also changes how Hunter and Named look in armor.
+- **JUnit:** 772/772, build passed. New: `CrossedPeopleTest` (2).
+- **Client (Xvfb, software rendering, dedicated server):** all six from the front and back, with weapons, leather, chain and iron, and a group chasing a villager. The Blockbench projects open in the web version of Blockbench.
+- **Not checked:** GameTests were not run; camp poses and swimming with the new models, Hunter and Named in armor, Sodium, shaders, hand play.
+- **Install:** not installed.
+
 ## 2026-12-25 - CAMPS PEOPLE LIVE IN, NOT INSTALLED
 
 Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.

@@ -28,6 +28,11 @@ public class CrossedEntityModel<T extends Crossed> extends BipedEntityModel<T> {
 		return TexturedModelData.of(BipedEntityModel.getModelData(dilation, 0.0F), 64, 64);
 	}
 
+	/** Vanilla armor textures are half as tall as a skin. */
+	public static TexturedModelData createArmorModelData(Dilation dilation) {
+		return TexturedModelData.of(BipedEntityModel.getModelData(dilation, 0.0F), 64, 32);
+	}
+
 	@Override
 	public void setAngles(T entity, float limbAngle, float limbDistance, float animationProgress, float headYaw, float headPitch) {
 		this.sneaking = entity.isSneaking();

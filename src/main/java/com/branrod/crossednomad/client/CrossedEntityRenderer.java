@@ -17,8 +17,13 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 	private final Identifier texture;
 
 	public CrossedEntityRenderer(EntityRendererFactory.Context context, String textureName) {
-		super(context, new CrossedEntityModel<>(context.getPart(CrossedEntityModel.MAIN_LAYER)), 0.5F);
-		this.texture = Identifier.of(CrossedNomad.MOD_ID, "textures/entity/" + textureName);
+		this(context, new CrossedEntityModel<>(context.getPart(CrossedEntityModel.MAIN_LAYER)),
+				Identifier.of(CrossedNomad.MOD_ID, "textures/entity/" + textureName));
+	}
+
+	protected CrossedEntityRenderer(EntityRendererFactory.Context context, CrossedEntityModel<T> model, Identifier texture) {
+		super(context, model, 0.5F);
+		this.texture = texture;
 		this.addFeature(new HeldItemFeatureRenderer<>(this, context.getHeldItemRenderer()));
 		this.addFeature(new ArmorFeatureRenderer<>(
 					this,
