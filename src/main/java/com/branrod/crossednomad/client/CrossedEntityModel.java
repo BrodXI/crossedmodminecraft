@@ -31,6 +31,8 @@ public class CrossedEntityModel<T extends Crossed> extends BipedEntityModel<T> {
 	@Override
 	public void setAngles(T entity, float limbAngle, float limbDistance, float animationProgress, float headYaw, float headPitch) {
 		this.sneaking = entity.isSneaking();
+		// Vanilla does not write every pivot and every roll, and the poses of a camp use them all.
+		for (ModelPart part : new ModelPart[] {this.head, this.body, this.rightArm, this.leftArm, this.rightLeg, this.leftLeg}) { part.resetTransform(); }
 		super.setAngles(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
 		CrossbowPosing.meleeAttack(
 				this.leftArm,
@@ -38,7 +40,15 @@ public class CrossedEntityModel<T extends Crossed> extends BipedEntityModel<T> {
 				entity.isAttacking(),
 				this.handSwingProgress,
 				animationProgress);
-		if (this.leaningPitch > 0.0F) { poseSwimming(limbAngle, animationProgress); }
+		if (this.leaningPitch > 0.0F) {
+			poseSwimming(limbAngle, animationProgress);
+		} else {
+			poseForCamp(entity, animationProgress, limbDistance);
+		}
+	}
+
+	protected void poseForCamp(T entity, float animationProgress, float limbDistance) {
+		CampPoser.bend(entity, this, animationProgress, limbDistance, null, null);
 	}
 
 	/** The Drowned stroke, arms reaching ahead and legs kicking, but beating faster the faster they swim. */

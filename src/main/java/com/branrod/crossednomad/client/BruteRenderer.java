@@ -34,6 +34,7 @@ class BruteRenderer extends MobEntityRenderer<NamedCrewCrossedEntity, BruteModel
 			float bodyYaw, float tickDelta, float scale) {
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
 		CrossedEntityRenderer.leanSwimmer(entity, matrices, tickDelta, scale);
+		CampPoser.place(entity, matrices, animationProgress, SIZE);
 	}
 
 	@Override

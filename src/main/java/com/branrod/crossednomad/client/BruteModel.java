@@ -30,11 +30,15 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 
 	private final ModelPart club;
 	private final BruteAnimator animator;
+	private final ModelPart[] elbows;
+	private final ModelPart[] knees;
 
 	public BruteModel(ModelPart root) {
 		super(root);
 		this.club = this.rightArm.getChild("right_forearm").getChild("right_hand").getChild("club");
 		this.animator = new BruteAnimator(root);
+		this.elbows = new ModelPart[] {this.rightArm.getChild("right_forearm"), this.leftArm.getChild("left_forearm")};
+		this.knees = new ModelPart[] {this.rightLeg.getChild("right_shin"), this.leftLeg.getChild("left_shin")};
 	}
 
 	/** The club stands in for any melee weapon; a bow or crossbow has to be seen. */
@@ -49,7 +53,14 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 		this.animator.reset();
 		super.setAngles(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
 		this.club.visible = showsClub(entity);
-		this.animator.animate(entity, animationProgress, headYaw, headPitch, this.club.visible && this.leaningPitch <= 0.0F);
+		boolean camping = CampPoser.posing(entity);
+		this.animator.animate(entity, animationProgress, headYaw, headPitch, this.club.visible && this.leaningPitch <= 0.0F && !camping);
+		if (camping && this.leaningPitch <= 0.0F) { CampPoser.bend(entity, this, animationProgress, limbDistance, this.elbows, this.knees); }
+	}
+
+	/** Only once its own animations have had their say. */
+	@Override
+	protected void poseForCamp(NamedCrewCrossedEntity entity, float animationProgress, float limbDistance) {
 	}
 
 	@Override

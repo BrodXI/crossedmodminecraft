@@ -35,6 +35,7 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 			float tickDelta, float scale) {
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
 		leanSwimmer(entity, matrices, tickDelta, scale);
+		CampPoser.place(entity, matrices, animationProgress, 1.0F);
 	}
 
 	static void leanSwimmer(Crossed entity, MatrixStack matrices, float tickDelta, float scale) {
