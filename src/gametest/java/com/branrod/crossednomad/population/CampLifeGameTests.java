@@ -138,6 +138,13 @@ public final class CampLifeGameTests implements FabricGameTest {
 				int by = down;
 				ground(pos -> this.world.setBlockState(pos.down(by), Blocks.AIR.getDefaultState(), 18));
 			}
+			// Other tests wait a fixed number of ticks for their own chunks.
+			for (int dx = -48; dx <= 48 + this.road; dx += 16) {
+				for (int dz = -48; dz <= 48; dz += 16) {
+					ChunkPos chunk = new ChunkPos(this.middle.add(dx, 0, dz));
+					this.world.getChunkManager().removeTicket(TICKET, chunk, 2, chunk);
+				}
+			}
 		}
 	}
 
