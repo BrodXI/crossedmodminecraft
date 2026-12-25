@@ -57,6 +57,7 @@ public final class PopulationEngine {
 	private final PopulationWorld world;
 	private final RandomGenerator random;
 	private Listener listener = new Listener() { };
+	private java.util.function.BiPredicate<PopulationGroup, PopulationCamp> cameIn = (party, camp) -> true;
 	private long nextRegionPass;
 	private long nextVillagePass;
 	private int cursor;
@@ -81,6 +82,8 @@ public final class PopulationEngine {
 
 	public PopulationState state() { return this.state; }
 	public void setListener(Listener listener) { this.listener = listener; }
+	/** Whether those of a party who have bodies have walked into the camp. Records need no gate. */
+	void setCameIn(java.util.function.BiPredicate<PopulationGroup, PopulationCamp> cameIn) { this.cameIn = cameIn; }
 	private CrossedNomadConfig.Population settings() { return this.config.get().population; }
 	private long now() { return this.state.clock; }
 
@@ -1526,7 +1529,8 @@ public final class PopulationEngine {
 			party.objective = errand;
 			return true;
 		}
-		if (arrived && home.distanceSquared(party.x, party.z) <= AT_CAMP * AT_CAMP && home.raidId == null) {
+		if (arrived && home.distanceSquared(party.x, party.z) <= AT_CAMP * AT_CAMP && home.raidId == null
+				&& (camp == null || this.cameIn.test(party, camp))) {
 			if (camp != null) { camp.hauls = Math.min(12, camp.hauls + 1); }
 			this.state.count(Metric.PARTIES_RETURNED);
 			this.listener.partyReturned(party, home);

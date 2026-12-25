@@ -65,6 +65,7 @@ public final class PopulationDirector {
 	/** A live raid asks for one path to its target, which only works over a distance the ground can be searched for. */
 	private static final double RAID_HANDOVER_RANGE = 64.0D;
 	private static final double STRAGGLER_RANGE = 72.0D;
+	private static final long HOMECOMING_TICKS = 2400L;
 	/** Slower than any of them walks. */
 	private static final int GO_ROUND_TICKS = 500;
 	private static final double GO_ROUND_BLOCKS = 40.0D;
@@ -93,6 +94,7 @@ public final class PopulationDirector {
 	private final Map<UUID, Integer> missing = new HashMap<>();
 	private final Map<UUID, Travel> travels = new HashMap<>();
 	private final Map<UUID, Straggler> stragglers = new HashMap<>();
+	private final Map<UUID, Homecoming> homecomings = new HashMap<>();
 	private final Map<UUID, Long> nextEntry = new HashMap<>();
 	private final Map<UUID, Integer> failedEntries = new HashMap<>();
 	private final Map<UUID, Long> lastFight = new HashMap<>();
@@ -130,6 +132,7 @@ public final class PopulationDirector {
 		this.markings = new MarkingVisits(world, state, this.engine, config, this.sneaking);
 		this.camps = new CampLife(world, state, this.engine, config);
 		state.setBeforeSave(ignored -> captureBodies());
+		this.engine.setCameIn(this::cameIn);
 		this.engine.setListener(new PopulationEngine.Listener() {
 			@Override
 			public void warningStarted(PopulationWarning warning, PopulationGroup group) {
@@ -279,6 +282,7 @@ public final class PopulationDirector {
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
 			this.camps.forget(this.bodies.keySet());
 			this.stragglers.keySet().retainAll(this.bodies.keySet());
+			this.homecomings.keySet().removeIf(id -> this.state.group(id) == null || this.state.group(id).objective() != GroupObjective.HAUL);
 		}
 		this.markings.settle();
 		this.camps.raise(this, this.ticks);
@@ -676,6 +680,10 @@ public final class PopulationDirector {
 		boolean rummaging = group.objective() == GroupObjective.SCAVENGE && group.distanceSquared(group.targetX(), group.targetZ()) <= 20.0D * 20.0D;
 		if (rummaging || this.engine.athome(group, camp)) {
 			this.travels.remove(group.id());
+			if (!rummaging && group.objective() == GroupObjective.HAUL && camp.built) {
+				comeIn(group, camp, here);
+				return true;
+			}
 			double x = rummaging ? group.targetX() : camp.x;
 			double z = rummaging ? group.targetZ() : camp.z;
 			List<Crossed> there = new ArrayList<>();
@@ -695,6 +703,58 @@ public final class PopulationDirector {
 		}
 		for (Crossed body : here) { this.camps.release(body); }
 		return false;
+	}
+
+	/** Back from scavenging: in through the gate, one after the other. Whoever is in finds something to do. */
+	private void comeIn(PopulationGroup party, PopulationCamp camp, List<Crossed> here) {
+		Homecoming homecoming = this.homecomings.computeIfAbsent(party.id(), ignored -> new Homecoming(this.ticks));
+		List<Crossed> inside = new ArrayList<>();
+		for (Crossed body : here) {
+			if (this.camps.inside(camp, body)) { homecoming.in.add(body.getUuid()); }
+			if (homecoming.in.contains(body.getUuid())) {
+				this.stragglers.remove(body.getUuid());
+				inside.add(body);
+				continue;
+			}
+			if (body.getTarget() != null) {
+				this.camps.release(body);
+				body.setRoamDestination(null, 1.0D);
+				continue;
+			}
+			BlockPos front = this.camps.front(camp.x, camp.z);
+			if (front == null || !body.getBlockPos().isWithinDistance(front, 6.0D)) {
+				catchUp(party, body, camp.x, camp.z);
+			} else if (this.camps.onTheirWay(body)) {
+				BlockPos now = body.getRoamDestination();
+				if (now == null || !this.camps.inside(camp, now) || body.getNavigation().isIdle()) {
+					BlockPos spot = this.camps.wayIn(camp, body);
+					body.setRoamDestination(spot == null ? front : spot, 0.95D);
+				}
+			}
+		}
+		if (!inside.isEmpty()) { this.camps.live(party, camp, inside, this.ticks); }
+	}
+
+	/** Out there somebody may be held up for good. The others do not wait for them for ever. */
+	private boolean cameIn(PopulationGroup party, PopulationCamp camp) {
+		if (!camp.built) { return true; }
+		Homecoming homecoming = this.homecomings.get(party.id());
+		boolean bodies = false;
+		boolean all = true;
+		for (PopulationMember member : party.members()) {
+			if (!this.bodies.containsKey(member.id())) { continue; }
+			bodies = true;
+			all &= homecoming != null && homecoming.in.contains(member.id());
+		}
+		return !bodies || all || homecoming != null && this.ticks - homecoming.since > HOMECOMING_TICKS;
+	}
+
+	/** Who of a party has already walked into the camp. */
+	private static final class Homecoming {
+		final long since;
+		final Set<UUID> in = new java.util.HashSet<>();
+
+		Homecoming(long since) { this.since = since; }
 	}
 
 	/**
@@ -724,7 +784,8 @@ public final class PopulationDirector {
 		BlockPos next = this.camps.gate(body);
 		BlockPos now = body.getRoamDestination();
 		if (next == null && (blocked || now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L)) {
-			next = nextWaypoint(body, x, z, way.blocked);
+			// One stretch aside, wider each time, and then towards them again: ever wider for good would lead away.
+			next = nextWaypoint(body, x, z, blocked ? 1 + (way.blocked - 1) % 4 : 0);
 		}
 		if (next != null && !next.equals(now)) { body.setRoamDestination(next, 1.0D); }
 	}
@@ -932,6 +993,8 @@ public final class PopulationDirector {
 				double angle = heading + detour + turn;
 				double x = lead.getX() + Math.cos(angle) * stride;
 				double z = lead.getZ() + Math.sin(angle) * stride;
+				// Nobody aims for the roofs of a camp.
+				if (stride < left && this.camps.standsAt(x, z)) { continue; }
 				BlockPos spot = this.world.isChunkLoaded(ChunkPos.toLong(BlockPos.ofFloored(x, 0.0D, z)))
 						? ground(x, this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, (int) Math.floor(x), (int) Math.floor(z)), z) : null;
 				if (spot != null && Math.abs(spot.getY() - lead.getY()) <= 14.0D) { return spot; }

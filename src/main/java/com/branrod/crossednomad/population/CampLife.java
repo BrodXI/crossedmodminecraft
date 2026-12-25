@@ -49,6 +49,8 @@ import net.minecraft.world.Heightmap;
  * while, think of something else. It only ever says where to be; the ordinary traversal goal does the walking.
  */
 final class CampLife {
+	/** So near the middle, everybody has the fence behind them. */
+	private static final double IN = 7.5D;
 	private static final double RADIUS = 30.0D;
 	private static final double CLOSE = 0.81D;
 	private static final int WALK_LIMIT = 500;
@@ -578,6 +580,31 @@ final class CampLife {
 			if (!camp.built || camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) >= 9.0D * 9.0D || Math.abs(body.getY() - camp.y) > 4.0D) { continue; }
 			BlockPos front = front(camp);
 			if (front != null) { return front; }
+		}
+		return null;
+	}
+
+	/** Within the fence, not just near the camp. */
+	boolean inside(PopulationCamp camp, Crossed body) {
+		return camp.built && Math.abs(body.getY() - camp.y) < 4.0D && camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) < IN * IN;
+	}
+
+	boolean inside(PopulationCamp camp, BlockPos at) { return camp.distanceSquared(at.getX(), at.getZ()) < IN * IN; }
+
+	/** Whether a camp is in the way here. */
+	boolean standsAt(double x, double z) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(x, z) < 11.0D * 11.0D) { return true; }
+		}
+		return false;
+	}
+
+	/** Somewhere in the camp to walk to for whoever stands before the gate. */
+	BlockPos wayIn(PopulationCamp camp, Crossed body) {
+		Ground ground = new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, true, CampSpots.INSIDE);
+		for (int attempt = 0; attempt < 4; attempt++) {
+			BlockPos at = open(ground, body, 1.5D, IN - 1.5D);
+			if (at != null && reachable(body, at)) { return at; }
 		}
 		return null;
 	}
