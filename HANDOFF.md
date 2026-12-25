@@ -1,5 +1,21 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - CAMPS PEOPLE LIVE IN, NOT INSTALLED
+
+Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.
+
+- **Full suites on `550cb4b`:** GameTests still running when this was written (Actions 51757429207), build and JUnit passed (51757437215).
+- **New tests:** `CampLifeGameTests` (11) and `CampEngineTest`. The 11 were repeated locally until 10 runs in a row passed.
+- **Bugs found and fixed on the way:** people trapped between log and fire, one of them burning to death; parties running into the fence instead of using the gate; stragglers pulled back by the older formation rule and then standing still; companions killing each other over a stray arrow (`RevengeGoal` now ignores other Crossed); a crash when a party thought again after its home was gone.
+- **Exception to the MOVE rule:** `CampRole.shuffle`, at most 3.2 blocks, collisions apply. See `docs/ARCHITECTURE.md`.
+- **Old flake explained:** `namedPursuesFromActuallyDryBank` waited 360 ticks for a chunk, about half a second of real time on a fast test server; even a passing run needed 340. It now sleeps 10 ms per waiting tick. Limit and assertions are unchanged.
+- **Cost:** 0.03 to 0.08 ms a tick for a camp with 8 or 9 people; single ticks reached 21 ms. A 6000-tick walk with nothing else running averaged 6.5 ms.
+- **Balance (simulation, 12 worlds, 3 seeds):** camps do not make raids more frequent. Exposed bases saw somewhat fewer; the numbers are noisy.
+- **Client (Xvfb, scripted):** all poses for normal Crossed and the Brute, a camp of 11 by day and night on flat ground, one on a natural hilltop. Screenshots only, so the transitions between poses have not been judged in motion.
+- **Not checked:** hand play, a party leaving and returning on natural terrain, multiplayer, Sodium, shaders.
+- **Known:** Crossed do not climb the tower. After a survivor gets away it takes them about 1.5 to 2 minutes to settle down again.
+- **Install:** not installed. JAR SHA-256 `07c7d6f67737eca974e133c10ff9465ee5a53ab31c390417455d68ce9fedad69`, built in the cloud.
+
 ## 2026-12-25 - HEAT AND THE TAKEOVER RULE, NOT INSTALLED
 
 The user confirmed the takeover and asked that heat and attacks depend on how many the Crossed lose, meaning angrier, not frightened. Rules, numbers and simulation: "Heat and the takeover" in `docs/BASE_MARKINGS.md`.
