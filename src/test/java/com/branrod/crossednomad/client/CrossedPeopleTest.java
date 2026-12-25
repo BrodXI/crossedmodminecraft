@@ -21,7 +21,10 @@ import org.junit.jupiter.api.Test;
 class CrossedPeopleTest {
 	@Test
 	void everybodyHasABodyOnVanillaJointsAndATexture() throws Exception {
-		assertEquals(6, CrossedPeople.ALL.size());
+		assertEquals(6, CrossedPeople.ORDINARY.size());
+		assertEquals(2, CrossedPeople.HUNTERS.size());
+		assertEquals(2, CrossedPeople.NAMED.size());
+		assertEquals(10, CrossedPeople.ALL.size());
 		for (CrossedPeople.Person person : CrossedPeople.ALL) {
 			ModelPart root = person.model().createModel();
 			new CrossedPersonModel<>(root);
@@ -29,8 +32,8 @@ class CrossedPeopleTest {
 			assertPivot(root.getChild("body"), 0.0F, 0.0F);
 			assertPivot(root.getChild("right_arm"), -5.0F, 2.0F);
 			assertPivot(root.getChild("left_arm"), 5.0F, 2.0F);
-			assertPivot(root.getChild("right_leg"), -1.9F, 12.0F);
-			assertPivot(root.getChild("left_leg"), 1.9F, 12.0F);
+			assertPivot(root.getChild("right_leg"), -2.0F, 12.0F);
+			assertPivot(root.getChild("left_leg"), 2.0F, 12.0F);
 			try (InputStream stream = getClass().getResourceAsStream("/assets/crossed_nomad/" + person.texture().getPath())) {
 				assertNotNull(stream, person.name());
 				BufferedImage image = ImageIO.read(stream);
@@ -50,11 +53,11 @@ class CrossedPeopleTest {
 	@Test
 	void aBodyStaysTheSamePersonAndACrowdIsMixed() {
 		Random random = new Random(5L);
-		int[] seen = new int[CrossedPeople.ALL.size()];
+		int[] seen = new int[CrossedPeople.ORDINARY.size()];
 		for (int i = 0; i < 6000; i++) {
 			UUID id = new UUID(random.nextLong(), random.nextLong());
-			int person = CrossedPeople.of(id);
-			assertEquals(person, CrossedPeople.of(UUID.fromString(id.toString())));
+			int person = CrossedPeople.of(id, seen.length);
+			assertEquals(person, CrossedPeople.of(UUID.fromString(id.toString()), seen.length));
 			seen[person]++;
 		}
 		for (int count : seen) { assertTrue(count > 850 && count < 1150, "uneven: " + count); }

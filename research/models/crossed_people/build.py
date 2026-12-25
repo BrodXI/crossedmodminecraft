@@ -15,13 +15,13 @@ def main():
         p.texture().save(TEXTURES / f"{p.name}.png")
         (HERE / "bbmodel" / f"{p.name}.bbmodel").write_text(json.dumps(p.bbmodel(), separators=(",", ":")))
     (ASSETS / "crossed_people.json").write_text(json.dumps([p.game() for p in people], separators=(",", ":")) + "\n")
-    w, h = 300, 500
-    sheet = Image.new("RGB", (w * 6, h * 2))
-    faces = Image.new("RGB", (400 * 3, 400 * 2))
+    w, h = 250, 500
+    sheet = Image.new("RGB", (w * len(people), h * 2))
+    faces = Image.new("RGB", (400 * 5, 400 * 2))
     for i, p in enumerate(people):
         sheet.paste(render(p, 28, 8, 13, (w, h)), (w * i, 0))
         sheet.paste(render(p, 208, 8, 13, (w, h)), (w * i, h))
-        faces.paste(render(p, 18, 4, 28, (400, 400), crop=(0, -3, 0)), (400 * (i % 3), 400 * (i // 3)))
+        faces.paste(render(p, 18, 4, 28, (400, 400), crop=(0, -3, 0)), (400 * (i % 5), 400 * (i // 5)))
     sheet.save(HERE / "previews/lineup.png")
     faces.save(HERE / "previews/faces.png")
 

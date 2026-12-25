@@ -5,8 +5,19 @@ from PIL import Image
 
 ATLAS = 128      # UV units
 DENSITY = 2      # texture pixels per model pixel
+ELBOW, KNEE = 4, 6  # below shoulder and hip
+# Resting pivots, all in model space. An elbow or knee part turns half as far as the limb below it and closes the gap.
 PIVOTS = {"head": (0, 0, 0), "body": (0, 0, 0), "right_arm": (-5, 2, 0), "left_arm": (5, 2, 0),
-          "right_leg": (-1.9, 12, 0), "left_leg": (1.9, 12, 0)}
+          "right_leg": (-2, 12, 0), "left_leg": (2, 12, 0),
+          "right_elbow": (-6, 6, 0), "left_elbow": (6, 6, 0), "right_forearm": (-6, 6, 0), "left_forearm": (6, 6, 0),
+          "right_knee": (-2, 18, 0), "left_knee": (2, 18, 0), "right_shin": (-2, 18, 0), "left_shin": (2, 18, 0),
+          "right_foot": (-2, 22, 0), "left_foot": (2, 22, 0)}
+PARENT = {f"{s}_{c}": f"{s}_{p}" for s in ("right", "left") for c, p in (("elbow", "arm"), ("forearm", "arm"), ("knee", "leg"), ("shin", "leg"), ("foot", "shin"))}
+
+
+def grow6(g):
+    """Outward growth of a cube: one number, or x-, y-, z-, x+, y+, z+."""
+    return np.array(g if isinstance(g, (tuple, list)) else [g] * 6, float)
 FACES = ("right", "front", "left", "back", "top", "bottom")
 NORMAL = {"right": (-1, 0, 0), "left": (1, 0, 0), "front": (0, 0, -1), "back": (0, 0, 1), "top": (0, -1, 0), "bottom": (0, 1, 0)}
 
@@ -87,12 +98,32 @@ class Side:
 
 
 class Person:
-    def __init__(self, name, seed):
-        self.name, self.seed, self.cubes = name, seed, []
+    def __init__(self, name, seed, tier="ordinary"):
+        self.name, self.seed, self.tier, self.cubes = name, seed, tier, []
 
     def cube(self, part, origin, size, paint, inflate=0.0, group="", pivot=None, rotation=None, tag=""):
         self.cubes.append(dict(part=part, origin=origin, size=size, paint=paint, inflate=inflate, group=group,
-                               pivot=pivot, rotation=rotation, tag=tag))
+                               pivot=pivot, rotation=rotation, tag=tag, shift=(0, 0, 0)))
+
+    def limb(self, part, origin, size, paint, inflate=0.0, group="", tag="", end=None):
+        """A box along an arm or a leg, given in that limb's space and cut at the elbow or knee. `end` paints only the last piece."""
+        side, kind = part.split("_")
+        bend, mid, low = (ELBOW, "elbow", "forearm") if kind == "arm" else (KNEE, "knee", "shin")
+        (x, y, z), (w, h, d), g = origin, size, grow6(inflate)
+        off = np.subtract(PIVOTS[f"{side}_{low}"], PIVOTS[part])
+        def piece(name, y0, y1, grow, steps, note=""):
+            shift = np.zeros(3) if name == part else off
+            self.cubes.append(dict(part=name, origin=(x - shift[0], y0 - shift[1], z - shift[2]), size=(w, y1 - y0, d), paint=steps,
+                                   inflate=tuple(float(q) for q in grow), group=group, pivot=None, rotation=None, tag=tag + note, shift=tuple(float(q) for q in shift)))
+        def last(s):
+            paint(s)
+            if end: end(s)
+        top, bottom = y, y + h
+        if top < bend: piece(part, top, min(bottom, bend), [*g[:4], g[4] if bottom <= bend else 0, g[5]], paint if bottom > bend else last)
+        if bottom > bend:
+            if top < bend:
+                piece(f"{side}_{mid}", bend - 2, bend + 2, g - [.12, .3, .12, .12, .3, .12], paint, "_joint")
+            piece(f"{side}_{low}", max(top, bend), bottom, [g[0], g[1] if top >= bend else 0, *g[2:]], last)
 
     # ---- atlas
     def pack(self):
@@ -119,7 +150,8 @@ class Person:
         """Origin, column axis and row axis of a face, matching the vanilla box layout."""
         o, s = np.array(c["origin"], float), np.array(c["size"], float)
         if inflated:
-            o, s = o - c["inflate"], s + 2 * c["inflate"]
+            g = grow6(c["inflate"])
+            o, s = o - g[:3], s + g[:3] + g[3:]
         x0, y0, z0 = o
         x1, y1, z1 = o + s
         w, h, d = s
@@ -135,7 +167,7 @@ class Person:
                 o, a, b = (np.array(k, float) for k in self.corners(c, face))
                 W, H = w * DENSITY, h * DENSITY
                 r, k = np.mgrid[0:H, 0:W]
-                p = o + a * ((k + .5) / W)[..., None] + b * ((r + .5) / H)[..., None]
+                p = o + a * ((k + .5) / W)[..., None] + b * ((r + .5) / H)[..., None] + np.array(c["shift"])
                 side = Side(c, face, p)
                 c["paint"](side)
                 img[v * DENSITY:v * DENSITY + H, u * DENSITY:u * DENSITY + W] = side.rgba
@@ -144,8 +176,9 @@ class Person:
 
     # ---- export
     def game(self):
-        return dict(name=self.name, cubes=[{k: v for k, v in dict(
-            part=c["part"], group=c["group"], uv=list(c["uv"]), origin=list(c["origin"]), size=list(c["size"]), inflate=c["inflate"],
+        return dict(name=self.name, tier=self.tier, cubes=[{k: v for k, v in dict(
+            part=c["part"], group=c["group"], uv=list(c["uv"]), origin=[round(float(q), 4) for q in c["origin"]],
+            size=list(c["size"]), grow=[round(float(q), 4) for q in grow6(c["inflate"])],
             pivot=list(c["pivot"]) if c["pivot"] else None, rotation=list(c["rotation"]) if c["rotation"] else None).items()
             if v not in (None, "")} for c in self.cubes])
 
@@ -163,9 +196,11 @@ class Person:
             if c["pivot"]:  # rotated cubes are given around their own pivot
                 x, y, z = x + own[0], y + own[1], z + own[2]
             rot = c["rotation"] or (0, 0, 0)
-            e = dict(name=c["tag"] or c["group"] or c["part"], box_uv=True, rescale=False, locked=False,
+            g = grow6(c["inflate"])
+            x, y, z, w, h, d = x - g[0], y - g[1], z - g[2], w + g[0] + g[3], h + g[1] + g[4], d + g[2] + g[5]
+            e = dict(name=c["tag"] or c["group"] or c["part"], box_uv=False, rescale=False, locked=False,
                      **{"from": [-(x + w), 24 - (y + h), z], "to": [-x, 24 - y, z + d]}, autouv=0, color=0,
-                     inflate=c["inflate"], origin=[-ox, 24 - oy, oz], uv_offset=list(c["uv"]), type="cube", uuid=uid("cube", i),
+                     origin=[-ox, 24 - oy, oz], type="cube", uuid=uid("cube", i),
                      rotation=[round(math.degrees(q), 3) for q in (-rot[0], -rot[1], rot[2])],
                      faces={})
             names = {"front": "north", "back": "south", "left": "west", "right": "east", "top": "up", "bottom": "down"}
@@ -176,12 +211,15 @@ class Person:
                 e["faces"][names[f]] = dict(uv=uv, texture=0)
             elements.append(e)
             groups[c["part"]].append(e["uuid"])
+        def bone(p):
+            v = PIVOTS[p]
+            return dict(name=p, origin=[-v[0], 24 - v[1], v[2]], rotation=[0, 0, 0], uuid=uid("bone", p), export=True, isOpen=False,
+                        visibility=True, children=groups[p] + [bone(q) for q, parent in PARENT.items() if parent == p])
         buf = io.BytesIO(); self.image.save(buf, "PNG")
-        return dict(meta=dict(format_version="4.10", model_format="modded_entity", box_uv=True), name=self.name,
+        return dict(meta=dict(format_version="4.10", model_format="modded_entity", box_uv=False), name=self.name,
                     model_identifier=self.name, modded_entity_version="Fabric 1.17+", modded_entity_flip_y=True,
                     resolution=dict(width=ATLAS, height=ATLAS), elements=elements,
-                    outliner=[dict(name=p, origin=[-v[0], 24 - v[1], v[2]], rotation=[0, 0, 0], uuid=uid("bone", p), export=True,
-                                   isOpen=False, visibility=True, children=groups[p]) for p, v in PIVOTS.items()],
+                    outliner=[bone(p) for p in PIVOTS if p not in PARENT],
                     textures=[dict(name=self.name + ".png", id="0", width=self.image.width, height=self.image.height,
                                    uv_width=ATLAS, uv_height=ATLAS, uuid=uid("texture"), mode="bitmap", saved=False,
                                    source="data:image/png;base64," + base64.b64encode(buf.getvalue()).decode())])
@@ -196,6 +234,20 @@ def _rot(r):
     return Z @ Y @ X
 
 
+def place(pose):
+    """Turn and pivot of every part. A bent forearm or shin takes its joint along by half."""
+    out = {}
+    for p, v in PIVOTS.items():
+        up = PARENT.get(p)
+        a = pose.get(p, (0, 0, 0))
+        if p.endswith(("elbow", "knee")):
+            low = p.replace("elbow", "forearm").replace("knee", "shin")
+            a = tuple(q / 2 for q in pose.get(low, (0, 0, 0)))
+        if up: out[p] = (out[up][0] @ _rot(a), out[up][1] + out[up][0] @ np.subtract(v, PIVOTS[up]))
+        else: out[p] = (_rot(a), np.array(v, float) + pose.get(p + "_at", (0, 0, 0)))
+    return out
+
+
 def render(person, yaw=25, pitch=8, scale=14, size=(420, 520), pose=None, crop=None, background=(112, 128, 108), hide=()):
     """Orthographic, nearest texel, vanilla-like face light. Positive yaw shows more of the figure's left side."""
     S = 2
@@ -203,14 +255,15 @@ def render(person, yaw=25, pitch=8, scale=14, size=(420, 520), pose=None, crop=N
     img = np.zeros((H, W, 3)); img[:] = background
     zb = np.full((H, W), 1e9)
     tex = np.array(person.image).astype(float)
+    dens = getattr(person, "density", DENSITY)
     V = _rot((math.radians(pitch), 0, 0)) @ _rot((0, math.radians(yaw), 0))
     centre = np.array(crop or (0, 8, 0), float)
     k = scale * S
+    placed = place(pose or {})
     for c in person.cubes:
         if c["group"] in hide:
             continue
-        R = _rot((pose or {}).get(c["part"], (0, 0, 0)))
-        piv = np.array(PIVOTS[c["part"]], float)
+        R, piv = placed[c["part"]]
         for face in FACES:
             o, a, b = (np.array(q, float) for q in person.corners(c, face, True))
             n = np.array(NORMAL[face], float)
@@ -236,8 +289,8 @@ def render(person, yaw=25, pitch=8, scale=14, size=(420, 520), pose=None, crop=N
             ok = (s >= 0) & (s < 1) & (t >= 0) & (t < 1)
             z = o[2] + s * a[2] + t * b[2]
             u, v, fw, fh = person.rects(c)[face]
-            tu = np.clip(((u + np.clip(s, 0, .9999) * fw) * DENSITY).astype(int), 0, tex.shape[1] - 1)
-            tv = np.clip(((v + np.clip(t, 0, .9999) * fh) * DENSITY).astype(int), 0, tex.shape[0] - 1)
+            tu = np.clip(((u + np.clip(s, 0, .9999) * fw) * dens).astype(int), 0, tex.shape[1] - 1)
+            tv = np.clip(((v + np.clip(t, 0, .9999) * fh) * dens).astype(int), 0, tex.shape[0] - 1)
             texel = tex[tv, tu]
             ok &= (texel[..., 3] > 25) & (z < zb[y0:y1, x0:x1])
             zb[y0:y1, x0:x1][ok] = z[ok]

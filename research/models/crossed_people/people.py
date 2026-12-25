@@ -131,39 +131,77 @@ WIDE = ["l........l", "kTtTtTtTtk", "kkggggggkk", "ktdtdtdtdk", ".llllllll."]
 
 
 # ---- shared bodies
-def body(p, tones, shirt, trousers, boots, seed, arms=4, sleeves=None, sole="1b1613", bare_blood=.2):
+GAP = -.25  # the legs do not quite touch
+
+
+def body(p, tones, shirt, trousers, boots, seed, arms=4, sleeves=None, sole="1b1613", bare_blood=.2, thigh=None, gloves=None):
     """Skin or shirt boxes in the vanilla proportions. Sleeves: rows covered from the shoulder, or None for bare arms."""
-    p.cube("body", (-4, 0, -2), (8, 12, 4), then(shirt, belt(seed)), tag="torso")
+    def seat(s):
+        """The underside shows whenever somebody bends at the hips."""
+        if s.face == "bottom":
+            trousers(s); s.tint("0d0b0a", .35)
+    p.cube("body", (-4, 0, -2), (8, 12, 4), then(shirt, belt(seed), seat), tag="torso")
+    # Closes the gap that opens under a tilted head.
+    p.cube("body", (-2, -1, -2), (4, 2, 3), skin(tones, seed + 9, .5), (.4, 0, -.2, .4, 0, .2), tag="neck")
     hand = skin(tones, seed + 60, .5, bare_blood)
     for side in ("right", "left"):
         x = (-3 if arms == 4 else -2) if side == "right" else -1
         k = seed + (3 if side == "left" else 0)
         def arm(s, k=k):
             hand(s)
+            if gloves:
+                worn = s.y > 6.6 + .8 * noise(s.p, (.6, 9, .6), k)
+                rgba = s.rgba.copy(); gloves(s); s.rgba[~worn] = rgba[~worn]
             s.tint("3a1d18", np.where((s.y > 8.4) & (s.y < 9.9) & (s.face in ("front", "back")) & (s.col % 2 == 1), .45, 0))
             if s.face == "bottom": s.tint("3a1d18", .35)
-        p.cube(side + "_arm", (x, -2, -2), (arms, 12, 4), arm, tag=side + "_arm")
+        p.limb(side + "_arm", (x, -2, -2), (arms, 12, 4), arm, tag=side + "_arm")
         if sleeves:
             rows, paint, rag = sleeves
-            p.cube(side + "_arm", (x, -2, -2), (arms, rows, 4), then(paint, ragged(k, bottom=rag)), .26, group="sleeve", tag="sleeve")
-        def leg(s, k=k):
+            # Stops at the flank, so that it does not lie in the same plane as a jacket.
+            p.limb(side + "_arm", (x, -2, -2), (arms, rows, 4), paint, SLEEVE[side], group="sleeve", tag="sleeve", end=ragged(k, bottom=rag))
+        inner = (0, 0, 0, GAP, 0, 0) if side == "right" else (GAP, 0, 0, 0, 0, 0)
+        def leg(s, k=k, side=side):
             trousers(s)
             s.tint("1a1512", np.where((np.abs(s.x) < .3) & (s.face in ("right", "left")), .3, 0))
             s.tint("2b211a", np.where((s.y > 4.6) & (s.y < 6.6) & (s.face == "front") & (noise(s.p, (1, 1, 1), k) > .45), .35, 0))
-        p.cube(side + "_leg", (-2, 0, -2), (4, 12, 4), leg, tag=side + "_leg")
-        def boot(s):
+            # The crotch and the inside of the legs lie in shadow.
+            s.tint("0d0b0a", np.where((s.face in ("front", "back")) & (np.abs(s.x) > 1.5) & ((s.x > 0) == (side == "right")), .45, 0))
+            if s.face == ("left" if side == "right" else "right"): s.tint("0d0b0a", .45)
+        p.limb(side + "_leg", (-2, 0, -2), (4, 10, 4), leg, inner, tag=side + "_leg")
+        if thigh:
+            rows, paint, rag = thigh
+            p.limb(side + "_leg", (-2, 0, -2), (4, rows, 4), paint, tuple(-.02 if q == GAP else .2 for q in inner), group="skirt", tag="coat_tail", end=ragged(k + 5, bottom=rag))
+        def boot(s, side=side):
             boots(s)
-            if s.face == "front": s.art(2, 0, ["#..#", ".##.", "#..#", ".##."], {"#": "8d8069"})
+            if s.face == "front":
+                for row in (0, 2): s.art(2, row, ["#..#"], {"#": "9a8c72"})
+                for row in (1, 3): s.art(3, row, ["##"], {"#": "7a6e58"})
+            dark(s, side)
+        def dark(s, side):
+            s.tint("0a0807", np.where((s.face in ("front", "back", "top")) & (np.abs(s.x) > 1.5) & ((s.x > 0) == (side == "right")), .5, 0))
+        def shoe(s, side=side):
+            boots(s)
             if s.face not in ("top", "bottom"): s.fill(rgb(sole), s.row >= s.h - 1)
-        p.cube(side + "_leg", (-2, 8, -2), (4, 4, 4), boot, .24, group="boot", tag="boot")
-        p.cube(side + "_leg", (-2, 10, -3), (4, 2, 1), boot_toe(boots, sole), .2, group="boot", tag="toe")
+            if s.face == "bottom": s.fill(shade(ramp("0c0a09", "171412", "221d1a"), .5 + .5 * (s.row % 3 == 0)))
+            dark(s, side)
+        def wide(out, inn, down, up, front, back):
+            return (out, up, front, inn, down, back) if side == "right" else (inn, up, front, out, down, back)
+        p.limb(side + "_leg", (-2, 8, -2), (4, 2, 4), boot, wide(.24, -.04, .1, .24, .24, .24), group="boot", tag="shaft")
+        # Reaches up over the ankle, which it turns about.
+        p.cube(side + "_foot", (-2, -1, -2), (4, 3, 4), shoe, wide(.34, -.12, 0, -.2, .34, .34), group="boot", tag="shoe")
+        p.cube(side + "_foot", (-2, 0, -4), (4, 2, 3), shoe, wide(.2, -.2, -.1, 0, .1, -.5), group="boot", tag="toe")
 
 
-def boot_toe(boots, sole):
-    def paint(s):
-        boots(s)
-        if s.face not in ("top", "bottom"): s.fill(rgb(sole), s.row >= s.h - 1)
-    return paint
+SLEEVE = {"right": (.2, .2, .2, .12, .2, .2), "left": (.12, .2, .2, .2, .2, .2)}
+
+
+def jaw(p, paint, seed, high=4):
+    """Beard along the jaw, so that a full beard grows out of the face instead of hanging in front of it."""
+    def sides(s):
+        paint(s)
+        if s.face not in ("right", "left", "bottom"): s.cut(s.x < 99)
+        elif s.face != "bottom": s.cut(s.y < -high + .9 * (s.z + 3) + 1.2 * noise(s.p, (.5, 1, .5), seed))
+    p.cube("head", (-4, -4, -3), (8, 5, 4), sides, (.2, 0, 0, .2, 0, 0), group="beard", tag="whiskers")
 
 
 def belt(seed):
@@ -204,8 +242,8 @@ def drifter():
     p.cube("head", (-4, -8, -4), (8, 8, 8), then(h, on("front", lambda s: s.cut((s.row > 2 + np.rint(2 * noise(s.p * [1, 0, 0], (.6, 1, 1), 5))) & (np.abs(s.col - 7.5) < 6.5))),
         on("bottom", lambda s: s.cut(s.x < 99))), .42, group="hair", tag="hair")
     for x in (-5, 4):
-        p.cube("head", (x, -6, -4), (1, 9, 7), then(h, ragged(k + x, bottom=5)), .22, group="hair", tag="long_side")
-    p.cube("head", (-4, -5, 3), (8, 9, 2), then(h, ragged(k, bottom=5)), .3, group="hair", tag="long_back")
+        p.cube("head", (x, -6, -4), (1, 9, 7), then(h, ragged(k + x, bottom=5)), (-.08, .1, .24, -.08, .1, .1), group="hair", tag="long_side")
+    p.cube("head", (-4, -5, 3), (8, 9, 2), then(h, ragged(k, bottom=5)), (.5, .1, 0, .5, .1, 0), group="hair", tag="long_back")
     p.cube("head", (-.5, 0, -.5), (1, 6, 1), then(h, ragged(k + 9, bottom=4)), 0, group="hair", pivot=(-2.6, -7.8, -4.5), rotation=(-.10, 0, .24), tag="lock")
     p.cube("head", (-.5, 0, -.5), (1, 5, 1), then(h, ragged(k + 8, bottom=3)), 0, group="hair", pivot=(1.4, -7.8, -4.5), rotation=(-.10, 0, .10), tag="lock")
     def chain(s):
@@ -244,18 +282,19 @@ def docker():
     body(p, RUDDY, then(tee, neckline(RUDDY, k, 4)), cloth(ramp("1f1d1c", "2e2b29", "3e3a36", "504b45"), k + 2),
          cloth(ramp("221509", "3a2614", "553a20"), k + 4), k, sleeves=(10, then(denim, band(6.6, 7.0, "202b38", amount=.6)), 1))
     beard = hair(R, k + 5, .7)
+    jaw(p, beard, k)
     p.cube("head", (-4, -3, -5), (8, 4, 2), then(beard, on("front", lambda s: s.cut((s.row < 4) & (np.abs(s.col - 7.5) < 5.2) | (s.row < 1))),
         on("top", lambda s: s.cut(np.abs(s.x) < 2.6))), .1, group="beard", tag="beard")
-    p.cube("head", (-3, 1, -5), (6, 2, 2), then(beard, ragged(k, bottom=2)), 0, group="beard", tag="beard_tip")
+    p.cube("head", (-3, 1, -5), (6, 2, 2), then(beard, ragged(k, bottom=2)), (.1, 0, -.1, .1, 0, 0), group="beard", tag="beard_tip")
     knit = ramp("2e3436", "434b4d", "5a6365", "727c7d", "8a9493")
     def cap(s):
         rib = (np.floor((s.x + s.z) * 2) % 2)
         s.fill(shade(knit, .5 + s.light + .22 * (rib - .5) + .3 * (noise(s.p, (3, 2, 3), k) - .5)))
         s.tint("4d4030", np.where(noise(s.p, (2, 2, 2), k + 8) > .68, .35, 0))
-    p.cube("head", (-4, -10, -4), (8, 3, 8), cap, .42, group="hair", tag="cap")
-    p.cube("head", (-4, -8, -4), (8, 2, 8), then(cap, lambda s: s.tint("20262a", np.where((s.row == s.h - 1) & (s.face not in ("top", "bottom")), .6, 0)),
-        lambda s: s.cut(s.x < 99) if s.face in ("top", "bottom") else None), .74, group="hair", tag="cap_fold")
-    p.cube("body", (-4, 0, -2), (8, 12, 4), then(denim, jacket(k, "1b2530", 2.0), pockets("1b2530"), ragged(k, bottom=1)), .3, group="coat", tag="jacket")
+    p.cube("head", (-4, -9, -4), (8, 3, 8), cap, (.35, .1, .35, .35, 0, .35), group="hair", tag="cap")
+    p.cube("head", (-5, -8, -5), (10, 2, 10), then(cap, lambda s: s.tint("20262a", np.where((s.row == s.h - 1) & (s.face not in ("top", "bottom")), .6, 0))),
+           (-.3, 0, -.3, -.3, .1, -.3), group="hair", tag="cap_fold")
+    p.cube("body", (-4, 0, -2), (8, 12, 4), then(denim, jacket(k, "1b2530", 2.0), pockets("1b2530"), ragged(k, bottom=1)), .34, group="coat", tag="jacket")
     collar(p, denim)
     return p
 
@@ -283,7 +322,7 @@ def pockets(seam):
 
 def collar(p, paint):
     for x, r in ((-3.2, .30), (.2, -.30)):
-        p.cube("body", (0, 0, 0), (3, 2, 1), paint, .05, group="coat", pivot=(x, -.5, -2.95), rotation=(.12, 0, r * .6), tag="collar")
+        p.cube("body", (0, 0, 0), (3, 2, 1), paint, (0, 0, -.1, 0, 0, 0), group="coat", pivot=(x, -.5, -2.95), rotation=(.12, 0, r * .6), tag="collar")
 
 
 def hooded():
@@ -304,15 +343,18 @@ def hooded():
             s.cut(arch)
         if s.face == "bottom": s.cut(s.x < 99)
         s.tint("14100e", np.where((s.face in ("right", "left")) & (np.abs(s.z + 3.2) < .3), .5, 0))
+    # Under the hood there is cloth, not a bare nape.
+    bare = p.cubes[0]["paint"]
+    p.cubes[0]["paint"] = then(bare, lambda s: (s.fill(rgb("1a1513"), s.z > -1.5) if s.face == "bottom" else None))
     p.cube("head", (-4, -8, -4), (8, 8, 8), hood, .75, group="hair", tag="hood")
     p.cube("head", (-4, -1, -.5), (8, 2, 2), then(fleece, lambda s: s.tint("0f0c0b", .55) if s.face in ("front", "bottom") else None), .3, group="hair",
            pivot=(0, -8.2, -4.6), rotation=(-.12, 0, 0), tag="hood_peak")
-    p.cube("head", (-2, -6, 3), (4, 5, 3), fleece, 0, group="hair", tag="hood_point")
+    p.cube("head", (-3, -7, 4), (6, 6, 1), fleece, (0, 0, 0, 0, 0, .35), group="hair", tag="hood_back")
     h = hair(H, k + 2)
     for x, r in ((-3.5, .02), (3.5, -.02)):
-        p.cube("head", (-.5, 0, -.5), (1, 10, 1), then(h, ragged(k + int(x), bottom=6)), 0, group="hair", pivot=(x, -6.2, -4.5), rotation=(-.14, 0, r), tag="lock")
-    p.cube("body", (-4, 0, -2), (8, 12, 4), then(fleece, jacket(k, "14100e", 1.1), kangaroo, ragged(k, bottom=1)), .32, group="coat", tag="sweatshirt")
-    p.cube("body", (-4, 0, 1), (8, 3, 2), fleece, .25, group="coat", tag="hood_fold")
+        p.cube("head", (-.5, 0, -.5), (1, 9, 1), then(h, ragged(k + int(x), bottom=6)), 0, group="hair", pivot=(x, -6.4, -4.35), rotation=(.03, 0, r), tag="lock")
+    p.cube("body", (-4, 0, -2), (8, 12, 4), then(fleece, jacket(k, "14100e", 1.1), kangaroo, ragged(k, bottom=1)), .34, group="coat", tag="sweatshirt")
+    p.cube("body", (-3, 0, 2), (6, 3, 1), fleece, (.4, .1, 0, .4, 0, .3), group="coat", tag="hood_fold")
     return p
 
 
@@ -339,14 +381,13 @@ def foreman():
     body(p, RUDDY, then(shirt, neckline(RUDDY, k, 7), buttons), cloth(ramp("2d231a", "413426", "574735", "6d5b45"), k + 2, blood=.25),
          cloth(ramp("1d1712", "30261d", "45372a"), k + 4), k, bare_blood=.3)
     for side, x in (("right_arm", -3), ("left_arm", -1)):
-        p.cube(side, (x, -2, -2), (4, 3, 4), then(shirt, ragged(k + x, bottom=4)), .3, group="sleeve", tag="torn_shoulder")
+        p.cube(side, (x, -2, -2), (4, 3, 4), then(shirt, ragged(k + x, bottom=4)), SLEEVE[side.split("_")[0]], group="sleeve", tag="torn_shoulder")
     beard = hair(B, k + 5, .6)
     p.cube("head", (-4, -3, -5), (8, 4, 2), then(beard, on("front", lambda s: s.cut((s.row < 4) & (np.abs(s.col - 7.5) < 5.2) | (s.row < 1))),
-        on("top", lambda s: s.cut(np.abs(s.x) < 2.6))), .06, group="beard", tag="beard")
-    p.cube("head", (-4, -4, -3), (8, 5, 3), then(beard, lambda s: s.cut(s.x < 99) if s.face not in ("right", "left") else s.cut(s.row < np.rint(4 * noise(s.p, (.6, 1, .6), 3)))), .12,
-           group="beard", tag="whiskers")
+        on("top", lambda s: s.cut(np.abs(s.x) < 2.6))), .12, group="beard", tag="beard")
+    jaw(p, beard, k, 5)
     collar(p, shirt)
-    p.cube("body", (-4, 0, -2), (8, 12, 4), then(shirt, jacket(k, "39444a", 1.7), ragged(k, bottom=5)), .26, group="coat", tag="open_shirt")
+    p.cube("body", (-4, 0, -2), (8, 12, 4), then(shirt, jacket(k, "39444a", 1.7), ragged(k, bottom=5)), .32, group="coat", tag="open_shirt")
     return p
 
 
@@ -376,7 +417,7 @@ def runner():
          cloth(ramp("2a1a16", "40291f", "59392c"), k + 4), k, arms=3, bare_blood=.26)
     p.cube("body", (-4, 2, -2), (8, 11, 4), then(vest, lambda s: s.cut((s.y < 5) | (s.face in ("top", "bottom"))), ragged(k + 3, bottom=6)), .28, group="coat", tag="vest_hem")
     strap = cloth(ramp("5e5443", "7f745e", "a0957b", "bdb398"), k + 6, blood=.45, folds=.4)
-    p.cube("left_arm", (-1, 5, -2), (3, 3, 4), then(strap, lambda s: s.tint("4a4030", np.where((s.row + s.col // 3) % 3 == 0, .4, 0))), .16, group="sleeve", tag="wrap")
+    p.limb("left_arm", (-1, 5, -2), (3, 3, 4), then(strap, lambda s: s.tint("4a4030", np.where((s.row + s.col // 3) % 3 == 0, .4, 0))), .16, group="sleeve", tag="wrap")
     h = hair(H, k + 2)
     def cap(s):
         h(s)
@@ -388,8 +429,8 @@ def runner():
     p.cube("head", (-4, -8, -4), (8, 8, 8), cap, .4, group="hair", tag="hair")
     for x, r in ((-5, .10), (4, -.10)):
         p.cube("head", (0, 0, 0), (1, 8, 5), then(h, ragged(k + x, bottom=5)), .15, group="hair", pivot=(x, -6.6, -2.6), rotation=(0, 0, r), tag="side")
-    p.cube("head", (-4, 0, 0), (8, 7, 1), then(h, ragged(k, bottom=4)), .2, group="hair", pivot=(0, -6.4, 4.0), rotation=(.10, 0, 0), tag="nape")
-    p.cube("head", (-3, -1, -1), (6, 2, 3), h, .1, group="hair", pivot=(.8, -8.2, -3.2), rotation=(.18, .2, .10), tag="quiff")
+    p.cube("head", (-4, 0, 0), (8, 7, 1), then(h, ragged(k, bottom=4)), .15, group="hair", pivot=(0, -6.4, 4.0), rotation=(.10, 0, 0), tag="nape")
+    p.cube("head", (-2, 0, -1), (5, 1, 4), h, (0, .1, 0, 0, 0, 0), group="hair", pivot=(.4, -8.9, -3.0), rotation=(.06, .15, .05), tag="quiff")
     return p
 
 
@@ -406,15 +447,16 @@ def deputy():
     body(p, BROWN, then(navy, neckline(BROWN, k, 5), uniform), cloth(ramp("10141d", "1a202c", "262d3b", "343c4b"), k + 2, blood=.2),
          cloth(ramp("0d0c0c", "191817", "2a2826"), k + 4), k, sleeves=(5, then(navy, patch), 2), bare_blood=.26)
     # Curls stand off the skull in clumps.
-    p.cube("head", (-4, -9, -4), (8, 4, 8), then(curls, on("front", lambda s: s.cut(s.row > 4 + np.rint(2 * noise(s.p, (.7, 1, 1), 4)))),
+    p.cube("head", (-4, -9, -4), (8, 4, 8), then(curls, on("front", lambda s: s.cut(s.row > 3 + np.rint(2 * noise(s.p, (.7, 1, 1), 4)))),
         lambda s: s.cut(s.x < 99) if s.face == "bottom" else None), .5, group="hair", tag="curls")
     for o, sz in (((-5, -9, -2), (2, 4, 5)), ((3, -9, -2), (2, 4, 5)), ((-3, -10, -3), (6, 2, 6)), ((-4, -8, 3), (8, 6, 2))):
-        p.cube("head", o, sz, curls, .25, group="hair", tag="curls")
+        p.cube("head", o, sz, curls, (-.2, .1, .12, -.2, .1, -.2), group="hair", tag="curls")
+    jaw(p, curls, k)
     p.cube("head", (-4, -3, -5), (8, 4, 2), then(curls, on("front", lambda s: s.cut((s.row < 4) & (np.abs(s.col - 7.5) < 5.2) | (s.row < 1))),
         on("top", lambda s: s.cut(np.abs(s.x) < 2.6))), .08, group="beard", tag="beard")
     collar(p, navy)
     gear = cloth(ramp("0c0b0b", "181615", "272423"), k + 9)
-    for x in (-4, 2): p.cube("body", (x, 10, -3), (2, 2, 1), gear, 0, group="coat", tag="pouch")
+    for x in (-4, 2): p.cube("body", (x, 10, -3), (2, 2, 1), gear, (0, 0, .1, 0, .1, 0), group="coat", tag="pouch")
     return p
 
 
@@ -430,4 +472,114 @@ def patch(s):
     if s.face in ("right", "left"): s.art(2, 3, ["####", "#oo#", "#oo#", ".##."], {"#": "b7983f", "o": "6e1f22"})
 
 
-PEOPLE = [drifter, docker, hooded, foreman, runner, deputy]
+def hunter(name, seed, tones, mane, bearded):
+    """Hunters: olive field jacket, a flame-red cloth across the chest, gloves. They dress alike and know each other."""
+    p, k = Person(name, seed, "hunter"), seed
+    jacket_ = cloth(ramp("191d14", "272d1e", "38402b", "4b5439", "606a49"), k, blood=.28)
+    under = cloth(ramp("15120f", "231e19", "332c25", "443b32"), k + 1, blood=.3)
+    red = cloth(ramp("5a1c0f", "832b15", "ad3f1e", "c9552c"), k + 7, folds=1.4, dirt=.4)
+    h = hair(mane, k)
+    side = lambda s: s.fill(shade(mane, .25 + .6 * noise(s.p, (.5, 1.5, .5), k)), (s.y < -4.4) | (s.z > 1) & (s.y < -1.5))
+    head(p, tones, k, on(("top", "back"), h), on(("right", "left"), side), face(k, ["wwp....pww", "rwp....pwr"], (ANGRY, "1d1410"), GRIN,
+        stubble="2c1f18"))
+    body(p, tones, then(under, neckline(tones, k, 3)), cloth(ramp("1c1a15", "2a2720", "3b372d", "4e493c"), k + 2, blood=.25),
+         cloth(ramp("15110d", "261e17", "392e24"), k + 4), k, sleeves=(8, then(jacket_, rolled), 0), gloves=cloth(ramp("15100c", "261c15", "3a2c21"), k + 8, folds=.5))
+    p.cube("body", (-4, 0, -2), (8, 12, 4), then(jacket_, jacket(k, "14170f", 1.5), flaps, ragged(k, bottom=2)), .34, group="coat", tag="field_jacket")
+    collar(p, jacket_)
+    def sash(s):
+        red(s)
+        if s.face in ("top", "bottom"): s.cut(np.abs(s.x + (3.4 if s.face == "top" else -3.4)) > 1.0)
+        elif s.face in ("front", "back"): s.cut(np.abs(s.x - (s.y * .58 - 3.4)) > 1.05)
+        else: s.cut(s.y < (9.6 if s.face == "left" else 99))
+    p.cube("body", (-4, 0, -2), (8, 12, 4), sash, .52, group="coat", tag="sash")
+    p.cube("body", (0, 0, 0), (2, 5, 1), then(red, ragged(k, bottom=4)), 0, group="coat", pivot=(2.6, 9.6, -3.1), rotation=(-.06, 0, -.12), tag="sash_end")
+    pad = cloth(ramp("0f0e0c", "1d1b17", "2e2a24", "403b33"), k + 9, folds=.3)
+    for x in ("right", "left"):
+        p.cube(x + "_shin", (-2, -1, -3), (4, 3, 1), pad, (-.4, 0, -.45, -.4, 0, .1), tag="knee_pad")
+    p.cube("head", (-4, -8, -4), (8, 8, 8), then(h, lambda s: s.cut(s.x < 99) if s.face == "bottom" else None,
+        on("front", lambda s: s.cut(s.row > 1 + np.rint(1.6 * noise(s.p, (.6, 1, 1), 4)))),
+        on(("right", "left"), lambda s: s.cut((s.y > -4.6 + .5 * noise(s.p, (1, 1, .5), 6)) & (s.z < 1.4) | (s.y > -1.4)))), .36, group="hair", tag="hair")
+    if bearded:
+        beard = hair(mane, k + 5, .6)
+        jaw(p, beard, k)
+        p.cube("head", (-4, -3, -5), (8, 4, 2), then(beard, on("front", lambda s: s.cut((s.row < 4) & (np.abs(s.col - 7.5) < 5.2) | (s.row < 1))),
+            on("top", lambda s: s.cut(np.abs(s.x) < 2.6))), .1, group="beard", tag="beard")
+    else:
+        # Tied back.
+        p.cube("head", (-1, 0, 0), (2, 6, 1), then(h, ragged(k, bottom=3)), .1, group="hair", pivot=(0, -5.8, 4.0), rotation=(.16, 0, 0), tag="tail")
+    return p
+
+
+def rolled(s):
+    if s.face not in ("top", "bottom"): s.tint("0f120b", np.where((s.y > 4.4) & (s.y < 4.9), .55, 0))
+
+
+def flaps(s):
+    if s.face == "front":
+        for c in (0, 11):
+            for r0 in (7, 16): s.art(c, r0, ["#####", "#...#", "#...#", "#####"], {"#": "14170f"})
+    if s.face == "back": s.tint("14170f", np.where((np.abs(s.y - 7.6) < .3), .5, 0))
+
+
+def named(name, seed, tones, mane, shaved):
+    """Named: long black leather, tarnished gold, the same colors every crew leader has always worn."""
+    p, k = Person(name, seed, "named"), seed
+    leather = cloth(ramp("0a0908", "14110f", "201b18", "302823", "453a32"), k, blood=.22, worn=.4, folds=1.3)
+    gold = ramp("5c431a", "8a6828", "b98f3a", "dcb95c")
+    h = hair(mane, k)
+    def crown(s):
+        if shaved: s.fill(shade(mane, .35 + .4 * grain(s.p, k)), (s.y < -4.6) & (grain(s.p, k + 2) > .35) | (s.face == "top") & (np.abs(s.x) < 1.2))
+        elif s.face in ("top", "back"): h(s)
+        elif s.face in ("right", "left"): s.fill(shade(mane, .3 + .6 * noise(s.p, (.5, 1.5, .5), k)), (s.y < -4.8) | (s.z > 1) & (s.y < -1))
+    def scars(s):
+        if s.face == "front": s.art(11, 1, ["#..#", ".##.", ".##.", "#..#"], {"#": "7a1d1c"})
+    head(p, tones, k, on(("top", "back", "right", "left"), crown), face(k, ["wwp....pww", "wyp....pyw"], (ANGRY, "120d0b"), WIDE, (3, 11), stubble="1d1512"), on("front", scars))
+    under = cloth(ramp("2a1512", "3f1f1a", "572c25", "6e3a31"), k + 1, blood=.4)
+    def chain(s):
+        neckline(tones, k, 5)(s)
+        if s.face == "front":
+            v = np.abs(np.abs(s.x) + s.y * .42 - 2.7) < .3
+            s.fill(shade(gold, .3 + .7 * (s.row % 2)), v & (s.y < 6))
+            s.art(6, 11, ["#..#", ".##.", ".##.", "#..#"], {"#": gold[3]})
+    body(p, tones, then(under, chain), cloth(ramp("0f0f12", "1a1a1f", "28282f", "383841"), k + 2, blood=.22),
+         cloth(ramp("0b0a09", "171412", "25201c"), k + 4), k, sleeves=(11, then(leather, band(7.6, 8.1, "b98f3a", amount=.8)), 1), thigh=(8, leather, 4),
+         gloves=cloth(ramp("0d0b0a", "181412", "272120"), k + 8, folds=.5))
+    def trim(s):
+        if s.face == "front":
+            edge = 1.8 - .06 * s.y
+            s.tint("b98f3a", np.where((np.abs(np.abs(s.x) - edge - .45) < .26), .75, 0))
+    p.cube("body", (-4, 0, -2), (8, 12, 4), then(leather, trim, jacket(k, "0a0908", 1.7)), .34, group="coat", tag="long_coat")
+    fur = ramp("1d1814", "332a22", "4d4034", "6b5a49", "8a7660")
+    def pelt(s): s.fill(shade(fur, .5 + s.light + 1.1 * (noise(s.p, (.45, .8, .45), k + 3) - .5)))
+    for x, r in ((-4.6, .10), (1.6, -.10)):
+        p.cube("body", (0, 0, 0), (3, 2, 6), then(pelt, ragged(k + int(x), bottom=2)), (0, .1, 0, 0, .1, 0), group="coat", pivot=(x, -.9, -3), rotation=(0, 0, r), tag="fur")
+    p.cube("body", (-3, -1, 2), (6, 3, 1), then(pelt, ragged(k, bottom=2)), (.4, 0, -.1, .4, 0, .3), group="coat", tag="fur_back")
+    plate = cloth(ramp("2a2a2c", "444446", "626265", "85858a"), k + 9, blood=.3, folds=.4)
+    p.cube("left_arm", (-1, -3, -2), (4, 3, 4), then(plate, lambda s: s.tint("b98f3a", np.where((s.row == s.h - 1) & (s.face not in ("top", "bottom")), .7, 0))), (.0, 0, .46, .46, 0, .46), group="shoulder", tag="shoulder_plate")
+    if shaved:
+        for i, z in enumerate((-4, -1, 2)):
+            p.cube("head", (-1, 0, 0), (2, 3 - (i == 2), 3), then(hair(mane, k + i, .4), ragged(k + i, top=3)), (0, 0, -.12, 0, 0, 0), group="hair", pivot=(0, (-10.4, -10.7, -10)[i] + .1, z), tag="crest", rotation=(0.001, 0, 0))
+        beard = hair(mane, k + 5, .6)
+        jaw(p, beard, k)
+        p.cube("head", (-4, -3, -5), (8, 4, 2), then(beard, on("front", lambda s: s.cut((s.row < 4) & (np.abs(s.col - 7.5) < 5.2) | (s.row < 1))),
+            on("top", lambda s: s.cut(np.abs(s.x) < 2.6))), .1, group="beard", tag="beard")
+    else:
+        p.cube("head", (-4, -8, -4), (8, 8, 8), then(h, lambda s: s.cut(s.x < 99) if s.face == "bottom" else None,
+            on("front", lambda s: s.cut(s.row > 1 + np.rint(4 * np.abs(s.x) / 4 * noise(s.p, (.6, 1, 1), 4)))),
+            on(("right", "left"), lambda s: s.cut((s.y > -4) & (s.z < -.4)))), .38, group="hair", tag="hair")
+        p.cube("head", (-4, 0, 0), (8, 8, 1), then(h, ragged(k, bottom=5)), .15, group="hair", pivot=(0, -4.6, 4.0), rotation=(.08, 0, 0), tag="mane")
+    return p
+
+
+CHESTNUT = ramp("24130c", "3b2115", "553222", "6f4531", "8a5a42")
+RAVEN = ramp("0b0a0c", "151317", "221f25", "332e37")
+IRON = ramp("2b2a2a", "434141", "605d5b", "827e7a", "a39e98")
+
+
+def tracker(): return hunter("tracker", 71, RUDDY, CHESTNUT, True)
+def stalker(): return hunter("stalker", 83, TAN, RAVEN, False)
+def ringleader(): return named("ringleader", 97, PALE, RAVEN, False)
+def enforcer(): return named("enforcer", 101, TAN, IRON, True)
+
+
+PEOPLE = [drifter, docker, hooded, foreman, runner, deputy, tracker, stalker, ringleader, enforcer]

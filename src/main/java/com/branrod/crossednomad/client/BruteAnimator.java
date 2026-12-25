@@ -14,12 +14,13 @@ import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
- * Plays the Brute's clips over the vanilla pose. Upper body and legs are weighted apart, so he can swing while he runs
- * and keep the vanilla walk below a combat stance. Purely visual: damage still lands on the tick the swing begins.
+ * Plays the Brute's clips over {@link CrossedMotion}. Upper body and legs are weighted apart, so he can swing while he runs
+ * and keep his ordinary walk below a combat stance. Purely visual: damage still lands on the tick the swing begins.
  */
 final class BruteAnimator {
 	/** Swings are entered this many frames before impact, because the damage has already been dealt. */
 	static final float FRAMES_BEFORE_HIT = 5.0F;
+	private static final float WIND_UP_FRAMES = 7.0F;
 	private static final float SWING_IN = 3.0F;
 	private static final float SWING_OUT = 8.0F;
 	/** A new blow may cut a swing short once its follow-through has read. */
@@ -96,7 +97,7 @@ final class BruteAnimator {
 		float moved = (float) Math.hypot(entity.getX() - entity.prevX, entity.getZ() - entity.prevZ);
 		state.advance(this.clips, age, moved, entity.isAttacking(),
 				entity.handSwinging && entity.preferredHand == Hand.MAIN_HAND, entity.handSwingTicks,
-				allowed && entity.isAlive() && !entity.hasVehicle() && !entity.isClimbing());
+				allowed && entity.isAlive() && !entity.hasVehicle() && !entity.isClimbing(), entity.isWindingUp());
 		pose(state, headYaw, headPitch);
 	}
 
@@ -193,18 +194,11 @@ final class BruteAnimator {
 				back.mul(world, turned);
 				moved.sub(this.parent.place).rotate(back);
 			}
-			turn(this.part, new Quaternionf().rotationZYX(this.part.roll, this.part.yaw, this.part.pitch)
+			CrossedMotion.turn(this.part, new Quaternionf().rotationZYX(this.part.roll, this.part.yaw, this.part.pitch)
 					.slerp(turned, weight).normalize());
 			this.part.setPivot(MathHelper.lerp(weight, this.part.pivotX, moved.x),
 					MathHelper.lerp(weight, this.part.pivotY, moved.y), MathHelper.lerp(weight, this.part.pivotZ, moved.z));
 		}
-	}
-
-	/** Model parts turn by roll, yaw, then pitch. JOML 1.10.5's getEulerAnglesZYX is wrong once two axes combine. */
-	private static void turn(ModelPart part, Quaternionf q) {
-		part.setAngles((float) Math.atan2(2.0F * (q.w * q.x + q.y * q.z), 1.0F - 2.0F * (q.x * q.x + q.y * q.y)),
-				(float) Math.asin(MathHelper.clamp(2.0F * (q.w * q.y - q.x * q.z), -1.0F, 1.0F)),
-				(float) Math.atan2(2.0F * (q.w * q.z + q.x * q.y), 1.0F - 2.0F * (q.y * q.y + q.z * q.z)));
 	}
 
 	/** What one Brute is doing. Advanced by render time, so it runs smoothly between ticks. */
@@ -221,8 +215,16 @@ final class BruteAnimator {
 		private boolean backhand;
 		private BruteClips.Clip swing;
 		private float swingFrame;
+		/** Drawn back and waiting for the blow. */
+		private boolean held;
+		private float drawn;
 
 		void advance(BruteClips clips, float age, float moved, boolean attacking, boolean swinging, int swingTicks, boolean allow) {
+			advance(clips, age, moved, attacking, swinging, swingTicks, allow, false);
+		}
+
+		/** Winding up draws the club back and holds it there; the blow then falls from where the arms already are. */
+		void advance(BruteClips clips, float age, float moved, boolean attacking, boolean swinging, int swingTicks, boolean allow, boolean windingUp) {
 			float ticks = age - this.lastAge;
 			this.lastAge = age;
 			if (!(ticks >= 0.0F && ticks <= 20.0F)) {
@@ -242,7 +244,13 @@ final class BruteAnimator {
 			this.phase = (this.phase + this.speed * ticks / stride) % 1.0F;
 
 			if (this.swing != null) {
+				float before = this.swing.hit - FRAMES_BEFORE_HIT;
 				this.swingFrame += ticks * BruteClips.FRAMES_PER_TICK;
+				if (this.held) {
+					this.swingFrame = Math.min(this.swingFrame, before);
+					this.drawn = MathHelper.clamp(this.drawn + (windingUp ? 0.25F : -0.2F) * ticks, 0.0F, 1.0F);
+					if (this.drawn <= 0.0F && !windingUp) { this.swingFrame = this.swing.length(); }
+				}
 				if (this.swingFrame >= this.swing.length()) {
 					this.swing = null;
 				}
@@ -250,11 +258,23 @@ final class BruteAnimator {
 			boolean begins = swinging && (!this.wasSwinging || swingTicks < this.lastSwingTicks);
 			this.wasSwinging = swinging;
 			this.lastSwingTicks = swingTicks;
-			if (begins && allow && (this.swing == null || this.swingFrame > this.swing.hit + COMMITTED_AFTER_HIT)) {
+			if (begins && this.held) {
+				this.held = false;
+				if (allow) { this.swingFrame = this.swing.hit - FRAMES_BEFORE_HIT; }
+			} else if (windingUp && allow && !this.held
+					&& (this.swing == null || this.swingFrame > this.swing.hit + COMMITTED_AFTER_HIT)) {
+				this.swing = this.backhand ? clips.swingLeft : clips.swingRight;
+				this.backhand = !this.backhand;
+				this.held = true;
+				this.drawn = 0.0F;
+				this.swingFrame = Math.max(0.0F, this.swing.hit - FRAMES_BEFORE_HIT - WIND_UP_FRAMES);
+			} else if (begins && allow && (this.swing == null || this.swingFrame > this.swing.hit + COMMITTED_AFTER_HIT)) {
 				this.swing = this.backhand ? clips.swingLeft : clips.swingRight;
 				this.backhand = !this.backhand;
 				this.swingFrame = this.swing.hit - FRAMES_BEFORE_HIT;
+				this.drawn = 0.0F;
 			}
+			if (this.swing == null) { this.held = false; }
 		}
 
 		/** 0 below a walk, 1 from a jog up. */
@@ -274,7 +294,8 @@ final class BruteAnimator {
 			if (this.swing == null) {
 				return 0.0F;
 			}
-			float in = (this.swingFrame - this.swing.hit + FRAMES_BEFORE_HIT + 1.0F) / SWING_IN;
+			if (this.held) { return this.drawn; }
+			float in = this.drawn + (this.swingFrame - this.swing.hit + FRAMES_BEFORE_HIT + 1.0F) / SWING_IN;
 			return MathHelper.clamp(Math.min(in, (this.swing.length() - this.swingFrame) / SWING_OUT), 0.0F, 1.0F);
 		}
 

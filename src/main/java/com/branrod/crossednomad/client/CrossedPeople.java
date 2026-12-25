@@ -28,40 +28,46 @@ import net.minecraft.client.render.entity.model.EntityModelLayer;
 import net.minecraft.util.Identifier;
 
 /**
- * Who the ordinary Crossed used to be. Geometry and textures are written by {@code research/models/crossed_people/build.py};
- * everything hangs from the vanilla biped joints, so every Crossed animation drives it.
+ * Who the Crossed used to be. Geometry and textures are written by {@code research/models/crossed_people/build.py};
+ * everything hangs from the vanilla biped joints, with elbows and knees below them.
  */
 public final class CrossedPeople {
 	/** Pieces that make way for armor worn over them. */
 	static final String HAIR = "hair";
 	static final String COAT = "coat";
 	static final String BOOT = "boot";
+	static final String SHOULDER = "shoulder";
+	private static final List<String> GROUPS = List.of(HAIR, COAT, BOOT, SHOULDER);
 	private static final int ATLAS = 128;
 	private static final String PATH = "/assets/crossed_nomad/crossed_people.json";
 	static final List<Person> ALL = load();
+	static final List<Person> ORDINARY = tier("ordinary");
+	static final List<Person> HUNTERS = tier("hunter");
+	static final List<Person> NAMED = tier("named");
 
-	record Person(String name, EntityModelLayer layer, Identifier texture, JsonArray cubes) {
+	record Person(String name, String tier, EntityModelLayer layer, Identifier texture, JsonArray cubes) {
 		TexturedModelData model() {
 			ModelData data = new ModelData();
 			ModelPartData root = data.getRoot();
 			// BipedEntityModel requires a hat; these wear theirs on the head.
 			root.addChild("hat", ModelPartBuilder.create(), ModelTransform.NONE);
 			Map<String, ModelPartBuilder> builders = new HashMap<>();
-			for (String part : List.of("head", "body", "right_arm", "left_arm", "right_leg", "left_leg")) {
-				builders.put(part, ModelPartBuilder.create());
-				for (String group : List.of(HAIR, COAT, BOOT)) { builders.put(part + "/" + group, ModelPartBuilder.create()); }
-			}
 			for (JsonElement element : this.cubes) {
 				JsonObject cube = element.getAsJsonObject();
-				if (!cube.has("rotation")) { box(builders.get(parent(cube)), cube); }
+				if (!cube.has("rotation")) { box(builders.computeIfAbsent(parent(cube), key -> ModelPartBuilder.create()), cube); }
 			}
 			Map<String, ModelPartData> parts = new HashMap<>();
 			joint(root, builders, parts, "head", 0.0F, 0.0F);
 			joint(root, builders, parts, "body", 0.0F, 0.0F);
-			joint(root, builders, parts, "right_arm", -5.0F, 2.0F);
-			joint(root, builders, parts, "left_arm", 5.0F, 2.0F);
-			joint(root, builders, parts, "right_leg", -1.9F, 12.0F);
-			joint(root, builders, parts, "left_leg", 1.9F, 12.0F);
+			for (int side = -1; side <= 1; side += 2) {
+				String name = side < 0 ? "right_" : "left_";
+				ModelPartData arm = joint(root, builders, parts, name + "arm", 5.0F * side, 2.0F);
+				joint(arm, builders, parts, name + "elbow", side, 4.0F);
+				joint(arm, builders, parts, name + "forearm", side, 4.0F);
+				ModelPartData leg = joint(root, builders, parts, name + "leg", 2.0F * side, 12.0F);
+				joint(leg, builders, parts, name + "knee", 0.0F, 6.0F);
+				joint(joint(leg, builders, parts, name + "shin", 0.0F, 6.0F), builders, parts, name + "foot", 0.0F, 4.0F);
+			}
 			for (int i = 0; i < this.cubes.size(); i++) {
 				JsonObject cube = this.cubes.get(i).getAsJsonObject();
 				if (!cube.has("rotation")) { continue; }
@@ -73,28 +79,38 @@ public final class CrossedPeople {
 			return TexturedModelData.of(data, ATLAS, ATLAS);
 		}
 
-		private static void joint(ModelPartData root, Map<String, ModelPartBuilder> builders, Map<String, ModelPartData> parts,
+		private static ModelPartData joint(ModelPartData owner, Map<String, ModelPartBuilder> builders, Map<String, ModelPartData> parts,
 				String name, float x, float y) {
-			ModelPartData part = root.addChild(name, builders.get(name), ModelTransform.pivot(x, y, 0.0F));
+			ModelPartData part = owner.addChild(name, builders.getOrDefault(name, ModelPartBuilder.create()), ModelTransform.pivot(x, y, 0.0F));
 			parts.put(name, part);
-			for (String group : List.of(HAIR, COAT, BOOT)) {
-				parts.put(name + "/" + group, part.addChild(group, builders.get(name + "/" + group), ModelTransform.NONE));
+			for (String group : GROUPS) {
+				parts.put(name + "/" + group, part.addChild(group, builders.getOrDefault(name + "/" + group, ModelPartBuilder.create()), ModelTransform.NONE));
 			}
+			return part;
 		}
 
 		/** Sleeves and beards stay on under armor, so they belong to the limb itself. */
 		private static String parent(JsonObject cube) {
 			String part = cube.get("part").getAsString();
 			String group = cube.has("group") ? cube.get("group").getAsString() : "";
-			return List.of(HAIR, COAT, BOOT).contains(group) ? part + "/" + group : part;
+			return GROUPS.contains(group) ? part + "/" + group : part;
 		}
 
 		private static ModelPartBuilder box(ModelPartBuilder builder, JsonObject cube) {
 			JsonArray uv = cube.getAsJsonArray("uv");
 			JsonArray origin = cube.getAsJsonArray("origin");
 			JsonArray size = cube.getAsJsonArray("size");
-			return builder.uv(uv.get(0).getAsInt(), uv.get(1).getAsInt()).cuboid(at(origin, 0), at(origin, 1), at(origin, 2),
-					at(size, 0), at(size, 1), at(size, 2), new Dilation(cube.get("inflate").getAsFloat()));
+			JsonArray grow = cube.getAsJsonArray("grow");
+			// Grown by different amounts on either side: evenly, but from a shifted middle.
+			float[] radius = new float[3];
+			float[] shift = new float[3];
+			for (int axis = 0; axis < 3; axis++) {
+				radius[axis] = 0.5F * (at(grow, axis) + at(grow, axis + 3));
+				shift[axis] = 0.5F * (at(grow, axis + 3) - at(grow, axis));
+			}
+			return builder.uv(uv.get(0).getAsInt(), uv.get(1).getAsInt()).cuboid(
+					at(origin, 0) + shift[0], at(origin, 1) + shift[1], at(origin, 2) + shift[2],
+					at(size, 0), at(size, 1), at(size, 2), new Dilation(radius[0], radius[1], radius[2]));
 		}
 
 		private static float at(JsonArray array, int index) { return array.get(index).getAsFloat(); }
@@ -108,11 +124,15 @@ public final class CrossedPeople {
 	}
 
 	/** The same body is the same person for good: the UUID survives saving, and the population gives it back to a returning member. */
-	static int of(UUID id) {
+	static int of(UUID id, int people) {
 		long bits = id.getMostSignificantBits() ^ id.getLeastSignificantBits();
 		bits = (bits ^ bits >>> 33) * 0xff51afd7ed558ccdL;
 		bits ^= bits >>> 33;
-		return (int) Math.floorMod(bits, (long) ALL.size());
+		return (int) Math.floorMod(bits, (long) people);
+	}
+
+	private static List<Person> tier(String tier) {
+		return ALL.stream().filter(person -> person.tier().equals(tier)).toList();
 	}
 
 	private static List<Person> load() {
@@ -122,7 +142,7 @@ public final class CrossedPeople {
 			for (JsonElement element : JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonArray()) {
 				JsonObject json = element.getAsJsonObject();
 				String name = json.get("name").getAsString();
-				people.add(new Person(name, new EntityModelLayer(Identifier.of(CrossedNomad.MOD_ID, "crossed_people/" + name), "main"),
+				people.add(new Person(name, json.get("tier").getAsString(), new EntityModelLayer(Identifier.of(CrossedNomad.MOD_ID, "crossed_people/" + name), "main"),
 						Identifier.of(CrossedNomad.MOD_ID, "textures/entity/crossed_people/" + name + ".png"), json.getAsJsonArray("cubes")));
 			}
 			return List.copyOf(people);

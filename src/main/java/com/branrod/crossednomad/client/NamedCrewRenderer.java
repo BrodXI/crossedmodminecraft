@@ -11,7 +11,7 @@ public class NamedCrewRenderer extends CrossedEntityRenderer<NamedCrewCrossedEnt
 	private final BruteRenderer brute;
 
 	public NamedCrewRenderer(EntityRendererFactory.Context context) {
-		super(context, "named_crew_crossed.png");
+		super(context, CrossedPeople.NAMED);
 		this.brute = new BruteRenderer(context);
 	}
 

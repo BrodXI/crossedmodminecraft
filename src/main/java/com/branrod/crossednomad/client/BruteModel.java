@@ -30,15 +30,11 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 
 	private final ModelPart club;
 	private final BruteAnimator animator;
-	private final ModelPart[] elbows;
-	private final ModelPart[] knees;
 
 	public BruteModel(ModelPart root) {
 		super(root);
 		this.club = this.rightArm.getChild("right_forearm").getChild("right_hand").getChild("club");
 		this.animator = new BruteAnimator(root);
-		this.elbows = new ModelPart[] {this.rightArm.getChild("right_forearm"), this.leftArm.getChild("left_forearm")};
-		this.knees = new ModelPart[] {this.rightLeg.getChild("right_shin"), this.leftLeg.getChild("left_shin")};
 	}
 
 	/** The club stands in for any melee weapon; a bow or crossbow has to be seen. */
@@ -49,23 +45,19 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 	@Override
 	public void setAngles(NamedCrewCrossedEntity entity, float limbAngle, float limbDistance, float animationProgress,
 			float headYaw, float headPitch) {
-		// Vanilla does not write every pivot, and this model is shared by all Brutes.
+		// This model is shared by all Brutes, and not every joint is written every time.
 		this.animator.reset();
-		super.setAngles(entity, limbAngle, limbDistance, animationProgress, headYaw, headPitch);
+		this.sneaking = entity.isSneaking();
+		move(headYaw, headPitch);
 		this.club.visible = showsClub(entity);
 		boolean camping = CampPoser.posing(entity);
 		this.animator.animate(entity, animationProgress, headYaw, headPitch, this.club.visible && this.leaningPitch <= 0.0F && !camping);
-		if (camping && this.leaningPitch <= 0.0F) { CampPoser.bend(entity, this, animationProgress, limbDistance, this.elbows, this.knees); }
-	}
-
-	/** Only once its own animations have had their say. */
-	@Override
-	protected void poseForCamp(NamedCrewCrossedEntity entity, float animationProgress, float limbDistance) {
+		if (camping && this.leaningPitch <= 0.0F) { CampPoser.bend(entity, this, animationProgress, limbDistance, this.rig.elbows, this.rig.knees, this.rig.ankles); }
 	}
 
 	@Override
 	public void setArmAngle(Arm arm, MatrixStack matrices) {
-		super.setArmAngle(arm, matrices);
+		this.getArm(arm).rotate(matrices);
 		String side = arm == Arm.RIGHT ? "right" : "left";
 		ModelPart forearm = this.getArm(arm).getChild(side + "_forearm");
 		ModelPart hand = forearm.getChild(side + "_hand");
@@ -120,8 +112,8 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 				.uv(17, 0).cuboid(6.0F, -0.5F, -4.4F, 1.0F, 13.0F, 7.0F, Dilation.NONE)
 				.uv(94, 81).cuboid(-7.0F, 0.0F, -5.2F, 4.0F, 7.0F, 1.0F, new Dilation(0.1F))
 				.uv(105, 81).cuboid(3.0F, 0.0F, -5.2F, 4.0F, 7.0F, 1.0F, new Dilation(0.1F))
-				.uv(56, 60).cuboid(-7.0F, -1.0F, -4.6F, 4.0F, 1.0F, 8.0F, new Dilation(0.05F))
-				.uv(81, 60).cuboid(3.0F, -1.0F, -4.6F, 4.0F, 1.0F, 8.0F, new Dilation(0.05F))
+				.uv(56, 60).cuboid(-7.0F, -1.0F, -4.6F, 4.0F, 1.0F, 8.0F, new Dilation(0.3F))
+				.uv(81, 60).cuboid(3.0F, -1.0F, -4.6F, 4.0F, 1.0F, 8.0F, new Dilation(0.3F))
 				.uv(46, 133).cuboid(-4.1F, 1.4F, -5.85F, 1.0F, 1.0F, 1.0F, new Dilation(-0.22F))
 				.uv(51, 133).cuboid(3.1F, 1.4F, -5.85F, 1.0F, 1.0F, 1.0F, new Dilation(-0.22F))
 				.uv(56, 133).cuboid(-4.1F, 4.1F, -5.85F, 1.0F, 1.0F, 1.0F, new Dilation(-0.22F))
@@ -132,10 +124,10 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 				.uv(96, 36).cuboid(4.6F, -1.6F, -5.6F, 2.0F, 1.0F, 9.0F, Dilation.NONE)
 				.uv(86, 133).cuboid(-7.1F, 3.8F, -6.3F, 3.0F, 1.0F, 1.0F, Dilation.NONE)
 				.uv(95, 133).cuboid(4.1F, 3.8F, -6.3F, 3.0F, 1.0F, 1.0F, Dilation.NONE)
-				.uv(0, 49).cuboid(-7.4F, 6.8F, -5.4F, 1.0F, 1.0F, 9.0F, new Dilation(0.05F))
-				.uv(21, 49).cuboid(6.4F, 6.8F, -5.4F, 1.0F, 1.0F, 9.0F, new Dilation(0.05F)), ModelTransform.pivot(0.0F, 0.0F, 0.0F));
+				.uv(0, 49).cuboid(-7.4F, 6.8F, -5.4F, 1.0F, 1.0F, 9.0F, new Dilation(0.2F))
+				.uv(21, 49).cuboid(6.4F, 6.8F, -5.4F, 1.0F, 1.0F, 9.0F, new Dilation(0.2F)), ModelTransform.pivot(0.0F, 0.0F, 0.0F));
 
-		body.addChild("waist", ModelPartBuilder.create().uv(0, 71).cuboid(-6.0F, -1.0F, -3.8F, 12.0F, 2.0F, 7.0F, new Dilation(0.05F)), ModelTransform.pivot(0.0F, 13.0F, 0.0F));
+		body.addChild("waist", ModelPartBuilder.create().uv(0, 71).cuboid(-6.0F, -1.0F, -3.8F, 12.0F, 2.0F, 7.0F, new Dilation(0.14F)), ModelTransform.pivot(0.0F, 13.0F, 0.0F));
 
 		body.addChild("belly", ModelPartBuilder.create().uv(65, 0).cuboid(-6.0F, -6.0F, -5.0F, 12.0F, 7.0F, 8.0F, Dilation.NONE), ModelTransform.pivot(0.0F, 12.0F, 0.0F));
 
@@ -181,7 +173,7 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 				.uv(7, 128).cuboid(-2.4F, 0.15F, -2.1F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F))
 				.uv(17, 128).cuboid(-2.4F, 0.3F, -1.05F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F))
 				.uv(27, 128).cuboid(-2.4F, 0.3F, 0.0F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F))
-				.uv(37, 128).cuboid(-2.4F, 0.15F, 1.05F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F)), ModelTransform.pivot(0.0F, 4.9F, 0.0F));
+				.uv(37, 128).cuboid(-2.4F, 0.15F, 1.05F, 1.0F, 3.0F, 1.0F, new Dilation(0.06F)), ModelTransform.pivot(0.0F, 4.9F, 0.0F));
 
 		right_forearm.addChild("wrap_tail_r1", ModelPartBuilder.create().uv(23, 122).cuboid(-0.9F, -0.6F, -0.3F, 1.0F, 3.0F, 1.0F, new Dilation(-0.2F)), ModelTransform.of(-2.4F, 3.3F, 1.5F, 0.0F, 0.0F, 0.3491F));
 
@@ -215,7 +207,7 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 				.uv(12, 128).cuboid(1.4F, 0.15F, -2.1F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F))
 				.uv(22, 128).cuboid(1.4F, 0.3F, -1.05F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F))
 				.uv(32, 128).cuboid(1.4F, 0.3F, 0.0F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F))
-				.uv(42, 128).cuboid(1.4F, 0.15F, 1.05F, 1.0F, 3.0F, 1.0F, new Dilation(-0.03F)), ModelTransform.pivot(0.0F, 4.9F, 0.0F));
+				.uv(42, 128).cuboid(1.4F, 0.15F, 1.05F, 1.0F, 3.0F, 1.0F, new Dilation(0.06F)), ModelTransform.pivot(0.0F, 4.9F, 0.0F));
 
 		ModelPartData right_leg = root.addChild("right_leg", ModelPartBuilder.create().uv(95, 21).cuboid(-4.5F, 0.5F, -3.0F, 6.0F, 6.0F, 6.0F, new Dilation(0.05F))
 				.uv(47, 128).cuboid(-3.5F, 4.0F, -3.4F, 4.0F, 3.0F, 1.0F, Dilation.NONE), ModelTransform.pivot(-1.9F, 12.0F, 0.0F));
@@ -223,7 +215,7 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 		ModelPartData right_shin = right_leg.addChild("right_shin", ModelPartBuilder.create().uv(94, 71).cuboid(-2.5F, -0.6F, -2.2F, 5.0F, 4.0F, 5.0F, Dilation.NONE), ModelTransform.pivot(-1.5F, 6.2F, -0.2F));
 
 		right_shin.addChild("right_foot", ModelPartBuilder.create().uv(59, 115).cuboid(-2.5F, -0.8F, -2.4F, 5.0F, 1.0F, 5.0F, new Dilation(0.3F))
-				.uv(42, 91).cuboid(-2.6F, -1.0F, -2.4F, 5.0F, 3.0F, 5.0F, new Dilation(0.05F))
+				.uv(42, 91).cuboid(-2.6F, -1.0F, -2.4F, 5.0F, 3.0F, 5.0F, new Dilation(0.0F))
 				.uv(30, 122).cuboid(-2.6F, 0.0F, -5.0F, 5.0F, 2.0F, 3.0F, Dilation.NONE)
 				.uv(21, 81).cuboid(-2.6F, 1.2F, -5.1F, 5.0F, 1.0F, 8.0F, new Dilation(0.12F)), ModelTransform.pivot(0.0F, 3.6F, 0.2F));
 
@@ -233,7 +225,7 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 		ModelPartData left_shin = left_leg.addChild("left_shin", ModelPartBuilder.create().uv(0, 81).cuboid(-2.5F, -0.6F, -2.2F, 5.0F, 4.0F, 5.0F, Dilation.NONE), ModelTransform.pivot(1.5F, 6.2F, -0.2F));
 
 		left_shin.addChild("left_foot", ModelPartBuilder.create().uv(80, 115).cuboid(-2.5F, -0.8F, -2.4F, 5.0F, 1.0F, 5.0F, new Dilation(0.3F))
-				.uv(63, 91).cuboid(-2.4F, -1.0F, -2.4F, 5.0F, 3.0F, 5.0F, new Dilation(0.05F))
+				.uv(63, 91).cuboid(-2.4F, -1.0F, -2.4F, 5.0F, 3.0F, 5.0F, new Dilation(0.0F))
 				.uv(47, 122).cuboid(-2.4F, 0.0F, -5.0F, 5.0F, 2.0F, 3.0F, Dilation.NONE)
 				.uv(48, 81).cuboid(-2.4F, 1.2F, -5.1F, 5.0F, 1.0F, 8.0F, new Dilation(0.12F)), ModelTransform.pivot(0.0F, 3.6F, 0.2F));
 

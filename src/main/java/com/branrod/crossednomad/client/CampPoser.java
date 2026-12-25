@@ -7,7 +7,6 @@ import java.util.WeakHashMap;
 import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.camp.CampPosture;
 import com.branrod.crossednomad.entity.Crossed;
-import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 
 import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.util.math.MatrixStack;
@@ -90,7 +89,7 @@ final class CampPoser {
 			if (gone >= 1.0F) { SHOWN.remove(body); }
 			return shown.weight > 0.0F ? shown : null;
 		}
-		pose(shown.now, activity, posture, age, body.getId(), body instanceof NamedCrewCrossedEntity named && named.isBrute());
+		pose(shown.now, activity, posture, age, body.getId());
 		if (shown.fromWeight > 0.0F && ease < 1.0F) {
 			for (int i = 0; i < Value.COUNT; i++) { shown.now[i] = MathHelper.lerp(ease, shown.from[i], shown.now[i]); }
 		}
@@ -118,8 +117,8 @@ final class CampPoser {
 		return shown != null && shown.weight > 0.0F;
 	}
 
-	/** Bends the model. Knees and elbows are null for bodies that have none. */
-	static void bend(Crossed body, CrossedEntityModel<?> model, float age, float moving, ModelPart[] elbows, ModelPart[] knees) {
+	/** Bends the model. */
+	static void bend(Crossed body, CrossedEntityModel<?> model, float age, float moving, ModelPart[] elbows, ModelPart[] knees, ModelPart[] ankles) {
 		Shown shown = body.isAlive() && !body.hasVehicle() ? show(body, age) : null;
 		if (shown == null) { return; }
 		float w = shown.weight;
@@ -139,18 +138,21 @@ final class CampPoser {
 		move(model.head, neckX, neckY, neckZ, w);
 		model.hat.copyTransform(model.head);
 		// An arm that strikes keeps its swing.
-		float arms = w * v[Value.ARMS.ordinal()] * (model.handSwingProgress > 0.0F ? 0.2F : 1.0F);
-		arm(model.rightArm, elbows == null ? null : elbows[0], v, rightHanded ? Value.MAIN : Value.OFF, 1.0F, lean, twist, sway, neckX, neckY, neckZ, arms, w);
-		arm(model.leftArm, elbows == null ? null : elbows[1], v, rightHanded ? Value.OFF : Value.MAIN, -1.0F, lean, twist, sway, neckX, neckY, neckZ, arms, w);
+		float arms = w * v[Value.ARMS.ordinal()] * (1.0F - 0.8F * (model.motion == null ? 0.0F : model.motion.blowWeight()));
+		arm(model.rightArm, elbows[0], v, rightHanded ? Value.MAIN : Value.OFF, 1.0F, lean, twist, sway, neckX, neckY, neckZ, arms, w);
+		arm(model.leftArm, elbows[1], v, rightHanded ? Value.OFF : Value.MAIN, -1.0F, lean, twist, sway, neckX, neckY, neckZ, arms, w);
 		float legs = w * v[Value.LEGS.ordinal()] * (1.0F - MathHelper.clamp(moving * 4.0F, 0.0F, 1.0F));
 		float splay = v[Value.SPLAY.ordinal()];
 		turn(model.rightLeg, v[Value.RIGHT_LEG.ordinal()], splay, 0.04F, legs);
 		turn(model.leftLeg, v[Value.LEFT_LEG.ordinal()], -splay, -0.04F, legs);
 		move(model.rightLeg, model.rightLeg.pivotX, HIP, 0.0F, legs);
 		move(model.leftLeg, model.leftLeg.pivotX, HIP, 0.0F, legs);
-		if (knees != null) {
-			knees[0].pitch = MathHelper.lerp(legs, knees[0].pitch, v[Value.RIGHT_KNEE.ordinal()]);
-			knees[1].pitch = MathHelper.lerp(legs, knees[1].pitch, v[Value.LEFT_KNEE.ordinal()]);
+		knees[0].pitch = MathHelper.lerp(legs, knees[0].pitch, v[Value.RIGHT_KNEE.ordinal()]);
+		knees[1].pitch = MathHelper.lerp(legs, knees[1].pitch, v[Value.LEFT_KNEE.ordinal()]);
+		for (int i = 0; i < 2; i++) {
+			// Soles to the ground as far as an ankle goes.
+			float shin = v[(i == 0 ? Value.RIGHT_LEG : Value.LEFT_LEG).ordinal()] + v[(i == 0 ? Value.RIGHT_KNEE : Value.LEFT_KNEE).ordinal()];
+			ankles[i].pitch = MathHelper.lerp(legs, ankles[i].pitch, MathHelper.clamp(-shin, -0.5F, 0.5F));
 		}
 	}
 
@@ -162,7 +164,7 @@ final class CampPoser {
 		move(arm, neckX + across * MathHelper.cos(twist) * MathHelper.cos(sway) - 2.0F * MathHelper.sin(sway),
 				neckY + 2.0F * MathHelper.cos(lean) + across * MathHelper.sin(sway),
 				neckZ + 2.0F * MathHelper.sin(lean) - across * MathHelper.sin(twist), w);
-		if (elbow != null) { elbow.pitch = MathHelper.lerp(weight, elbow.pitch, v[at + 3]); }
+		elbow.pitch = MathHelper.lerp(weight, elbow.pitch, v[at + 3]);
 	}
 
 	private static void turn(ModelPart part, float pitch, float yaw, float roll, float weight) {
@@ -195,7 +197,7 @@ final class CampPoser {
 	}
 
 	/** Entirely worked out from its arguments, so that it can be looked at without a world. */
-	static void pose(float[] v, CampActivity activity, CampPosture posture, float age, int id, boolean brute) {
+	static void pose(float[] v, CampActivity activity, CampPosture posture, float age, int id) {
 		Arrays.fill(v, 0.0F);
 		float a = MathHelper.fractionalPart(id * 0.618034F);
 		float b = MathHelper.fractionalPart(id * 0.754878F);
@@ -207,7 +209,7 @@ final class CampPoser {
 		set(v, Value.ARMS, 1.0F);
 		set(v, Value.MAIN_ELBOW, -0.15F);
 		set(v, Value.OFF_ELBOW, -0.15F);
-		stand(v, posture, breath, a, b, c, brute);
+		stand(v, posture, breath, a, b, c);
 		act(v, activity, posture, t, breath, a, b, c);
 	}
 
@@ -237,7 +239,7 @@ final class CampPoser {
 		set(v, Value.LEFT_KNEE, leftKnee);
 	}
 
-	private static void stand(float[] v, CampPosture posture, float breath, float a, float b, float c, boolean brute) {
+	private static void stand(float[] v, CampPosture posture, float breath, float a, float b, float c) {
 		add(v, Value.LEAN, 0.012F * breath);
 		switch (posture) {
 			case STAND -> {
@@ -248,14 +250,14 @@ final class CampPoser {
 				set(v, Value.NOD, 0.08F);
 			}
 			case SEAT -> {
-				if (brute) { legs(v, 9.0F, -1.45F, -1.5F, 0.32F, 1.25F, 1.35F); } else { legs(v, 10.0F, -1.26F - 0.12F * a, -1.26F - 0.12F * b, 0.2F + 0.12F * c, 0.0F, 0.0F); }
+				legs(v, 9.0F, -1.45F, -1.5F, 0.32F, 1.25F, 1.35F);
 				add(v, Value.LEAN, 0.2F + 0.2F * c);
 				main(v, -0.72F, 0.12F, 0.05F, -0.35F, 1.0F);
 				off(v, -0.78F, 0.12F, 0.05F, -0.35F, 1.0F);
 				set(v, Value.NOD, 0.1F);
 			}
 			case GROUND -> {
-				if (brute) { legs(v, 9.2F, -1.75F, -1.5F, 0.35F, 0.75F, 0.3F); } else { legs(v, 10.0F, -1.5F, -1.5F, 0.18F + 0.25F * a, 0.0F, 0.0F); }
+				legs(v, 9.2F, -1.75F, -1.5F, 0.35F, 0.75F, 0.3F);
 				boolean propped = b > 0.5F;
 				add(v, Value.LEAN, propped ? -0.24F : 0.24F + 0.12F * c);
 				if (propped) {
@@ -268,14 +270,14 @@ final class CampPoser {
 				set(v, Value.NOD, propped ? 0.2F : 0.06F);
 			}
 			case SQUAT -> {
-				if (brute) { legs(v, 7.4F, -1.8F, -1.7F, 0.4F, 2.0F, 1.95F); } else { legs(v, 5.6F, -1.0F, -0.98F, 0.42F, 0.0F, 0.0F); }
+				legs(v, 7.4F, -1.8F, -1.7F, 0.4F, 2.0F, 1.95F);
 				add(v, Value.LEAN, 0.5F + 0.1F * c);
 				main(v, -0.95F, 0.1F, 0.1F, -0.4F, 1.0F);
 				off(v, -1.0F, 0.1F, 0.1F, -0.4F, 1.0F);
 				set(v, Value.NOD, -0.08F);
 			}
 			case KNEEL -> {
-				if (brute) { legs(v, 4.0F, -0.1F, 0.0F, 0.12F, 1.6F, 1.55F); } else { legs(v, 9.6F, 1.36F, 1.4F, -0.08F, 0.0F, 0.0F); }
+				legs(v, 4.0F, -0.1F, 0.0F, 0.12F, 1.6F, 1.55F);
 				add(v, Value.LEAN, 0.24F);
 				main(v, -0.5F, 0.05F, 0.08F, -0.4F, 1.0F);
 				off(v, -0.55F, 0.05F, 0.08F, -0.4F, 1.0F);

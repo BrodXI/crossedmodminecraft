@@ -158,6 +158,9 @@ import net.minecraft.util.math.MathHelper;
 	/** Activity and posture in one, so that a client never sees one without the other. */
 	private static final net.minecraft.entity.data.TrackedData<Integer> CAMP_POSE = net.minecraft.entity.data.DataTracker.registerData(
 			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.INTEGER);
+	/** Shown only: lets clients draw back an arm before the blow that is about to come. */
+	private static final net.minecraft.entity.data.TrackedData<Boolean> WINDING_UP = net.minecraft.entity.data.DataTracker.registerData(
+			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.BOOLEAN);
 	private final CampRole campRole = new CampRole(this);
 	private BlockPos roamDestination;
 	private double roamArrival = ROAM_ARRIVAL;
@@ -1306,7 +1309,12 @@ import net.minecraft.util.math.MathHelper;
 	protected void initDataTracker(net.minecraft.entity.data.DataTracker.Builder builder) {
 		super.initDataTracker(builder);
 		builder.add(CAMP_POSE, 0);
+		builder.add(WINDING_UP, false);
 	}
+
+	public boolean isWindingUp() { return this.dataTracker.get(WINDING_UP); }
+
+	public void setWindingUp(boolean windingUp) { this.dataTracker.set(WINDING_UP, windingUp); }
 
 	public CampRole getCampRole() { return this.campRole; }
 
