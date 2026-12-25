@@ -4,11 +4,12 @@
 
 Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.
 
-- **Full suites on `550cb4b`:** GameTests still running when this was written (Actions 51757429207), build and JUnit passed (51757437215).
+- **Full suites on `550cb4b`:** GameTests 674 of 675 passed (Actions 51757429207; the one that failed is explained below), build and JUnit passed (51757437215).
 - **New tests:** `CampLifeGameTests` (11) and `CampEngineTest`. The 11 were repeated locally until 10 runs in a row passed.
 - **Bugs found and fixed on the way:** people trapped between log and fire, one of them burning to death; parties running into the fence instead of using the gate; stragglers pulled back by the older formation rule and then standing still; companions killing each other over a stray arrow (`RevengeGoal` now ignores other Crossed); a crash when a party thought again after its home was gone.
 - **Exception to the MOVE rule:** `CampRole.shuffle`, at most 3.2 blocks, collisions apply. See `docs/ARCHITECTURE.md`.
-- **`namedPursuesFromActuallyDryBank`:** failed in the full runs on this branch at its own setup limit (360 ticks for a chunk), before testing anything. An earlier passing run already needed 340. Slowing the test down did not help and was undone. The camp tests now release their chunks when done; whether that is the cause is not proven.
+- **`namedPursuesFromActuallyDryBank`:** hit its own setup limit (360 ticks for a chunk) in every full run up to `3025344`, before testing anything. It already did so before there were camps (Actions 51719213043), and a passing run needed 340. Entities only tick in a chunk once its neighbours are loaded, and those seem to come in a little per game tick, behind other tests' chunks. Neither waiting longer in real time nor releasing the camp tests' chunks helped. The test now loads the neighbours up front; its limit and assertions are unchanged.
+- **Stuck in a corner, found by a full run:** one of a scavenging party stood in a corner of the camp for good. Three causes: the check for a straight way out ignored steps and headroom; it was happy to lead from one pocket into the next; and whoever already had an errand never looked for a way out. `everybodyWalksOutOfEveryCornerThemselves` puts them into every corner and they have to walk out.
 - **Cost:** 0.03 to 0.08 ms a tick for a camp with 8 or 9 people; single ticks reached 21 ms. A 6000-tick walk with nothing else running averaged 6.5 ms.
 - **Balance (simulation, 12 worlds, 3 seeds):** camps do not make raids more frequent. Exposed bases saw somewhat fewer; the numbers are noisy.
 - **Client (Xvfb, scripted):** all poses for normal Crossed and the Brute, a camp of 11 by day and night on flat ground, one on a natural hilltop. Screenshots only, so the transitions between poses have not been judged in motion.

@@ -272,5 +272,10 @@ public final class CampRole {
 		begin(CampActivity.read(role.getByte("Activity")), CampPosture.read(role.getByte("Posture")), at, role.getFloat("Yaw"),
 				role.contains("LookX") ? new Vec3d(role.getDouble("LookX"), role.getDouble("LookY"), role.getDouble("LookZ")) : null,
 				role.contains("ExitX") ? new Vec3d(role.getDouble("ExitX"), role.getDouble("ExitY"), role.getDouble("ExitZ")) : null, role.getLong("Until"));
+		// Only those who had settled are saved. A nudge just before that does not make them get up now.
+		if (this.settling > 0 && at.isInRange(this.mob.getPos(), 0.6D)) {
+			this.settling = 0;
+			this.mob.setCampPose(this.pending, this.posture);
+		}
 	}
 }

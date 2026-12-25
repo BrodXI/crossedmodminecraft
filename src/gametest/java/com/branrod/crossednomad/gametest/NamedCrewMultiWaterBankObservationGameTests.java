@@ -325,6 +325,9 @@ public final class NamedCrewMultiWaterBankObservationGameTests implements Fabric
                 }
                 world.getChunk(chunk.x,chunk.z);
             }
+            // Entities only tick there once the chunks all around are there too. Left to themselves those come in a
+            // little per tick, behind whatever other tests still have queued.
+            for(int x=11;x<=14;x++) for(int z=11;z<=13;z++) world.getChunk(x,z);
             UUID[] actorId={null};
             boolean[] gate={false};
             Vec3d start=OFFSET.add(lip?13.994443498873693:14.5,6,8.536386364600475);

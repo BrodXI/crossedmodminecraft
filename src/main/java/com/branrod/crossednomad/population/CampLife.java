@@ -77,6 +77,9 @@ final class CampLife {
 		long nextNoise;
 		Crossed partner;
 		int legs;
+		/** Where they were at the last look, and how many looks ago they got there. */
+		Vec3d seen;
+		int still;
 	}
 
 	private final ServerWorld world;
@@ -194,6 +197,11 @@ final class CampLife {
 			Errand errand = this.errands.get(body.getUuid());
 			if (errand == null && role.activity() != CampActivity.NONE && role.place() != null) { errand = resume(body); }
 			if (errand == null && besideCamp(body) && stepOut(body)) { continue; }
+			if (errand != null && stranded(body, errand) && besideCamp(body) && stepOut(body)) {
+				drop(body);
+				body.setRoamDestination(null, 1.0D);
+				continue;
+			}
 			if (errand == null) { errand = think(group, ground, company, body, now); }
 			if (errand != null) { pursue(ground, company, body, errand, now); }
 		}
@@ -270,6 +278,17 @@ final class CampLife {
 		Errand errand = this.errands.get(body.getUuid());
 		if (errand == null) { return body.getCampRole().rising() ? "getting up" : "nothing"; }
 		return errand.activity + (errand.activity.moves() ? "" : errand.doing ? body.getCampRole().settled() ? "" : " settling" : " on the way " + (this.world.getTime() - errand.since));
+	}
+
+	/** Means to walk somewhere and has not moved for a few seconds. Asking for a way out is not cheap, so only now and then. */
+	private static boolean stranded(Crossed body, Errand errand) {
+		if (errand.doing && !errand.activity.moves()) { return false; }
+		if (errand.seen == null || !errand.seen.isInRange(body.getPos(), 0.3D)) {
+			errand.seen = body.getPos();
+			errand.still = 0;
+			return false;
+		}
+		return ++errand.still % 3 == 0;
 	}
 
 	/** How often in a row somebody has tried to get out of a corner. */
@@ -595,18 +614,45 @@ final class CampLife {
 	private BlockPos wayOut(Crossed body, int skip) {
 		BlockPos at = body.getBlockPos();
 		Vec3d here = body.getPos();
+		java.util.Set<BlockPos> outside = fromGate(body);
 		List<BlockPos> ways = new ArrayList<>();
 		for (BlockPos pos : BlockPos.iterate(at.add(-3, -1, -3), at.add(3, 0, 3))) {
 			double far = Math.sqrt(apart(pos, here));
 			if (far > 0.4D && far <= CampRole.SHUFFLE && Math.abs(pos.getY() - here.y) < 0.7D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
-					&& roomy(pos)) { ways.add(pos.toImmutable()); }
+					&& (roomy(pos) || outside.contains(pos))) { ways.add(pos.toImmutable()); }
 		}
 		ways.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, here)));
 		List<BlockPos> open = new ArrayList<>();
 		for (BlockPos pos : ways) {
 			if (clear(body, here, Vec3d.ofBottomCenter(pos)) && !throughFire(here, Vec3d.ofBottomCenter(pos))) { open.add(pos); }
 		}
-		return open.isEmpty() ? null : open.get(skip % open.size());
+		if (open.isEmpty()) { return null; }
+		// Out of one pocket into the next is only good enough if there is nothing better.
+		List<BlockPos> better = open.stream().filter(outside::contains).toList();
+		List<BlockPos> choice = better.isEmpty() ? open : better;
+		return choice.get(skip % choice.size());
+	}
+
+	/** All the ground of a camp that hangs together with what lies in front of its gate. */
+	private java.util.Set<BlockPos> fromGate(Crossed body) {
+		java.util.Set<BlockPos> found = new java.util.HashSet<>();
+		BlockPos gate = gate(body);
+		if (gate == null) { return found; }
+		java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>(List.of(gate));
+		found.add(gate);
+		BlockPos around = body.getBlockPos();
+		while (!open.isEmpty() && found.size() < 900) {
+			BlockPos at = open.poll();
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				BlockPos next = at.offset(side);
+				if (next.getSquaredDistance(around.getX(), next.getY(), around.getZ()) < 24 * 24 && !found.contains(next)
+						&& CrossedNavigationHelper.isValidGroundPos(this.world, next)) {
+					found.add(next);
+					open.add(next);
+				}
+			}
+		}
+		return found;
 	}
 
 	/** Open on at least three sides. */
@@ -641,7 +687,8 @@ final class CampLife {
 		stands.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, place)));
 		int asked = 0;
 		for (BlockPos pos : stands) {
-			if (!clear(body, Vec3d.ofBottomCenter(pos), place)) { continue; }
+			// In and, just as important, out again.
+			if (!clear(body, Vec3d.ofBottomCenter(pos), place) || !clear(body, place, Vec3d.ofBottomCenter(pos))) { continue; }
 			if (reachable(body, pos)) { return pos; }
 			if (++asked == 3) { return null; }
 		}
@@ -654,20 +701,33 @@ final class CampLife {
 		return dx * dx + dz * dz;
 	}
 
-	/** Nothing in between that is higher than a step. */
+	/** Walks the straight line in thought: up steps where there is room overhead, down again behind them. */
 	private boolean clear(Crossed body, Vec3d from, Vec3d to) {
-		double length = from.distanceTo(to);
-		for (double gone = 0.0D; gone <= length; gone += 0.2D) {
-			Vec3d at = from.lerp(to, gone / length);
-			Box box = body.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(at.x, from.y, at.z).contract(0.02D);
-			if (!this.world.isSpaceEmpty(box.withMinY(from.y + 0.6D))) { return false; }
+		double length = Math.hypot(to.x - from.x, to.z - from.z);
+		int steps = Math.max(1, (int) Math.ceil(length / 0.1D));
+		double y = from.y;
+		for (int i = 1; i <= steps; i++) {
+			Vec3d here = from.lerp(to, (i - 1) / (double) steps);
+			Vec3d next = from.lerp(to, i / (double) steps);
+			if (!room(body, next.x, y, next.z)) {
+				double up = 0.0D;
+				do { up += 0.0625D; } while (up <= 0.57D && !(room(body, here.x, y + up, here.z) && room(body, next.x, y + up, next.z)));
+				if (up > 0.57D) { return false; }
+				y += up;
+			}
+			while (y > from.y - 1.0D && room(body, next.x, y - 0.0625D, next.z)) { y -= 0.0625D; }
 		}
-		return true;
+		return Math.abs(y - to.y) < 0.3D;
+	}
+
+	private boolean room(Crossed body, double x, double y, double z) {
+		return this.world.isSpaceEmpty(body.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(x, y, z).contract(0.01D));
 	}
 
 	/** Room for the body, and something under it. */
 	boolean fits(Crossed body, Vec3d place, boolean raised) {
-		Box box = body.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(place).contract(0.02D);
+		// To the hair: whoever starts out inside a post is let through it by the game.
+		Box box = body.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(place).contract(1.0E-4D);
 		return this.world.isSpaceEmpty(box.offset(0.0D, 0.03D, 0.0D)) && !this.world.isSpaceEmpty(box.offset(0.0D, raised ? -0.12D : -0.1D, 0.0D));
 	}
 

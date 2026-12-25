@@ -637,4 +637,64 @@ public final class CampLifeGameTests implements FabricGameTest {
 			context.complete();
 		});
 	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_ways_out", tickLimit = 4000, required = true)
+	public void everybodyWalksOutOfEveryCornerThemselves(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(8, true);
+		CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
+		List<Vec3d> corners = new ArrayList<>();
+		Map<Crossed, Vec3d> from = new HashMap<>();
+		Map<Crossed, Long> since = new HashMap<>();
+		List<String> stuck = new ArrayList<>();
+		int[] next = {0};
+		context.runAtTick(5, () -> {
+			Crossed probe = site.bodies.get(0);
+			Vec3d before = probe.getPos();
+			// Seen in a full run.
+			corners.add(Vec3d.of(site.middle).add(3.6037D, 0.0D, -5.3963D));
+			corners.add(Vec3d.of(site.middle).add(3.9926D, 0.0D, -5.0074D));
+			for (double x = -7.0D; x <= 7.0D; x += 0.4D) {
+				for (double z = -7.0D; z <= 7.0D; z += 0.4D) {
+					for (double y : new double[] {0.0D, 0.3D, 0.5D, 0.5625D, 0.625D}) {
+						Vec3d at = Vec3d.of(site.middle).add(x, y, z);
+						if (!life.fits(probe, at, y > 0.0D)) { continue; }
+						probe.setPosition(at);
+						if (!life.free(probe)) { corners.add(at); }
+						break;
+					}
+				}
+			}
+			probe.setPosition(before);
+		});
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 10) { return; }
+			for (Crossed body : site.bodies) {
+				Vec3d at = from.get(body);
+				if (at != null) {
+					if (tick - since.get(body) > 5 && tick % 5 == 0 && !body.getCampRole().steppingOut() && life.free(body)) {
+						from.remove(body);
+					} else if (tick - since.get(body) > 500) {
+						stuck.add(at.subtract(Vec3d.of(site.middle)) + " got to " + body.getPos().subtract(Vec3d.of(site.middle)));
+						from.remove(body);
+					}
+				} else if (next[0] < corners.size()) {
+					body.setHealth(body.getMaxHealth());
+					body.getCampRole().stop();
+					body.setVelocity(Vec3d.ZERO);
+					Vec3d corner = corners.get(next[0]++);
+					body.refreshPositionAndAngles(corner.x, corner.y, corner.z, 0.0F, 0.0F);
+					from.put(body, corner);
+					since.put(body, tick);
+				}
+			}
+			if (next[0] == corners.size() && from.isEmpty()) {
+				CrossedNomad.LOGGER.info("[Camp] walked out of {} corners in {} ticks, stuck {} {}", corners.size() - stuck.size(), tick, stuck.size(), stuck);
+				site.clear();
+				context.assertTrue(corners.size() > 20 && stuck.isEmpty(), stuck.size() + " of " + corners.size() + " " + stuck);
+				context.complete();
+			}
+		});
+	}
 }
