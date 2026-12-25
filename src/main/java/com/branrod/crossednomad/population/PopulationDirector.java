@@ -496,7 +496,7 @@ public final class PopulationDirector {
 			for (int attempt = 0; attempt < ARRIVAL_ATTEMPTS; attempt++) {
 				if (camp != null && camp.built()) {
 					BlockPos at = this.camps.arrivalSpot(camp);
-					if (at == null || !HiddenGround.unseen(this.world, at, minimum)) { continue; }
+					if (at == null || !walkedTo(member, at) || !HiddenGround.unseen(this.world, at, minimum)) { continue; }
 					Crossed body = embody(group, member, at);
 					if (body != null) {
 						this.camps.startInPlace(group, camp, body, minimum);
@@ -506,7 +506,7 @@ public final class PopulationDirector {
 				}
 				BlockPos spot = HiddenGround.at(this.world, (int) x + this.world.getRandom().nextBetween(-spread, spread),
 						(int) z + this.world.getRandom().nextBetween(-spread, spread));
-				if (spot != null && HiddenGround.unseen(this.world, spot, minimum) && (atHome || !HiddenGround.nearHome(this.world, spot))) {
+				if (spot != null && walkedTo(member, spot) && HiddenGround.unseen(this.world, spot, minimum) && (atHome || !HiddenGround.nearHome(this.world, spot))) {
 					if (embody(group, member, spot) != null) { came++; }
 					break;
 				}
@@ -514,6 +514,11 @@ public final class PopulationDirector {
 			if (came == 0) { break; }
 		}
 		return came;
+	}
+
+	/** The very spot counts, not the middle of the group: around that they spread out a good way. */
+	private boolean walkedTo(PopulationMember member, BlockPos spot) {
+		return member.couldHaveReached(spot.getX() + 0.5D, spot.getZ() + 0.5D, this.state.clock());
 	}
 
 	/** Creates the body of a member that is only a record right now. */

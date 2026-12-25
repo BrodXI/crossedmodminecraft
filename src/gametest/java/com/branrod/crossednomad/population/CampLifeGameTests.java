@@ -766,9 +766,11 @@ public final class CampLifeGameTests implements FabricGameTest {
 			if (back == null) { return; }
 			CrossedNomad.LOGGER.info("[Camp] gave up at {}, home {} ticks later at {}", gone[0], tick - gone[0], back.getPos().subtract(Vec3d.of(site.middle)));
 			boolean home = back.getPos().isInRange(Vec3d.of(site.middle), 16.0D);
+			double walked = Math.hypot(back.getX() - trap.getX(), back.getZ() - trap.getZ());
 			for (BlockPos pos : BlockPos.iterate(trap.add(-2, -1, -2), trap.add(2, 3, 2))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
 			watcher.leave();
 			site.clear();
+			context.assertTrue(walked <= 16.0D + 0.2D * (tick - gone[0]), walked + " blocks in " + (tick - gone[0]) + " ticks");
 			context.assertTrue(home && tick - gone[0] >= 120, "home again, and not sooner than on foot: " + (tick - gone[0]) + " " + back.getPos());
 			context.complete();
 		});
