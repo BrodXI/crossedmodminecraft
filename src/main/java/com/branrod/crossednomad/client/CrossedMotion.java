@@ -586,7 +586,7 @@ final class CrossedMotion {
 			v[SWAY] = 0.05F * sin(round);
 			v[DROP] = 0.5F * sin(2.0F * round);
 			// Whoever floats is held up so high that they would seem to run on the water: only drawn lower, chest deep.
-			v[RAISE] = -12.0F * this.sunk;
+			v[RAISE] = -14.0F * this.sunk;
 			foot(v, RIGHT_FOOT, 1.3F + 0.9F * sin(round), 2.6F + 1.6F * sin(round), 2.8F * sin(round + 0.25F) - 0.6F);
 			foot(v, LEFT_FOOT, 1.3F - 0.9F * sin(round), 2.6F - 1.6F * sin(round), -2.8F * sin(round + 0.25F) - 0.6F);
 			v[RIGHT_FOOT + 3] = v[LEFT_FOOT + 3] = 0.6F;
@@ -981,8 +981,8 @@ final class CrossedMotion {
 		float right = state.now[TIP_X];
 		float back = state.now[TIP_Z];
 		float angle = (float) Math.hypot(right, back);
-		if (angle < 0.001F) { return; }
 		matrices.translate(0.0F, state.now[RAISE] * size / 16.0F, 0.0F);
+		if (angle < 0.001F) { return; }
 		matrices.multiply(new Quaternionf().rotationAxis(angle, back / angle, 0.0F, -right / angle));
 	}
 
