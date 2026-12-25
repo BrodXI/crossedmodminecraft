@@ -268,6 +268,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 		int[] changes = {0};
 		int[] busy = {0};
 		int[] seated = {0};
+		Map<Crossed, Integer> shoved = new HashMap<>();
 		context.runAtEveryTick(() -> {
 			int began = 0;
 			for (Crossed body : site.bodies) {
@@ -283,7 +284,10 @@ public final class CampLifeGameTests implements FabricGameTest {
 				}
 				if (body.getCampPosture() == CampPosture.SEAT) {
 					seated[0]++;
-					context.assertTrue(Math.abs(body.getY() - site.middle.getY() - 0.5625D) < 0.06D, "whoever sits on a log sits on the log, not at " + body.getPos().subtract(Vec3d.of(site.middle)) + " place " + body.getCampRole().place());
+					// Somebody else may shove them. Then they have to be up again the next moment.
+					boolean onIt = Math.abs(body.getY() - site.middle.getY() - 0.5625D) < 0.06D;
+					shoved.put(body, onIt ? 0 : shoved.getOrDefault(body, 0) + 1);
+					context.assertTrue(onIt || shoved.get(body) <= 2, "whoever sits on a log sits on the log, not at " + body.getPos().subtract(Vec3d.of(site.middle)) + " place " + body.getCampRole().place());
 				}
 			}
 			if (context.getTick() % 100 == 0) {
@@ -390,26 +394,30 @@ public final class CampLifeGameTests implements FabricGameTest {
 			context.runAtTick(702, () -> {
 				for (Kept kept : before.values()) { site.world.spawnEntity(net.minecraft.entity.EntityType.getEntityFromNbt(kept.nbt(), site.world).orElseThrow()); }
 			});
+			// Before anybody can have thought of something new.
+			context.runAtTick(704, () -> {
+				int busy = 0;
+				for (Kept kept : before.values()) {
+					Crossed body = (Crossed) site.world.getEntity(kept.nbt().getUuid("UUID"));
+					context.assertTrue(body != null, "they are back");
+					if (kept.activity() == CampActivity.NONE || kept.nbt().getCompound("CampRole").getLong("Until") <= site.world.getTime()) { continue; }
+					busy++;
+					context.assertTrue(body.getCampActivity() == kept.activity() && body.getPos().isInRange(kept.at(), 0.3D),
+							kept.activity() + " at " + kept.at() + " became " + body.getCampActivity() + " at " + body.getPos() + " target " + body.getTarget() + " hurt " + body.hurtTime + " by " + body.getRecentDamageSource()
+									+ " velocity " + body.getVelocity() + " was moving " + kept.nbt().get("Motion") + " fire " + body.getFireTicks() + " jump " + body.isOnGround());
+				}
+				CrossedNomad.LOGGER.info("[Camp] after the reload {} are doing just what they did", busy);
+				context.assertTrue(busy >= 1, "somebody was busy");
+			});
 			context.runAtTick(740, () -> {
 				List<Crossed> there = site.world.getEntitiesByClass(Crossed.class, new Box(site.middle).expand(40.0D), Entity::isAlive);
-				int sat = 0;
-				int same = 0;
-				for (Crossed body : there) {
-					Kept kept = before.get(body.getUuid());
-					context.assertTrue(kept != null, "somebody new has turned up");
-					// Whose time was up meanwhile may well have gone on to something else.
-					if (kept.activity() == CampActivity.NONE || kept.nbt().getCompound("CampRole").getLong("Until") <= site.world.getTime()) { continue; }
-					sat++;
-					if (body.getCampActivity() == kept.activity() && body.getPos().isInRange(kept.at(), 0.3D)) { same++; }
-				}
-				CrossedNomad.LOGGER.info("[Camp] after the reload: {} of 8 there, {} of {} still doing the same", there.size(), same, sat);
+				context.assertTrue(there.stream().allMatch(body -> before.containsKey(body.getUuid())), "somebody new has turned up");
 				String fault = director.checkConsistency();
 				int people = restored.groups().stream().mapToInt(PopulationGroup::size).sum();
 				site.clear();
 				context.assertEquals(there.size(), 8, "nobody twice, nobody lost");
 				context.assertEquals(people, 8, "records");
 				context.assertTrue(fault == null, "" + fault);
-				context.assertTrue(sat >= 1 && same >= sat - 1 && same >= 1, same + " of " + sat);
 				context.complete();
 			});
 		});
@@ -491,7 +499,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 			if (context.getTick() <= 121 || !site.camp.built) { return; }
 			BlockPos middle = site.camp.middle();
 			boolean stands = CampSite.burning(site.world, middle, site.camp.facing);
-			int people = site.state.groups().stream().mapToInt(PopulationGroup::size).sum();
+			int people = site.crew.size();
 			String fault = site.director.checkConsistency();
 			CrossedNomad.LOGGER.info("[Camp] put up at {} facing {}, {} people", middle.subtract(site.middle).toShortString(), site.camp.facing, people);
 			site.clear();

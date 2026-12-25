@@ -20,7 +20,13 @@ Bands that live in one place now put up a raider camp there and live in it. Nobo
 
 ## The one exception to walking
 
-`CampRole.shuffle` does the last steps onto a seat or bed with `Entity.move`, collisions included, 3.2 blocks at most.
+`CampRole.shuffle` does the last steps onto a seat or bed with `Entity.move`, collisions included, 3.2 blocks at most. The same steps bring somebody out of a corner or out of the flames (`CampRole.stepOut`) when no path to the gate starts where they stand and they have no target.
+
+A fence surrounds the camp, so whoever leaves goes to the gate first (`CampLife.gate`). Stragglers walk after the others instead of straight to their leader (`catchUp`).
+
+## Stray arrows
+
+Crossed no longer take revenge on each other. A companion's arrow still hurts, but it used to start fights to the death during an alarm.
 
 ## Settings and commands
 
@@ -31,4 +37,4 @@ Bands that live in one place now put up a raider camp there and live in it. Nobo
 
 ## Tests
 
-`CampLifeGameTests` (building, places, a day, alarm, reload, scavenging, building out of sight, relighting the fire) and `CampEngineTest`.
+`CampLifeGameTests` (building, places, a day, alarm, reload, scavenging, building out of sight, relighting the fire, corners, flames, stray arrows) and `CampEngineTest`.

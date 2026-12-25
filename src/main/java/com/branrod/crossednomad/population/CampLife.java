@@ -272,9 +272,13 @@ final class CampLife {
 		return errand.activity + (errand.activity.moves() ? "" : errand.doing ? body.getCampRole().settled() ? "" : " settling" : " on the way " + (this.world.getTime() - errand.since));
 	}
 
+	/** How often in a row somebody has tried to get out of a corner. */
+	private final Map<UUID, Integer> tries = new HashMap<>();
+
 	void forget(Set<UUID> present) {
 		this.errands.keySet().retainAll(present);
 		this.last.keySet().retainAll(present);
+		this.tries.keySet().retainAll(present);
 	}
 
 	private Errand think(PopulationGroup group, Ground ground, List<Crossed> company, Crossed body, long now) {
@@ -573,15 +577,22 @@ final class CampLife {
 
 	/** Pushed into a corner, or left standing on a log: a few steps to where walking is possible again. */
 	private boolean stepOut(Crossed body) {
-		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && free(body)) { return false; }
-		BlockPos out = wayOut(body);
+		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && free(body)) {
+			this.tries.remove(body.getUuid());
+			return false;
+		}
+		// The way that looked open last time may not have been.
+		int tried = this.tries.merge(body.getUuid(), 1, Integer::sum) - 1;
+		BlockPos out = wayOut(body, tried);
 		if (out == null) { return false; }
 		body.getCampRole().stepOut(Vec3d.ofBottomCenter(out));
 		return true;
 	}
 
 	/** The nearest block, straight ahead over nothing higher than a step, that is no corner itself. */
-	BlockPos wayOut(Crossed body) {
+	BlockPos wayOut(Crossed body) { return wayOut(body, 0); }
+
+	private BlockPos wayOut(Crossed body, int skip) {
 		BlockPos at = body.getBlockPos();
 		Vec3d here = body.getPos();
 		List<BlockPos> ways = new ArrayList<>();
@@ -591,10 +602,11 @@ final class CampLife {
 					&& roomy(pos)) { ways.add(pos.toImmutable()); }
 		}
 		ways.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, here)));
+		List<BlockPos> open = new ArrayList<>();
 		for (BlockPos pos : ways) {
-			if (clear(body, here, Vec3d.ofBottomCenter(pos)) && !throughFire(here, Vec3d.ofBottomCenter(pos))) { return pos; }
+			if (clear(body, here, Vec3d.ofBottomCenter(pos)) && !throughFire(here, Vec3d.ofBottomCenter(pos))) { open.add(pos); }
 		}
-		return null;
+		return open.isEmpty() ? null : open.get(skip % open.size());
 	}
 
 	/** Open on at least three sides. */
