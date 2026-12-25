@@ -1,0 +1,81 @@
+# Raid destruction, food, world age, Named crews
+
+Four systems on top of the living population (`LIVING_POPULATION_2026-12-24.md`) and the camps (`CAMP_LIFE.md`). Every group, camp, party, memory and raid is still the same record as before; nothing runs beside them.
+
+## Raid destruction
+
+Code: `raid/RaidOperation` (rules, no world), `raid/RaidDestruction` (live), `raid/RaidFireBlock`.
+
+- **One operation per attack** holds the budget, the boundary, who is busy with what, and the fires. It is saved. A raid that pauses because nobody is near resumes with what is left. A village keeps its operation for three days, whoever attacks.
+- **What they go for:** fences, walls and bars, then doors, windows, lights, furnishings, crops, and last planks, wooden stairs and slabs. Distance counts too, and they avoid crowding.
+- **What they never touch:** ground, stone, trees, anything with a block entity (chests, furnaces, beds), blocks next to those, anything `CrossedWorldModificationPolicy` protects, anything outside the boundary.
+- **How:** they walk there through `CrossedTraversalGoal`, swing, crack the block and break it. Broken parts drop, except crops, which feed the group. At most 60% wreck at once, the others keep hunting.
+- **Budget:** (12 + 2.5 per raider) x temper, at most 56. Three quarters are for wrecking, walls at most 35%. The rest is kept for breaking through to somebody. Breaking through inside the boundary counts; outside it the older rules apply.
+- **Fire:** 30% of average raids bring any. `raid_fire` eats only what is on the list above, inside the boundary, at most 12 blocks, and dies within about a minute, in rain, or without `doFireTick` or `mobGriefing`. It never becomes vanilla fire. It does hurt whoever stands in it, raiders included.
+- **Raids nobody is near to see destroy nothing.**
+
+## Food and supplies
+
+Code: `population/GroupEconomy`.
+
+- The land is divided into 128-block patches that hold food and supplies and slowly grow back. Everything a group eats was taken from a patch, plundered or brought along. `checkConsistency` compares the books with the stores.
+- Without a camp they live off the ground they are on. With a camp, parties walk out, take what is there, and only what they bring home counts. A party that dies loses its load. Poor patches are remembered and avoided.
+- Shortage sends parties out sooner, then makes bands move on, split up and finally starve. Plenty lets them take in others and grow. A camp without supplies falls apart.
+- Hunger adds at most 0.08 to a leader's resolve to attack a base they **already remember**. It never tells anybody where one is.
+- Records only: a body in front of a player does not starve or vanish.
+
+## World age
+
+Code: `population/WorldProgression`.
+
+- Until day 10 nearly everybody is Scattered, in many small bands. From there to day 80 the shares move smoothly to those of a mature world, about 54 / 42 / 3.5 / 0.5%.
+- Most of it happens by hardening: those who have eaten and survived long enough move up one tier, slowly and up to a share. Nobody is added. Land first visited later is settled according to the age of the world.
+- Worlds from before this update count from their own age, so an old world is a mature one. `worldAgeOffsetDays` moves that.
+
+## Named crews
+
+Code: `population/NamedCrew`, `population/CrewChronicle`.
+
+- Crews are no longer placed. A seasoned Hunter with a fed band behind them founds one, about 3.5 in 100 days if a band is fit to, never more than 4, never more than 3 at once, none before day 12.
+- A crew keeps its name, one of several temperaments (ruthless, patient, greedy, restless, fond of fire ...), everybody who rode or died with it, its leaders, grudges and trails.
+- It takes in at most one band every two days, up to 18 people. A beaten crew leaves its survivors alone for eight days or more. The next in line takes over from a dead leader; with nobody left it is gone for good and its name is not used again.
+- **Trails** come from memories of members, told sightings and bodies found where a player killed. They age. A crew looks at the old place, gives up after three empty visits, and needs new evidence to begin again. No code asks where a player is.
+
+## Settings
+
+`config/crossed_nomad.json`, sections `raidDestruction`, `economy`, `progression`, `namedCrews`. Each system has its own switch: `destructionEnabled`, `economyEnabled`, `progressionEnabled`, `rareCrewsEnabled`. Defaults are the numbers above; all fields are described in `CrossedNomadConfig`.
+
+## Commands
+
+`/crossednomad population` (tiers, age, food), `/crossednomad camp info` (food and supplies), `/crossednomad crew list`, `/crossednomad raid status` (damage, fires).
+
+## Simulated: 100 days, 16 matched seeds
+
+Accelerated runs of the shipped engine with a modelled survivor. No chunks, blocks or entities. Averages per world, survivor of ordinary habits unless noted.
+
+| | Before | Economy | Age | Crews | All four |
+|---|---|---|---|---|---|
+| Population day 0 / 10 / 50 / 100 | 723 / 1097 / 1140 / 1156 | 723 / 1086 / 1128 / 1128 | 641 / 956 / 1074 / 1124 | 713 / 1102 / 1139 / 1149 | 641 / 981 / 1064 / 1116 |
+| Tier 3 on day 10 / 50 / 100, % | 3.1 / 3.1 / 3.1 | 3.2 / 3.2 / 3.3 | 0 / 2.2 / 3.6 | 2.7 / 2.6 / 2.5 | 0 / 2.2 / 3.6 |
+| Tier 4 on day 10 / 50 / 100, % | .83 / .84 / .83 | .78 / .79 / .85 | .02 / .02 / .06 | 0 / .22 / .38 | 0 / .08 / .44 |
+| Groups of 10 or more, day 10 / 100 | 30 / 40 | 33 / 39 | 13 / 36 | 31 / 39 | 17 / 37 |
+| Encounters a day, day 100 | 0.74 | 0.79 | 0.79 | 0.88 | 0.76 |
+| Raids launched | 0.50 | 0.63 | 0.44 | 0.13 | 0.44 |
+| Expeditions sent / worthwhile / lost | 1902 / all / 0.4 | 2510 / 49% / 0.6 | 554 / all / 0.3 | 1790 / all / 0.8 | 713 / 49% / 0.5 |
+| Starved / split / moved from hunger | - | 21 / 45 / 429 | - | - | 16 / 23 / 242 |
+| Crews founded / recruits / dead | placed: 2.3 alive on day 100 | same | 0.2 alive | 2.8 / 12 / 1.8 | 1.6 / 8.7 / 0.9 |
+
+All four with other habits: exposed 1.50 raids (at most 9 in one world, 4.6 bases found), aggressive none, 1.4 crews each. Food books balanced in every run (`checkConsistency`).
+
+- Raid numbers are small counts: differences below about 0.3 per world mean nothing with 16 seeds.
+- Lost and regained trails are rare in 100 days (0.06 to 0.38 lost, 0 to 0.06 regained). `EcosystemTest` checks both directly.
+- Tier 2 rises from 7% on day 10 to 29% on day 50 and 42% on day 80 and later.
+- With all four switches off the results equal those of the version before, number for number (3 seeds, 60 days, all six habits).
+- Raids seen by nobody destroy nothing, so damage is not part of these runs. `RaidOperationTest` plays 1000 seeded attacks on modelled houses: no target twice, nothing outside the boundary, no budget exceeded.
+
+```
+java -cp <test classpath> com.branrod.crossednomad.population.EcosystemSimulation <before|economy|progression|crews|all> 16 100 <ordinary|exposed|aggressive|...> [economy.landFood=20 ...]
+java -cp <test classpath> com.branrod.crossednomad.population.SurvivalSimulation 3 60 [legacy]
+```
+
+@@LIVE@@

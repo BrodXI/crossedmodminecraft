@@ -1330,7 +1330,9 @@ public final class PopulationDirector {
 					return (camp.siege ? "Camp before an attack" : "Camp") + " at " + (int) camp.x + ", " + (int) camp.z + " | "
 							+ (int) Math.sqrt(camp.distanceSquared(player.getX(), player.getZ())) + " blocks | "
 							+ (camp.abandoned || owner == null ? "deserted" : (owner.size() - late(owner, camp)) + " at home, " + (late(owner, camp) > 0 ? late(owner, camp) + " on their way back, " : "") + this.engine.away(owner) + " out scavenging, "
-									+ camp.mood.name().toLowerCase(java.util.Locale.ROOT)) + (camp.built ? "" : " | not put up yet");
+									+ camp.mood.name().toLowerCase(java.util.Locale.ROOT)
+									+ (this.engine.economy().enabled() ? String.format(java.util.Locale.ROOT, ", food for %.1f days, supplies %.1f", this.engine.economy().daysLeft(owner, camp), camp.supplies) : ""))
+							+ (camp.built ? "" : " | not put up yet");
 				}).toList();
 	}
 

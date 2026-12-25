@@ -570,7 +570,7 @@ public final class PopulationEngine {
 		double chance;
 		if (stronger.crew || stronger.intelligent()) {
 			boolean recruiting = stronger.objective == GroupObjective.RECRUIT;
-			chance = combined > (stronger.crewId != null || stronger.crew ? this.chronicle.maxSize() - outside(stronger) : 24) ? 0.0D : recruiting ? 0.75D : 0.03D;
+			chance = combined > room(stronger) ? 0.0D : recruiting ? 0.75D : 0.03D;
 		} else {
 			chance = combined <= 4 ? 0.06D : combined <= 9 ? 0.03D : combined <= 20 ? 0.008D : combined <= MAX_GROUP ? 0.004D : 0.0D;
 		}
@@ -916,7 +916,7 @@ public final class PopulationEngine {
 		for (PopulationGroup other : this.state.groups.values()) {
 			if (other == group || other.crew || other.homeVillage != null || other.raidId != null || other.parent != null
 					|| rank(other) >= rank(group) || other.crewId != null
-					|| other.size() + group.size() + (group.crewId != null ? outside(other) : 0) > (group.crewId != null || group.crew ? this.chronicle.maxSize() - outside(group) : 24)) { continue; }
+					|| other.size() + group.size() + (group.crewId != null ? outside(other) : 0) > room(group)) { continue; }
 			double distance = other.distanceSquared(group.x, group.z);
 			if (distance < nearest) {
 				nearest = distance;
@@ -1471,6 +1471,11 @@ public final class PopulationEngine {
 	public boolean athome(PopulationGroup group, PopulationCamp camp) {
 		return camp != null && group.raidId == null && camp.distanceSquared(group.x, group.z) <= AT_CAMP * AT_CAMP
 				&& (group.objective.idle() || group.objective == GroupObjective.CAMP || group.objective == GroupObjective.HAUL);
+	}
+
+	/** How many a band that takes in others may number. A crew counts those who are out as well. */
+	private int room(PopulationGroup group) {
+		return group.crewId != null ? this.chronicle.maxSize() - outside(group) : group.crew ? this.chronicle.maxSize() : 24;
 	}
 
 	/** Everybody of theirs who is elsewhere, whatever for. */
