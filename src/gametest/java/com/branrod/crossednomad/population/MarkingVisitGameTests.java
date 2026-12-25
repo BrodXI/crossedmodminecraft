@@ -40,12 +40,15 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 	private static final int HALF = 18;
 
 	/** A plank hut on a stone deck high above the other tests, so that nothing else is in reach. */
+	/** Every test has its own people. The same ids again would clash with a body an earlier test has not let go of. */
+	private static final java.util.concurrent.atomic.AtomicLong SEEDS = new java.util.concurrent.atomic.AtomicLong(5L);
+
 	private static final class Site {
 		final ServerWorld world;
 		final BlockPos centre;
 		final PopulationState state = new PopulationState();
 		final CrossedNomadConfig config = CrossedNomadConfig.createDefault();
-		final SplittableRandom random = new SplittableRandom(5L);
+		final SplittableRandom random = new SplittableRandom(SEEDS.getAndIncrement());
 		PopulationDirector director;
 		PopulationGroup crew;
 

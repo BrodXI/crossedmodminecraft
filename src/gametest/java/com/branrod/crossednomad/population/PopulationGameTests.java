@@ -38,13 +38,16 @@ import net.minecraft.world.GameMode;
 
 /** The boundary between records and bodies, and real village layouts, inside a running server. */
 public final class PopulationGameTests implements FabricGameTest {
+	/** Every test has its own people. The same ids again would clash with a body an earlier test has not let go of. */
+	private static final java.util.concurrent.atomic.AtomicLong SEEDS = new java.util.concurrent.atomic.AtomicLong(77L);
+
 	private record Fixture(PopulationDirector director, PopulationState state, PopulationGroup group) {
 	}
 
 	private static Fixture fixture(TestContext context, CrossedArchetype tier, int size) {
 		for (BlockPos floor : BlockPos.iterate(new BlockPos(0, 1, 0), new BlockPos(7, 1, 7))) { context.setBlockState(floor, Blocks.STONE); }
 		BlockPos centre = context.getAbsolutePos(new BlockPos(4, 2, 4));
-		SplittableRandom random = new SplittableRandom(77L);
+		SplittableRandom random = new SplittableRandom(SEEDS.getAndIncrement());
 		PopulationState state = new PopulationState();
 		PopulationGroup group = new PopulationGroup(PopulationSeeder.uuid(random), centre.getX(), centre.getZ(), 0L);
 		for (int i = 0; i < size; i++) { PopulationSeeder.add(group, tier, random); }

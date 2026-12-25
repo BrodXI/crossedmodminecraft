@@ -4,7 +4,7 @@
 
 The user confirmed the takeover and asked that heat and attacks depend on how many the Crossed lose, meaning angrier, not frightened. Rules, numbers and simulation: "Heat and the takeover" in `docs/BASE_MARKINGS.md`.
 
-- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run on the same commit: 51720194526, result in PR #2.
+- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run (51720194526) 663/664: that test passed, `aHunterWhoComesUponAHomeWatchesAndLeaves` failed because every fixture used one fixed seed and so the same ids, and an earlier body was still loaded ("UUID of added entity already exists"). Test mistake, fixed with a seed per test; no mod code changed. Results of the full run after that: PR #2.
 - **New tests:** `PopulationHeatTest` (9) and `onlyThoseAPlayerKilledAreHeldAgainstThem`.
 - **Seen on the way:** a crew that failed twice used to forget a base for good, and a crew's rest outlasted its memory of the base, so a bare "after two raids" rule would hardly ever have applied.
 - **Live test:** request `grudge-1` in PR #2.
