@@ -712,7 +712,8 @@ public final class PopulationDirector {
 		Homecoming homecoming = this.homecomings.computeIfAbsent(party.id(), ignored -> new Homecoming(this.ticks));
 		List<Crossed> inside = new ArrayList<>();
 		for (Crossed body : here) {
-			if (this.camps.inside(camp, body)) { homecoming.in.add(body.getUuid()); }
+			// Whoever strolls out again before the others are in has to come in again.
+			if (this.camps.inside(camp, body)) { homecoming.in.add(body.getUuid()); } else if (outside(camp, body)) { homecoming.in.remove(body.getUuid()); }
 			if (homecoming.in.contains(body.getUuid())) {
 				this.stragglers.remove(body.getUuid());
 				inside.add(body);
@@ -744,11 +745,16 @@ public final class PopulationDirector {
 		boolean bodies = false;
 		boolean all = true;
 		for (PopulationMember member : party.members()) {
-			if (!this.bodies.containsKey(member.id())) { continue; }
+			Crossed body = this.bodies.get(member.id());
+			if (body == null) { continue; }
 			bodies = true;
-			all &= homecoming != null && homecoming.in.contains(member.id());
+			all &= homecoming != null && homecoming.in.contains(member.id()) && !outside(camp, body);
 		}
 		return !bodies || all || homecoming != null && this.ticks - homecoming.since > HOMECOMING_TICKS;
+	}
+
+	private static boolean outside(PopulationCamp camp, Crossed body) {
+		return camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) > 9.0D * 9.0D;
 	}
 
 	/** Who of a party has already walked into the camp. */

@@ -527,6 +527,10 @@ public final class CampLifeGameTests implements FabricGameTest {
 			}
 			if (stage[0] == 1 && site.state.group(party[0].id()) == null) {
 				stage[0] = 2;
+				for (Crossed body : gone) {
+					double out = Math.hypot(body.getX() - site.middle.getX() - 0.5D, body.getZ() - site.middle.getZ() - 0.5D);
+					context.assertTrue(out < 9.5D, "nobody is counted as home who has gone out again, " + out + " from the middle");
+				}
 				context.assertTrue(cameIn.containsAll(gone), "nobody is counted as home before they are in the camp, " + cameIn.size() + " of " + gone.size() + " were");
 				CrossedNomad.LOGGER.info("[Camp] tick {}: back home, {} there, {} to put away", tick, site.crew.size(), site.camp.hauls);
 				context.assertEquals(site.crew.size(), 9, "all nine are together again");
