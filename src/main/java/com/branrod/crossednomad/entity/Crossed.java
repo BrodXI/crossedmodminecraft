@@ -804,6 +804,10 @@ import net.minecraft.util.math.MathHelper;
 		super.move(movementType, movement);
 	}
 
+	/** Whoever sits or lies there stays where they are. Those who come past give way. */
+	@Override
+	public boolean isPushable() { return !(busyInCamp() && getCampPosture() != CampPosture.STAND) && super.isPushable(); }
+
 	@Override
 	public void pushAwayFrom(Entity entity) {
 		if (entity instanceof Crossed other) {

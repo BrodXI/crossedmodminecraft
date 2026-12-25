@@ -697,4 +697,78 @@ public final class CampLifeGameTests implements FabricGameTest {
 			}
 		});
 	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_seats", tickLimit = 400, required = true)
+	public void nobodyIsShovedOffTheirSeat(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(4, true);
+		PopulationDirector.detach(site.director);
+		Crossed sitter = site.bodies.get(0);
+		Vec3d seat = Vec3d.ofBottomCenter(site.middle.add(0, 0, 9));
+		context.runAtTick(5, () -> {
+			for (Crossed body : site.bodies) { body.getCampRole().setResident(true); }
+			sitter.refreshPositionAndAngles(seat.x, seat.y, seat.z, 0.0F, 0.0F);
+			sitter.getCampRole().begin(CampActivity.SIT, CampPosture.GROUND, seat, 0.0F, null, seat, Long.MAX_VALUE);
+		});
+		double[] moved = {0.0D};
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 10) { return; }
+			if (tick == 300) {
+				site.clear();
+				context.assertTrue(moved[0] > 0.5D, "the others do get out of the way, " + moved[0]);
+				context.complete();
+				return;
+			}
+			context.assertTrue(sitter.getCampActivity() == CampActivity.SIT && sitter.getPos().isInRange(seat, 0.1D),
+					"stays seated, not " + sitter.getCampActivity() + " at " + sitter.getPos().subtract(seat));
+			for (int i = 1; i < 4; i++) {
+				Crossed other = site.bodies.get(i);
+				moved[0] = Math.max(moved[0], other.getPos().distanceTo(seat));
+				// Everybody wants past here, again and again.
+				if (tick % 40 == i * 5) { other.refreshPositionAndAngles(seat.x + 0.2D, seat.y, seat.z - 0.1D * i, 0.0F, 0.0F); }
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_straggler", tickLimit = 3200, required = true)
+	public void whoeverCannotGetHomeFindsAnotherWayInTheirOwnTime(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(4, true);
+		// Behind the camp, looking elsewhere.
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(-60, 10, 0)), GameMode.CREATIVE);
+		BlockPos trap = site.middle.add(40, 0, 0);
+		Crossed lost = site.bodies.stream().filter(body -> !body.getUuid().equals(site.crew.leaderId())).findFirst().orElseThrow();
+		UUID id = lost.getUuid();
+		long[] gone = {-1L};
+		context.runAtTick(5, () -> {
+			for (BlockPos pos : BlockPos.iterate(trap.add(-2, -1, -2), trap.add(2, 3, 2))) {
+				boolean inside = Math.abs(pos.getX() - trap.getX()) < 2 && Math.abs(pos.getZ() - trap.getZ()) < 2 && pos.getY() >= trap.getY() && pos.getY() < trap.getY() + 3;
+				site.world.setBlockState(pos, (inside ? Blocks.AIR : Blocks.BEDROCK).getDefaultState(), 18);
+			}
+			lost.refreshPositionAndAngles(trap, 0.0F, 0.0F);
+		});
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 30) { return; }
+			if (gone[0] < 0L) {
+				if (tick == 60) {
+					context.assertTrue(site.director.campLines(watcher.player(), 1).get(0).contains("3 at home, 1 on their way back"), "" + site.director.campLines(watcher.player(), 1));
+				}
+				if (!site.crew.member(id).physical()) { gone[0] = tick; }
+				context.assertTrue(tick < 1600, "gives up on that way after a while");
+				return;
+			}
+			if (!site.crew.member(id).physical()) { return; }
+			Entity back = site.world.getEntity(id);
+			if (back == null) { return; }
+			CrossedNomad.LOGGER.info("[Camp] gave up at {}, home {} ticks later at {}", gone[0], tick - gone[0], back.getPos().subtract(Vec3d.of(site.middle)));
+			boolean home = back.getPos().isInRange(Vec3d.of(site.middle), 16.0D);
+			for (BlockPos pos : BlockPos.iterate(trap.add(-2, -1, -2), trap.add(2, 3, 2))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+			watcher.leave();
+			site.clear();
+			context.assertTrue(home && tick - gone[0] >= 120, "home again, and not sooner than on foot: " + (tick - gone[0]) + " " + back.getPos());
+			context.complete();
+		});
+	}
 }

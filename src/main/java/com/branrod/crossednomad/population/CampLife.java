@@ -37,6 +37,7 @@ import net.minecraft.sound.SoundEvent;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
@@ -574,18 +575,34 @@ final class CampLife {
 	BlockPos gate(Crossed body) {
 		for (PopulationCamp camp : this.state.camps) {
 			if (!camp.built || camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) >= 9.0D * 9.0D || Math.abs(body.getY() - camp.y) > 4.0D) { continue; }
-			BlockPos middle = camp.middle();
-			Ground around = new Ground(camp, Vec3d.of(middle), camp.facing, true, CampSpots.INSIDE);
-			for (double out : new double[] {12.0D, 11.0D, 10.0D}) {
-				for (double side : new double[] {0.0D, 1.5D, -1.5D}) {
-					Vec3d at = CampLayout.turn(side, 0.0D, out, camp.facing);
-					BlockPos front = ground(around, middle.getX() + at.x, middle.getZ() + at.z);
-					if (front != null) { return front; }
-				}
+			BlockPos front = front(camp);
+			if (front != null) { return front; }
+		}
+		return null;
+	}
+
+	/** Whoever is on their way to a camp that stands goes to its gate: in the middle there is a fire. */
+	BlockPos front(double x, double z) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(x, z) < 4.0D * 4.0D) { return front(camp); }
+		}
+		return null;
+	}
+
+	private BlockPos front(PopulationCamp camp) {
+		BlockPos middle = camp.middle();
+		if (!this.world.isChunkLoaded(ChunkPos.toLong(middle))) { return null; }
+		Ground around = new Ground(camp, Vec3d.of(middle), camp.facing, true, CampSpots.INSIDE);
+		for (double out : new double[] {12.0D, 11.0D, 10.0D}) {
+			for (double side : new double[] {0.0D, 1.5D, -1.5D}) {
+				Vec3d at = CampLayout.turn(side, 0.0D, out, camp.facing);
+				BlockPos front = ground(around, middle.getX() + at.x, middle.getZ() + at.z);
+				if (front != null) { return front; }
 			}
 		}
 		return null;
 	}
+
 
 	private boolean besideCamp(Crossed body) {
 		for (PopulationCamp camp : this.state.camps) {
@@ -618,7 +635,7 @@ final class CampLife {
 		List<BlockPos> ways = new ArrayList<>();
 		for (BlockPos pos : BlockPos.iterate(at.add(-3, -1, -3), at.add(3, 0, 3))) {
 			double far = Math.sqrt(apart(pos, here));
-			if (far > 0.4D && far <= CampRole.SHUFFLE && Math.abs(pos.getY() - here.y) < 0.7D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
+			if (far > 0.4D && far <= CampRole.SHUFFLE && pos.getY() - here.y < 0.7D && here.y - pos.getY() < 1.1D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
 					&& (roomy(pos) || outside.contains(pos))) { ways.add(pos.toImmutable()); }
 		}
 		ways.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, here)));
@@ -715,7 +732,7 @@ final class CampLife {
 				if (up > 0.57D) { return false; }
 				y += up;
 			}
-			while (y > from.y - 1.0D && room(body, next.x, y - 0.0625D, next.z)) { y -= 0.0625D; }
+			while (y > from.y - 1.1D && room(body, next.x, y - 0.0625D, next.z)) { y -= 0.0625D; }
 		}
 		return Math.abs(y - to.y) < 0.3D;
 	}

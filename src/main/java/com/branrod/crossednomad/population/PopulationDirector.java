@@ -92,6 +92,7 @@ public final class PopulationDirector {
 	private final List<Crossed> strangers = new ArrayList<>();
 	private final Map<UUID, Integer> missing = new HashMap<>();
 	private final Map<UUID, Travel> travels = new HashMap<>();
+	private final Map<UUID, Straggler> stragglers = new HashMap<>();
 	private final Map<UUID, Long> nextEntry = new HashMap<>();
 	private final Map<UUID, Integer> failedEntries = new HashMap<>();
 	private final Map<UUID, Long> lastFight = new HashMap<>();
@@ -99,7 +100,15 @@ public final class PopulationDirector {
 	private final Sneaking sneaking;
 
 	/** Where a physical group is walking next. */
+	private static final class Straggler {
+		double closest = Double.MAX_VALUE;
+		long since;
+		int blocked;
+	}
+
 	private static final class Travel {
+		net.minecraft.util.math.Vec3d at;
+		long standing;
 		BlockPos waypoint;
 		double goalX;
 		double goalZ;
@@ -269,6 +278,7 @@ public final class PopulationDirector {
 			this.failedEntries.keySet().removeIf(id -> this.state.group(id) == null);
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
 			this.camps.forget(this.bodies.keySet());
+			this.stragglers.keySet().retainAll(this.bodies.keySet());
 		}
 		this.markings.settle();
 		this.camps.raise(this, this.ticks);
@@ -477,7 +487,8 @@ public final class PopulationDirector {
 		List<PopulationMember> waiting = new ArrayList<>();
 		PopulationMember leader = group.leader();
 		for (PopulationMember member : group.members()) {
-			if (!member.physical()) { waiting.add(member); }
+			// The body went out of sight somewhere. Nobody turns up elsewhere sooner than they could have walked there.
+			if (!member.physical() && member.couldHaveReached(x, z, this.state.clock())) { waiting.add(member); }
 		}
 		waiting.sort(Comparator.comparing(member -> member != leader));
 		for (PopulationMember member : waiting) {
@@ -666,7 +677,12 @@ public final class PopulationDirector {
 			for (Crossed body : here) {
 				double dx = body.getX() - x;
 				double dz = body.getZ() - z;
-				if (dx * dx + dz * dz <= 28.0D * 28.0D) { there.add(body); } else { catchUp(body, x, z); }
+				if (dx * dx + dz * dz <= 28.0D * 28.0D) {
+					this.stragglers.remove(body.getUuid());
+					there.add(body);
+				} else {
+					catchUp(group, body, x, z);
+				}
 			}
 			if (there.isEmpty()) { return true; }
 			if (rummaging) { this.camps.pokeAround(group, lead, there, this.ticks); } else { this.camps.live(group, camp, there, this.ticks); }
@@ -676,16 +692,38 @@ public final class PopulationDirector {
 		return false;
 	}
 
-	/** The others are there already. Whoever fell behind walks after them, stretch by stretch. */
-	private void catchUp(Crossed body, double x, double z) {
+	/**
+	 * The others are there already. Whoever fell behind walks after them, stretch by stretch, tries another way when they
+	 * get no closer, and in the end finds it out of sight, which takes them as long as the walk would.
+	 */
+	private void catchUp(PopulationGroup group, Crossed body, double x, double z) {
 		if (!this.camps.onTheirWay(body)) { return; }
+		Straggler way = this.stragglers.computeIfAbsent(body.getUuid(), ignored -> new Straggler());
+		double left = Math.hypot(x - body.getX(), z - body.getZ());
+		boolean blocked = false;
+		if (left < way.closest - 4.0D || body.getTarget() != null) {
+			way.closest = left;
+			way.since = this.ticks;
+			way.blocked = 0;
+		} else if (this.ticks - way.since > 200L) {
+			way.since = this.ticks;
+			way.blocked++;
+			blocked = true;
+		}
+		if (way.blocked >= 4 && this.terrain.nearestSurvivorSquared(body.getX(), body.getZ()) > STRAGGLER_RANGE * STRAGGLER_RANGE
+				&& HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) {
+			this.stragglers.remove(body.getUuid());
+			fold(group.member(body.getUuid()), body);
+			return;
+		}
 		BlockPos next = this.camps.gate(body);
 		BlockPos now = body.getRoamDestination();
-		if (next == null && (now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L)) {
-			next = nextWaypoint(body, x, z, 0);
+		if (next == null && (blocked || now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L)) {
+			next = nextWaypoint(body, x, z, way.blocked);
 		}
 		if (next != null && !next.equals(now)) { body.setRoamDestination(next, 1.0D); }
 	}
+
 
 	String campBusiness(Crossed body) { return this.camps.describe(body); }
 
@@ -798,6 +836,13 @@ public final class PopulationDirector {
 		long tried = this.ticks - travel.since;
 		boolean stuck = travel.waypoint != null && !reached && distance > travel.startDistance - 4.0D
 				&& (tried > 240L || tried > 100L && lead.getTarget() == null && lead.getNavigation().isIdle());
+		if (travel.at == null || !travel.at.isInRange(lead.getPos(), 1.0D)) {
+			travel.at = lead.getPos();
+			travel.standing = this.ticks;
+		}
+		// Out for something to eat, nobody stands before an obstacle for long.
+		if ((group.objective() == GroupObjective.SCAVENGE || group.objective() == GroupObjective.HAUL) && lead.getTarget() == null
+				&& travel.waypoint != null && !reached && tried > 60L && this.ticks - travel.standing > 60L) { stuck = true; }
 		if (stuck && !(lead.getTarget() instanceof ServerPlayerEntity)) { travel.blocked++; }
 		if (stuck && travel.blocked >= 3 && goRound(group, here)) { return; }
 		if (stuck && lead.getTarget() == null && travel.blocked >= 6) {
@@ -868,6 +913,11 @@ public final class PopulationDirector {
 	}
 
 	private BlockPos nextWaypoint(Crossed lead, double goalX, double goalZ, int blocked) {
+		BlockPos front = this.camps.front(goalX, goalZ);
+		if (front != null) {
+			goalX = front.getX() + 0.5D;
+			goalZ = front.getZ() + 0.5D;
+		}
 		double heading = Math.atan2(goalZ - lead.getZ(), goalX - lead.getX());
 		double left = Math.hypot(goalX - lead.getX(), goalZ - lead.getZ());
 		// Blocked ahead: try ever wider detours on alternating sides.
@@ -1118,6 +1168,17 @@ public final class PopulationDirector {
 		return middle;
 	}
 
+	/** Those who belong there, but whose body is still somewhere else. */
+	private int late(PopulationGroup owner, PopulationCamp camp) {
+		if (!this.engine.athome(owner, camp)) { return 0; }
+		int late = 0;
+		for (PopulationMember member : owner.members()) {
+			Crossed body = this.bodies.get(member.id());
+			if (body == null ? !member.couldHaveReached(camp.x, camp.z, this.state.clock()) : camp.distanceSquared(body.getX(), body.getZ()) > 28.0D * 28.0D) { late++; }
+		}
+		return late;
+	}
+
 	/** The nearest camps, who lives there and what is going on. */
 	public List<String> campLines(ServerPlayerEntity player, int limit) {
 		return this.state.camps().stream()
@@ -1127,7 +1188,7 @@ public final class PopulationDirector {
 					PopulationGroup owner = this.state.group(camp.owner);
 					return (camp.siege ? "Camp before an attack" : "Camp") + " at " + (int) camp.x + ", " + (int) camp.z + " | "
 							+ (int) Math.sqrt(camp.distanceSquared(player.getX(), player.getZ())) + " blocks | "
-							+ (camp.abandoned || owner == null ? "deserted" : owner.size() + " at home, " + this.engine.away(owner) + " out scavenging, "
+							+ (camp.abandoned || owner == null ? "deserted" : (owner.size() - late(owner, camp)) + " at home, " + (late(owner, camp) > 0 ? late(owner, camp) + " on their way back, " : "") + this.engine.away(owner) + " out scavenging, "
 									+ camp.mood.name().toLowerCase(java.util.Locale.ROOT)) + (camp.built ? "" : " | not put up yet");
 				}).toList();
 	}
