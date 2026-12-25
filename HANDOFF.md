@@ -1,5 +1,18 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - SNEAKING PASSED LIVE TESTS BY DOT, NOT INSTALLED
+
+Dot tests in a real client through draft PR #2; rules in `docs/DOT_BRIDGE.md`. Do not push this branch into `merge/parkour-swimming` while the bridge is in use: GitHub would mark the PR as merged and close it.
+
+- **Tested commit `25ba64f`:** GameTests 663/663, build and JUnit passed (Actions 51710304367, 51710311927).
+- **Round 1, `3e335bd`, 5 of 6 criteria:** 9 of 10 Hunters watched and left in a forest and 9 of 10 on plains, natural terrain, seed 642031. A watcher shot from 41 blocks stayed. Fixed in `e3b1cbf`.
+- **Round 2, `e3b1cbf`, 3 of 6:** 4 of 5 shot Hunters left; two trials ended in REST beside the house and went back to watching. Fixed in `25ba64f`: land without a population region is now peopled at the next step instead of the next 1200-tick pass.
+- **Round 3, `25ba64f`, 3 of 3:** six trials in fresh worlds, all REPORT, none watched again.
+- **Why the regions were missing is inferred.** Dot prepared the site as a spectator, close to the spawn point. Spectators are not counted as survivors, so the first pass probably found nobody. A teleport into new land has the same effect.
+- **Known, not changed:** a Hunter that reports may first walk past the house if its camp lies beyond it.
+- **Not checked:** multiplayer, Sodium, shaders, and how it feels to the user.
+- **Install:** not installed. JAR SHA-256 `85042cb7182598a4fdd7685f5083b067eca268a796f70953445c0a6317ec24e1`, built in the cloud from `25ba64f`; Dot's own build of that commit has another hash.
+
 ## 2026-12-24 - SILENT DISCOVERY AND SNEAKING, NOT INSTALLED
 
 Groups led by a Hunter or Named that come upon a survivor at home now usually watch and slip away instead of attacking, and visitors crouch and keep to cover. Rules, settings and the raid table: `docs/BASE_MARKINGS.md`, "Staying unseen".
