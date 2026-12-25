@@ -15,6 +15,10 @@ Bands that live in one place now put up a raider camp there and live in it. Nobo
 - `CampLife` finds a free, reachable spot, walks them there through `setRoamDestination`, and hands over to `CampRole`, which holds the pose. Poses are blended on the client by `CampPoser`.
 - Nobody stands guard like a soldier. They slouch, stare, pace and listen.
 - Parties of usually two to four, sometimes nearly everybody, go scavenging, poke about out there, walk home and put what they found into a crate. A party is an ordinary group with a `parent`.
+- On the way a party only walks stretches it has found a path for. If the one in front is trapped, another leads; if a place cannot be reached, they try elsewhere or go home.
+- Whoever comes home walks to the gate and in through it. The party counts as home, and its find as brought, once everybody with a body is inside, or two minutes after they got near.
+- Whoever falls behind walks after the others, one detour at a time, and `/crossednomad camp info` lists them as on their way back. Out of sight they may finish the way as a record, which takes as long as walking.
+- Nobody who sits, squats or lies can be shoved off their place.
 - A target, a hit or a noise ends an activity at once. They get up first, fight, and go back to camp life some time after it is over.
 - Activity and place are saved with each body, camps and parties with the population.
 

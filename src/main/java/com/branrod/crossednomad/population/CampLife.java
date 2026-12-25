@@ -37,6 +37,7 @@ import net.minecraft.sound.SoundEvent;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
@@ -48,6 +49,8 @@ import net.minecraft.world.Heightmap;
  * while, think of something else. It only ever says where to be; the ordinary traversal goal does the walking.
  */
 final class CampLife {
+	/** So near the middle, everybody has the fence behind them. */
+	private static final double IN = 7.5D;
 	private static final double RADIUS = 30.0D;
 	private static final double CLOSE = 0.81D;
 	private static final int WALK_LIMIT = 500;
@@ -363,7 +366,7 @@ final class CampLife {
 		for (Crossed other : company) {
 			Errand errand = this.errands.get(other.getUuid());
 			CampRole role = other.getCampRole();
-			if (other == except || role.disturbed() || role.rising() || other.squaredDistanceTo(except) > 20.0D * 20.0D
+			if (other == except || role.disturbed() || role.rising() || role.steppingOut() || other.squaredDistanceTo(except) > 20.0D * 20.0D
 					|| errand != null && (errand.partner != null || errand.activity == CampActivity.SLEEP || errand.activity == CampActivity.STASH
 							|| errand.activity == CampActivity.PLAN || errand.activity == CampActivity.TEND_FIRE)) { continue; }
 			return other;
@@ -421,6 +424,7 @@ final class CampLife {
 				double out = 2.2D + this.random().nextDouble() * 1.4D;
 				BlockPos at = ground(ground, scene.x + Math.cos(angle) * out, scene.z + Math.sin(angle) * out);
 				if (at == null || taken(other, Vec3d.ofBottomCenter(at))) { continue; }
+				if (!reachable(other, at)) { break; }
 				if (errand != null) { leaveOff(other); }
 				Errand watch = new Errand();
 				watch.activity = this.random().nextBoolean() ? CampActivity.LAUGH : CampActivity.LISTEN;
@@ -551,7 +555,7 @@ final class CampLife {
 	}
 
 	/** Whether the traversal goal is going to find its way there. Whoever has only just been put into the world does not walk. */
-	private boolean reachable(Crossed body, BlockPos to) {
+	boolean reachable(Crossed body, BlockPos to) {
 		if (body.age == 0) { return true; }
 		var path = CrossedNaturalPathProbe.findFreshPathTo(body, to, 0);
 		return path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(body, path, body.getMaximumPlannedDrop());
@@ -574,18 +578,59 @@ final class CampLife {
 	BlockPos gate(Crossed body) {
 		for (PopulationCamp camp : this.state.camps) {
 			if (!camp.built || camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) >= 9.0D * 9.0D || Math.abs(body.getY() - camp.y) > 4.0D) { continue; }
-			BlockPos middle = camp.middle();
-			Ground around = new Ground(camp, Vec3d.of(middle), camp.facing, true, CampSpots.INSIDE);
-			for (double out : new double[] {12.0D, 11.0D, 10.0D}) {
-				for (double side : new double[] {0.0D, 1.5D, -1.5D}) {
-					Vec3d at = CampLayout.turn(side, 0.0D, out, camp.facing);
-					BlockPos front = ground(around, middle.getX() + at.x, middle.getZ() + at.z);
-					if (front != null) { return front; }
-				}
+			BlockPos front = front(camp);
+			if (front != null) { return front; }
+		}
+		return null;
+	}
+
+	/** Within the fence, not just near the camp. */
+	boolean inside(PopulationCamp camp, Crossed body) {
+		return camp.built && Math.abs(body.getY() - camp.y) < 4.0D && camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) < IN * IN;
+	}
+
+	boolean inside(PopulationCamp camp, BlockPos at) { return camp.distanceSquared(at.getX(), at.getZ()) < IN * IN; }
+
+	/** Whether a camp is in the way here. */
+	boolean standsAt(double x, double z) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(x, z) < 11.0D * 11.0D) { return true; }
+		}
+		return false;
+	}
+
+	/** Somewhere in the camp to walk to for whoever stands before the gate. */
+	BlockPos wayIn(PopulationCamp camp, Crossed body) {
+		Ground ground = new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, true, CampSpots.INSIDE);
+		for (int attempt = 0; attempt < 4; attempt++) {
+			BlockPos at = open(ground, body, 1.5D, IN - 1.5D);
+			if (at != null && reachable(body, at)) { return at; }
+		}
+		return null;
+	}
+
+	/** Whoever is on their way to a camp that stands goes to its gate: in the middle there is a fire. */
+	BlockPos front(double x, double z) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(x, z) < 4.0D * 4.0D) { return front(camp); }
+		}
+		return null;
+	}
+
+	private BlockPos front(PopulationCamp camp) {
+		BlockPos middle = camp.middle();
+		if (!this.world.isChunkLoaded(ChunkPos.toLong(middle))) { return null; }
+		Ground around = new Ground(camp, Vec3d.of(middle), camp.facing, true, CampSpots.INSIDE);
+		for (double out : new double[] {12.0D, 11.0D, 10.0D}) {
+			for (double side : new double[] {0.0D, 1.5D, -1.5D}) {
+				Vec3d at = CampLayout.turn(side, 0.0D, out, camp.facing);
+				BlockPos front = ground(around, middle.getX() + at.x, middle.getZ() + at.z);
+				if (front != null) { return front; }
 			}
 		}
 		return null;
 	}
+
 
 	private boolean besideCamp(Crossed body) {
 		for (PopulationCamp camp : this.state.camps) {
@@ -618,7 +663,7 @@ final class CampLife {
 		List<BlockPos> ways = new ArrayList<>();
 		for (BlockPos pos : BlockPos.iterate(at.add(-3, -1, -3), at.add(3, 0, 3))) {
 			double far = Math.sqrt(apart(pos, here));
-			if (far > 0.4D && far <= CampRole.SHUFFLE && Math.abs(pos.getY() - here.y) < 0.7D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
+			if (far > 0.4D && far <= CampRole.SHUFFLE && pos.getY() - here.y < 0.7D && here.y - pos.getY() < 1.1D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
 					&& (roomy(pos) || outside.contains(pos))) { ways.add(pos.toImmutable()); }
 		}
 		ways.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, here)));
@@ -715,7 +760,7 @@ final class CampLife {
 				if (up > 0.57D) { return false; }
 				y += up;
 			}
-			while (y > from.y - 1.0D && room(body, next.x, y - 0.0625D, next.z)) { y -= 0.0625D; }
+			while (y > from.y - 1.1D && room(body, next.x, y - 0.0625D, next.z)) { y -= 0.0625D; }
 		}
 		return Math.abs(y - to.y) < 0.3D;
 	}

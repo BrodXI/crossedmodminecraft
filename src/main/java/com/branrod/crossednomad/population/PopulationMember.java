@@ -50,6 +50,11 @@ public final class PopulationMember {
 	public double z() { return this.z; }
 	public long foldedAt() { return this.foldedAt; }
 
+	/** Whether somebody last seen where this record says could have walked there by now. */
+	boolean couldHaveReached(double x, double z, long now) {
+		return this.foldedAt <= 0L || Math.hypot(x - this.x, z - this.z) <= 12.0D + 0.2D * Math.max(0L, now - this.foldedAt);
+	}
+
 	public void setPosition(double x, double y, double z) {
 		this.x = x;
 		this.y = y;

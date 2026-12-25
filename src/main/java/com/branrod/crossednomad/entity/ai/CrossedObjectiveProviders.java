@@ -171,8 +171,9 @@ public final class CrossedObjectiveProviders {
 		}
 		boolean namedFormation = mob.getArchetype() == CrossedArchetype.NAMED_CREW && mob.isNamedCrewMember();
 		Crossed leader = CrossedTraversalGuidance.leader(mob);
-		// At home everybody goes about their own business. The camp holds them together, not the leader.
-		if (leader == null || leader == mob || mob.getCampRole().resident() && targetSnapshot.target() == null) {
+		// At home everybody goes about their own business. The camp holds them together, not the leader. Whoever is out
+		// scavenging walks with the party; their crew's leader may well have stayed at home.
+		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging()) && targetSnapshot.target() == null) {
 			return null;
 		}
 		double distance = mob.squaredDistanceTo(leader);

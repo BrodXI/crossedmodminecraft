@@ -57,6 +57,7 @@ public final class PopulationEngine {
 	private final PopulationWorld world;
 	private final RandomGenerator random;
 	private Listener listener = new Listener() { };
+	private java.util.function.BiPredicate<PopulationGroup, PopulationCamp> cameIn = (party, camp) -> true;
 	private long nextRegionPass;
 	private long nextVillagePass;
 	private int cursor;
@@ -81,6 +82,8 @@ public final class PopulationEngine {
 
 	public PopulationState state() { return this.state; }
 	public void setListener(Listener listener) { this.listener = listener; }
+	/** Whether those of a party who have bodies have walked into the camp. Records need no gate. */
+	void setCameIn(java.util.function.BiPredicate<PopulationGroup, PopulationCamp> cameIn) { this.cameIn = cameIn; }
 	private CrossedNomadConfig.Population settings() { return this.config.get().population; }
 	private long now() { return this.state.clock; }
 
@@ -332,8 +335,15 @@ public final class PopulationEngine {
 			camp(group, group.x, group.z);
 			return;
 		}
+		PopulationGroup home = group.foraging ? this.state.group(group.parent) : null;
+		if (home != null && group.objective == GroupObjective.SCAVENGE) {
+			// There is something to be found elsewhere too, and otherwise at home.
+			double[] next = this.random.nextDouble() < 0.75D ? placeAround(home, group.x, group.z, 30.0D + this.random.nextInt(50)) : null;
+			if (next == null) { returnTo(group, home); } else { group.assign(GroupObjective.SCAVENGE, next[0], next[1], now() + DAY / 2L); }
+			return;
+		}
 		group.warning = null;
-		group.assign(GroupObjective.REST, group.x, group.z, now() + 1000L);
+		group.assign(GroupObjective.REST, group.x, group.z, now() + (home == null ? 1000L : 200L));
 	}
 
 	/** Called by the live side: where the physical part of a group really is. */
@@ -1526,7 +1536,8 @@ public final class PopulationEngine {
 			party.objective = errand;
 			return true;
 		}
-		if (arrived && home.distanceSquared(party.x, party.z) <= AT_CAMP * AT_CAMP && home.raidId == null) {
+		if (arrived && home.distanceSquared(party.x, party.z) <= AT_CAMP * AT_CAMP && home.raidId == null
+				&& (camp == null || this.cameIn.test(party, camp))) {
 			if (camp != null) { camp.hauls = Math.min(12, camp.hauls + 1); }
 			this.state.count(Metric.PARTIES_RETURNED);
 			this.listener.partyReturned(party, home);

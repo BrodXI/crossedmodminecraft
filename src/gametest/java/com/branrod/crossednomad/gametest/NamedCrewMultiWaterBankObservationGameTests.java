@@ -342,6 +342,11 @@ public final class NamedCrewMultiWaterBankObservationGameTests implements Fabric
                             if(setup[0]==0||setup[0]%20==0) CrossedNomad.LOGGER.info(
                                     "BANK_LIP_CHUNK_WAIT lip={} setup={} pool={} bank={}",lip,setup[0],poolReady,bankReady);
                             c.assertTrue(++setup[0]<READY_LIMIT,"LIP_INVALID chunk readiness limit");
+                            // The chunk itself is there long before. What is missing is the notice that entities may be
+                            // loaded in it, and that waits in the server's queue, which a busy server gets to only now
+                            // and then. Let it work off what is waiting.
+                            long until=System.nanoTime()+5_000_000L;
+                            world.getServer().runTasks(()->System.nanoTime()>=until);
                             return;
                         }
                         // Identical broad ramp profile to the existing solitary control.

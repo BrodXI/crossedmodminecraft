@@ -64,6 +64,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 		final CrossedNomadConfig config = CrossedNomadConfig.createDefault();
 		final SplittableRandom random = new SplittableRandom(SEEDS.getAndIncrement());
 		final int road;
+		Direction gate = Direction.SOUTH;
 		PopulationDirector director;
 		PopulationGroup crew;
 		PopulationCamp camp;
@@ -114,14 +115,15 @@ public final class CampLifeGameTests implements FabricGameTest {
 			this.camp.moodUntil = Long.MAX_VALUE;
 			this.state.camps.add(this.camp);
 			if (standing) {
-				CampSite.build(this.world, this.middle, Direction.SOUTH);
+				CampSite.build(this.world, this.middle, this.gate);
+				this.camp.facing = this.gate;
 				this.camp.y = this.middle.getY();
 				this.camp.built = true;
 			}
 			PopulationDirector.attach(this.director);
 			int i = 0;
 			for (PopulationMember member : List.copyOf(this.crew.members())) {
-				BlockPos at = this.middle.add(-1 + i % 4, 0, 4 + i / 4);
+				BlockPos at = this.middle.add(com.branrod.crossednomad.camp.CampLayout.turn(new BlockPos(-1 + i % 4, 0, 4 + i / 4), this.gate));
 				this.bodies.add(this.director.embody(this.crew, member, at));
 				i++;
 			}
@@ -431,8 +433,57 @@ public final class CampLifeGameTests implements FabricGameTest {
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_party", tickLimit = 6000, required = true)
-	public void someGoOutAndComeBackWithSomething(TestContext context) {
+	public void someGoOutAndComeBackWithSomething(TestContext context) { thereAndBack(context, Direction.SOUTH); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_party_behind", tickLimit = 6000, required = true)
+	public void whoeverComesHomeFromBehindGoesRoundToTheGate(TestContext context) { thereAndBack(context, Direction.WEST); }
+
+	/** Neither the crew at home nor somebody in a hole keeps the others from going. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_party_hole", tickLimit = 3000, required = true)
+	public void theOthersGoOnWithoutWhoeverIsTrapped(TestContext context) {
 		Site site = new Site(context, 48);
+		site.inhabit(9, true);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 14, 0)), GameMode.CREATIVE);
+		PopulationGroup[] party = {null};
+		List<Crossed> gone = new ArrayList<>();
+		Crossed[] trapped = {null};
+		String[] fault = {null};
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 200) {
+				party[0] = site.director.engine().sendParty(site.crew, site.camp, 3);
+				party[0].assign(GroupObjective.SCAVENGE, site.middle.getX() + 50.0D, site.middle.getZ(), 1_000_000L);
+				for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { gone.add(body); } }
+			}
+			if (tick < 240 || fault[0] != null) { return; }
+			for (Crossed body : gone) {
+				if (body.getTarget() == null && body.getTerrainDebugSummary().contains("GROUP_REJOIN")) { fault[0] = body.getArchetype() + " goes back to the crew at home"; }
+			}
+			Crossed lead = site.director.body(party[0].leader().id());
+			if (trapped[0] == null && lead != null && lead.getX() - site.middle.getX() > 16.0D && lead.isOnGround()) {
+				trapped[0] = lead;
+				for (BlockPos pos : BlockPos.iterate(lead.getBlockPos().add(-2, 0, -2), lead.getBlockPos().add(2, 4, 2))) {
+					if (Math.max(Math.abs(pos.getX() - lead.getBlockX()), Math.abs(pos.getZ() - lead.getBlockZ())) == 2) { site.world.setBlockState(pos, Blocks.BEDROCK.getDefaultState(), 18); }
+				}
+			}
+			boolean on = trapped[0] != null && gone.stream().filter(body -> body != trapped[0] && body.getX() - site.middle.getX() > 36.0D).count() >= 1L;
+			if (fault[0] == null && tick == 2900) { fault[0] = "they wait for " + (trapped[0] == null ? "nobody" : "the one in the hole"); }
+			if (on || fault[0] != null) {
+				if (trapped[0] != null) {
+					for (BlockPos pos : BlockPos.iterate(trapped[0].getBlockPos().add(-4, 0, -4), trapped[0].getBlockPos().add(4, 5, 4))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+				}
+				watcher.leave();
+				site.clear();
+				context.assertTrue(fault[0] == null, "" + fault[0]);
+				CrossedNomad.LOGGER.info("[Camp] tick {}: on without the one in the hole", tick);
+				context.complete();
+			}
+		});
+	}
+
+	private static void thereAndBack(TestContext context, Direction gate) {
+		Site site = new Site(context, 48);
+		site.gate = gate;
 		site.inhabit(9, true);
 		// Without anybody near they would only be records.
 		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 14, 0)), GameMode.CREATIVE);
@@ -442,6 +493,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 		double[] farthest = {0.0D};
 		Set<CampActivity> outside = EnumSet.noneOf(CampActivity.class);
 		Map<Crossed, Vec3d> last = new HashMap<>();
+		Set<Crossed> cameIn = new java.util.HashSet<>();
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
 			for (Crossed body : site.bodies) {
@@ -460,14 +512,22 @@ public final class CampLifeGameTests implements FabricGameTest {
 					farthest[0] = Math.max(farthest[0], body.getX() - site.middle.getX());
 					if (body.getX() - site.middle.getX() > 30.0D) { outside.add(body.getCampActivity()); }
 				}
-				if (outside.size() >= 3 && gone.stream().allMatch(body -> body.getX() - site.middle.getX() > 28.0D)) {
+				// They may also have had enough by themselves, as they do in the world.
+				boolean enough = outside.size() >= 3 && party[0].objective() == GroupObjective.HAUL;
+				if (enough || outside.size() >= 3 && gone.stream().allMatch(body -> body.getX() - site.middle.getX() > 28.0D)) {
 					stage[0] = 1;
 					CrossedNomad.LOGGER.info("[Camp] tick {}: the party is out and does {}", tick, outside);
 					party[0].assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
 				}
 			}
+			if (stage[0] == 1) {
+				for (Crossed body : gone) {
+					if (Math.hypot(body.getX() - site.middle.getX() - 0.5D, body.getZ() - site.middle.getZ() - 0.5D) < 8.0D) { cameIn.add(body); }
+				}
+			}
 			if (stage[0] == 1 && site.state.group(party[0].id()) == null) {
 				stage[0] = 2;
+				context.assertTrue(cameIn.containsAll(gone), "nobody is counted as home before they are in the camp, " + cameIn.size() + " of " + gone.size() + " were");
 				CrossedNomad.LOGGER.info("[Camp] tick {}: back home, {} there, {} to put away", tick, site.crew.size(), site.camp.hauls);
 				context.assertEquals(site.crew.size(), 9, "all nine are together again");
 				context.assertTrue(site.camp.hauls == 1, "and there is something to put away");
@@ -647,6 +707,8 @@ public final class CampLifeGameTests implements FabricGameTest {
 		Map<Crossed, Vec3d> from = new HashMap<>();
 		Map<Crossed, Long> since = new HashMap<>();
 		List<String> stuck = new ArrayList<>();
+		Set<Crossed> woken = new java.util.HashSet<>();
+		int[] beds = {0};
 		int[] next = {0};
 		context.runAtTick(5, () -> {
 			Crossed probe = site.bodies.get(0);
@@ -675,8 +737,17 @@ public final class CampLifeGameTests implements FabricGameTest {
 				if (at != null) {
 					if (tick - since.get(body) > 5 && tick % 5 == 0 && !body.getCampRole().steppingOut() && life.free(body)) {
 						from.remove(body);
+					} else if (tick - since.get(body) > 500 && body.getCampRole().place() != null && body.getCampRole().place().isInRange(body.getPos(), 0.2D)
+							&& !woken.contains(body)) {
+						// Gone to bed right there, which is no trap. From there they have to find out just as well.
+						woken.add(body);
+						beds[0]++;
+						body.getCampRole().disturb(40);
+						since.put(body, tick);
 					} else if (tick - since.get(body) > 500) {
-						stuck.add(at.subtract(Vec3d.of(site.middle)) + " got to " + body.getPos().subtract(Vec3d.of(site.middle)));
+						stuck.add(at.subtract(Vec3d.of(site.middle)) + " got to " + body.getPos().subtract(Vec3d.of(site.middle)) + " " + site.director.campBusiness(body)
+								+ (body.getCampRole().steppingOut() ? " stepping" : "") + (body.getCampRole().rising() ? " rising" : "") + " place " + (body.getCampRole().place() == null ? null : body.getCampRole().place().subtract(Vec3d.of(site.middle)))
+								+ " out " + (life.wayOut(body) == null ? null : life.wayOut(body).subtract(site.middle).toShortString()) + (body.getCampRole().alarmed() ? " alarmed" : "") + " target " + body.getTarget());
 						from.remove(body);
 					}
 				} else if (next[0] < corners.size()) {
@@ -686,15 +757,92 @@ public final class CampLifeGameTests implements FabricGameTest {
 					Vec3d corner = corners.get(next[0]++);
 					body.refreshPositionAndAngles(corner.x, corner.y, corner.z, 0.0F, 0.0F);
 					from.put(body, corner);
+					woken.remove(body);
 					since.put(body, tick);
 				}
 			}
 			if (next[0] == corners.size() && from.isEmpty()) {
-				CrossedNomad.LOGGER.info("[Camp] walked out of {} corners in {} ticks, stuck {} {}", corners.size() - stuck.size(), tick, stuck.size(), stuck);
+				CrossedNomad.LOGGER.info("[Camp] walked out of {} corners in {} ticks, {} from their beds, stuck {} {}", corners.size() - stuck.size(), tick, beds[0], stuck.size(), stuck);
 				site.clear();
 				context.assertTrue(corners.size() > 20 && stuck.isEmpty(), stuck.size() + " of " + corners.size() + " " + stuck);
 				context.complete();
 			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_seats", tickLimit = 400, required = true)
+	public void nobodyIsShovedOffTheirSeat(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(4, true);
+		PopulationDirector.detach(site.director);
+		Crossed sitter = site.bodies.get(0);
+		Vec3d seat = Vec3d.ofBottomCenter(site.middle.add(0, 0, 9));
+		context.runAtTick(5, () -> {
+			for (Crossed body : site.bodies) { body.getCampRole().setResident(true); }
+			sitter.refreshPositionAndAngles(seat.x, seat.y, seat.z, 0.0F, 0.0F);
+			sitter.getCampRole().begin(CampActivity.SIT, CampPosture.GROUND, seat, 0.0F, null, seat, Long.MAX_VALUE);
+		});
+		double[] moved = {0.0D};
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 10) { return; }
+			if (tick == 300) {
+				site.clear();
+				context.assertTrue(moved[0] > 0.5D, "the others do get out of the way, " + moved[0]);
+				context.complete();
+				return;
+			}
+			context.assertTrue(sitter.getCampActivity() == CampActivity.SIT && sitter.getPos().isInRange(seat, 0.1D),
+					"stays seated, not " + sitter.getCampActivity() + " at " + sitter.getPos().subtract(seat));
+			for (int i = 1; i < 4; i++) {
+				Crossed other = site.bodies.get(i);
+				moved[0] = Math.max(moved[0], other.getPos().distanceTo(seat));
+				// Everybody wants past here, again and again.
+				if (tick % 40 == i * 5) { other.refreshPositionAndAngles(seat.x + 0.2D, seat.y, seat.z - 0.1D * i, 0.0F, 0.0F); }
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_straggler", tickLimit = 3200, required = true)
+	public void whoeverCannotGetHomeFindsAnotherWayInTheirOwnTime(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(4, true);
+		// Behind the camp, looking elsewhere.
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(-60, 10, 0)), GameMode.CREATIVE);
+		BlockPos trap = site.middle.add(40, 0, 0);
+		Crossed lost = site.bodies.stream().filter(body -> !body.getUuid().equals(site.crew.leaderId())).findFirst().orElseThrow();
+		UUID id = lost.getUuid();
+		long[] gone = {-1L};
+		context.runAtTick(5, () -> {
+			for (BlockPos pos : BlockPos.iterate(trap.add(-2, -1, -2), trap.add(2, 3, 2))) {
+				boolean inside = Math.abs(pos.getX() - trap.getX()) < 2 && Math.abs(pos.getZ() - trap.getZ()) < 2 && pos.getY() >= trap.getY() && pos.getY() < trap.getY() + 3;
+				site.world.setBlockState(pos, (inside ? Blocks.AIR : Blocks.BEDROCK).getDefaultState(), 18);
+			}
+			lost.refreshPositionAndAngles(trap, 0.0F, 0.0F);
+		});
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 30) { return; }
+			if (gone[0] < 0L) {
+				if (tick == 60) {
+					context.assertTrue(site.director.campLines(watcher.player(), 1).get(0).contains("3 at home, 1 on their way back"), "" + site.director.campLines(watcher.player(), 1));
+				}
+				if (!site.crew.member(id).physical()) { gone[0] = tick; }
+				context.assertTrue(tick < 1600, "gives up on that way after a while");
+				return;
+			}
+			if (!site.crew.member(id).physical()) { return; }
+			Entity back = site.world.getEntity(id);
+			if (back == null) { return; }
+			CrossedNomad.LOGGER.info("[Camp] gave up at {}, home {} ticks later at {}", gone[0], tick - gone[0], back.getPos().subtract(Vec3d.of(site.middle)));
+			boolean home = back.getPos().isInRange(Vec3d.of(site.middle), 16.0D);
+			double walked = Math.hypot(back.getX() - trap.getX(), back.getZ() - trap.getZ());
+			for (BlockPos pos : BlockPos.iterate(trap.add(-2, -1, -2), trap.add(2, 3, 2))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+			watcher.leave();
+			site.clear();
+			context.assertTrue(walked <= 16.0D + 0.2D * (tick - gone[0]), walked + " blocks in " + (tick - gone[0]) + " ticks");
+			context.assertTrue(home && tick - gone[0] >= 120, "home again, and not sooner than on foot: " + (tick - gone[0]) + " " + back.getPos());
+			context.complete();
 		});
 	}
 }
