@@ -8,10 +8,10 @@ The user found the first version of the animations too stiff. Still client only:
 - **Weight:** everything above the hips hangs on springs (`CrossedMotion.State.follow`), so it lags and swings past. Stiff while a blow lands, so that the contact pose stays on the damage tick. Feet are exact.
 - **Behavior:** idle with real steps, quick glances and 13 gestures; feints, screams and beckoning between blows; three reactions to spotting prey; five ways of running; three of coming down from a jump. The Brute's held combat stance gets the same restlessness on top.
 - **Crash fixed:** a Brute who went out of view during a wind-up and was striking when he came back crashed the client (`BruteAnimator`, in the branch since `52c4610`). RED test: `aBlowAfterTimeUnseenDoesNotCrash`.
-- **Tests:** client JUnit 20/20; the full build with GameTests was still running at this commit.
-- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death, 60 at once, faces of nine close up. Swimming, climbing, armor sets, bows and camp poses were not filmed again after this change.
+- **Tests:** full build passed, JUnit 782/782, GameTests 680/680 (code of `5a1e91e`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death, 60 at once, faces of nine close up. Also swimming, climbing (lifted by command), armor, axe, bow, crossbow and a camp.
 - **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play.
-- **Install:** not installed.
+- **Install:** not installed. JAR SHA-256 `a96b71b88096cf1f3e507da37a4420b21855fcb73a1e252d36583bdcb7c7dbf6`, built in the cloud.
 
 ## 2026-12-25 - EVERY CROSSED MOVES LIKE A PERSON, NOT INSTALLED
 
