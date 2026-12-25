@@ -36,6 +36,10 @@ final class BruteAnimator {
 	private final int hips;
 	private final int spine;
 	private final int head;
+	private final int armRight, armLeft;
+	private final ModelPart jaw;
+	private final Quaternionf extra = new Quaternionf();
+	private float[] live;
 
 	BruteAnimator(ModelPart root) {
 		int count = this.clips.bones.size();
@@ -50,6 +54,9 @@ final class BruteAnimator {
 		this.hips = this.clips.bones.indexOf("hips");
 		this.spine = this.clips.bones.indexOf("spine");
 		this.head = this.clips.bones.indexOf("head");
+		this.armRight = this.clips.bones.indexOf("arm.R");
+		this.armLeft = this.clips.bones.indexOf("arm.L");
+		this.jaw = root.getChild("head").getChild("jaw");
 
 		Joint skull = add(root, null, "head", "head");
 		add(skull.part, skull, "jaw", "jaw");
@@ -92,13 +99,32 @@ final class BruteAnimator {
 		}
 	}
 
-	void animate(NamedCrewCrossedEntity entity, float age, float headYaw, float headPitch, boolean allowed) {
+	/** @param live what {@link CrossedMotion} makes of this body in the same frame, or null */
+	void animate(NamedCrewCrossedEntity entity, float[] live, float age, float headYaw, float headPitch, boolean allowed) {
 		State state = this.states.computeIfAbsent(entity, ignored -> new State());
 		float moved = (float) Math.hypot(entity.getX() - entity.prevX, entity.getZ() - entity.prevZ);
 		state.advance(this.clips, age, moved, entity.isAttacking(),
 				entity.handSwinging && entity.preferredHand == Hand.MAIN_HAND, entity.handSwingTicks,
 				allowed && entity.isAlive() && !entity.hasVehicle() && !entity.isClimbing(), entity.isWindingUp());
+		this.live = live;
 		pose(state, headYaw, headPitch);
+		this.live = null;
+		// The clips keep his mouth shut.
+		if (live != null) { this.jaw.pitch = Math.max(this.jaw.pitch, MathHelper.clamp(live[CrossedMotion.JAW], 0.0F, 0.5F)); }
+	}
+
+	/** The clips hold a stance; the restlessness of the others goes on top of it, less of it the more a blow or a run fills the body. */
+	private void enliven(float weight) {
+		float[] v = this.live;
+		if (v == null || weight <= 0.001F) { return; }
+		add(this.spine, 0.9F * weight * (v[CrossedMotion.LEAN] - 0.38F), 0.9F * weight * v[CrossedMotion.TWIST], weight * v[CrossedMotion.SWAY]);
+		add(this.head, weight * (v[CrossedMotion.NOD] + 0.08F), weight * v[CrossedMotion.SHAKE], weight * v[CrossedMotion.TILT]);
+		add(this.armRight, 0.7F * weight * (v[CrossedMotion.RIGHT_ARM] + 0.8F), 0.0F, 0.6F * weight * (v[CrossedMotion.RIGHT_ARM + 2] - 0.4F));
+		add(this.armLeft, 0.9F * weight * (v[CrossedMotion.LEFT_ARM] + 0.8F), 0.0F, -0.8F * weight * (v[CrossedMotion.LEFT_ARM + 2] - 0.4F));
+	}
+
+	private void add(int bone, float pitch, float yaw, float roll) {
+		this.pose.rotations[bone].premul(this.extra.rotationZYX(roll, yaw, pitch));
 	}
 
 	void pose(State state, float headYaw, float headPitch) {
@@ -126,6 +152,7 @@ final class BruteAnimator {
 			state.swing.sample(state.swingFrame, this.layer);
 			addSwing(swing, swing * (1.0F - walk));
 		}
+		enliven((1.0F - swing) * (1.0F - 0.65F * run));
 		apply(this.pose, upper, lower, headYaw, headPitch);
 	}
 
@@ -255,6 +282,8 @@ final class BruteAnimator {
 					this.swing = null;
 				}
 			}
+			// The swing may just have run out, or been forgotten while he was unseen.
+			if (this.swing == null) { this.held = false; }
 			boolean begins = swinging && (!this.wasSwinging || swingTicks < this.lastSwingTicks);
 			this.wasSwinging = swinging;
 			this.lastSwingTicks = swingTicks;
@@ -274,7 +303,6 @@ final class BruteAnimator {
 				this.swingFrame = this.swing.hit - FRAMES_BEFORE_HIT;
 				this.drawn = 0.0F;
 			}
-			if (this.swing == null) { this.held = false; }
 		}
 
 		/** 0 below a walk, 1 from a jog up. */

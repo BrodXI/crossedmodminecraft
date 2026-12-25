@@ -1,7 +1,7 @@
 """The six ordinary Crossed. Run build.py to write everything."""
 import math
 import numpy as np
-from people_core import Person, grain, noise, ramp, rgb, shade
+from people_core import Person, Side, grain, noise, ramp, rgb, shade
 
 # ---- palettes, dark to light
 FAIR = ramp("6b3f35", "8f5b49", "b27a62", "c99379", "dbab8f", "e8c0a5")
@@ -110,7 +110,7 @@ EYES = {"w": "ece6d2", "r": "c98f7f", "p": "15100f", "k": "1c1210", "s": "3a1f1b
 MOUTH = {"t": "e6dcb8", "d": "b9a878", "k": "1a0909", "g": "6e1f22", "l": "7d3a34", "T": "f2ebcd", "x": "8f2320", "c": "4a1a17"}
 
 
-def face(seed, eyes, brow, mouth, mouth_at=(3, 12), stubble=None, **mark):
+def face(seed, eyes, brow, mouth, mouth_at=(3, 11), stubble=None, **mark):
     def paint(s):
         # Sockets, cheekbones, jaw.
         s.tint("4b2620", np.where((s.row >= 5) & (s.row <= 7) & (np.abs(np.abs(s.col - 7.5) - 3.5) < 2.1), .4, 0))
@@ -122,10 +122,14 @@ def face(seed, eyes, brow, mouth, mouth_at=(3, 12), stubble=None, **mark):
         s.art(3, 6, eyes, EYES)
         s.art(1, 4, brow[0], {"#": brow[1]})
         s.art(*mouth_at, mouth, MOUTH)
-    return on("front", paint)
+    out = on("front", paint)
+    out.eyes = eyes
+    return out
 
 
 ANGRY = ["##..........##", ".###......###.", "...##....##..."]
+# The upper teeth belong to the skull, everything below row 13 to the jaw.
+LIP = 13
 GRIN = ["l........l", "kTtTtTtTtk", ".kdtdtdtk.", "..llllll.."]
 WIDE = ["l........l", "kTtTtTtTtk", "kkggggggkk", "ktdtdtdtdk", ".llllllll."]
 
@@ -214,7 +218,43 @@ def belt(seed):
 
 def head(p, tones, seed, *steps, ears=True, nose=True, dirt=.3):
     base = skin(tones, seed, dirt)
-    p.cube("head", (-4, -8, -4), (8, 8, 8), then(base, *steps), tag="head")
+    whole = then(base, *steps)
+    def skull(s):
+        whole(s)
+        if s.face != "top": s.cut((s.z < 1) & (s.y > -8 + LIP / 2))
+    p.cube("head", (-4, -8, -4), (8, 8, 8), skull, tag="head")
+    def chin(s):
+        """Painted as the head it was cut from, so that a closed mouth shows no seam."""
+        if s.face in ("top", "back"): return
+        cube = dict(origin=(-4, -8, -4), size=(8, 8, 8))
+        o, a, b = (np.array(k, float) for k in Person.corners(cube, s.face))
+        r, c = np.mgrid[0:16, 0:16]
+        full = Side(cube, s.face, o + a * ((c + .5) / 16)[..., None] + b * ((r + .5) / 16)[..., None])
+        whole(full)
+        rows = slice(6, 16) if s.face == "bottom" else slice(12, 16)
+        cols = {"right": slice(6, 16), "left": slice(0, 10)}.get(s.face, slice(0, 16))
+        s.rgba[:] = full.rgba[rows, cols]
+        if s.face != "bottom": s.cut(s.row < LIP - 12)
+    p.cube("jaw", (-4, -2, -4), (8, 2, 5), chin, tag="jaw")
+    gum = ramp("1c0708", "300c0e", "4a1517", "6b2426")
+    def mouth(s):
+        s.fill(shade(gum, .35 + .5 * (noise(s.p, (1, 1, 1), seed) - .5)))
+        rim = (np.abs(s.x) > 1.9) & (np.abs(s.x) < 2.6) & (s.z < -1.4) | (s.z < -3) & (np.abs(s.x) < 2.6)
+        if s.face in ("top", "bottom"): s.fill(shade(ramp("8a7a50", "b9a878", "e6dcb8"), .4 + .6 * ((s.row + s.col) % 2)), rim & (s.z > -3.6))
+    def tongue(s):
+        mouth(s)
+        if s.face == "top": s.fill(shade(ramp("6e2628", "8c3638", "a64a48"), .5 + .8 * (noise(s.p, (.8, .8, .8), seed) - .5)), (np.abs(s.x) < 1.4) & (s.z > -2.6))
+    p.cube("head", (-4, -2.5, -4), (8, 1, 5), mouth, -.1, tag="palate")
+    p.cube("head", (-4, -2, 1), (8, 2, 1), lambda s: s.fill(rgb("140506")), (-.1, -.1, .02, -.1, -.1, -.1), tag="throat")
+    p.cube("jaw", (-4, -1.5, -4), (8, 1, 5), tongue, -.1, tag="tongue")
+    eyes = next(step.eyes for step in steps if hasattr(step, "eyes"))
+    def lids(s):
+        if s.face != "front": return
+        base(s)
+        s.tint("3a1a16", .35)
+        s.tint("140a08", np.where(s.row == 1, .75, 0))
+        s.cut(np.array([[key == "." for key in "." + line + "."] for line in eyes]))
+    p.cube("lids", (-3, -5, -4), (6, 1, 1), lids, (0, 0, .1, 0, 0, 0), tag="lids")
     if nose:
         def bridge(s):
             base(s)
@@ -278,7 +318,7 @@ def docker():
     tee = cloth(ramp("2f2018", "452f22", "5c4130", "73553f"), k + 1, blood=.4)
     head(p, RUDDY, k, on(("back", "right", "left"), lambda s: hair(R, k)(s) if s.face == "back" else s.fill(
         shade(R, .4 + .5 * (noise(s.p, (.6, 2, .6), k) - .3)), (s.z > 0) & (s.y > -6) & (s.y < -1) | (np.abs(s.z + .5) < 1) & (s.y > -6))),
-        face(k, ["wpw....wpw", "rww....wwr"], (ANGRY, "5c2114"), WIDE, (3, 11)))
+        face(k, ["wpw....wpw", "rww....wwr"], (ANGRY, "5c2114"), WIDE))
     body(p, RUDDY, then(tee, neckline(RUDDY, k, 4)), cloth(ramp("1f1d1c", "2e2b29", "3e3a36", "504b45"), k + 2),
          cloth(ramp("221509", "3a2614", "553a20"), k + 4), k, sleeves=(10, then(denim, band(6.6, 7.0, "202b38", amount=.6)), 1))
     beard = hair(R, k + 5, .7)
@@ -345,7 +385,7 @@ def hooded():
         s.tint("14100e", np.where((s.face in ("right", "left")) & (np.abs(s.z + 3.2) < .3), .5, 0))
     # Under the hood there is cloth, not a bare nape.
     bare = p.cubes[0]["paint"]
-    p.cubes[0]["paint"] = then(bare, lambda s: (s.fill(rgb("1a1513"), s.z > -1.5) if s.face == "bottom" else None))
+    p.cubes[0]["paint"] = then(bare, lambda s: (s.fill(rgb("1a1513"), s.z > 1) if s.face == "bottom" else None))
     p.cube("head", (-4, -8, -4), (8, 8, 8), hood, .75, group="hair", tag="hood")
     p.cube("head", (-4, -1, -.5), (8, 2, 2), then(fleece, lambda s: s.tint("0f0c0b", .55) if s.face in ("front", "bottom") else None), .3, group="hair",
            pivot=(0, -8.2, -4.6), rotation=(-.12, 0, 0), tag="hood_peak")
@@ -376,7 +416,7 @@ def foreman():
             s.tint("7a2a22", np.where((wound > .60) & (s.y < -5) & (s.x < 1.5), .55, 0))
             s.tint("8a6d45", np.where((s.face in ("right", "left", "back")) & (s.y > -5) & (s.y < -1) & (grain(s.p, k) > .4), .45, 0))
         if s.face == "top": s.tint("fff0dc", np.where((np.abs(s.x - 1.2) < 1.1) & (np.abs(s.z + 1) < 1.6), .25, 0))
-    head(p, RUDDY, k, scalp, face(k, ["www....www", "wpr....rpw"], (ANGRY, "5e4527"), WIDE, (3, 11), top=0))
+    head(p, RUDDY, k, scalp, face(k, ["www....www", "wpr....rpw"], (ANGRY, "5e4527"), WIDE, top=0))
     p.cubes[0]["tag"] = "head"
     body(p, RUDDY, then(shirt, neckline(RUDDY, k, 7), buttons), cloth(ramp("2d231a", "413426", "574735", "6d5b45"), k + 2, blood=.25),
          cloth(ramp("1d1712", "30261d", "45372a"), k + 4), k, bare_blood=.3)
@@ -533,7 +573,7 @@ def named(name, seed, tones, mane, shaved):
         elif s.face in ("right", "left"): s.fill(shade(mane, .3 + .6 * noise(s.p, (.5, 1.5, .5), k)), (s.y < -4.8) | (s.z > 1) & (s.y < -1))
     def scars(s):
         if s.face == "front": s.art(11, 1, ["#..#", ".##.", ".##.", "#..#"], {"#": "7a1d1c"})
-    head(p, tones, k, on(("top", "back", "right", "left"), crown), face(k, ["wwp....pww", "wyp....pyw"], (ANGRY, "120d0b"), WIDE, (3, 11), stubble="1d1512"), on("front", scars))
+    head(p, tones, k, on(("top", "back", "right", "left"), crown), face(k, ["wwp....pww", "wyp....pyw"], (ANGRY, "120d0b"), WIDE, stubble="1d1512"), on("front", scars))
     under = cloth(ramp("2a1512", "3f1f1a", "572c25", "6e3a31"), k + 1, blood=.4)
     def chain(s):
         neckline(tones, k, 5)(s)

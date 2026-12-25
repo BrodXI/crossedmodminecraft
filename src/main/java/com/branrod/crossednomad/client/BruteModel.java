@@ -51,7 +51,7 @@ public class BruteModel extends CrossedEntityModel<NamedCrewCrossedEntity> {
 		move(headYaw, headPitch);
 		this.club.visible = showsClub(entity);
 		boolean camping = CampPoser.posing(entity);
-		this.animator.animate(entity, animationProgress, headYaw, headPitch, this.club.visible && this.leaningPitch <= 0.0F && !camping);
+		this.animator.animate(entity, this.motion == null ? null : this.motion.now, animationProgress, headYaw, headPitch, this.club.visible && this.leaningPitch <= 0.0F && !camping);
 		if (camping && this.leaningPitch <= 0.0F) { CampPoser.bend(entity, this, animationProgress, limbDistance, this.rig.elbows, this.rig.knees, this.rig.ankles); }
 	}
 

@@ -7,12 +7,12 @@ ATLAS = 128      # UV units
 DENSITY = 2      # texture pixels per model pixel
 ELBOW, KNEE = 4, 6  # below shoulder and hip
 # Resting pivots, all in model space. An elbow or knee part turns half as far as the limb below it and closes the gap.
-PIVOTS = {"head": (0, 0, 0), "body": (0, 0, 0), "right_arm": (-5, 2, 0), "left_arm": (5, 2, 0),
+PIVOTS = {"head": (0, 0, 0), "jaw": (0, -1.5, 1), "lids": (0, 0, 0), "body": (0, 0, 0), "right_arm": (-5, 2, 0), "left_arm": (5, 2, 0),
           "right_leg": (-2, 12, 0), "left_leg": (2, 12, 0),
           "right_elbow": (-6, 6, 0), "left_elbow": (6, 6, 0), "right_forearm": (-6, 6, 0), "left_forearm": (6, 6, 0),
           "right_knee": (-2, 18, 0), "left_knee": (2, 18, 0), "right_shin": (-2, 18, 0), "left_shin": (2, 18, 0),
           "right_foot": (-2, 22, 0), "left_foot": (2, 22, 0)}
-PARENT = {f"{s}_{c}": f"{s}_{p}" for s in ("right", "left") for c, p in (("elbow", "arm"), ("forearm", "arm"), ("knee", "leg"), ("shin", "leg"), ("foot", "shin"))}
+PARENT = {"jaw": "head", "lids": "head"} | {f"{s}_{c}": f"{s}_{p}" for s in ("right", "left") for c, p in (("elbow", "arm"), ("forearm", "arm"), ("knee", "leg"), ("shin", "leg"), ("foot", "shin"))}
 
 
 def grow6(g):
@@ -102,8 +102,26 @@ class Person:
         self.name, self.seed, self.tier, self.cubes = name, seed, tier, []
 
     def cube(self, part, origin, size, paint, inflate=0.0, group="", pivot=None, rotation=None, tag=""):
+        shift = (0, 0, 0)
+        if group == "beard" and part == "head":
+            # What grows above the lip stays with the skull, the rest goes with the jaw.
+            full, lip = paint, PIVOTS["jaw"][1]
+            split = origin[1] < lip
+            def lower(s):
+                full(s)
+                if s.face == "top" and split: s.cut(s.x < 99)
+                elif s.face not in ("top", "bottom"): s.cut(s.y < lip)
+            def upper(s):
+                full(s)
+                if s.face == "bottom": s.cut(s.x < 99)
+                elif s.face != "top": s.cut(s.y > lip)
+            if split: self.cube("head", origin, size, upper, inflate, "moustache", pivot, rotation, tag + "_upper")
+            part, paint = "jaw", lower
+        if part == "jaw":  # given like the rest of the head
+            shift = PIVOTS["jaw"]
+            origin = tuple(np.subtract(origin, shift))
         self.cubes.append(dict(part=part, origin=origin, size=size, paint=paint, inflate=inflate, group=group,
-                               pivot=pivot, rotation=rotation, tag=tag, shift=(0, 0, 0)))
+                               pivot=pivot, rotation=rotation, tag=tag, shift=shift))
 
     def limb(self, part, origin, size, paint, inflate=0.0, group="", tag="", end=None):
         """A box along an arm or a leg, given in that limb's space and cut at the elbow or knee. `end` paints only the last piece."""
@@ -261,7 +279,7 @@ def render(person, yaw=25, pitch=8, scale=14, size=(420, 520), pose=None, crop=N
     k = scale * S
     placed = place(pose or {})
     for c in person.cubes:
-        if c["group"] in hide:
+        if c["group"] in hide or c["part"] == "lids" and not (pose or {}).get("blink"):
             continue
         R, piv = placed[c["part"]]
         for face in FACES:

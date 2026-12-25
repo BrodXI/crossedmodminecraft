@@ -37,6 +37,7 @@ public class CrossedEntityModel<T extends Crossed> extends BipedEntityModel<T> {
 	/** The renderer has already worked out the motion for this body and this frame. */
 	protected final void move(float headYaw, float headPitch) {
 		if (this.motion != null) { this.rig.apply(this.motion.now, headYaw, headPitch, this.motion.standing); }
+		this.rig.blink(this.motion != null && this.motion.blink);
 		this.hat.copyTransform(this.head);
 	}
 

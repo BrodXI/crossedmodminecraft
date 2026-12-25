@@ -175,4 +175,14 @@ class BruteAnimatorTest {
 			left.remove(nearest);
 		}
 	}
+
+	/** Unseen for a second in the middle of a wind-up, and striking when he comes back into view. */
+	@Test
+	void aBlowAfterTimeUnseenDoesNotCrash() {
+		BruteAnimator.State state = new BruteAnimator.State();
+		BruteClips clips = this.animator.clips();
+		for (float age = 0.0F; age < 5.0F; age += 0.5F) { state.advance(clips, age, 0.0F, true, false, 0, true, true); }
+		state.advance(clips, 40.0F, 0.0F, true, true, 0, true, false);
+		assertTrue(state.swingWeight() > 0.0F, "the blow is not shown");
+	}
 }
