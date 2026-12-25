@@ -364,7 +364,7 @@ final class CampLife {
 		for (Crossed other : company) {
 			Errand errand = this.errands.get(other.getUuid());
 			CampRole role = other.getCampRole();
-			if (other == except || role.disturbed() || role.rising() || other.squaredDistanceTo(except) > 20.0D * 20.0D
+			if (other == except || role.disturbed() || role.rising() || role.steppingOut() || other.squaredDistanceTo(except) > 20.0D * 20.0D
 					|| errand != null && (errand.partner != null || errand.activity == CampActivity.SLEEP || errand.activity == CampActivity.STASH
 							|| errand.activity == CampActivity.PLAN || errand.activity == CampActivity.TEND_FIRE)) { continue; }
 			return other;
@@ -422,6 +422,7 @@ final class CampLife {
 				double out = 2.2D + this.random().nextDouble() * 1.4D;
 				BlockPos at = ground(ground, scene.x + Math.cos(angle) * out, scene.z + Math.sin(angle) * out);
 				if (at == null || taken(other, Vec3d.ofBottomCenter(at))) { continue; }
+				if (!reachable(other, at)) { break; }
 				if (errand != null) { leaveOff(other); }
 				Errand watch = new Errand();
 				watch.activity = this.random().nextBoolean() ? CampActivity.LAUGH : CampActivity.LISTEN;

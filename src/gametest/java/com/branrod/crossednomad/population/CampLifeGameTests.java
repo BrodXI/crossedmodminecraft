@@ -676,7 +676,9 @@ public final class CampLifeGameTests implements FabricGameTest {
 					if (tick - since.get(body) > 5 && tick % 5 == 0 && !body.getCampRole().steppingOut() && life.free(body)) {
 						from.remove(body);
 					} else if (tick - since.get(body) > 500) {
-						stuck.add(at.subtract(Vec3d.of(site.middle)) + " got to " + body.getPos().subtract(Vec3d.of(site.middle)));
+						stuck.add(at.subtract(Vec3d.of(site.middle)) + " got to " + body.getPos().subtract(Vec3d.of(site.middle)) + " " + site.director.campBusiness(body)
+								+ (body.getCampRole().steppingOut() ? " stepping" : "") + (body.getCampRole().rising() ? " rising" : "") + " place " + (body.getCampRole().place() == null ? null : body.getCampRole().place().subtract(Vec3d.of(site.middle)))
+								+ " out " + (life.wayOut(body) == null ? null : life.wayOut(body).subtract(site.middle).toShortString()) + (body.getCampRole().alarmed() ? " alarmed" : "") + " target " + body.getTarget());
 						from.remove(body);
 					}
 				} else if (next[0] < corners.size()) {
