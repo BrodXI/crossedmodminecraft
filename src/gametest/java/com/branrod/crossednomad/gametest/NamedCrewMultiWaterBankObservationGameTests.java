@@ -343,7 +343,7 @@ public final class NamedCrewMultiWaterBankObservationGameTests implements Fabric
                                     "BANK_LIP_CHUNK_WAIT lip={} setup={} pool={} bank={}",lip,setup[0],poolReady,bankReady);
                             c.assertTrue(++setup[0]<READY_LIMIT,"LIP_INVALID chunk readiness limit");
                             // Chunks load in real time, the test server ticks as fast as it can.
-                            Thread.sleep(10L);
+                            java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
                             return;
                         }
                         // Identical broad ramp profile to the existing solitary control.
