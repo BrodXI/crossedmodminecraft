@@ -1510,6 +1510,8 @@ public final class PopulationEngine {
 		PopulationMemory base = best(group.leader(), PopulationMemory.Kind.BASE);
 		double angle = Math.atan2(group.z - base.z(), group.x - base.x()) + (this.random.nextDouble() - 0.5D) * 0.6D;
 		head(group, GroupObjective.RETREAT, group.x, group.z, angle, 260.0D + this.random.nextInt(200), DAY);
+		// Hemmed in by the sea or by villages, some distance is still better than none.
+		if (group.objective != GroupObjective.RETREAT) { head(group, GroupObjective.RETREAT, group.x, group.z, angle, 120.0D, DAY); }
 	}
 
 	private PopulationMember memberOf(UUID memberId) {

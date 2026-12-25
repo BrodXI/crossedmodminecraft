@@ -28,6 +28,7 @@ final class PopulationWatchTest {
 		PopulationState state = new PopulationState();
 		PopulationEngine engine;
 		boolean lived = true;
+		double shore = Double.MAX_VALUE;
 		final List<PendingMarks> signs = new ArrayList<>();
 
 		Land(long seed) {
@@ -53,7 +54,7 @@ final class PopulationWatchTest {
 		void discover(PopulationGroup crew) { assertTrue(this.engine.sawBase(crew.leaderId(), PLAYER, 0, 64, 0)); }
 
 		@Override
-		public double suitability(int x, int z) { return 1.0D; }
+		public double suitability(int x, int z) { return Math.hypot(x, z) < this.shore ? 1.0D : 0.0D; }
 
 		@Override
 		public List<Survivor> survivors() { return this.lived ? List.of(new Survivor(PLAYER, 0.0D, 64.0D, 0.0D)) : List.of(); }
@@ -250,5 +251,29 @@ final class PopulationWatchTest {
 		land.config.watching.hunterSilentChance = 0.0D;
 		assertFalse(land.engine.spyOn(crew.leaderId(), PLAYER, 0, 64, 0), "some are too hot-headed");
 		assertEquals(GroupObjective.ROAM, crew.objective());
+	}
+
+	@Test
+	void whoeverSlipsAwayReallyLeaves() {
+		java.util.Map<GroupObjective, Integer> after = new java.util.EnumMap<>(GroupObjective.class);
+		for (long seed = 1L; seed <= 200L; seed++) {
+			Land land = new Land(seed);
+			land.config.watching.hunterSilentChance = 1.0D;
+			PopulationGroup lone = land.crew(40.0D, 1);
+			assertTrue(land.engine.spyOn(lone.leaderId(), PLAYER, 0, 64, 0));
+			land.engine.slipAway(lone);
+			after.merge(lone.objective(), 1, Integer::sum);
+		}
+		assertEquals(java.util.Map.of(GroupObjective.RETREAT, 200), after);
+
+		// On a small island there is no going far, but nobody settles down in front of the house either.
+		Land island = new Land(1L);
+		island.shore = 220.0D;
+		island.config.watching.hunterSilentChance = 1.0D;
+		PopulationGroup lone = island.crew(40.0D, 1);
+		assertTrue(island.engine.spyOn(lone.leaderId(), PLAYER, 0, 64, 0));
+		island.engine.slipAway(lone);
+		assertEquals(GroupObjective.RETREAT, lone.objective());
+		assertTrue(Math.hypot(lone.targetX(), lone.targetZ()) > 100.0D, "away from the house");
 	}
 }

@@ -610,6 +610,11 @@ public final class PopulationDirector {
 			spy(group, here);
 			return;
 		}
+		if (close && here.stream().anyMatch(body -> body.getTarget() == null && justHit(body))) {
+			this.travels.remove(group.id());
+			this.markings.hold(group, this.ticks, true);
+			return;
+		}
 		if (close && this.sneaking.lieLow(group.id(), here, this.ticks, PULSE_TICKS)) {
 			this.travels.remove(group.id());
 			this.markings.hold(group, this.ticks, this.sneaking.outOfPatience(group.id()));
@@ -652,11 +657,16 @@ public final class PopulationDirector {
 		for (Crossed body : here) {
 			body.getLookControl().lookAt(group.targetX() + 0.5D, body.getEyeY(), group.targetZ() + 0.5D);
 			// Hit, or about to be found: there is nothing to gain by staying.
-			if (body.getTarget() != null || this.sneaking.discovered(body)) {
+			if (body.getTarget() != null || justHit(body) || this.sneaking.discovered(body)) {
 				this.engine.slipAway(group);
 				return;
 			}
 		}
+	}
+
+	/** Whoever is hit has been found out, however far away the archer stands. */
+	private static boolean justHit(Crossed body) {
+		return body.getAttacker() != null && body.age - body.getLastAttackedTime() <= 2 * PULSE_TICKS;
 	}
 
 	/** Coming upon somebody at home, those with any sense do not announce themselves. */
