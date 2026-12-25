@@ -1,5 +1,103 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
+
+Pull request 3 (jointed people and `CrossedMotion`) is merged into the camp branch as `63e9ccf`. No conflicts, nothing changed by hand.
+
+- **Tests on `63e9ccf`:** GitHub GameTests run 51837578032 and build/JUnit run 51837585236, both green.
+- **Client (Xvfb, software rendering):** all camp activities with the new people and with the Brute, and a populated camp by day and night with armor. Still pictures only.
+- **Not a bug:** in a test scene with AI switched off and a spectator camera, a whole band can vanish. `PopulationDirector.goRound` folds a stuck band no player can see, and spectators do not count.
+- **Not checked:** real graphics card, Sodium, shaders, several players, hand play.
+- **Install:** not installed. JAR SHA-256 `a85ddfd83f50bb1dfb02c44a62f3a007ed956406383640a92e2c2f223cba4db6`, built in the cloud from `63e9ccf`.
+
+## 2026-12-25 - LIVELIER CROSSED, NOT INSTALLED
+
+The user found the first version of the animations too stiff. Still client only: AI, damage, hitboxes and damage timing unchanged.
+
+- **Faces:** jaws that open, teeth, tongue, blinking (`research/models/crossed_people/README.md`). The Brute's jaw moves too.
+- **Weight:** everything above the hips hangs on springs (`CrossedMotion.State.follow`), so it lags and swings past. Stiff while a blow lands, so that the contact pose stays on the damage tick. Feet are exact.
+- **Behavior:** idle with real steps, quick glances and 13 gestures; feints, screams and beckoning between blows; three reactions to spotting prey; five ways of running; three of coming down from a jump. The Brute's held combat stance gets the same restlessness on top.
+- **Crash fixed:** a Brute who went out of view during a wind-up and was striking when he came back crashed the client (`BruteAnimator`, in the branch since `52c4610`). RED test: `aBlowAfterTimeUnseenDoesNotCrash`.
+- **Tests:** full build passed, JUnit 782/782, GameTests 680/680 (code of `5a1e91e`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death, 60 at once, faces of nine close up. Also swimming, climbing (lifted by command), armor, axe, bow, crossbow and a camp.
+- **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play.
+- **Install:** not installed. JAR SHA-256 `a96b71b88096cf1f3e507da37a4420b21855fcb73a1e252d36583bdcb7c7dbf6`, built in the cloud.
+
+## 2026-12-25 - EVERY CROSSED MOVES LIKE A PERSON, NOT INSTALLED
+
+All Crossed have elbows, knees and ankles and one custom motion system (`client/CrossedMotion`) instead of the vanilla zombie animation. Hunter and Named got two modelled people each. Models and checks: `research/models/crossed_people/README.md`.
+
+- **Gameplay:** AI, damage, hitboxes and damage timing unchanged. One new synced boolean, `Crossed.isWindingUp`, lets the client show the wind-up before the hit.
+- **Models, two rounds:** `audit.py` found 11 to 19 pairs of flickering faces on each old model, now 0. Extreme poses of the ten people checked from several sides.
+- **Final code:** build passed, JUnit 781/781, GameTests 680/680 (code of `ff61096`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death; swimming; climbing (lifted by command, nobody climbed a ladder on their own in that scene); armor, axe, bow, crossbow; camp seats and beds; 60 at once.
+- **Cost:** 500 bodies posed in about 0.5 ms a frame (JUnit, CPU only, without drawing).
+- **Drawn lower in deep water:** the body is drawn 14 px below its true place while treading, because vanilla floating holds it far out of the water. The hitbox does not move.
+- **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play, riding, the crawl stroke of strong swimmers.
+- **Unused now:** `hunter_crossed.png`, `named_crew_crossed.png`; left in place.
+- **Install:** not installed. JAR SHA-256 `6092f88caafdbc138ff83988a7d293af563b2a5b3bf96ffefd1409d083e1eb06`, built in the cloud.
+
+## 2026-12-25 - SIX FACES FOR THE ORDINARY CROSSED, NOT INSTALLED
+
+Scattered and Pack Crossed are now one of six modelled people, chosen by UUID, instead of the flat placeholder. Rules and how to rebuild: `research/models/crossed_people/README.md`. Client only; no AI, spawning, saving or networking changed.
+
+- **Armor bug fixed on the way:** the armor layers of all Crossed were declared 64x64 although vanilla armor textures are 64x32, so armor was drawn garbled. This also changes how Hunter and Named look in armor.
+- **JUnit:** 772/772, build passed. New: `CrossedPeopleTest` (2).
+- **Client (Xvfb, software rendering, dedicated server):** all six from the front and back, with weapons, leather, chain and iron, and a group chasing a villager. The Blockbench projects open in the web version of Blockbench.
+- **Not checked:** GameTests were not run; camp poses and swimming with the new models, Hunter and Named in armor, Sodium, shaders, hand play.
+- **Install:** not installed.
+
+## 2026-12-25 - CAMPS PEOPLE LIVE IN, NOT INSTALLED
+
+Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.
+
+- **Full suites on `2e6bf79`:** GameTests 680/680 (Actions 51786988840, and once in the cloud session). Build and JUnit passed on `4bbee40`, which only changes this file.
+- **Full suites on `1105ac3`:** GameTests 679/679 (Actions 51779038256), build and JUnit passed (51779046109). A run in the cloud session failed only `fourIndependentPartiesShareOneNarrowBridgeWithoutConstructionFights`. That one is rare and older than the camps: 3 of 600 repetitions on the code before them, 1 of 300 now. Not fixed.
+- **Full suites on `b41f350`:** GameTests 678/678 (Actions 51768082930, and twice in the cloud session), build and JUnit passed (51768090804). On `f38c71d` one of two runs left four people on the sleeping platform in `everybodyWalksOutOfEveryCornerThemselves` (Actions 51765951462). They had gone to bed right beside the spot they were put at, which the test took for being stuck; it now wakes them once and they have to walk out from there.
+- **New tests:** `CampLifeGameTests` (11) and `CampEngineTest`. The 11 were repeated locally until 10 runs in a row passed.
+- **Bugs found and fixed on the way:** people trapped between log and fire, one of them burning to death; parties running into the fence instead of using the gate; stragglers pulled back by the older formation rule and then standing still; companions killing each other over a stray arrow (`RevengeGoal` now ignores other Crossed); a crash when a party thought again after its home was gone.
+- **Exception to the MOVE rule:** `CampRole.shuffle`, at most 3.2 blocks, collisions apply. See `docs/ARCHITECTURE.md`.
+- **`namedPursuesFromActuallyDryBank`:** hit its own setup limit (360 ticks for a chunk) in every full run up to `981b9a6`, before testing anything, and once before there were camps (Actions 51719213043). `isChunkLoaded` there means that entities are loaded. A probe in a full run showed the chunk finished while the notice to the entity manager was still queued. The test now lets the server work off its queue while it waits; limit and assertions are unchanged. Pausing, releasing the camp tests' chunks and loading neighbours up front had not helped.
+- **Live test `camp-1` (Dot, `3025344`):** passed variety, night, fire and reload; failed on seats, scavenging and jumps. Since then: whoever sits or lies cannot be shoved off their place; a person who went out of sight turns up elsewhere only after the time the walk takes (`PopulationMember.couldHaveReached`); stragglers try other ways and are counted as "on their way back"; a party that stands about tries another way after 3 seconds; everybody heading for a camp goes to its gate instead of its middle, which is a camp piece nobody can stand on.
+- **Live test `camp-2` (Dot, `af82bc5`):** seats and log passed; lowering into a seat and lying down were not seen clearly. One person came back 3.5 blocks farther than the walk allows, because the rule measured to the middle of the group; it now measures to the very spot. Nobody shook off the pursuers by running 268 blocks in the open, so settling down after an escape is still unverified live. Pursuit itself was not changed.
+- **Live test `camp-3` (Dot, `96a44d3`):** no jump beyond the walk any more. A scavenging party was counted as home on the far side of the camp; it now counts once everybody with a body has walked in through the gate (after two minutes at the latest, `PopulationDirector.cameIn`). Still unverified live: settling down after a real escape (they broke into or were already inside every shelter tried), and the lowering onto a seat or bedroll.
+- **Live test `camp-4` (Dot, `d32a61a`): passed.** Home through the gate, and after a real escape four were busy again 46 seconds after the last one lost the player. Not seen: the lowering onto a seat. The party had turned back after 13 blocks, which led to the next point.
+- **Live test `camp-5` (Dot, `4e00bd5`), the last of five rounds:** a party got 69 blocks out, nobody was lost without a cause, clean log. Failed: one who had come in strolled out again and was counted as home from 10.6 blocks away. Whoever goes out again now has to come in again before the party counts (2 of 18 before, 0 of 36 after); not tested live any more. The lowering onto seats and bedrolls was never seen clearly.
+- `whoeverStumblesIntoTheFireGetsOut` failed once while its actor was still stepping out after 47 ticks, and not in 120 repetitions.
+- **Scavenging on real ground:** in two natural worlds 5 of 7 parties gave up within 20 blocks of the gate. Whoever went out as the only one of their tier was still led by the crew at home (`GROUP_REJOIN`); points up to 28 blocks ahead were often out of reach; and a party that gave up stood about. Now a party holds itself together (`CampRole.foraging`), checks each stretch before walking it (`openWay`), changes its lead when the one in front is trapped, and looks elsewhere or goes home. The same check afterwards: five trips, 80 to 182 blocks out (two of them still on their way when the check ended).
+- **Stuck in a corner, found by a full run:** one of a scavenging party stood in a corner of the camp for good. Three causes: the check for a straight way out ignored steps and headroom; it was happy to lead from one pocket into the next; and whoever already had an errand never looked for a way out. `everybodyWalksOutOfEveryCornerThemselves` puts them into every corner and they have to walk out.
+- **Cost:** 0.03 to 0.08 ms a tick for a camp with 8 or 9 people; single ticks reached 21 ms. A 6000-tick walk with nothing else running averaged 6.5 ms.
+- **Balance (simulation, 12 worlds, 3 seeds):** camps do not make raids more frequent. Exposed bases saw somewhat fewer; the numbers are noisy.
+- **Client (Xvfb, scripted):** all poses for normal Crossed and the Brute, a camp of 11 by day and night on flat ground, one on a natural hilltop. Screenshots only, so the transitions between poses have not been judged in motion.
+- **Not checked:** hand play, a party leaving and returning on natural terrain, multiplayer, Sodium, shaders.
+- **Known:** Crossed do not climb the tower. After a survivor gets away it takes them about 1.5 to 2 minutes to settle down again.
+- **Install:** not installed. JAR SHA-256 `07c7d6f67737eca974e133c10ff9465ee5a53ab31c390417455d68ce9fedad69`, built in the cloud.
+
+## 2026-12-25 - HEAT AND THE TAKEOVER RULE, NOT INSTALLED
+
+The user confirmed the takeover and asked that heat and attacks depend on how many the Crossed lose, meaning angrier, not frightened. Rules, numbers and simulation: "Heat and the takeover" in `docs/BASE_MARKINGS.md`.
+
+- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run (51720194526) 663/664: that test passed, `aHunterWhoComesUponAHomeWatchesAndLeaves` failed because every fixture used one fixed seed and so the same ids, and an earlier body was still loaded ("UUID of added entity already exists"). Test mistake, fixed with a seed per test; no mod code changed.
+- **New tests:** `PopulationHeatTest` (9) and `onlyThoseAPlayerKilledAreHeldAgainstThem`.
+- **Seen on the way:** a crew that failed twice used to forget a base for good, and a crew's rest outlasted its memory of the base, so a bare "after two raids" rule would hardly ever have applied.
+- **Commit `9d9b51d`:** GameTests 664/664 (Actions 51721326960), build and JUnit passed (51721334256).
+- **Live test by Dot, `grudge-1`, 6 of 6 in the first round:** 10 kills gave 39%, a `/kill` nobody caused added nothing, two raids survived gave one takeover and the beaten crew left in REPORT on foot, save and reload changed nothing, two deaths in a raid halved the dead and cleared the count. Five raids fought, no errors.
+- **Not seen live:** the beaten crew arriving, and the stronger crew raiding afterwards. Both are covered by `afterTwoSurvivedRaidsTheNamedCrewTakesOver` only. How raids feel over many days of play is not checked either.
+- **Install:** not installed. JAR SHA-256 `27fd6dbce607fd4da3b94f3c08df6aff1b983b491deb1acfcb64b57497a985b7`, built in the cloud.
+
+## 2026-12-25 - SNEAKING PASSED LIVE TESTS BY DOT, NOT INSTALLED
+
+Dot tests in a real client through draft PR #2; rules in `docs/DOT_BRIDGE.md`. Do not push this branch into `merge/parkour-swimming` while the bridge is in use: GitHub would mark the PR as merged and close it.
+
+- **Tested commit `25ba64f`:** GameTests 663/663, build and JUnit passed (Actions 51710304367, 51710311927).
+- **Round 1, `3e335bd`, 5 of 6 criteria:** 9 of 10 Hunters watched and left in a forest and 9 of 10 on plains, natural terrain, seed 642031. A watcher shot from 41 blocks stayed. Fixed in `e3b1cbf`.
+- **Round 2, `e3b1cbf`, 3 of 6:** 4 of 5 shot Hunters left; two trials ended in REST beside the house and went back to watching. Fixed in `25ba64f`: land without a population region is now peopled at the next step instead of the next 1200-tick pass.
+- **Round 3, `25ba64f`, 3 of 3:** six trials in fresh worlds, all REPORT, none watched again.
+- **Why the regions were missing is inferred.** Dot prepared the site as a spectator, close to the spawn point. Spectators are not counted as survivors, so the first pass probably found nobody. A teleport into new land has the same effect.
+- **Known, not changed:** a Hunter that reports may first walk past the house if its camp lies beyond it.
+- **Not checked:** multiplayer, Sodium, shaders, and how it feels to the user.
+- **Install:** not installed. JAR SHA-256 `85042cb7182598a4fdd7685f5083b067eca268a796f70953445c0a6317ec24e1`, built in the cloud from `25ba64f`; Dot's own build of that commit has another hash.
+
 ## 2026-12-24 - SILENT DISCOVERY AND SNEAKING, NOT INSTALLED
 
 Groups led by a Hunter or Named that come upon a survivor at home now usually watch and slip away instead of attacking, and visitors crouch and keep to cover. Rules, settings and the raid table: `docs/BASE_MARKINGS.md`, "Staying unseen".
@@ -10,7 +108,6 @@ Groups led by a Hunter or Named that come upon a survivor at home now usually wa
 - **Client (Xvfb, scripted, flat world, before the wander fix):** a Hunter spawned about 50 blocks from a player at home, among placed trees and on open ground, watched, never targeted the player and left to report. The script gave the group its roam destination near the house.
 - **Not checked:** hand play, natural terrain, multiplayer, Sodium, shaders. The Brute has no crouching pose.
 - **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `fbc9b3073f730746d318a28959579ed5dd5e2d954759978766d3626e8bfd1385`.
-- **Next:** the takeover rule, once the user confirms it.
 
 ## 2026-12-24 - SIGNS OF BEING WATCHED, NOT INSTALLED
 

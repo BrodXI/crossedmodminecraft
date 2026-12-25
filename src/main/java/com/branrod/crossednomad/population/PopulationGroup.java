@@ -44,6 +44,8 @@ public final class PopulationGroup {
 	PopulationWarning warning;
 	/** For those sent to mark a base: how far the threat has come. */
 	int markStage;
+	/** Out from the camp of {@link #parent} for a while, and expected back. */
+	boolean foraging;
 	/** The base this group keeps an eye on without meaning to attack it, or null. */
 	PopulationWatch watch;
 	/** A discovery this group has already thought about, so that the question is asked once. */
@@ -80,6 +82,7 @@ public final class PopulationGroup {
 	public PopulationWatch watch() { return this.watch; }
 	public int markStage() { return this.markStage; }
 	public UUID parent() { return this.parent; }
+	public boolean foraging() { return this.foraging; }
 	public UUID subjectDiscovery() { return this.subjectDiscovery; }
 
 	public PopulationMember leader() {
@@ -211,6 +214,7 @@ public final class PopulationGroup {
 		nbt.putByte("Invaders", (byte) this.invadersAtStart);
 		nbt.putLong("Encounter", this.lastEncounterAt);
 		if (this.warning != null) { nbt.put("Warning", this.warning.writeNbt()); }
+		nbt.putBoolean("Foraging", this.foraging);
 		nbt.putByte("MarkStage", (byte) this.markStage);
 		if (this.watch != null) { nbt.put("Watch", this.watch.writeNbt()); }
 		putUuid(nbt, "Weighed", this.weighed);
@@ -245,6 +249,7 @@ public final class PopulationGroup {
 		group.invadersAtStart = nbt.getByte("Invaders");
 		group.lastEncounterAt = nbt.getLong("Encounter");
 		if (nbt.contains("Warning")) { group.warning = PopulationWarning.fromNbt(nbt.getCompound("Warning")); }
+		group.foraging = nbt.getBoolean("Foraging");
 		group.markStage = nbt.getByte("MarkStage");
 		if (nbt.contains("Watch")) { group.watch = PopulationWatch.fromNbt(nbt.getCompound("Watch")); }
 		group.weighed = getUuid(nbt, "Weighed");

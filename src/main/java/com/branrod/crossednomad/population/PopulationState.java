@@ -24,8 +24,9 @@ public final class PopulationState extends PersistentState {
 	/** Counters for balancing and for {@code /crossednomad population}. */
 	public enum Metric {
 		RAIDS_LAUNCHED, RAIDS_ENGAGED, RAIDS_SUCCEEDED, RAIDS_REPELLED, RAIDS_NOBODY_FOUND, RAIDS_ABORTED,
-		WARNINGS_BEGUN, MARKING_VISITS,
+		WARNINGS_BEGUN, MARKING_VISITS, TAKEOVERS,
 		WATCHES_BEGUN, WATCH_VISITS, WATCH_SIGNS, WATCH_SCOUTS_LOST, SILENT_DISCOVERIES,
+		CAMPS_PITCHED, PARTIES_SENT, PARTIES_RETURNED,
 		SCOUTS_SENT, REPORTS_DELIVERED, DISCOVERIES_TOLD, BASES_DISCOVERED,
 		ENCOUNTER_INCIDENTAL, ENCOUNTER_PACK_ATTACK, ENCOUNTER_SCOUT, ENCOUNTER_RAID,
 		DEATHS, REPLENISHED, VILLAGES_FALLEN, VILLAGES_DEFENDED, VILLAGES_RESETTLED
@@ -48,13 +49,26 @@ public final class PopulationState extends PersistentState {
 	record Marked(int x, int z, long at, int signs) {
 	}
 
+	/** Crossed lost to one survivor. Fades with time. */
+	static final class Losses {
+		double count;
+		long at;
+	}
+
+	/** A base that lived through raids. */
+	record Withstood(int x, int z, int raids, long at) {
+	}
+
+	final Map<UUID, Losses> lostTo = new LinkedHashMap<>();
+	final List<Withstood> withstood = new ArrayList<>();
 	final List<Marked> marked = new ArrayList<>();
 	final Map<UUID, PopulationGroup> groups = new LinkedHashMap<>();
 	final Map<UUID, PopulationGroup> memberIndex = new HashMap<>();
-	final Map<Long, Region> regions = new HashMap<>();
+	final Map<Long, Region> regions = new LinkedHashMap<>();
 	final Map<UUID, PopulationVillage> villages = new LinkedHashMap<>();
 	final Map<UUID, PopulationRaid> raids = new LinkedHashMap<>();
 	final List<Remains> remains = new ArrayList<>();
+	final List<PopulationCamp> camps = new ArrayList<>();
 	final List<PendingMarks> pendingMarks = new ArrayList<>();
 	final Map<Metric, Integer> metrics = new EnumMap<>(Metric.class);
 	long clock;
@@ -64,6 +78,7 @@ public final class PopulationState extends PersistentState {
 	public Collection<PopulationGroup> groups() { return this.groups.values(); }
 	public Collection<PopulationVillage> villages() { return this.villages.values(); }
 	public Collection<PopulationRaid> raids() { return this.raids.values(); }
+	public Collection<PopulationCamp> camps() { return this.camps; }
 	public PopulationGroup group(UUID id) { return id == null ? null : this.groups.get(id); }
 	public PopulationGroup groupOf(UUID memberId) { return this.memberIndex.get(memberId); }
 	public PopulationVillage village(UUID id) { return id == null ? null : this.villages.get(id); }
@@ -142,6 +157,9 @@ public final class PopulationState extends PersistentState {
 		NbtList markList = new NbtList();
 		for (PendingMarks marks : this.pendingMarks) { markList.add(marks.writeNbt()); }
 		nbt.put("PendingMarks", markList);
+		NbtList campList = new NbtList();
+		for (PopulationCamp camp : this.camps) { campList.add(camp.writeNbt()); }
+		nbt.put("Camps", campList);
 		NbtList markedList = new NbtList();
 		for (Marked site : this.marked) {
 			NbtCompound entry = new NbtCompound();
@@ -152,6 +170,25 @@ public final class PopulationState extends PersistentState {
 			markedList.add(entry);
 		}
 		nbt.put("Marked", markedList);
+		NbtList lostList = new NbtList();
+		this.lostTo.forEach((player, losses) -> {
+			NbtCompound entry = new NbtCompound();
+			entry.putUuid("Player", player);
+			entry.putDouble("Count", losses.count);
+			entry.putLong("At", losses.at);
+			lostList.add(entry);
+		});
+		nbt.put("LostTo", lostList);
+		NbtList withstoodList = new NbtList();
+		for (Withstood base : this.withstood) {
+			NbtCompound entry = new NbtCompound();
+			entry.putInt("X", base.x());
+			entry.putInt("Z", base.z());
+			entry.putInt("Raids", base.raids());
+			entry.putLong("At", base.at());
+			withstoodList.add(entry);
+		}
+		nbt.put("Withstood", withstoodList);
 		NbtCompound counters = new NbtCompound();
 		this.metrics.forEach((metric, value) -> counters.putInt(metric.name(), value));
 		nbt.put("Metrics", counters);
@@ -207,10 +244,29 @@ public final class PopulationState extends PersistentState {
 			PendingMarks marks = PendingMarks.fromNbt(markList.getCompound(i));
 			if (marks != null) { state.pendingMarks.add(marks); }
 		}
+		NbtList campList = nbt.getList("Camps", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < campList.size(); i++) {
+			PopulationCamp camp = PopulationCamp.fromNbt(campList.getCompound(i));
+			if (camp != null) { state.camps.add(camp); }
+		}
 		NbtList markedList = nbt.getList("Marked", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < markedList.size(); i++) {
 			NbtCompound entry = markedList.getCompound(i);
 			state.marked.add(new Marked(entry.getInt("X"), entry.getInt("Z"), entry.getLong("At"), entry.getInt("Signs")));
+		}
+		NbtList lostList = nbt.getList("LostTo", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < lostList.size(); i++) {
+			NbtCompound entry = lostList.getCompound(i);
+			if (!entry.containsUuid("Player")) { continue; }
+			Losses losses = new Losses();
+			losses.count = entry.getDouble("Count");
+			losses.at = entry.getLong("At");
+			state.lostTo.put(entry.getUuid("Player"), losses);
+		}
+		NbtList withstoodList = nbt.getList("Withstood", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < withstoodList.size(); i++) {
+			NbtCompound entry = withstoodList.getCompound(i);
+			state.withstood.add(new Withstood(entry.getInt("X"), entry.getInt("Z"), entry.getInt("Raids"), entry.getLong("At")));
 		}
 		NbtCompound counters = nbt.getCompound("Metrics");
 		for (Metric metric : Metric.values()) {

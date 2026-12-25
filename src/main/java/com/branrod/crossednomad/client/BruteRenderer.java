@@ -33,8 +33,14 @@ class BruteRenderer extends MobEntityRenderer<NamedCrewCrossedEntity, BruteModel
 	protected void setupTransforms(NamedCrewCrossedEntity entity, MatrixStack matrices, float animationProgress,
 			float bodyYaw, float tickDelta, float scale) {
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
+		this.model.motion = CrossedMotion.advance(entity, animationProgress, tickDelta, bodyYaw, scale * SIZE);
+		CrossedMotion.place(this.model.motion, matrices, SIZE);
 		CrossedEntityRenderer.leanSwimmer(entity, matrices, tickDelta, scale);
+		CampPoser.place(entity, matrices, animationProgress, SIZE);
 	}
+
+	@Override
+	protected float getLyingAngle(NamedCrewCrossedEntity entity) { return 0.0F; }
 
 	@Override
 	protected void scale(NamedCrewCrossedEntity entity, MatrixStack matrices, float tickDelta) {

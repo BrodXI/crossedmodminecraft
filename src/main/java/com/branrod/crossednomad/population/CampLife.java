@@ -1,0 +1,964 @@
+package com.branrod.crossednomad.population;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Supplier;
+
+import com.branrod.crossednomad.camp.CampActivity;
+import com.branrod.crossednomad.camp.CampCrateBlockEntity;
+import com.branrod.crossednomad.camp.CampLayout;
+import com.branrod.crossednomad.camp.CampPieceBlock;
+import com.branrod.crossednomad.camp.CampPosture;
+import com.branrod.crossednomad.camp.CampRole;
+import com.branrod.crossednomad.camp.CampSite;
+import com.branrod.crossednomad.camp.CampSpots;
+import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
+
+import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.block.entity.LootableContainerBlockEntity;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvent;
+import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.math.random.Random;
+import net.minecraft.world.Heightmap;
+
+/**
+ * What goes on in a camp that somebody might be looking at. Everybody has an errand of their own: go there, do that for a
+ * while, think of something else. It only ever says where to be; the ordinary traversal goal does the walking.
+ */
+final class CampLife {
+	/** So near the middle, everybody has the fence behind them. */
+	private static final double IN = 7.5D;
+	private static final double RADIUS = 30.0D;
+	private static final double CLOSE = 0.81D;
+	private static final int WALK_LIMIT = 500;
+	private static final int BUILD_RETRY = 300;
+	private static final int BUILD_ATTEMPTS = 8;
+	private static final int SEARCH_REACH = 40;
+	private static final double BUILD_DISTANCE = 64.0D;
+	private static final Item[] FINDS = {Items.ROTTEN_FLESH, Items.BREAD, Items.BONE, Items.LEATHER, Items.IRON_NUGGET, Items.STRING, Items.POTATO, Items.COAL,
+			Items.ARROW, Items.GLASS_BOTTLE, Items.CANDLE, Items.CHICKEN};
+	private static final Item[] FOOD = {Items.ROTTEN_FLESH, Items.ROTTEN_FLESH, Items.BEEF, Items.BREAD, Items.BONE, Items.MUTTON};
+
+	/** The ground a group is living on. */
+	private record Ground(PopulationCamp camp, Vec3d middle, Direction facing, boolean built, double radius) {
+	}
+
+	private static final class Errand {
+		CampActivity activity;
+		CampPosture posture;
+		CampSpots.Spot spot;
+		Vec3d place;
+		Vec3d look;
+		/** Open ground from which the place itself is a step away. */
+		BlockPos stand;
+		boolean doing;
+		long since;
+		long until;
+		long nextNoise;
+		Crossed partner;
+		int legs;
+		/** Where they were at the last look, and how many looks ago they got there. */
+		Vec3d seen;
+		int still;
+	}
+
+	private final ServerWorld world;
+	private final PopulationState state;
+	private final PopulationEngine engine;
+	private final Supplier<CrossedNomadConfig> config;
+	private final Map<UUID, Errand> errands = new HashMap<>();
+	private final Map<UUID, CampActivity> last = new HashMap<>();
+	private final Map<PopulationCamp, Long> nextBuild = new HashMap<>();
+	private long nextNoise;
+
+	CampLife(ServerWorld world, PopulationState state, PopulationEngine engine, Supplier<CrossedNomadConfig> config) {
+		this.world = world;
+		this.state = state;
+		this.engine = engine;
+		this.config = config;
+	}
+
+	private Random random() { return this.world.getRandom(); }
+
+	// ---------------------------------------------------------------- the place itself
+
+	/** A camp that ought to stand here, and whose people should not turn up before it does. */
+	boolean pending(PopulationCamp camp) {
+		return camp != null && !camp.built && this.config.get().camps.structuresEnabled && camp.refused < BUILD_ATTEMPTS;
+	}
+
+	/** Puts up at most one camp, out of everybody's sight, and lets the fires of deserted ones go out. */
+	void raise(PopulationDirector director, long now) {
+		this.nextBuild.keySet().removeIf(camp -> camp.built || camp.abandoned);
+		for (PopulationCamp camp : List.copyOf(this.state.camps)) {
+			if (camp.abandoned) {
+				if (camp.built && CrossedNavigationHelper.isTerrainLoaded(this.world, (int) camp.x >> 4, (int) camp.z >> 4)
+						&& this.random().nextInt(40) == 0) { CampSite.lightFire(this.world, camp.middle(), camp.facing, false); }
+				continue;
+			}
+			if (!pending(camp) || this.nextBuild.getOrDefault(camp, 0L) > now || !CrossedNavigationHelper.isTerrainLoaded(this.world, (int) camp.x >> 4, (int) camp.z >> 4)) { continue; }
+			PopulationGroup owner = this.state.group(camp.owner);
+			if (owner == null) { continue; }
+			this.nextBuild.put(camp, now + BUILD_RETRY);
+			BlockPos middle = CampSite.find(this.world, (int) camp.x, (int) camp.z, SEARCH_REACH);
+			if (middle == null) {
+				// Not here. A little farther on, then.
+				if (++camp.refused < BUILD_ATTEMPTS) {
+					camp.x += this.random().nextBetween(-40, 40);
+					camp.z += this.random().nextBetween(-40, 40);
+				}
+				this.state.markDirty();
+				continue;
+			}
+			if (!hidden(middle) || !director.clearOut(middle, 16.0D)) { continue; }
+			build(camp, owner, middle);
+			return;
+		}
+	}
+
+	private boolean hidden(BlockPos middle) {
+		for (int dx = -9; dx <= 9; dx += 9) {
+			for (int dz = -9; dz <= 9; dz += 9) {
+				if (!HiddenGround.unseen(this.world, middle.add(dx, 0, dz), BUILD_DISTANCE)) { return false; }
+			}
+		}
+		return HiddenGround.unseen(this.world, middle.up(7), BUILD_DISTANCE);
+	}
+
+	void build(PopulationCamp camp, PopulationGroup owner, BlockPos middle) {
+		Direction facing = Direction.fromHorizontal(this.random().nextInt(4));
+		CampSite.build(this.world, middle, facing);
+		for (Entity animal : this.world.getOtherEntities(null, new Box(middle).expand(14.0D, 6.0D, 14.0D), entity -> entity instanceof LivingEntity && !(entity instanceof PlayerEntity))) {
+			if (this.world.isSpaceEmpty(animal)) { continue; }
+			animal.requestTeleport(animal.getX(), this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, animal.getBlockX(), animal.getBlockZ()), animal.getZ());
+		}
+		camp.x = middle.getX();
+		camp.y = middle.getY();
+		camp.z = middle.getZ();
+		camp.facing = facing;
+		camp.built = true;
+		// They have lived here for a while already.
+		camp.hauls = Math.max(camp.hauls, this.random().nextInt(3));
+		if (!camp.siege) {
+			owner.x = camp.x;
+			owner.z = camp.z;
+		}
+		this.engine.moveIn(owner, camp);
+		this.state.markDirty();
+	}
+
+	// ---------------------------------------------------------------- living there
+
+	/** Everybody of a group that has nothing to do but be at home. */
+	void live(PopulationGroup group, PopulationCamp camp, List<Crossed> here, long now) {
+		Vec3d middle = camp.built ? new Vec3d(camp.x, camp.y, camp.z) : new Vec3d(camp.x, here.get(0).getY(), camp.z);
+		live(group, new Ground(camp, middle, camp.facing, camp.built, CampSpots.INSIDE), here, now);
+	}
+
+	/** Those who are out poke around wherever they have got to. */
+	void pokeAround(PopulationGroup group, Crossed lead, List<Crossed> here, long now) {
+		live(group, new Ground(null, new Vec3d(group.targetX(), lead.getY(), group.targetZ()), Direction.SOUTH, false, 10.0D), here, now);
+	}
+
+	private void live(PopulationGroup group, Ground ground, List<Crossed> here, long now) {
+		alert(here);
+		List<Crossed> company = new ArrayList<>(here);
+		Collections.shuffle(company, new java.util.Random(this.random().nextLong()));
+		for (Crossed body : company) {
+			CampRole role = body.getCampRole();
+			role.setResident(true);
+			if (role.alarmed()) {
+				drop(body);
+				body.setRoamDestination(null, 1.0D);
+				if (body.getTarget() == null && !role.steppingOut() && burns(body.getPos())) { stepOut(body); }
+				continue;
+			}
+			if (role.rising() || role.steppingOut()) { continue; }
+			Errand errand = this.errands.get(body.getUuid());
+			if (errand == null && role.activity() != CampActivity.NONE && role.place() != null) { errand = resume(body); }
+			if (errand == null && besideCamp(body) && stepOut(body)) { continue; }
+			if (errand != null && stranded(body, errand) && besideCamp(body) && stepOut(body)) {
+				drop(body);
+				body.setRoamDestination(null, 1.0D);
+				continue;
+			}
+			if (errand == null) { errand = think(group, ground, company, body, now); }
+			if (errand != null) { pursue(ground, company, body, errand, now); }
+		}
+		noises(company);
+	}
+
+	/** One who has seen something is enough. The others look up one after another, the sleepers last. */
+	private void alert(List<Crossed> here) {
+		Crossed alarmed = null;
+		for (Crossed body : here) {
+			if (body.getTarget() instanceof PlayerEntity || body.hurtTime > 0 && body.getAttacker() != null && !(body.getAttacker() instanceof Crossed)) { alarmed = body; }
+		}
+		if (alarmed == null) { return; }
+		for (Crossed body : here) {
+			CampRole role = body.getCampRole();
+			if (body == alarmed || role.disturbed() || body.squaredDistanceTo(alarmed) > 32.0D * 32.0D) { continue; }
+			if (this.random().nextFloat() < (body.getCampActivity() == CampActivity.SLEEP ? 0.3F : 0.6F)) {
+				drop(body);
+				role.disturb(200 + this.random().nextInt(400));
+				LivingEntity cause = alarmed.getTarget() != null ? alarmed.getTarget() : alarmed.getAttacker();
+				body.getLookControl().lookAt(cause == null ? alarmed : cause);
+			}
+		}
+	}
+
+	private Errand resume(Crossed body) {
+		CampRole role = body.getCampRole();
+		Errand errand = new Errand();
+		errand.activity = role.activity();
+		errand.posture = body.getCampPosture();
+		errand.place = role.place();
+		errand.look = role.interest();
+		errand.stand = body.getBlockPos();
+		errand.doing = true;
+		errand.since = this.world.getTime();
+		errand.until = Math.min(role.until(), this.world.getTime() + errand.activity.longest());
+		this.errands.put(body.getUuid(), errand);
+		return errand;
+	}
+
+	private void drop(Crossed body) {
+		Errand errand = this.errands.remove(body.getUuid());
+		if (errand != null) { this.last.put(body.getUuid(), errand.activity); }
+	}
+
+	/** Enough of that. */
+	private void leaveOff(Crossed body) {
+		drop(body);
+		body.setRoamDestination(null, 1.0D);
+		body.getCampRole().finish();
+	}
+
+	/** This group has something to do elsewhere. */
+	void release(Crossed body) {
+		if (!body.getCampRole().resident()) { return; }
+		if (body.getCampRole().steppingOut()) { return; }
+		if (!body.getCampRole().rising()) { leaveOff(body); }
+		if (!body.getCampRole().rising() && !(body.getTarget() == null && besideCamp(body) && stepOut(body))) { body.getCampRole().setResident(false); }
+	}
+
+	/**
+	 * Done with whatever they were at, and to go where they are sent rather than straight to their leader, who may be out
+	 * of reach by now. Returns false while they are still getting up or out of a corner.
+	 */
+	boolean onTheirWay(Crossed body) {
+		CampRole role = body.getCampRole();
+		role.setResident(true);
+		if (this.errands.containsKey(body.getUuid()) || role.activity() != CampActivity.NONE) { leaveOff(body); }
+		return !role.rising() && !role.steppingOut() && !(besideCamp(body) && stepOut(body));
+	}
+
+	/** For a look behind the scenes: what they are up to, and whether they have got there. */
+	String describe(Crossed body) {
+		Errand errand = this.errands.get(body.getUuid());
+		if (errand == null) { return body.getCampRole().rising() ? "getting up" : "nothing"; }
+		return errand.activity + (errand.activity.moves() ? "" : errand.doing ? body.getCampRole().settled() ? "" : " settling" : " on the way " + (this.world.getTime() - errand.since));
+	}
+
+	/** Means to walk somewhere and has not moved for a few seconds. Asking for a way out is not cheap, so only now and then. */
+	private static boolean stranded(Crossed body, Errand errand) {
+		if (errand.doing && !errand.activity.moves()) { return false; }
+		if (errand.seen == null || !errand.seen.isInRange(body.getPos(), 0.3D)) {
+			errand.seen = body.getPos();
+			errand.still = 0;
+			return false;
+		}
+		return ++errand.still % 3 == 0;
+	}
+
+	/** How often in a row somebody has tried to get out of a corner. */
+	private final Map<UUID, Integer> tries = new HashMap<>();
+
+	void forget(Set<UUID> present) {
+		this.errands.keySet().retainAll(present);
+		this.last.keySet().retainAll(present);
+		this.tries.keySet().retainAll(present);
+	}
+
+	private Errand think(PopulationGroup group, Ground ground, List<Crossed> company, Crossed body, long now) {
+		CampRole role = body.getCampRole();
+		boolean wary = role.disturbed();
+		PopulationCamp camp = ground.camp();
+		boolean fire = ground.built() && CampSite.burning(this.world, camp.middle(), camp.facing);
+		if (!wary && ground.built()) {
+			Errand chore = null;
+			if (!fire && !doing(CampActivity.TEND_FIRE, company)) { chore = errand(ground, body, CampActivity.TEND_FIRE); }
+			if (chore == null && camp.hauls > 0 && !doing(CampActivity.STASH, company)) {
+				chore = errand(ground, body, CampActivity.STASH);
+				if (chore != null) { role.hold(new ItemStack(FINDS[this.random().nextInt(FINDS.length)])); }
+			}
+			if (chore != null) { return take(body, chore); }
+		}
+		boolean leader = body.getUuid().equals(group.leaderId());
+		CampRoutine.Situation now0 = new CampRoutine.Situation(Math.floorMod(this.world.getTimeOfDay(), PopulationEngine.DAY),
+				camp == null ? CampRoutine.Mood.EVERYDAY : camp.mood, body.getArchetype(), leader,
+				body instanceof NamedCrewCrossedEntity named && named.isBrute(), group.aggression(), company.size(),
+				group.warning() != null, wary, fire, this.last.get(body.getUuid()));
+		var dice = new java.util.SplittableRandom(this.random().nextLong());
+		for (int attempt = 0; attempt < 5; attempt++) {
+			CampActivity activity = camp == null ? abroad(dice) : CampRoutine.choose(now0, dice);
+			if (activity == CampActivity.SIT && fire && dice.nextInt(9) == 0) { activity = CampActivity.TEND_FIRE; }
+			if (activity.pairs()) {
+				if (pairUp(ground, company, body, activity)) { return this.errands.get(body.getUuid()); }
+				continue;
+			}
+			Errand errand = errand(ground, body, activity);
+			if (errand == null) { continue; }
+			take(body, errand);
+			if (activity == CampActivity.PLAN) { gather(ground, company, body, CampActivity.LISTEN, 3); }
+			return errand;
+		}
+		Errand stroll = errand(ground, body, CampActivity.WANDER);
+		return stroll == null ? null : take(body, stroll);
+	}
+
+	private static CampActivity abroad(java.util.random.RandomGenerator dice) {
+		CampActivity[] pastimes = {CampActivity.SORT, CampActivity.SORT, CampActivity.SORT, CampActivity.WANDER, CampActivity.WANDER, CampActivity.STARE,
+				CampActivity.EAT, CampActivity.LAUGH, CampActivity.KICK};
+		return pastimes[dice.nextInt(pastimes.length)];
+	}
+
+	private boolean doing(CampActivity activity, List<Crossed> company) {
+		for (Crossed body : company) {
+			Errand errand = this.errands.get(body.getUuid());
+			if (errand != null && errand.activity == activity) { return true; }
+		}
+		return false;
+	}
+
+	private Errand take(Crossed body, Errand errand) {
+		errand.since = this.world.getTime();
+		errand.until = this.world.getTime() + CampRoutine.duration(errand.activity, new java.util.SplittableRandom(this.random().nextLong()));
+		this.errands.put(body.getUuid(), errand);
+		return errand;
+	}
+
+	/** Somebody else who can be bothered. */
+	private Crossed free(List<Crossed> company, Crossed except) {
+		for (Crossed other : company) {
+			Errand errand = this.errands.get(other.getUuid());
+			CampRole role = other.getCampRole();
+			if (other == except || role.disturbed() || role.rising() || role.steppingOut() || other.squaredDistanceTo(except) > 20.0D * 20.0D
+					|| errand != null && (errand.partner != null || errand.activity == CampActivity.SLEEP || errand.activity == CampActivity.STASH
+							|| errand.activity == CampActivity.PLAN || errand.activity == CampActivity.TEND_FIRE)) { continue; }
+			return other;
+		}
+		return null;
+	}
+
+	private boolean pairUp(Ground ground, List<Crossed> company, Crossed body, CampActivity activity) {
+		Crossed other = free(company, body);
+		if (other == null) { return false; }
+		for (int attempt = 0; attempt < 6; attempt++) {
+			BlockPos at = open(ground, body, 1.5D, ground.radius());
+			if (at == null) { return false; }
+			double angle = this.random().nextDouble() * Math.PI * 2.0D;
+			double apart = activity == CampActivity.BRAWL ? 0.55D : 0.75D;
+			Vec3d side = new Vec3d(Math.cos(angle) * apart, 0.0D, Math.sin(angle) * apart);
+			Vec3d middle = Vec3d.ofBottomCenter(at);
+			Vec3d one = middle.add(side);
+			Vec3d two = middle.subtract(side);
+			if (!fits(body, one, false) || !fits(other, two, false)) { continue; }
+			if (!reachable(body, at) || !reachable(other, at)) { return false; }
+			Errand busy = this.errands.get(other.getUuid());
+			if (busy != null) { leaveOff(other); }
+			Errand first = pair(activity, one, two, at, other);
+			Errand second = pair(activity, two, one, at, body);
+			take(body, first);
+			take(other, second);
+			second.until = first.until;
+			if (this.random().nextInt(5) < 3) { audience(ground, company, middle, body, other); }
+			return true;
+		}
+		return false;
+	}
+
+	private static Errand pair(CampActivity activity, Vec3d place, Vec3d facing, BlockPos stand, Crossed partner) {
+		Errand errand = new Errand();
+		errand.activity = activity;
+		errand.posture = CampPosture.STAND;
+		errand.place = place;
+		errand.look = facing.add(0.0D, 1.6D, 0.0D);
+		errand.stand = stand;
+		errand.partner = partner;
+		return errand;
+	}
+
+	/** Nobody here breaks up a quarrel. Some come to watch. */
+	private void audience(Ground ground, List<Crossed> company, Vec3d scene, Crossed one, Crossed two) {
+		int watching = 1 + this.random().nextInt(3);
+		for (Crossed other : company) {
+			if (watching == 0) { return; }
+			Errand errand = this.errands.get(other.getUuid());
+			if (other == one || other == two || free(List.of(other), one) == null || errand != null && this.random().nextBoolean()) { continue; }
+			for (int attempt = 0; attempt < 6; attempt++) {
+				double angle = this.random().nextDouble() * Math.PI * 2.0D;
+				double out = 2.2D + this.random().nextDouble() * 1.4D;
+				BlockPos at = ground(ground, scene.x + Math.cos(angle) * out, scene.z + Math.sin(angle) * out);
+				if (at == null || taken(other, Vec3d.ofBottomCenter(at))) { continue; }
+				if (!reachable(other, at)) { break; }
+				if (errand != null) { leaveOff(other); }
+				Errand watch = new Errand();
+				watch.activity = this.random().nextBoolean() ? CampActivity.LAUGH : CampActivity.LISTEN;
+				watch.posture = this.random().nextInt(4) == 0 ? CampPosture.SQUAT : CampPosture.STAND;
+				watch.place = Vec3d.ofBottomCenter(at);
+				watch.stand = at;
+				watch.look = scene.add(0.0D, 1.5D, 0.0D);
+				take(other, watch);
+				watching--;
+				break;
+			}
+		}
+	}
+
+	private void gather(Ground ground, List<Crossed> company, Crossed around, CampActivity activity, int most) {
+		int wanted = this.random().nextInt(most + 1);
+		for (Crossed other : company) {
+			if (wanted == 0) { return; }
+			if (free(List.of(other), around) == null) { continue; }
+			Errand errand = errand(ground, other, activity);
+			if (errand == null) { return; }
+			if (this.errands.containsKey(other.getUuid())) { leaveOff(other); }
+			take(other, errand);
+			wanted--;
+		}
+	}
+
+	// ---------------------------------------------------------------- where
+
+	private Errand errand(Ground ground, Crossed body, CampActivity activity) {
+		Errand errand = new Errand();
+		errand.activity = activity;
+		if (activity.moves()) {
+			errand.posture = CampPosture.STAND;
+			return errand;
+		}
+		if (ground.built()) {
+			List<CampSpots.Spot> spots = CampSpots.of(activity);
+			Collections.shuffle(spots, new java.util.Random(this.random().nextLong()));
+			// A log is better than the ground.
+			if (this.random().nextInt(3) > 0) { spots.sort(java.util.Comparator.comparing(spot -> spot.posture() != CampPosture.SEAT)); }
+			int refused = 0;
+			for (CampSpots.Spot spot : spots) {
+				Vec3d place = CampLayout.turn(spot.x(), spot.y(), spot.z(), ground.facing()).add(ground.middle());
+				if (Math.hypot(spot.x(), spot.z()) > 9.0D) {
+					// Outside the ground is as it was.
+					BlockPos land = ground(ground, place.x, place.z);
+					if (land == null) { continue; }
+					place = new Vec3d(place.x, land.getY(), place.z);
+				}
+				if (taken(body, place) || !fits(body, place, spot.y() > 0.0D)) { continue; }
+				BlockPos stand = beside(body, place, spot.posture() == CampPosture.LIE ? 3.0D : 1.6D);
+				if (stand == null) {
+					if (++refused == 2) { return null; }
+					continue;
+				}
+				errand.spot = spot;
+				errand.place = place;
+				errand.stand = stand;
+				errand.look = CampLayout.turn(spot.lookX(), spot.lookY(), spot.lookZ(), ground.facing()).add(ground.middle());
+				errand.posture = spot.posture() == null ? posture(activity) : spot.posture();
+				return errand;
+			}
+			if (activity == CampActivity.RUMMAGE || activity == CampActivity.PLAN || activity == CampActivity.LISTEN || activity == CampActivity.STASH
+					|| activity == CampActivity.TEND_FIRE || activity == CampActivity.TORMENT || activity == CampActivity.CARVE || activity == CampActivity.WORSHIP) { return null; }
+		}
+		BlockPos container = activity == CampActivity.SORT && !ground.built() ? container(ground) : null;
+		BlockPos at = container != null ? ground(ground, container.getX() + 0.5D + this.random().nextBetween(-1, 1), container.getZ() + 0.5D + this.random().nextBetween(-1, 1))
+				: open(ground, body, 1.0D, ground.radius());
+		if (at == null || taken(body, Vec3d.ofBottomCenter(at)) || !reachable(body, at)) { return null; }
+		double angle = this.random().nextDouble() * Math.PI * 2.0D;
+		boolean low = activity == CampActivity.SORT || activity == CampActivity.SLEEP;
+		errand.stand = at;
+		errand.place = Vec3d.ofBottomCenter(at);
+		errand.look = container != null ? Vec3d.ofCenter(container) : errand.place.add(Math.cos(angle) * 3.0D, low ? 0.0D : 1.4D, Math.sin(angle) * 3.0D);
+		errand.posture = posture(activity);
+		return errand;
+	}
+
+	private CampPosture posture(CampActivity activity) {
+		int roll = this.random().nextInt(10);
+		return switch (activity) {
+			case SIT, EAT -> roll < 6 ? CampPosture.GROUND : CampPosture.SQUAT;
+			case SHARPEN -> roll < 4 ? CampPosture.GROUND : roll < 8 ? CampPosture.SQUAT : CampPosture.STAND;
+			case SLEEP -> roll < 8 ? CampPosture.LIE : CampPosture.GROUND;
+			case SORT, RUMMAGE -> roll < 6 ? CampPosture.KNEEL : CampPosture.SQUAT;
+			case SLOUCH -> roll < 4 ? CampPosture.STAND : roll < 7 ? CampPosture.GROUND : CampPosture.SQUAT;
+			case LISTEN, STARE -> roll < 7 ? CampPosture.STAND : CampPosture.SQUAT;
+			case WORSHIP -> CampPosture.KNEEL;
+			case TEND_FIRE -> CampPosture.SQUAT;
+			default -> CampPosture.STAND;
+		};
+	}
+
+	/** A chest or barrel that is really there, to go through without taking anything a survivor owns. */
+	private BlockPos container(Ground ground) {
+		BlockPos middle = BlockPos.ofFloored(ground.middle());
+		if (!this.world.isChunkLoaded(middle)) { return null; }
+		for (BlockEntity entity : this.world.getWorldChunk(middle).getBlockEntities().values()) {
+			if (entity instanceof LootableContainerBlockEntity && entity.getPos().isWithinDistance(middle, 14.0D)) { return entity.getPos(); }
+		}
+		return null;
+	}
+
+	/** Some open ground within the given distances of the middle, but not in the fire. */
+	private BlockPos open(Ground ground, Crossed body, double nearest, double farthest) {
+		for (int attempt = 0; attempt < 14; attempt++) {
+			double angle = this.random().nextDouble() * Math.PI * 2.0D;
+			double out = nearest + (farthest - nearest) * Math.sqrt(this.random().nextDouble());
+			Vec3d fire = ground.built() ? CampLayout.turn(CampSpots.FIRE_X, 0.0D, CampSpots.FIRE_Z, ground.facing()) : Vec3d.ZERO;
+			double x = Math.cos(angle) * out;
+			double z = Math.sin(angle) * out;
+			if (ground.built() && Math.hypot(x - fire.x, z - fire.z) < 2.0D) { continue; }
+			BlockPos at = ground(ground, ground.middle().x + x, ground.middle().z + z);
+			if (at != null && !taken(body, Vec3d.ofBottomCenter(at))) { return at; }
+		}
+		return null;
+	}
+
+	private BlockPos ground(Ground ground, double x, double z) {
+		BlockPos at = BlockPos.ofFloored(x, ground.middle().y + 0.1D, z);
+		// Nobody climbs about on the roofs.
+		boolean inside = ground.built() && Math.hypot(x - ground.middle().x, z - ground.middle().z) < 9.0D;
+		for (int step : inside ? new int[] {0} : new int[] {0, 1, -1, 2, -2, 3, -3, 4, -4}) {
+			if (CrossedNavigationHelper.isValidGroundPos(this.world, at.up(step))) { return at.up(step); }
+		}
+		return null;
+	}
+
+	/** Whether the traversal goal is going to find its way there. Whoever has only just been put into the world does not walk. */
+	boolean reachable(Crossed body, BlockPos to) {
+		if (body.age == 0) { return true; }
+		var path = CrossedNaturalPathProbe.findFreshPathTo(body, to, 0);
+		return path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(body, path, body.getMaximumPlannedDrop());
+	}
+
+	/** Whether an ordinary walk can start here. Between a log and the fire, or up on the stones, it cannot. */
+	boolean free(Crossed body) {
+		// In a camp that means: to the gate.
+		BlockPos gate = gate(body);
+		if (gate != null) { return reachable(body, gate); }
+		BlockPos at = body.getBlockPos();
+		for (int[] way : new int[][] {{4, 0}, {-4, 0}, {0, 4}, {0, -4}, {5, 5}, {-5, -5}}) {
+			BlockPos to = ground(new Ground(null, body.getPos(), Direction.SOUTH, false, 0.0D), at.getX() + 0.5D + way[0], at.getZ() + 0.5D + way[1]);
+			if (to != null && reachable(body, to)) { return true; }
+		}
+		return false;
+	}
+
+	/** There is a fence around a camp and one way through it. In front of the entrance for whoever is inside, otherwise null. */
+	BlockPos gate(Crossed body) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (!camp.built || camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) >= 9.0D * 9.0D || Math.abs(body.getY() - camp.y) > 4.0D) { continue; }
+			BlockPos front = front(camp);
+			if (front != null) { return front; }
+		}
+		return null;
+	}
+
+	/** Within the fence, not just near the camp. */
+	boolean inside(PopulationCamp camp, Crossed body) {
+		return camp.built && Math.abs(body.getY() - camp.y) < 4.0D && camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) < IN * IN;
+	}
+
+	boolean inside(PopulationCamp camp, BlockPos at) { return camp.distanceSquared(at.getX(), at.getZ()) < IN * IN; }
+
+	/** Whether a camp is in the way here. */
+	boolean standsAt(double x, double z) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(x, z) < 11.0D * 11.0D) { return true; }
+		}
+		return false;
+	}
+
+	/** Somewhere in the camp to walk to for whoever stands before the gate. */
+	BlockPos wayIn(PopulationCamp camp, Crossed body) {
+		Ground ground = new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, true, CampSpots.INSIDE);
+		for (int attempt = 0; attempt < 4; attempt++) {
+			BlockPos at = open(ground, body, 1.5D, IN - 1.5D);
+			if (at != null && reachable(body, at)) { return at; }
+		}
+		return null;
+	}
+
+	/** Whoever is on their way to a camp that stands goes to its gate: in the middle there is a fire. */
+	BlockPos front(double x, double z) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(x, z) < 4.0D * 4.0D) { return front(camp); }
+		}
+		return null;
+	}
+
+	private BlockPos front(PopulationCamp camp) {
+		BlockPos middle = camp.middle();
+		if (!this.world.isChunkLoaded(ChunkPos.toLong(middle))) { return null; }
+		Ground around = new Ground(camp, Vec3d.of(middle), camp.facing, true, CampSpots.INSIDE);
+		for (double out : new double[] {12.0D, 11.0D, 10.0D}) {
+			for (double side : new double[] {0.0D, 1.5D, -1.5D}) {
+				Vec3d at = CampLayout.turn(side, 0.0D, out, camp.facing);
+				BlockPos front = ground(around, middle.getX() + at.x, middle.getZ() + at.z);
+				if (front != null) { return front; }
+			}
+		}
+		return null;
+	}
+
+
+	private boolean besideCamp(Crossed body) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(body.getX(), body.getZ()) < 11.0D * 11.0D) { return true; }
+		}
+		return false;
+	}
+
+	/** Pushed into a corner, or left standing on a log: a few steps to where walking is possible again. */
+	private boolean stepOut(Crossed body) {
+		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && free(body)) {
+			this.tries.remove(body.getUuid());
+			return false;
+		}
+		// The way that looked open last time may not have been.
+		int tried = this.tries.merge(body.getUuid(), 1, Integer::sum) - 1;
+		BlockPos out = wayOut(body, tried);
+		if (out == null) { return false; }
+		body.getCampRole().stepOut(Vec3d.ofBottomCenter(out));
+		return true;
+	}
+
+	/** The nearest block, straight ahead over nothing higher than a step, that is no corner itself. */
+	BlockPos wayOut(Crossed body) { return wayOut(body, 0); }
+
+	private BlockPos wayOut(Crossed body, int skip) {
+		BlockPos at = body.getBlockPos();
+		Vec3d here = body.getPos();
+		java.util.Set<BlockPos> outside = fromGate(body);
+		List<BlockPos> ways = new ArrayList<>();
+		for (BlockPos pos : BlockPos.iterate(at.add(-3, -1, -3), at.add(3, 0, 3))) {
+			double far = Math.sqrt(apart(pos, here));
+			if (far > 0.4D && far <= CampRole.SHUFFLE && pos.getY() - here.y < 0.7D && here.y - pos.getY() < 1.1D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
+					&& (roomy(pos) || outside.contains(pos))) { ways.add(pos.toImmutable()); }
+		}
+		ways.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, here)));
+		List<BlockPos> open = new ArrayList<>();
+		for (BlockPos pos : ways) {
+			if (clear(body, here, Vec3d.ofBottomCenter(pos)) && !throughFire(here, Vec3d.ofBottomCenter(pos))) { open.add(pos); }
+		}
+		if (open.isEmpty()) { return null; }
+		// Out of one pocket into the next is only good enough if there is nothing better.
+		List<BlockPos> better = open.stream().filter(outside::contains).toList();
+		List<BlockPos> choice = better.isEmpty() ? open : better;
+		return choice.get(skip % choice.size());
+	}
+
+	/** All the ground of a camp that hangs together with what lies in front of its gate. */
+	private java.util.Set<BlockPos> fromGate(Crossed body) {
+		java.util.Set<BlockPos> found = new java.util.HashSet<>();
+		BlockPos gate = gate(body);
+		if (gate == null) { return found; }
+		java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>(List.of(gate));
+		found.add(gate);
+		BlockPos around = body.getBlockPos();
+		while (!open.isEmpty() && found.size() < 900) {
+			BlockPos at = open.poll();
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				BlockPos next = at.offset(side);
+				if (next.getSquaredDistance(around.getX(), next.getY(), around.getZ()) < 24 * 24 && !found.contains(next)
+						&& CrossedNavigationHelper.isValidGroundPos(this.world, next)) {
+					found.add(next);
+					open.add(next);
+				}
+			}
+		}
+		return found;
+	}
+
+	/** Open on at least three sides. */
+	private boolean roomy(BlockPos pos) {
+		int open = 0;
+		for (Direction side : Direction.Type.HORIZONTAL) {
+			if (CrossedNavigationHelper.isValidGroundPos(this.world, pos.offset(side))) { open++; }
+		}
+		return open >= 3;
+	}
+
+	/** Out of the flames is fine, into them is not. */
+	private boolean throughFire(Vec3d from, Vec3d to) {
+		if (burns(from)) { return burns(to); }
+		for (int i = 1; i <= 16; i++) {
+			if (burns(from.lerp(to, i / 16.0D))) { return true; }
+		}
+		return false;
+	}
+
+	private boolean burns(Vec3d at) { return CampPieceBlock.Fire.burnsAt(this.world, at); }
+
+
+	/** The nearest open block that can be walked to and from which this place is only a few steps away. */
+	BlockPos beside(Crossed body, Vec3d place, double reach) {
+		BlockPos at = BlockPos.ofFloored(place);
+		int around = (int) Math.ceil(reach);
+		List<BlockPos> stands = new ArrayList<>();
+		for (BlockPos pos : BlockPos.iterate(at.add(-around, 0, -around), at.add(around, 0, around))) {
+			if (apart(pos, place) < reach * reach && CrossedNavigationHelper.isValidGroundPos(this.world, pos)) { stands.add(pos.toImmutable()); }
+		}
+		stands.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, place)));
+		int asked = 0;
+		for (BlockPos pos : stands) {
+			// In and, just as important, out again.
+			if (!clear(body, Vec3d.ofBottomCenter(pos), place) || !clear(body, place, Vec3d.ofBottomCenter(pos))) { continue; }
+			if (reachable(body, pos)) { return pos; }
+			if (++asked == 3) { return null; }
+		}
+		return null;
+	}
+
+	private static double apart(BlockPos pos, Vec3d place) {
+		double dx = pos.getX() + 0.5D - place.x;
+		double dz = pos.getZ() + 0.5D - place.z;
+		return dx * dx + dz * dz;
+	}
+
+	/** Walks the straight line in thought: up steps where there is room overhead, down again behind them. */
+	private boolean clear(Crossed body, Vec3d from, Vec3d to) {
+		double length = Math.hypot(to.x - from.x, to.z - from.z);
+		int steps = Math.max(1, (int) Math.ceil(length / 0.1D));
+		double y = from.y;
+		for (int i = 1; i <= steps; i++) {
+			Vec3d here = from.lerp(to, (i - 1) / (double) steps);
+			Vec3d next = from.lerp(to, i / (double) steps);
+			if (!room(body, next.x, y, next.z)) {
+				double up = 0.0D;
+				do { up += 0.0625D; } while (up <= 0.57D && !(room(body, here.x, y + up, here.z) && room(body, next.x, y + up, next.z)));
+				if (up > 0.57D) { return false; }
+				y += up;
+			}
+			while (y > from.y - 1.1D && room(body, next.x, y - 0.0625D, next.z)) { y -= 0.0625D; }
+		}
+		return Math.abs(y - to.y) < 0.3D;
+	}
+
+	private boolean room(Crossed body, double x, double y, double z) {
+		return this.world.isSpaceEmpty(body.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(x, y, z).contract(0.01D));
+	}
+
+	/** Room for the body, and something under it. */
+	boolean fits(Crossed body, Vec3d place, boolean raised) {
+		// To the hair: whoever starts out inside a post is let through it by the game.
+		Box box = body.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(place).contract(1.0E-4D);
+		return this.world.isSpaceEmpty(box.offset(0.0D, 0.03D, 0.0D)) && !this.world.isSpaceEmpty(box.offset(0.0D, raised ? -0.12D : -0.1D, 0.0D));
+	}
+
+	private boolean taken(Crossed body, Vec3d place) {
+		for (Map.Entry<UUID, Errand> entry : this.errands.entrySet()) {
+			if (!entry.getKey().equals(body.getUuid()) && entry.getValue().place != null
+					&& entry.getValue().place.squaredDistanceTo(place) < 0.85D * 0.85D) { return true; }
+		}
+		return false;
+	}
+
+	// ---------------------------------------------------------------- doing it
+
+	private void pursue(Ground ground, List<Crossed> company, Crossed body, Errand errand, long now) {
+		long time = this.world.getTime();
+		CampRole role = body.getCampRole();
+		if (errand.activity.moves()) {
+			roam(ground, body, errand, time);
+			return;
+		}
+		if (errand.partner != null && (errand.partner.isRemoved() || !errand.partner.isAlive() || partnerGone(body, errand))) {
+			leaveOff(body);
+			return;
+		}
+		if (!errand.doing) {
+			if (body.getPos().isInRange(Vec3d.ofBottomCenter(errand.stand), 1.05D) || body.getPos().isInRange(errand.place, 1.0D)) {
+				errand.doing = true;
+				errand.since = time;
+				errand.until = time + CampRoutine.duration(errand.activity, new java.util.SplittableRandom(this.random().nextLong()));
+				if (errand.partner != null) { errand.until = Math.max(errand.until, time + 120L); }
+				body.setRoamDestination(null, 1.0D);
+				body.getNavigation().stop();
+				start(body, errand);
+			} else if (time - errand.since > WALK_LIMIT) {
+				leaveOff(body);
+			} else if (!errand.stand.equals(body.getRoamDestination())) {
+				body.setRoamDestination(errand.stand, 0.62D + this.random().nextDouble() * 0.25D, CLOSE);
+			}
+			return;
+		}
+		body.setRoamDestination(null, 1.0D);
+		if (role.failed() || role.place() == null) {
+			leaveOff(body);
+			return;
+		}
+		// The time only counts from when they are in place.
+		if (!role.settled()) { errand.until = Math.max(errand.until, time + 60L); }
+		if (time < errand.until) { return; }
+		finish(ground, errand);
+		leaveOff(body);
+	}
+
+	private boolean partnerGone(Crossed body, Errand errand) {
+		Errand theirs = this.errands.get(errand.partner.getUuid());
+		return theirs == null || theirs.partner != body;
+	}
+
+	private void start(Crossed body, Errand errand) {
+		CampRole role = body.getCampRole();
+		float yaw = (float) Math.toDegrees(MathHelper.atan2(-(errand.look.x - errand.place.x), errand.look.z - errand.place.z));
+		if (errand.activity == CampActivity.SLOUCH || errand.activity == CampActivity.SIT) { yaw += (this.random().nextFloat() - 0.5F) * 30.0F; }
+		role.begin(errand.activity, errand.posture, errand.place, yaw, errand.look, Vec3d.ofBottomCenter(errand.stand), errand.until);
+		Item prop = switch (errand.activity) {
+			case EAT -> FOOD[this.random().nextInt(FOOD.length)];
+			case SHARPEN, CARVE -> Items.FLINT;
+			case SORT, RUMMAGE -> FINDS[this.random().nextInt(FINDS.length)];
+			case TORMENT, TEND_FIRE -> Items.STICK;
+			case STASH -> FINDS[this.random().nextInt(FINDS.length)];
+			default -> null;
+		};
+		if (prop != null) { role.hold(new ItemStack(prop)); }
+	}
+
+	private void finish(Ground ground, Errand errand) {
+		PopulationCamp camp = ground.camp();
+		if (camp == null || !ground.built()) { return; }
+		if (errand.activity == CampActivity.TEND_FIRE) {
+			if (CampSite.lightFire(this.world, camp.middle(), camp.facing, true)) {
+				this.world.playSound(null, camp.middle(), SoundEvents.ITEM_FLINTANDSTEEL_USE, SoundCategory.HOSTILE, 0.7F, 0.9F);
+			}
+		} else if (errand.activity == CampActivity.STASH && camp.hauls > 0) {
+			camp.hauls--;
+			this.state.markDirty();
+			for (BlockPos pos : BlockPos.iterateOutwards(BlockPos.ofFloored(errand.look), 1, 1, 1)) {
+				// A chest nobody has opened yet still has its own things coming.
+				if (this.world.getBlockEntity(pos) instanceof CampCrateBlockEntity crate && crate.getLootTable() == null) {
+					crate.store(new ItemStack(FINDS[this.random().nextInt(FINDS.length)], 1 + this.random().nextInt(3)));
+					break;
+				}
+			}
+		}
+	}
+
+	/** Up and down, or here and there, stopping when it occurs to them. */
+	private void roam(Ground ground, Crossed body, Errand errand, long time) {
+		CampRole role = body.getCampRole();
+		if (time >= errand.until) {
+			leaveOff(body);
+			return;
+		}
+		if (!errand.doing) {
+			errand.doing = true;
+			role.begin(errand.activity, CampPosture.STAND, null, body.getYaw(), null, null, errand.until);
+			errand.since = time;
+			errand.stand = null;
+		}
+		boolean there = errand.stand != null && body.getPos().isInRange(Vec3d.ofBottomCenter(errand.stand), 1.1D);
+		if (there && body.getRoamDestination() != null) {
+			body.setRoamDestination(null, 1.0D);
+			errand.since = time + (errand.activity == CampActivity.PACE ? this.random().nextInt(30) : 20 + this.random().nextInt(140));
+		}
+		if (errand.stand != null && !there && time - errand.since < WALK_LIMIT || there && time < errand.since) { return; }
+		boolean outside = errand.activity == CampActivity.WANDER && this.random().nextInt(3) == 0;
+		BlockPos next = null;
+		if (errand.activity == CampActivity.PACE && errand.legs > 0) {
+			double turn = Math.toRadians(body.getYaw() + 180.0F + (this.random().nextFloat() - 0.5F) * 50.0F);
+			double stride = 2.5D + this.random().nextDouble() * 3.5D;
+			next = ground(ground, body.getX() - Math.sin(turn) * stride, body.getZ() + Math.cos(turn) * stride);
+		}
+		if (next == null) { next = open(ground, body, outside ? 10.5D : 1.5D, outside ? 17.0D : ground.radius()); }
+		if (next != null && !reachable(body, next)) { next = null; }
+		errand.legs++;
+		errand.since = time;
+		errand.stand = next;
+		if (next != null) { body.setRoamDestination(next, errand.activity == CampActivity.PACE ? 0.85D + this.random().nextDouble() * 0.2D : 0.55D + this.random().nextDouble() * 0.25D, CLOSE); }
+	}
+
+	// ---------------------------------------------------------------- arriving, sounds
+
+	/** Open ground of the camp for somebody who has been here all along. */
+	BlockPos arrivalSpot(PopulationCamp camp) {
+		double angle = this.random().nextDouble() * Math.PI * 2.0D;
+		double out = CampSpots.INSIDE * Math.sqrt(this.random().nextDouble());
+		int y = camp.built ? camp.y : this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, (int) (camp.x + Math.cos(angle) * out), (int) (camp.z + Math.sin(angle) * out));
+		BlockPos at = ground(new Ground(camp, new Vec3d(camp.x, y, camp.z), camp.facing, camp.built, CampSpots.INSIDE), camp.x + Math.cos(angle) * out, camp.z + Math.sin(angle) * out);
+		if (at == null || !this.world.shouldTickEntity(at)) { return null; }
+		for (Crossed other : this.world.getEntitiesByClass(Crossed.class, new Box(at).expand(0.2D), Entity::isAlive)) { return null; }
+		return at;
+	}
+
+	/** A body that has only this moment come to be, before anybody can have seen it, is in the middle of something. */
+	void startInPlace(PopulationGroup group, PopulationCamp camp, Crossed body, double minimum) {
+		if (!camp.built) { return; }
+		body.getCampRole().stop();
+		body.getCampRole().setResident(true);
+		Ground ground = new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, true, CampSpots.INSIDE);
+		Errand errand = think(group, ground, List.of(body), body, 0L);
+		if (errand == null || errand.place == null || minimum >= 0.0D && !HiddenGround.unseen(this.world, BlockPos.ofFloored(errand.place), minimum)) { return; }
+		body.refreshPositionAndAngles(errand.place.x, errand.place.y, errand.place.z, body.getYaw(), 0.0F);
+		errand.doing = true;
+		start(body, errand);
+		body.setYaw(body.getCampRole().yaw());
+		body.setBodyYaw(body.getYaw());
+		body.setHeadYaw(body.getYaw());
+	}
+
+	/** Never more than one at a time, and mostly nothing. */
+	private void noises(List<Crossed> company) {
+		long time = this.world.getTime();
+		if (time < this.nextNoise) { return; }
+		for (Crossed body : company) {
+			Errand errand = this.errands.get(body.getUuid());
+			if (errand == null || !errand.doing || time < errand.nextNoise || !body.getCampRole().settled()) { continue; }
+			errand.nextNoise = time + 60L + this.random().nextInt(180);
+			SoundEvent sound = switch (errand.activity) {
+				case SHARPEN -> SoundEvents.ITEM_AXE_SCRAPE;
+				case EAT -> SoundEvents.ENTITY_GENERIC_EAT;
+				case RUMMAGE, STASH -> SoundEvents.BLOCK_BARREL_OPEN;
+				case SORT -> SoundEvents.ITEM_ARMOR_EQUIP_LEATHER.value();
+				case CARVE -> SoundEvents.BLOCK_WOOD_HIT;
+				case KICK -> SoundEvents.ENTITY_ZOMBIE_ATTACK_WOODEN_DOOR;
+				case BRAWL -> SoundEvents.ENTITY_PLAYER_ATTACK_WEAK;
+				case TORMENT -> SoundEvents.ENTITY_PLAYER_ATTACK_NODAMAGE;
+				default -> null;
+			};
+			if (sound != null) {
+				this.world.playSound(null, body.getX(), body.getY() + 1.0D, body.getZ(), sound, SoundCategory.HOSTILE,
+						errand.activity == CampActivity.KICK ? 0.25F : 0.5F, 0.8F + this.random().nextFloat() * 0.3F);
+			} else if (errand.activity == CampActivity.ARGUE || errand.activity == CampActivity.LAUGH || errand.activity == CampActivity.WORSHIP
+					|| errand.activity == CampActivity.DANCE) {
+				body.playAmbientSound();
+			} else {
+				continue;
+			}
+			this.nextNoise = time + 25L + this.random().nextInt(50);
+			return;
+		}
+	}
+}

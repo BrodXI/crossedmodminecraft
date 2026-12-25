@@ -40,12 +40,15 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 	private static final int HALF = 18;
 
 	/** A plank hut on a stone deck high above the other tests, so that nothing else is in reach. */
+	/** Every test has its own people. The same ids again would clash with a body an earlier test has not let go of. */
+	private static final java.util.concurrent.atomic.AtomicLong SEEDS = new java.util.concurrent.atomic.AtomicLong(5L);
+
 	private static final class Site {
 		final ServerWorld world;
 		final BlockPos centre;
 		final PopulationState state = new PopulationState();
 		final CrossedNomadConfig config = CrossedNomadConfig.createDefault();
-		final SplittableRandom random = new SplittableRandom(5L);
+		final SplittableRandom random = new SplittableRandom(SEEDS.getAndIncrement());
 		PopulationDirector director;
 		PopulationGroup crew;
 
@@ -379,6 +382,25 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "spying_shot", tickLimit = 400, required = true)
+	public void aWatcherWhoIsShotFromAfarDoesNotStayPut(TestContext context) {
+		long[] shot = {-1L};
+		meetAtHome(context, 1.0D, (site, body) -> {
+			if (shot[0] < 0L && site.crew.objective() == GroupObjective.SPY && body.isSneaking()) {
+				ServerPlayerEntity archer = (ServerPlayerEntity) site.world.getClosestPlayer(body, 64.0D);
+				context.assertTrue(archer != null && archer.distanceTo(body) > 8.0F, "the archer stands well out of reach");
+				var arrow = new net.minecraft.entity.projectile.ArrowEntity(site.world, archer, new net.minecraft.item.ItemStack(net.minecraft.item.Items.ARROW), null);
+				context.assertTrue(body.damage(site.world.getDamageSources().arrow(arrow, archer), 3.0F), "the arrow hurts");
+				shot[0] = context.getTick();
+			}
+			if (shot[0] < 0L || context.getTick() < shot[0] + 40L) { return false; }
+			context.assertTrue(body.getTarget() instanceof ServerPlayerEntity || site.crew.objective() == GroupObjective.RETREAT
+					|| site.crew.objective() == GroupObjective.REPORT, "two seconds after an arrow they fight or flee, but it is " + site.crew.objective());
+			context.assertTrue(!body.isSneaking() || body.getTarget() != null, "there is nothing left to hide");
+			return true;
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "spying_hothead", tickLimit = 400, required = true)
 	public void aHotHeadedHunterStillAttacks(TestContext context) {
 		meetAtHome(context, 0.0D, (site, body) -> body.getTarget() instanceof ServerPlayerEntity);
@@ -414,6 +436,40 @@ public final class MarkingVisitGameTests implements FabricGameTest {
 			}
 			if (context.getTick() > 200 && scout.objective() != GroupObjective.STALK) {
 				context.assertTrue(!site.marks(context).isEmpty(), "behind their back the sign is made");
+				PopulationDirector.detach(site.director);
+				guest.leave();
+				body.discard();
+				site.clear();
+				context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "sneaking_shot", tickLimit = 1200, required = true)
+	public void aScoutWhoIsShotGivesUpAndGoesHome(TestContext context) {
+		Site site = new Site(context);
+		site.crewCampedAt(site.centre.getX() + 240.0D, site.centre.getZ());
+		PopulationWatch watch = site.crew.watch = new PopulationWatch(site.base(null), site.crew.leaderId(), 0L);
+		PopulationGroup scout = new PopulationGroup(PopulationSeeder.uuid(site.random), site.centre.getX() + 16, site.centre.getZ(), 0L);
+		site.state.groups.put(scout.id(), scout);
+		site.state.moveMember(site.crew, scout, site.crew.members().get(5));
+		scout.parent = site.crew.id();
+		scout.markStage = 2;
+		scout.assign(GroupObjective.STALK, watch.base().x(), watch.base().z(), 1_000_000L);
+		watch.scout = scout.id();
+		// From above the hut, facing east where the scout comes from.
+		Guest guest = Guest.join(site.world, Vec3d.ofBottomCenter(site.centre.add(0, 5, 0)), -90.0F);
+		PopulationDirector.attach(site.director);
+		Crossed body = site.director.embody(scout, scout.leader(), site.centre.add(16, 0, 0));
+		context.runAtEveryTick(() -> {
+			if (context.getTick() == 60) {
+				context.assertEquals(scout.objective(), GroupObjective.STALK, "still at it");
+				var arrow = new net.minecraft.entity.projectile.ArrowEntity(site.world, guest.player(), new net.minecraft.item.ItemStack(net.minecraft.item.Items.ARROW), null);
+				context.assertTrue(body.damage(site.world.getDamageSources().arrow(arrow, guest.player()), 3.0F), "the arrow hurts");
+			}
+			if (context.getTick() == 110) {
+				context.assertEquals(scout.objective(), GroupObjective.REPORT, "found out, they go home");
+				context.assertTrue(!body.isSneaking(), "there is nothing left to hide");
 				PopulationDirector.detach(site.director);
 				guest.leave();
 				body.discard();

@@ -120,6 +120,26 @@ public final class CrossedNavigationHelper {
 		return isValidGroundPos(world, feetPos, mobWidth, false);
 	}
 
+	/** Nothing in it, or only a piece of a camp that stands so far to the side that a body in the middle never touches it. */
+	private static boolean leavesRoom(World world, BlockPos pos, BlockState state) {
+		return state.getCollisionShape(world, pos).isEmpty()
+				|| state.getBlock() instanceof com.branrod.crossednomad.camp.CampPieceBlock piece && piece.leavesRoom(state);
+	}
+
+	/**
+	 * The top of a log or a stone of a camp that is no higher than a step and lies on solid ground. Whoever misses the
+	 * middle of it only comes down on that ground, so it needs no full tread.
+	 */
+	private static double stepOver(World world, BlockPos feetPos) {
+		BlockPos low = feetPos.down();
+		if (!isLoadedStandColumn(world, feetPos) || !(world.getBlockState(low).getBlock() instanceof com.branrod.crossednomad.camp.CampPieceBlock)
+				|| CrossedTerrainGeometry.isHazardous(world.getBlockState(low))) { return Double.NaN; }
+		var shape = world.getBlockState(low).getCollisionShape(world, low);
+		boolean step = !shape.isEmpty() && shape.getMax(net.minecraft.util.math.Direction.Axis.Y) <= 0.6D;
+		return step && leavesRoom(world, feetPos, world.getBlockState(feetPos)) && leavesRoom(world, feetPos.up(), world.getBlockState(feetPos.up()))
+				&& CrossedTerrainGeometry.hasUsableSupport(world, low.down(), 0.6D) ? low.getY() + shape.getMax(net.minecraft.util.math.Direction.Axis.Y) : Double.NaN;
+	}
+
 	private static boolean isValidGroundPos(World world, BlockPos feetPos, double mobWidth, boolean allowPowderSnow) {
 		if (world == null
 				|| feetPos == null
@@ -139,8 +159,8 @@ public final class CrossedNavigationHelper {
 		BlockState feetState = world.getBlockState(feetPos);
 		BlockState headState = world.getBlockState(headPos);
 		BlockState floorState = world.getBlockState(floorPos);
-		return feetState.getCollisionShape(world, feetPos).isEmpty()
-				&& headState.getCollisionShape(world, headPos).isEmpty()
+		return leavesRoom(world, feetPos, feetState)
+				&& leavesRoom(world, headPos, headState)
 				&& feetState.getFluidState().isEmpty()
 				&& headState.getFluidState().isEmpty()
 				&& isSafeSupportFluid(floorState)
@@ -517,6 +537,8 @@ public final class CrossedNavigationHelper {
 		if (isValidGroundPos(world, pos, mob.getWidth(), allowPowderSnow)) {
 			return CrossedTerrainGeometry.findStandY(world, pos, mob.getWidth());
 		}
+		double over = stepOver(world, pos);
+		if (Double.isFinite(over)) { return over; }
 		// The escape prefix must end on dry supported ground, never on a swimming
 		// or door fallback. Powder is allowed only in the body, never in its floor.
 		if (allowPowderSnow) {

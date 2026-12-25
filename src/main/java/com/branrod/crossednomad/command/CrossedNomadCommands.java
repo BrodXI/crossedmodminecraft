@@ -72,6 +72,14 @@ public final class CrossedNomadCommands {
 												IntegerArgumentType.getInteger(context, "size"), false))))
 						.then(CommandManager.literal("info")
 								.executes(context -> executeCrewInfo(context.getSource()))))
+				.then(CommandManager.literal("camp")
+						.requires(source -> source.hasPermissionLevel(2))
+						.then(CommandManager.literal("spawn")
+								.executes(context -> executeCampSpawn(context.getSource(), 9))
+								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 16))
+										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size")))))
+						.then(CommandManager.literal("info")
+								.executes(context -> executeCampInfo(context.getSource()))))
 				.then(CommandManager.literal("raid")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("start")
@@ -141,6 +149,26 @@ public final class CrossedNomadCommands {
 		source.sendFeedback(() -> Text.literal("Spawned a Named crew of " + crew.size()), true);
 		crew.forEach(member -> sendCrewLine(source, member));
 		return crew.size();
+	}
+
+	private static int executeCampSpawn(ServerCommandSource source, int size) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		if (!PressureSettings.areDebugHuntCommandsEnabled()) { return commandDisabled(source, "Hunt debug commands"); }
+		BlockPos at = PopulationDirector.get() == null || player.getServerWorld() != player.getServer().getOverworld() ? null
+				: PopulationDirector.get().settleInFrontOf(player, size);
+		source.sendFeedback(() -> Text.literal(at == null ? "No level natural ground for a camp ahead of you. Turn around or go on a little."
+				: "A crew of " + size + " camps at " + at.toShortString() + "."), at != null);
+		return at == null ? 0 : size;
+	}
+
+	private static int executeCampInfo(ServerCommandSource source) throws CommandSyntaxException {
+		ServerPlayerEntity player = source.getPlayerOrThrow();
+		List<String> lines = PopulationDirector.get() == null ? List.of() : PopulationDirector.get().campLines(player, 6);
+		if (lines.isEmpty()) {
+			source.sendFeedback(() -> Text.literal("No camp is known."), false);
+			return 0;
+		}
+		return sendLines(source, lines);
 	}
 
 	private static int executeCrewInfo(ServerCommandSource source) throws CommandSyntaxException {
