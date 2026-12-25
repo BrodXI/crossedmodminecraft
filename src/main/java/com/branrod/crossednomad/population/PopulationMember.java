@@ -18,7 +18,9 @@ import net.minecraft.nbt.NbtList;
  */
 public final class PopulationMember {
 	private final UUID id;
-	private final CrossedArchetype tier;
+	private CrossedArchetype tier;
+	/** Days of hard living. What makes a Pack member of a Scattered in the end. */
+	private float experience;
 	private final List<PopulationMemory> memories = new ArrayList<>(1);
 	private int generation;
 	private boolean physical;
@@ -76,6 +78,20 @@ public final class PopulationMember {
 	/** Refreshes the stored body of a still-physical member, so a crash loses at most one save interval. */
 	void capture(NbtCompound nbt) {
 		if (nbt != null) { this.saved = nbt; }
+	}
+
+	public float experience() { return this.experience; }
+	void live(double days) { this.experience = (float) Math.min(1000.0D, this.experience + days); }
+
+	/**
+	 * They have become somebody else. The person and what they know stay; the body they had is no longer theirs, so any copy
+	 * of it is stale. Only for those without one.
+	 */
+	void harden(CrossedArchetype next) {
+		if (this.physical) { throw new IllegalStateException("somebody out in the world does not change before everybody's eyes"); }
+		this.tier = next;
+		this.saved = null;
+		this.generation++;
 	}
 
 	void dropSaved() { this.saved = null; }
@@ -155,6 +171,7 @@ public final class PopulationMember {
 		if (this.physical) { nbt.putBoolean("Physical", true); }
 		if (this.squad != 0) { nbt.putInt("Squad", this.squad); }
 		if (this.intelligence != 1.0F) { nbt.putFloat("Int", this.intelligence); }
+		if (this.experience != 0.0F) { nbt.putFloat("Exp", this.experience); }
 		if (this.saved != null) {
 			nbt.put("Body", this.saved);
 			nbt.putLong("FoldedAt", this.foldedAt);
@@ -182,6 +199,7 @@ public final class PopulationMember {
 		member.physical = nbt.getBoolean("Physical");
 		member.squad = nbt.getInt("Squad");
 		if (nbt.contains("Int")) { member.setIntelligence(nbt.getFloat("Int")); }
+		member.experience = nbt.getFloat("Exp");
 		if (nbt.contains("Body", NbtElement.COMPOUND_TYPE)) {
 			member.saved = nbt.getCompound("Body");
 			member.foldedAt = nbt.getLong("FoldedAt");

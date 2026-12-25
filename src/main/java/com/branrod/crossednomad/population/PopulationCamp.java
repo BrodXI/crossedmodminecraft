@@ -27,6 +27,13 @@ public final class PopulationCamp {
 	int hauls;
 	/** How often the land here turned out to have no room for a camp. */
 	int refused;
+	/** What is kept here. It stays when they leave, for whoever comes next. */
+	double food;
+	double supplies;
+	/** Days it has gone without the wood, rope and cloth that keep it standing. */
+	double neglect;
+	/** Patches of land the last parties found empty, and until when nobody goes there again. */
+	final java.util.Map<Long, Long> barren = new java.util.LinkedHashMap<>();
 
 	PopulationCamp(UUID owner, boolean siege, double x, double z) {
 		this.owner = owner;
@@ -41,6 +48,8 @@ public final class PopulationCamp {
 	public boolean abandoned() { return this.abandoned; }
 	public Direction facing() { return this.facing; }
 	public CampRoutine.Mood mood() { return this.mood; }
+	public double food() { return this.food; }
+	public double supplies() { return this.supplies; }
 	public double x() { return this.x; }
 	public double z() { return this.z; }
 	/** The middle of the standing camp. */
@@ -67,6 +76,10 @@ public final class PopulationCamp {
 		nbt.putLong("MoodUntil", this.moodUntil);
 		nbt.putByte("Hauls", (byte) this.hauls);
 		nbt.putByte("Refused", (byte) this.refused);
+		nbt.putDouble("Food", this.food);
+		nbt.putDouble("Supplies", this.supplies);
+		nbt.putDouble("Neglect", this.neglect);
+		nbt.putLongArray("Barren", this.barren.entrySet().stream().flatMapToLong(entry -> java.util.stream.LongStream.of(entry.getKey(), entry.getValue())).toArray());
 		return nbt;
 	}
 
@@ -82,6 +95,11 @@ public final class PopulationCamp {
 		camp.moodUntil = nbt.getLong("MoodUntil");
 		camp.hauls = nbt.getByte("Hauls");
 		camp.refused = nbt.getByte("Refused");
+		camp.food = nbt.getDouble("Food");
+		camp.supplies = nbt.getDouble("Supplies");
+		camp.neglect = nbt.getDouble("Neglect");
+		long[] barren = nbt.getLongArray("Barren");
+		for (int i = 0; i + 1 < barren.length; i += 2) { camp.barren.put(barren[i], barren[i + 1]); }
 		return camp;
 	}
 }

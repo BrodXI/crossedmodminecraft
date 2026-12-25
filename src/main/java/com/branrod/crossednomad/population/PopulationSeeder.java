@@ -19,6 +19,8 @@ public final class PopulationSeeder {
 			this.max = max;
 		}
 
+		int roll(RandomGenerator random) { return this.min + random.nextInt(this.max - this.min + 1); }
+
 		/** Class a group of this size reads as when a player meets it. */
 		public static SizeClass of(PopulationGroup group) {
 			if (group.crew()) { return CREW; }
@@ -30,8 +32,30 @@ public final class PopulationSeeder {
 	private PopulationSeeder() {
 	}
 
-	public static SizeClass rollSize(CrossedNomadConfig.Population config, RandomGenerator random) {
+	public static SizeClass rollSize(CrossedNomadConfig.Population config, RandomGenerator random) { return rollSize(weights(config), random); }
+
+	/** What turns up in a world of this maturity, 0 to 1. Crews that are founded rather than placed are left out. */
+	static SizeClass rollSize(CrossedNomadConfig.Population config, double maturity, boolean placeCrews, RandomGenerator random) {
+		return rollSize(weights(config, maturity, placeCrews), random);
+	}
+
+	private static double[] weights(CrossedNomadConfig.Population config, double maturity, boolean placeCrews) {
 		double[] weights = weights(config);
+		double[] early = {1.5D, 1.2D, 0.55D, 0.15D, 0.03D, 0.0D};
+		for (int i = 0; i < weights.length; i++) { weights[i] *= early[i] + (1.0D - early[i]) * maturity; }
+		if (!placeCrews) { weights[SizeClass.CREW.ordinal()] = 0.0D; }
+		return weights;
+	}
+
+	/**
+	 * How many more bands a young world has than an old one. They are smaller, and land that starts out half empty would
+	 * have to fill up with people who came from nowhere.
+	 */
+	static double bandsPerBand(CrossedNomadConfig.Population config, double maturity) {
+		return Math.max(1.0D, Math.pow(averageSize(weights(config)) / averageSize(weights(config, maturity, true)), 0.75D));
+	}
+
+	private static SizeClass rollSize(double[] weights, RandomGenerator random) {
 		double total = 0.0D;
 		for (double weight : weights) { total += weight; }
 		double roll = random.nextDouble() * total;
@@ -43,8 +67,9 @@ public final class PopulationSeeder {
 	}
 
 	/** Expected number of Crossed in a newly placed group. */
-	static double averageSize(CrossedNomadConfig.Population config) {
-		double[] weights = weights(config);
+	static double averageSize(CrossedNomadConfig.Population config) { return averageSize(weights(config)); }
+
+	private static double averageSize(double[] weights) {
 		double total = 0.0D;
 		double sum = 0.0D;
 		for (int i = 0; i < weights.length; i++) {
@@ -68,28 +93,39 @@ public final class PopulationSeeder {
 
 	public static PopulationGroup create(SizeClass size, double x, double z, long now,
 			CrossedNomadConfig.Population config, RandomGenerator random) {
-		int count = size.min + random.nextInt(size.max - size.min + 1);
-		return create(size, count, x, z, now, config, random);
+		return create(size, size.roll(random), x, z, now, config, random);
 	}
 
 	static PopulationGroup create(SizeClass size, int count, double x, double z, long now,
 			CrossedNomadConfig.Population config, RandomGenerator random) {
+		return create(size, count, x, z, now, config, 1.0D, true, random);
+	}
+
+	/** @param named whether a CREW may be a Named one; otherwise it is a band around one seasoned Hunter */
+	static PopulationGroup create(SizeClass size, int count, double x, double z, long now,
+			CrossedNomadConfig.Population config, double maturity, boolean named, RandomGenerator random) {
 		PopulationGroup group = new PopulationGroup(uuid(random), x, z, now);
-		double hunter = config.hunterChanceMultiplier;
+		double hunter = config.hunterChanceMultiplier * maturity;
+		double tough = 0.12D + 0.88D * maturity;
 		switch (size) {
-			case LONE -> add(group, single(random, 0.08D * hunter, 0.24D), random);
+			case LONE -> add(group, single(random, 0.08D * hunter, 0.24D * tough), random);
 			case SMALL -> {
 				// Small bands keep to their own kind, as the old spawns did.
-				CrossedArchetype tier = single(random, 0.05D * hunter, 0.38D);
+				CrossedArchetype tier = single(random, 0.05D * hunter, 0.38D * tough);
 				for (int i = 0; i < count; i++) { add(group, tier, random); }
 			}
-			case PACK -> fill(group, count, 0.14D * hunter, 1, 0.65D, random);
-			case LARGE -> fill(group, count, 0.22D * hunter, 2, 0.45D, random);
-			case HORDE -> fill(group, count, 0.30D * hunter, 2, 0.22D, random);
+			case PACK -> fill(group, count, 0.14D * hunter, 1, 0.65D * tough, random);
+			case LARGE -> fill(group, count, 0.22D * hunter, 2, 0.45D * tough, random);
+			case HORDE -> fill(group, count, 0.30D * hunter, 2, 0.22D * tough, random);
 			case CREW -> {
-				int named = Math.max(2, Math.round(count * 0.6F));
+				if (!named) {
+					add(group, CrossedArchetype.HUNTER, random);
+					fill(group, count - 1, 0.0D, 1, 0.65D * tough, random);
+					break;
+				}
+				int circle = Math.max(2, Math.round(count * 0.6F));
 				for (int i = 0; i < count; i++) {
-					add(group, i < named ? CrossedArchetype.NAMED_CREW : CrossedArchetype.HUNTER, random);
+					add(group, i < circle ? CrossedArchetype.NAMED_CREW : CrossedArchetype.HUNTER, random);
 				}
 				group.crew = true;
 			}

@@ -29,7 +29,7 @@ public final class NamedCrewNames {
 		return LAST[Math.floorMod(crewId.getLeastSignificantBits(), LAST.length)].toLowerCase(java.util.Locale.ROOT);
 	}
 
-	static String crew(UUID crewId) {
+	public static String crew(UUID crewId) {
 		if (crewId == null) {
 			return "";
 		}

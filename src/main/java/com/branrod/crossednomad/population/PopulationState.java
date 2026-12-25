@@ -29,7 +29,11 @@ public final class PopulationState extends PersistentState {
 		CAMPS_PITCHED, PARTIES_SENT, PARTIES_RETURNED,
 		SCOUTS_SENT, REPORTS_DELIVERED, DISCOVERIES_TOLD, BASES_DISCOVERED,
 		ENCOUNTER_INCIDENTAL, ENCOUNTER_PACK_ATTACK, ENCOUNTER_SCOUT, ENCOUNTER_RAID,
-		DEATHS, REPLENISHED, VILLAGES_FALLEN, VILLAGES_DEFENDED, VILLAGES_RESETTLED
+		DEATHS, REPLENISHED, VILLAGES_FALLEN, VILLAGES_DEFENDED, VILLAGES_RESETTLED,
+		PARTIES_EMPTY, PARTIES_LOST, STARVED, HUNGER_SPLITS, HUNGER_MOVES, CAMPS_FAILED, CAMPS_LEFT_HUNGRY,
+		HARDENED_PACK, HARDENED_HUNTER,
+		CREWS_FOUNDED, CREWS_ELIMINATED, CREWS_DISBANDED, CREW_SUCCESSIONS, CREW_RECRUITS, CREW_CASUALTIES, CREW_SPLINTERS,
+		LEADS_FOUND, LEADS_FOLLOWED, TRAILS_LOST, TRAILS_REGAINED
 	}
 
 	/** 512-block square. */
@@ -41,8 +45,26 @@ public final class PopulationState extends PersistentState {
 		long updatedAt;
 	}
 
-	/** Bodies on the ground that a passing group may find. */
-	record Remains(int x, int y, int z, long at, int count) {
+	/** Bodies on the ground that a passing group may find. Whoever knows how to read them can tell who did it. */
+	record Remains(int x, int y, int z, long at, int count, UUID killer) {
+	}
+
+	/** Where food and supplies come from and where they end up. What goes in less what goes out is what they have. */
+	enum Flow {
+		BROUGHT(1), GATHERED(1), PLUNDERED(1), EATEN(-1), WORN(-1), LOST(-1), STASHED(-1),
+		/** Land growing back. Not theirs until somebody gathers it. */
+		GROWN(0);
+
+		final int sign;
+
+		Flow(int sign) { this.sign = sign; }
+	}
+
+	/** How much is missing from one 128-block patch of land. A patch nobody has touched has no entry. */
+	static final class Patch {
+		double food;
+		double supplies;
+		long at;
 	}
 
 	/** When a base last received any kind of mark, whoever left it, and how many signs of being watched it has had lately. */
@@ -71,6 +93,13 @@ public final class PopulationState extends PersistentState {
 	final List<PopulationCamp> camps = new ArrayList<>();
 	final List<PendingMarks> pendingMarks = new ArrayList<>();
 	final Map<Metric, Integer> metrics = new EnumMap<>(Metric.class);
+	final Map<Long, Patch> land = new LinkedHashMap<>();
+	final double[] foodLedger = new double[Flow.values().length];
+	final double[] supplyLedger = new double[Flow.values().length];
+	/** Every Named crew there has ever been. */
+	final Map<UUID, NamedCrew> crews = new LinkedHashMap<>();
+	/** Fractions of people who may harden, carried over from one count to the next. */
+	double hardeningOwed;
 	long clock;
 	private Consumer<PopulationState> beforeSave;
 
@@ -83,6 +112,13 @@ public final class PopulationState extends PersistentState {
 	public PopulationGroup groupOf(UUID memberId) { return this.memberIndex.get(memberId); }
 	public PopulationVillage village(UUID id) { return id == null ? null : this.villages.get(id); }
 	public PopulationRaid raid(UUID id) { return id == null ? null : this.raids.get(id); }
+	public Collection<NamedCrew> crews() { return this.crews.values(); }
+	public NamedCrew crew(UUID id) { return id == null ? null : this.crews.get(id); }
+	public double flow(Flow flow, boolean food) { return (food ? this.foodLedger : this.supplyLedger)[flow.ordinal()]; }
+	void book(Flow flow, double food, double supplies) {
+		this.foodLedger[flow.ordinal()] += food;
+		this.supplyLedger[flow.ordinal()] += supplies;
+	}
 	public int metric(Metric metric) { return this.metrics.getOrDefault(metric, 0); }
 	public int population() { return this.memberIndex.size(); }
 
@@ -107,6 +143,17 @@ public final class PopulationState extends PersistentState {
 		this.memberIndex.remove(member.id());
 		if (member.id().equals(group.leader)) { group.leader = null; }
 		if (group.members().isEmpty()) { this.groups.remove(group.id()); }
+	}
+
+	/** Somebody is gone for good, and with them their share of what the group carried. */
+	void loseMember(PopulationGroup group, PopulationMember member) {
+		double share = 1.0D / Math.max(1, group.size());
+		double food = group.food() * share;
+		double supplies = group.supplies * share;
+		if (group.food >= 0.0D) { group.food -= food; }
+		group.supplies -= supplies;
+		book(Flow.LOST, food, supplies);
+		removeMember(group, member);
 	}
 
 	void moveMember(PopulationGroup from, PopulationGroup to, PopulationMember member) {
@@ -151,6 +198,7 @@ public final class PopulationState extends PersistentState {
 			NbtCompound entry = new NbtCompound();
 			entry.putIntArray("Pos", new int[] {site.x(), site.y(), site.z(), site.count()});
 			entry.putLong("At", site.at());
+			PopulationGroup.putUuid(entry, "Killer", site.killer());
 			remainsList.add(entry);
 		}
 		nbt.put("Remains", remainsList);
@@ -189,6 +237,24 @@ public final class PopulationState extends PersistentState {
 			withstoodList.add(entry);
 		}
 		nbt.put("Withstood", withstoodList);
+		NbtList landList = new NbtList();
+		this.land.forEach((key, patch) -> {
+			NbtCompound entry = new NbtCompound();
+			entry.putLong("Key", key);
+			entry.putDouble("Food", patch.food);
+			entry.putDouble("Supplies", patch.supplies);
+			entry.putLong("At", patch.at);
+			landList.add(entry);
+		});
+		nbt.put("Land", landList);
+		nbt.putDouble("HardeningOwed", this.hardeningOwed);
+		for (Flow flow : Flow.values()) {
+			nbt.putDouble("Food" + flow.name(), this.foodLedger[flow.ordinal()]);
+			nbt.putDouble("Supplies" + flow.name(), this.supplyLedger[flow.ordinal()]);
+		}
+		NbtList crewList = new NbtList();
+		for (NamedCrew crew : this.crews.values()) { crewList.add(crew.writeNbt()); }
+		nbt.put("NamedCrews", crewList);
 		NbtCompound counters = new NbtCompound();
 		this.metrics.forEach((metric, value) -> counters.putInt(metric.name(), value));
 		nbt.put("Metrics", counters);
@@ -236,7 +302,8 @@ public final class PopulationState extends PersistentState {
 		for (int i = 0; i < remainsList.size(); i++) {
 			int[] pos = remainsList.getCompound(i).getIntArray("Pos");
 			if (pos.length == 4) {
-				state.remains.add(new Remains(pos[0], pos[1], pos[2], remainsList.getCompound(i).getLong("At"), pos[3]));
+				state.remains.add(new Remains(pos[0], pos[1], pos[2], remainsList.getCompound(i).getLong("At"), pos[3],
+						PopulationGroup.getUuid(remainsList.getCompound(i), "Killer")));
 			}
 		}
 		NbtList markList = nbt.getList("PendingMarks", NbtElement.COMPOUND_TYPE);
@@ -267,6 +334,25 @@ public final class PopulationState extends PersistentState {
 		for (int i = 0; i < withstoodList.size(); i++) {
 			NbtCompound entry = withstoodList.getCompound(i);
 			state.withstood.add(new Withstood(entry.getInt("X"), entry.getInt("Z"), entry.getInt("Raids"), entry.getLong("At")));
+		}
+		NbtList landList = nbt.getList("Land", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < landList.size(); i++) {
+			NbtCompound entry = landList.getCompound(i);
+			Patch patch = new Patch();
+			patch.food = entry.getDouble("Food");
+			patch.supplies = entry.getDouble("Supplies");
+			patch.at = entry.getLong("At");
+			state.land.put(entry.getLong("Key"), patch);
+		}
+		state.hardeningOwed = nbt.getDouble("HardeningOwed");
+		for (Flow flow : Flow.values()) {
+			state.foodLedger[flow.ordinal()] = nbt.getDouble("Food" + flow.name());
+			state.supplyLedger[flow.ordinal()] = nbt.getDouble("Supplies" + flow.name());
+		}
+		NbtList crewList = nbt.getList("NamedCrews", NbtElement.COMPOUND_TYPE);
+		for (int i = 0; i < crewList.size(); i++) {
+			NamedCrew crew = NamedCrew.fromNbt(crewList.getCompound(i));
+			if (crew != null) { state.crews.putIfAbsent(crew.id(), crew); }
 		}
 		NbtCompound counters = nbt.getCompound("Metrics");
 		for (Metric metric : Metric.values()) {

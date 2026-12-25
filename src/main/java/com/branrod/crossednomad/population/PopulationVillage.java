@@ -19,6 +19,7 @@ public final class PopulationVillage {
 		public boolean inhabited() { return this == PEACEFUL || this == RESETTLED || this == UNDER_INVASION; }
 	}
 
+	static final double LARDER_PER_HOUSE = 6.0D;
 	private final UUID id;
 	private final int x;
 	private final int y;
@@ -33,6 +34,8 @@ public final class PopulationVillage {
 	int golems;
 	int settlersPending;
 	long stateSince;
+	/** What is left to eat in the houses. */
+	double larder;
 	long lastCrossedSeen;
 	/** Chunks whose villagers died while unloaded and must not reappear when that chunk is next loaded. */
 	final Set<Long> fallenChunks = new HashSet<>();
@@ -47,6 +50,7 @@ public final class PopulationVillage {
 		this.predatesUpdate = predatesUpdate;
 		this.state = state;
 		this.stateSince = now;
+		this.larder = houses * LARDER_PER_HOUSE * (state.inhabited() ? 1.0D : 0.4D);
 	}
 
 	public UUID id() { return this.id; }
@@ -90,6 +94,7 @@ public final class PopulationVillage {
 		nbt.putInt("Villagers", this.villagers);
 		nbt.putInt("Golems", this.golems);
 		nbt.putInt("Settlers", this.settlersPending);
+		nbt.putDouble("Larder", this.larder);
 		nbt.putLong("Since", this.stateSince);
 		nbt.putLong("CrossedSeen", this.lastCrossedSeen);
 		nbt.putLongArray("Fallen", this.fallenChunks.stream().mapToLong(Long::longValue).toArray());
@@ -108,6 +113,7 @@ public final class PopulationVillage {
 		PopulationVillage village = new PopulationVillage(nbt.getUuid("Id"), pos[0], pos[1], pos[2], pos[3], pos[4],
 				nbt.getBoolean("Predates"), state, nbt.getLong("Since"));
 		village.headquarters = nbt.getBoolean("Headquarters");
+		if (nbt.contains("Larder")) { village.larder = nbt.getDouble("Larder"); }
 		village.villagers = nbt.getInt("Villagers");
 		village.golems = nbt.getInt("Golems");
 		village.settlersPending = nbt.getInt("Settlers");

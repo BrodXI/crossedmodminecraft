@@ -632,7 +632,7 @@ public final class PopulationDirector {
 			// broken for as long as anybody is looking. Only somebody who changed groups is told where they belong.
 			UUID squad = group.squadId(member.tier(), member.squad());
 			body.getCampRole().setForaging(group.foraging());
-			if (!group.foraging() && squad.equals(group.id()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
+			if (!group.foraging() && squad.equals(group.signature()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
 				group.leader = member.id();
 			} else if (!squad.equals(body.getCrewId()) && !body.hasBrokenCohesion()) {
 				joinSquad(group, member, body, false);

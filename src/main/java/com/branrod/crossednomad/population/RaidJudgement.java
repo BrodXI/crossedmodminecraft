@@ -29,6 +29,14 @@ public record RaidJudgement(Decision decision, double confidence, double odds, d
 	public static RaidJudgement judge(PopulationMemory memory, long now, double strength, int members, double distance,
 			double danger, double aggression, int scoutAttempts, int recruitAttempts, boolean canSpareScout,
 			CrossedNomadConfig.Raids config, CrossedNomadConfig.Heat anger, double heat, boolean takenOver) {
+		return judge(memory, now, strength, members, distance, danger, aggression, scoutAttempts, recruitAttempts, canSpareScout,
+				config, anger, heat, takenOver, 0.0D);
+	}
+
+	/** @param hunger what an empty store adds to their resolve. It changes nothing about what they know or whether they are able */
+	public static RaidJudgement judge(PopulationMemory memory, long now, double strength, int members, double distance,
+			double danger, double aggression, int scoutAttempts, int recruitAttempts, boolean canSpareScout,
+			CrossedNomadConfig.Raids config, CrossedNomadConfig.Heat anger, double heat, boolean takenOver, double hunger) {
 		// One glimpse is a rumour. A place seen again later, by whoever is telling, is a target.
 		// What was only watched from hiding is worth coming back for, but hardly a plan.
 		double trust = memory.weight() >= 2.0F ? 1.0D : memory.weight() >= 1.0F ? 0.8D : config.silentGlimpseTrust;
@@ -40,7 +48,7 @@ public record RaidJudgement(Decision decision, double confidence, double odds, d
 		double confidence = MemoryRules.confidence(memory, now) * trust;
 		double risk = 3.5D + (memory.failedAttacks() * 3.0D + Math.min(10.0D, danger * 0.5D)) * (1.0D - heat);
 		double odds = strength / risk;
-		double resolve = (confidence + 0.20D * Math.min(2.0D, odds) + 0.45D * aggression + anger.resolveBonus * heat - distance / 3000.0D)
+		double resolve = (confidence + 0.20D * Math.min(2.0D, odds) + 0.45D * aggression + anger.resolveBonus * heat + hunger - distance / 3000.0D)
 				/ config.raidCaution;
 
 		Decision decision;
