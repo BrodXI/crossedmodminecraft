@@ -4,10 +4,13 @@
 
 The user confirmed the takeover and asked that heat and attacks depend on how many the Crossed lose, meaning angrier, not frightened. Rules, numbers and simulation: "Heat and the takeover" in `docs/BASE_MARKINGS.md`.
 
-- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run (51720194526) 663/664: that test passed, `aHunterWhoComesUponAHomeWatchesAndLeaves` failed because every fixture used one fixed seed and so the same ids, and an earlier body was still loaded ("UUID of added entity already exists"). Test mistake, fixed with a seed per test; no mod code changed. Results of the full run after that: PR #2.
+- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run (51720194526) 663/664: that test passed, `aHunterWhoComesUponAHomeWatchesAndLeaves` failed because every fixture used one fixed seed and so the same ids, and an earlier body was still loaded ("UUID of added entity already exists"). Test mistake, fixed with a seed per test; no mod code changed.
 - **New tests:** `PopulationHeatTest` (9) and `onlyThoseAPlayerKilledAreHeldAgainstThem`.
 - **Seen on the way:** a crew that failed twice used to forget a base for good, and a crew's rest outlasted its memory of the base, so a bare "after two raids" rule would hardly ever have applied.
-- **Live test:** request `grudge-1` in PR #2.
+- **Commit `9d9b51d`:** GameTests 664/664 (Actions 51721326960), build and JUnit passed (51721334256).
+- **Live test by Dot, `grudge-1`, 6 of 6 in the first round:** 10 kills gave 39%, a `/kill` nobody caused added nothing, two raids survived gave one takeover and the beaten crew left in REPORT on foot, save and reload changed nothing, two deaths in a raid halved the dead and cleared the count. Five raids fought, no errors.
+- **Not seen live:** the beaten crew arriving, and the stronger crew raiding afterwards. Both are covered by `afterTwoSurvivedRaidsTheNamedCrewTakesOver` only. How raids feel over many days of play is not checked either.
+- **Install:** not installed. JAR SHA-256 `27fd6dbce607fd4da3b94f3c08df6aff1b983b491deb1acfcb64b57497a985b7`, built in the cloud.
 
 ## 2026-12-25 - SNEAKING PASSED LIVE TESTS BY DOT, NOT INSTALLED
 
