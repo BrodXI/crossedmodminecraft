@@ -16,6 +16,7 @@ import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
+import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
@@ -2625,7 +2626,7 @@ public final class CrossedTraversalGoal extends Goal {
 		boolean modificationAllowed = CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world);
 		var failures = new HashSet<TerrainActionKey>(this.waterExit.failedActions(now));
 		boolean canConstruct = modificationAllowed && allowsConstruction(this.objective);
-		boolean canBreak = modificationAllowed && allowsBreaching(this.objective)
+		boolean canBreak = modificationAllowed && mayBreach(this.objective)
 				&& !this.mob.isTerrainBreakRecoveryActive();
 		boolean canOpen = modificationAllowed && allowsOpeningContinuation(this.objective);
 		String p43WaterSnapshot = p43GameTestSnapshot(world, "WATER_EXIT",
@@ -3115,7 +3116,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		this.worldModificationRestricted = !modificationAllowed;
 		if (now < this.nextTerrainPlanAt || !modificationAllowed || !PressureSettings.isTerrainTraversalEnabled()
-				|| !constructionAllowed && !allowsBreaching(this.objective)) {
+				|| !constructionAllowed && !mayBreach(this.objective)) {
 			return;
 		}
 		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
@@ -3151,7 +3152,7 @@ public final class CrossedTraversalGoal extends Goal {
 				plan, action != null, p43TerrainElapsed);
 		if (shouldRetryWithBreaking(plan, risesPastObjective(action))
 				&& (action == null || CrossedConstructionService.isConstruction(action.type()))
-				&& allowsBreaching(this.objective)
+				&& mayBreach(this.objective)
 				&& !this.mob.isTerrainBreakRecoveryActive()) {
 			if (!tryAcquirePlannerSlot(world, PlannerSite.TERRAIN_BREAK)) { return; }
 			String p43BreakSnapshot = p43GameTestSnapshot(world, "TERRAIN_BREAK",
@@ -3392,6 +3393,9 @@ public final class CrossedTraversalGoal extends Goal {
 	private static TerrainAction firstMutation(TerrainPlan plan) {
 		return plan == null ? null : plan.actions().stream().filter(TerrainAction::modifiesWorld).findFirst().orElse(null);
 	}
+
+	/** Raiders share one limit, and when it is spent nobody of them digs any further. */
+	private boolean mayBreach(TraversalObjective objective) { return allowsBreaching(objective) && RaidDestruction.mayBreach(this.mob); }
 
 	static boolean allowsBreaching(TraversalObjective objective) {
 		return objective != null && objective.destructiveEntryAllowed();
@@ -4029,7 +4033,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		if (this.pendingAction.type() == ActionType.BREAK
-				&& (!allowsBreaching(this.objective) || CrossedBlockBreakHelper.getBreakTier(this.mob.getWorld(),
+				&& (!mayBreach(this.objective) || CrossedBlockBreakHelper.getBreakTier(this.mob.getWorld(),
 						this.pendingAction.blockPos(), this.mob.getMaxBreakTier(), this.mob) == BreakTier.NONE)) {
 			return false;
 		}
@@ -8976,7 +8980,7 @@ public final class CrossedTraversalGoal extends Goal {
 				&& this.escalation.isConfirmed() && now >= this.nextTerrainPlanAt
 				&& PressureSettings.isTerrainTraversalEnabled()
 				&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
-				&& (allowsConstruction(next) || allowsBreaching(next))
+				&& (allowsConstruction(next) || mayBreach(next))
 				&& this.terrainAdmissionPreference.consume(PlannerAuthority.of(next), this.mob.getBlockPos(), now);
 	}
 

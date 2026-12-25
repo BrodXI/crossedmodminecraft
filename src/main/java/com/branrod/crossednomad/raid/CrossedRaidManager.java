@@ -123,6 +123,12 @@ public final class CrossedRaidManager {
 	 */
 	public static CrossedRaid begin(ServerWorld world, UUID raidId, BlockPos target, CrossedRaidTarget.Source source,
 			CrossedArchetype faction, List<? extends Crossed> members, Crossed leader, int plannedSize) {
+		return begin(world, raidId, target, source, faction, members, leader, plannedSize, RaidOperation.Temper.AVERAGE);
+	}
+
+	/** @param temper how violent these are and how fond of fire */
+	public static CrossedRaid begin(ServerWorld world, UUID raidId, BlockPos target, CrossedRaidTarget.Source source,
+			CrossedArchetype faction, List<? extends Crossed> members, Crossed leader, int plannedSize, RaidOperation.Temper temper) {
 		CrossedRaid existing = ACTIVE_RAIDS.get(raidId);
 		if (existing != null) {
 			return existing;
@@ -141,6 +147,7 @@ public final class CrossedRaidManager {
 		for (Crossed member : members) {
 			join(world, raidId, member, leader);
 		}
+		RaidDestruction.open(world, raidId, target, Math.max(members.size(), plannedSize), temper);
 		transitionRaid(world, raid, CrossedRaidState.APPROACHING, worldTime);
 		RaidState state = getState(world.getServer());
 		state.putActiveRaid(raid);
@@ -224,6 +231,11 @@ public final class CrossedRaidManager {
 				+ " | Faction: " + raid.getFactionLabel() + " | Size: " + raid.getTier());
 		lines.add("Target: " + center.toShortString() + " | Source: " + raid.getTarget().source().getLabel() + " | Distance: " + distance);
 		lines.add("Raiders loaded: " + raid.getLastAliveMemberCount() + "/" + raid.getInitialMemberCount() + " | Leader: " + (raid.hasLeader() ? shortUuid(raid.getLeaderUuid()) : "none"));
+		RaidOperation damage = RaidDestruction.operation(raid.getId());
+		if (damage != null) {
+			lines.add("Damage: " + damage.broken() + "/" + damage.maxBlocks() + " blocks (" + damage.breached() + " to get in) | Fires lit " + damage.lit() + "/" + damage.maxFires()
+					+ ", burned " + damage.burned() + "/" + damage.maxBurned());
+		}
 		lines.add("Age: " + formatTicks(player.getWorld().getTime() - raid.getStartedTick()));
 		lines.add("Last end reason: " + raid.getEndReason());
 		return lines;
@@ -336,6 +348,7 @@ public final class CrossedRaidManager {
 		if (reachedArea) {
 			raid.markReachedTargetArea(worldTime);
 		}
+		RaidDestruction.attend(world, raid.getId(), aliveMembers, raid.hasReachedTargetArea());
 
 		if (anyTarget) {
 			raid.markTargetSeen(worldTime);
@@ -438,6 +451,7 @@ public final class CrossedRaidManager {
 	private static void finishRaid(ServerWorld world, CrossedRaid raid, String reason, long worldTime) {
 		boolean wasEnding = raid.getState() == CrossedRaidState.ENDING;
 		raid.end(reason, worldTime);
+		RaidDestruction.close(world, raid.getId());
 
 		if (!wasEnding) {
 			CrossedDebugManager.announce(world, "Raid " + shortUuid(raid.getId()) + " -> ENDING (" + reason + ")");

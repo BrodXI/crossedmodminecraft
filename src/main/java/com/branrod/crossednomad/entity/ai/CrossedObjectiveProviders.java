@@ -11,6 +11,7 @@ import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 import com.branrod.crossednomad.village.VillagePressureManager;
@@ -40,10 +41,17 @@ public final class CrossedObjectiveProviders {
 	}
 
 	public static List<CrossedObjectiveProvider> defaults() {
-		return List.of(pursuitProvider(), formationProvider(), CrossedObjectiveProviders::withdrawal,
+		return List.of(pursuitProvider(), CrossedObjectiveProviders::wrecking, formationProvider(), CrossedObjectiveProviders::withdrawal,
 				CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
 				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
+	}
+
+	/** Wrecking what a raid came to wreck. They walk there like anybody would; only the target itself is broken. */
+	private static TraversalObjective wrecking(Crossed mob) {
+		RaidDestruction.Errand errand = RaidDestruction.errand(mob);
+		return errand == null ? null : new TraversalObjective(TraversalObjective.Kind.VILLAGE_DISRUPTION, errand.operation(), mob.getWorld().getRegistryKey(),
+				errand.stand(), null, mob.getEffectiveHuntingPartyInvestigateSpeed(), 0.64D, false, errand.target());
 	}
 
 	/** Leaving a fight outranks everything, keeping formation included, except whoever keeps hitting them. */
@@ -791,7 +799,7 @@ public final class CrossedObjectiveProviders {
 		}
 
 		private static boolean eligible(Crossed mob, ServerWorld world) {
-			return mob.getTarget() == null && PressureSettings.isBlockBreakingEnabled()
+			return mob.getTarget() == null && !RaidDestruction.limited(mob) && PressureSettings.isBlockBreakingEnabled()
 					&& PressureSettings.isRaidBlockDamageEnabled()
 					&& world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)
 					&& (mob.hasActiveVillageWarningInvestigation() || mob.hasActiveLastKnownTargetSearch()

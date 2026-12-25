@@ -71,7 +71,9 @@ public final class CrossedNomadCommands {
 										.executes(context -> executeCrewSpawn(context.getSource(),
 												IntegerArgumentType.getInteger(context, "size"), false))))
 						.then(CommandManager.literal("info")
-								.executes(context -> executeCrewInfo(context.getSource()))))
+								.executes(context -> executeCrewInfo(context.getSource())))
+						.then(CommandManager.literal("list")
+								.executes(context -> sendLines(context.getSource(), PopulationDirector.get() == null ? List.of() : PopulationDirector.get().crewLines()))))
 				.then(CommandManager.literal("camp")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("spawn")

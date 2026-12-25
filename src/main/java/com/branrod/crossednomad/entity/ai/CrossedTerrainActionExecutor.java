@@ -1409,7 +1409,7 @@ final class CrossedTerrainActionExecutor {
 				action.blockPos(),
 				this.mob.getMaxBreakTier(),
 				this.mob);
-		if (commitTier == BreakTier.NONE) {
+		if (commitTier == BreakTier.NONE || !com.branrod.crossednomad.raid.RaidDestruction.mayBreach(this.mob)) {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
@@ -1444,6 +1444,7 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		this.mob.recordTerrainBreak();
+		com.branrod.crossednomad.raid.RaidDestruction.breached(this.mob);
 		recordCommittedTerrainCell(action.blockPos());
 
 		if (this.mob.isTerrainBreakRecoveryActive()) {

@@ -31,6 +31,7 @@
       "com.branrod.crossednomad.gametest.CrossedWorldModificationPolicyGameTests",
       "com.branrod.crossednomad.entity.ai.OperationIdentityPrecedenceGameTests",
       "com.branrod.crossednomad.raid.RaidLeaderDeathOrganizationGameTests",
+      "com.branrod.crossednomad.raid.RaidDestructionGameTests",
       "com.branrod.crossednomad.population.PopulationGameTests",
       "com.branrod.crossednomad.population.GroupFactionGameTests",
       "com.branrod.crossednomad.entity.NamedCrewNaturalRoleGameTests",

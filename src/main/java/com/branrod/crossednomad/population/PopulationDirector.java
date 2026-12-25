@@ -22,6 +22,8 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.CrossedTierGroups;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.RaidDestruction;
+import com.branrod.crossednomad.raid.RaidOperation;
 import com.branrod.crossednomad.raid.CrossedRaidTarget;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
@@ -648,6 +650,7 @@ public final class PopulationDirector {
 			}
 			return;
 		}
+		ravage(group, here);
 		boolean close = group.objective() == GroupObjective.SPY || group.objective().visits()
 				&& group.distanceSquared(group.targetX(), group.targetZ()) <= Sneaking.CROUCH_RANGE * Sneaking.CROUCH_RANGE;
 		for (Crossed body : here) {
@@ -826,7 +829,7 @@ public final class PopulationDirector {
 		}
 		if (!live) {
 			CrossedRaidManager.begin(this.world, raid.id(), new BlockPos(raid.x(), raid.y(), raid.z()), CrossedRaidTarget.Source.BASE,
-					group.highestTier(), here, lead, group.size());
+					group.highestTier(), here, lead, group.size(), temper(group, raid.subject()));
 			return true;
 		}
 		for (Crossed body : here) {
@@ -834,6 +837,34 @@ public final class PopulationDirector {
 		}
 		return true;
 	}
+
+	/** Violent leaders and old scores make for more broken doors. Some crews are known for fire. */
+	private RaidOperation.Temper temper(PopulationGroup group, UUID subject) {
+		double fury = switch (group.highestTier()) {
+			case SCATTERED -> 0.65D;
+			case PACK -> 0.9D;
+			case HUNTER -> 1.05D;
+			case NAMED_CREW -> 1.2D;
+		};
+		fury *= 0.8D + 0.4D * group.aggression() + 0.3D * this.engine.heat(subject);
+		// Whoever is after food carries it off instead of burning it.
+		double arson = group.hunger() > 0.5D ? 0.4D : 1.0D;
+		if (this.engine.chronicle().has(group, NamedCrew.Temper.FIREBRAND)) { arson *= 2.5D; }
+		if (this.engine.chronicle().has(group, NamedCrew.Temper.RUTHLESS)) { fury *= 1.2D; }
+		return new RaidOperation.Temper(fury, arson);
+	}
+
+	/** Those who came for a village do to it what raiders do to a base. */
+	private void ravage(PopulationGroup group, List<Crossed> here) {
+		CrossedNomadConfig.RaidDestruction settings = this.config.get().raidDestruction;
+		PopulationVillage village = group.objective() == GroupObjective.INVADE_VILLAGE ? this.state.village(group.subjectDiscovery) : null;
+		if (village == null || !settings.villagesEnabled || group.distanceSquared(village.x(), village.z()) > 40.0D * 40.0D) { return; }
+		RaidDestruction.open(this.world, village.id(), new BlockPos(village.x(), village.y(), village.z()), group.size(), temper(group, null));
+		RaidDestruction.attend(this.world, village.id(), here, true);
+	}
+
+	/** Food or supplies this one has carried off and that are gone from where they were. */
+	public void plundered(Crossed body, double food, double supplies) { this.engine.plundered(body.getUuid(), food, supplies); }
 
 	/** Nobody moves except into cover, and everybody looks at the house. */
 	private void spy(PopulationGroup group, List<Crossed> here) {
@@ -1301,6 +1332,19 @@ public final class PopulationDirector {
 				}).toList();
 	}
 
+	/** Every Named crew this world has had, the living first. */
+	public List<String> crewLines() {
+		List<String> lines = new ArrayList<>();
+		this.state.crews().stream().sorted(java.util.Comparator.comparing((NamedCrew crew) -> crew.status().over()).thenComparingLong(NamedCrew::founded)).limit(12).forEach(crew -> {
+			PopulationGroup group = this.state.group(crew.group());
+			lines.add(crew.name() + " (" + crew.temper().name().toLowerCase(java.util.Locale.ROOT) + ", " + crew.status().name().toLowerCase(java.util.Locale.ROOT) + ") since day "
+					+ crew.founded() / PopulationEngine.DAY + " | riding " + crew.riding() + ", recruited " + crew.recruited() + ", dead " + crew.casualties() + " | leaders " + crew.reigns().size()
+					+ " | raids " + crew.raids() + ", trails " + crew.leads().size() + " (lost " + crew.trailsLost() + ", found again " + crew.trailsRegained() + ")"
+					+ (group == null ? "" : " | " + group.objective().name().toLowerCase(java.util.Locale.ROOT) + " at " + (int) group.x() + ", " + (int) group.z()));
+		});
+		return lines;
+	}
+
 	public List<String> summary() {
 		int crews = 0;
 		int hunters = 0;
@@ -1327,6 +1371,15 @@ public final class PopulationDirector {
 				+ ", silent discoveries " + this.state.metric(PopulationState.Metric.SILENT_DISCOVERIES));
 		lines.add("Camps: " + this.state.camps().stream().filter(camp -> !camp.abandoned).count() + " lived in, " + this.state.camps().stream().filter(camp -> camp.built).count()
 				+ " standing | parties sent " + this.state.metric(PopulationState.Metric.PARTIES_SENT) + ", returned " + this.state.metric(PopulationState.Metric.PARTIES_RETURNED));
+		int[] tiers = new int[4];
+		for (PopulationGroup group : this.state.groups()) { for (PopulationMember member : group.members()) { tiers[member.tier().ordinal()]++; } }
+		double share = 100.0D / Math.max(1, this.state.population());
+		lines.add(String.format(java.util.Locale.ROOT, "World age: day %.1f, %.0f%% mature | tiers %.1f / %.1f / %.1f / %.2f %%", this.engine.progression().age(),
+				100.0D * this.engine.progression().maturity(), tiers[0] * share, tiers[1] * share, tiers[2] * share, tiers[3] * share));
+		lines.add("Food: gathered " + Math.round(this.state.flow(PopulationState.Flow.GATHERED, true)) + ", eaten " + Math.round(this.state.flow(PopulationState.Flow.EATEN, true))
+				+ ", lost " + Math.round(this.state.flow(PopulationState.Flow.LOST, true)) + " | hungry groups " + this.state.groups().stream().filter(group -> group.hunger() > 0.25D).count()
+				+ ", starved " + this.state.metric(PopulationState.Metric.STARVED) + " | parties empty-handed " + this.state.metric(PopulationState.Metric.PARTIES_EMPTY)
+				+ ", never back " + this.state.metric(PopulationState.Metric.PARTIES_LOST));
 		for (ServerPlayerEntity player : this.world.getPlayers()) {
 			lines.add(String.format(java.util.Locale.ROOT, "Heat on %s: %.0f%% (%.1f recent dead), raids survived here %d, takeovers %d", player.getName().getString(),
 					100.0D * this.engine.heat(player.getUuid()), this.engine.lostTo(player.getUuid()),

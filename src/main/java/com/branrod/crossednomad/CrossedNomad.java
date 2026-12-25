@@ -43,6 +43,7 @@ public final class CrossedNomad implements ModInitializer {
 		VillagePressureManager.register();
 		CrewCohesionManager.register();
 		CrossedRaidManager.register();
+		com.branrod.crossednomad.raid.RaidDestruction.register();
 		PopulationDirector.register();
 		CrossedTerrainCoordinator.register();
 		ParkourTerrainRevision.register();
