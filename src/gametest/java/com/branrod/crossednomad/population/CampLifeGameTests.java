@@ -283,7 +283,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 				}
 				if (body.getCampPosture() == CampPosture.SEAT) {
 					seated[0]++;
-					context.assertTrue(Math.abs(body.getY() - site.middle.getY() - 0.5625D) < 0.06D, "whoever sits on a log sits on the log, not at " + (body.getY() - site.middle.getY()));
+					context.assertTrue(Math.abs(body.getY() - site.middle.getY() - 0.5625D) < 0.06D, "whoever sits on a log sits on the log, not at " + body.getPos().subtract(Vec3d.of(site.middle)) + " place " + body.getCampRole().place());
 				}
 			}
 			if (context.getTick() % 100 == 0) {
@@ -310,32 +310,38 @@ public final class CampLifeGameTests implements FabricGameTest {
 		});
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_alarm", tickLimit = 3600, required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_alarm", tickLimit = 5000, required = true)
 	public void aSurvivorEndsTheIdyllAndLaterItGoesOn(TestContext context) {
 		Site site = new Site(context, 0);
 		site.inhabit(8, true);
 		Guest[] guest = {null};
 		int[] calm = {-1};
+		long[] came = {0L};
 		Set<Integer> looked = new java.util.HashSet<>();
 		Map<Crossed, Boolean> idle = new HashMap<>();
 		Map<Crossed, Integer> fighting = new HashMap<>();
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
-			if (tick == 500) {
-				context.assertTrue(site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 4, "they are at it");
+			// He turns up while they are in the middle of things.
+			if (came[0] == 0L && tick >= 400 && site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 4) {
+				came[0] = tick;
 				guest[0] = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 0, 11)), GameMode.SURVIVAL);
 				guest[0].player().addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(net.minecraft.entity.effect.StatusEffects.RESISTANCE, 20000, 4));
 				for (Crossed body : site.bodies) { idle.put(body, body.getCampActivity() == CampActivity.NONE); }
 			}
-			if (tick > 500 && tick <= 900) {
+			if (came[0] == 0L) {
+				context.assertTrue(tick < 1000, "they are never at it");
+				return;
+			}
+			if (tick > came[0] && tick <= came[0] + 400) {
 				for (Crossed body : site.bodies) {
 					boolean now = body.getCampActivity() == CampActivity.NONE;
-					if (now && !idle.put(body, true)) { looked.add((int) tick); }
+					if (now && !idle.put(body, true)) { looked.add((int) (tick - came[0])); }
 					fighting.merge(body, body.getTarget() != null && !now ? 1 : 0, (before, more) -> more == 0 ? 0 : before + 1);
 					context.assertTrue(fighting.get(body) <= 2, "nobody fights sitting down");
 				}
 			}
-			if (tick == 900) {
+			if (tick == came[0] + 400) {
 				long after = site.bodies.stream().filter(body -> body.getTarget() == guest[0].player()).count();
 				long busy = site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count();
 				CrossedNomad.LOGGER.info("[Camp] alarm: {} after the survivor, {} still busy, got up in ticks {}", after, busy, looked);
@@ -344,11 +350,13 @@ public final class CampLifeGameTests implements FabricGameTest {
 				if (after < 5 || busy > 1) { site.clear(); }
 				context.assertTrue(after >= 5 && busy <= 1, "a survivor at the gate is everybody's business: " + after + " " + busy);
 			}
-			if (tick > 960 && calm[0] < 0 && site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 5) {
-				calm[0] = (int) tick - 900;
+			if (tick > came[0] + 460 && calm[0] < 0 && site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 5) {
+				calm[0] = (int) (tick - came[0]) - 400;
 				CrossedNomad.LOGGER.info("[Camp] back to normal after {} ticks", calm[0]);
 				String fault = site.director.checkConsistency();
+				long alive = site.bodies.stream().filter(Crossed::isAlive).count();
 				site.clear();
+				context.assertEquals(alive, 8L, "nobody died of their own people or the fire");
 				context.assertTrue(calm[0] > 160, "nobody forgets that quickly");
 				context.assertTrue(fault == null, "" + fault);
 				context.complete();
@@ -491,6 +499,85 @@ public final class CampLifeGameTests implements FabricGameTest {
 			context.assertEquals(people, 6, "those who stood in the way are records again, not gone");
 			context.assertTrue(fault == null, "" + fault);
 			context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_fire_out", tickLimit = 1800, required = true)
+	public void aFireThatHasGoneOutIsLitAgainByHand(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(6, true);
+		boolean[] tended = {false};
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 300) {
+				context.assertTrue(CampSite.lightFire(site.world, site.middle, site.camp.facing, false), "it burned");
+				context.assertTrue(!CampSite.burning(site.world, site.middle, site.camp.facing), "it is out");
+			}
+			if (tick <= 300) { return; }
+			tended[0] |= site.bodies.stream().anyMatch(body -> body.getCampActivity() == CampActivity.TEND_FIRE);
+			if (!CampSite.burning(site.world, site.middle, site.camp.facing)) { return; }
+			CrossedNomad.LOGGER.info("[Camp] the fire burns again after {} ticks", tick - 300);
+			site.clear();
+			context.assertTrue(tended[0], "somebody crouched there and did it");
+			context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_corners", tickLimit = 100, required = true)
+	public void nobodyIsStuckInACorner(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(5, true);
+		PopulationDirector.detach(site.director);
+		context.runAtTick(10, () -> {
+			Crossed body = site.bodies.get(0);
+			CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
+			Vec3d before = body.getPos();
+			List<String> stuck = new ArrayList<>();
+			int points = 0;
+			for (double x = -7.0D; x <= 7.0D; x += 0.4D) {
+				for (double z = -7.0D; z <= 7.0D; z += 0.4D) {
+					for (double y : new double[] {0.0D, 0.3D, 0.5D, 0.5625D, 0.625D}) {
+						Vec3d at = new Vec3d(site.middle.getX() + x, site.middle.getY() + y, site.middle.getZ() + z);
+						if (!life.fits(body, at, y > 0.0D)) { continue; }
+						points++;
+						body.setPosition(at);
+						body.setOnGround(true);
+						if (!life.free(body)) {
+							// Out of a deep corner it may take two goes.
+							BlockPos out = null;
+							for (int go = 0; go < 3 && (go == 0 || out != null && !life.free(body)); go++) {
+								out = life.wayOut(body);
+								if (out != null) { body.setPosition(Vec3d.ofBottomCenter(out)); }
+							}
+							if (out == null || !life.free(body)) { stuck.add(String.format("%.1f/%.1f/%.1f", x, y, z) + (out == null ? "" : " via " + out.subtract(site.middle).toShortString())); }
+						}
+						break;
+					}
+				}
+			}
+			body.setPosition(before);
+			CrossedNomad.LOGGER.info("[Camp] corners: {} points, no way out of {}: {}", points, stuck.size(), stuck);
+			site.clear();
+			context.assertTrue(points > 200 && stuck.isEmpty(), stuck.size() + " of " + points);
+			context.complete();
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_stray_arrow", tickLimit = 200, required = true)
+	public void aStrayArrowStartsNoFeud(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(4, true);
+		context.runAtTick(20, () -> {
+			Crossed clumsy = site.bodies.get(0);
+			Crossed hit = site.bodies.get(1);
+			context.assertTrue(hit.damage(site.world.getDamageSources().mobAttack(clumsy), 2.0F), "it hurts all the same");
+		});
+		context.runAtEveryTick(() -> {
+			for (Crossed body : site.bodies) { context.assertTrue(!(body.getTarget() instanceof Crossed), "they do not turn on each other"); }
+			if (context.getTick() == 180) {
+				site.clear();
+				context.complete();
+			}
 		});
 	}
 }

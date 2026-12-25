@@ -269,17 +269,24 @@ public abstract class CampPieceBlock extends Block {
 
 		@Override
 		protected void onEntityCollision(BlockState state, World world, BlockPos pos, Entity entity) {
-			if (state.get(LIT) && entity instanceof LivingEntity && entity.getY() < pos.getY() + 0.9D && inFlames(state, pos, entity)) {
+			if (state.get(LIT) && entity instanceof LivingEntity && entity.getY() < pos.getY() + 0.9D && inFlames(state, pos, entity.getX(), entity.getZ())) {
 				entity.damage(world.getDamageSources().campfire(), 1.0F);
 			}
 			super.onEntityCollision(state, world, pos, entity);
 		}
 
+		/** Whether standing here means standing in the flames. */
+		public static boolean burnsAt(World world, net.minecraft.util.math.Vec3d at) {
+			BlockPos pos = BlockPos.ofFloored(at);
+			BlockState state = world.getBlockState(pos);
+			return state.getBlock() instanceof Fire fire && state.get(LIT) && fire.inFlames(state, pos, at.x, at.z);
+		}
+
 		/** The stones around it are only warm. */
-		private boolean inFlames(BlockState state, BlockPos pos, Entity entity) {
+		private boolean inFlames(BlockState state, BlockPos pos, double x, double z) {
 			net.minecraft.util.math.Vec3d fire = CampLayout.turn(CampSpots.FIRE_X, 0.0D, CampSpots.FIRE_Z, state.get(FACING)).add(net.minecraft.util.math.Vec3d.of(origin(pos, state)));
-			double dx = entity.getX() - fire.x;
-			double dz = entity.getZ() - fire.z;
+			double dx = x - fire.x;
+			double dz = z - fire.z;
 			return dx * dx + dz * dz < 0.85D * 0.85D;
 		}
 

@@ -93,3 +93,5 @@ Old saved data for the removed systems is ignored. Old configuration keys are ig
 ## Commands
 
 `/crossednomad population`, `population groups`, `population villages`. `/crossednomad raid start` now sends the nearest existing organized group, on foot.
+
+Camps and what people do there: `docs/CAMP_LIFE.md`.

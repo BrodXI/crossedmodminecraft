@@ -273,7 +273,8 @@ import net.minecraft.util.math.MathHelper;
 		});
 
 		this.targetSelector.add(playerPriority, new CrossedPlayerTargetGoal(this, getPlayerTargetChance()));
-		this.targetSelector.add(playerPriority + 1, new RevengeGoal(this));
+		// A stray arrow from one of their own is no reason to kill him. It only hurts.
+		this.targetSelector.add(playerPriority + 1, new RevengeGoal(this, Crossed.class));
 		this.targetSelector.add(villagerPriority, new RememberingTargetGoal<>(
 				this,
 				VillagerEntity.class,

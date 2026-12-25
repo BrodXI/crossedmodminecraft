@@ -28,6 +28,8 @@ Complete safe vanilla navigation is the authoritative default. Parkour or terrai
 
 Ground pursuit has one explicit exception, for every Crossed type: `CrossedPursuitSteering` may run straight at the player, or string-pull a complete vanilla path, but only along a line `CrossedGroundCorridor` has certified against live collision geometry. It never leads on partial paths, during construction, or for 40 ticks after a stall. `CrossedTraversalGoal` still owns MOVE. See `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
 
+Camp life has one more: `CampRole.shuffle` moves a body onto a seat or bed and off again with `Entity.move`, so collisions still apply. It covers 3.2 blocks at most, at 0.055 blocks a tick, and starts only where an ordinary walk owned by `CrossedTraversalGoal` has ended. See `docs/CAMP_LIFE.md`.
+
 When normal navigation cannot provide a complete safe continuation, the traversal layer may use additional evidence and fallbacks such as:
 
 1. demonstrated player parkour,

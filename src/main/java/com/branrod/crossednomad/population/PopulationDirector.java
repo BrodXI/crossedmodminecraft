@@ -660,11 +660,31 @@ public final class PopulationDirector {
 		boolean rummaging = group.objective() == GroupObjective.SCAVENGE && group.distanceSquared(group.targetX(), group.targetZ()) <= 20.0D * 20.0D;
 		if (rummaging || this.engine.athome(group, camp)) {
 			this.travels.remove(group.id());
-			if (rummaging) { this.camps.pokeAround(group, lead, here, this.ticks); } else { this.camps.live(group, camp, here, this.ticks); }
+			double x = rummaging ? group.targetX() : camp.x;
+			double z = rummaging ? group.targetZ() : camp.z;
+			List<Crossed> there = new ArrayList<>();
+			for (Crossed body : here) {
+				double dx = body.getX() - x;
+				double dz = body.getZ() - z;
+				if (dx * dx + dz * dz <= 28.0D * 28.0D) { there.add(body); } else { catchUp(body, x, z); }
+			}
+			if (there.isEmpty()) { return true; }
+			if (rummaging) { this.camps.pokeAround(group, lead, there, this.ticks); } else { this.camps.live(group, camp, there, this.ticks); }
 			return true;
 		}
 		for (Crossed body : here) { this.camps.release(body); }
 		return false;
+	}
+
+	/** The others are there already. Whoever fell behind walks after them, stretch by stretch. */
+	private void catchUp(Crossed body, double x, double z) {
+		if (!this.camps.onTheirWay(body)) { return; }
+		BlockPos next = this.camps.gate(body);
+		BlockPos now = body.getRoamDestination();
+		if (next == null && (now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L)) {
+			next = nextWaypoint(body, x, z, 0);
+		}
+		if (next != null && !next.equals(now)) { body.setRoamDestination(next, 1.0D); }
 	}
 
 	String campBusiness(Crossed body) { return this.camps.describe(body); }
@@ -793,6 +813,7 @@ public final class PopulationDirector {
 			// With a player about, somebody who would rather not be seen goes from cover to cover.
 			travel.waypoint = group.objective().evasive() && travel.blocked == 0
 					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
+			if (travel.waypoint == null) { travel.waypoint = this.camps.gate(lead); }
 			if (travel.waypoint == null) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0); }
 			travel.since = this.ticks;
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
@@ -810,6 +831,11 @@ public final class PopulationDirector {
 				double angle = index * 2.4D;
 				double ring = 1.5D + Math.sqrt(index);
 				own = ground(own.getX() + Math.cos(angle) * ring, own.getY(), own.getZ() + Math.sin(angle) * ring);
+			}
+			BlockPos gate = body.getTarget() == null ? this.camps.gate(body) : null;
+			if (gate != null) {
+				if (!this.camps.onTheirWay(body)) { continue; }
+				own = gate;
 			}
 			if (own == null || !own.equals(body.getRoamDestination())) { body.setRoamDestination(own == null ? travel.waypoint : own, pace); }
 			index++;

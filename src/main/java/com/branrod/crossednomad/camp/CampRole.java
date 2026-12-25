@@ -15,6 +15,9 @@ import net.minecraft.util.math.Vec3d;
  * walking there is ordinary roaming by the traversal goal. Whatever is worth a Crossed's attention ends it at once.
  */
 public final class CampRole {
+	private Vec3d escape;
+	private int escaping;
+
 	/** The last shuffle from the end of the path onto the seat itself. */
 	public static final double SHUFFLE = 3.2D;
 	private static final int SETTLE_LIMIT = 120;
@@ -102,6 +105,15 @@ public final class CampRole {
 		}
 	}
 
+	/** Out of a corner, or out of the fire, onto open ground. Unlike anything else here it goes on while they are upset. */
+	public void stepOut(Vec3d to) {
+		stop();
+		this.escape = to;
+		this.escaping = 90;
+	}
+
+	public boolean steppingOut() { return this.escape != null; }
+
 	/** Holds something in the free hand for as long as the activity lasts. Never replaces anything they own. */
 	public void hold(ItemStack prop) {
 		if (this.mob.getEquippedStack(EquipmentSlot.OFFHAND).isEmpty()) {
@@ -148,15 +160,19 @@ public final class CampRole {
 	/** Every tick on the server, after the goals and before the look and move controls. */
 	public void tick() {
 		if (!this.resident && this.mob.getCampActivity() == CampActivity.NONE) { return; }
+		if (this.escape != null && (--this.escaping <= 0 || this.mob.getTarget() != null || near(this.escape) || !shuffle(this.escape))) { this.escape = null; }
 		if (alarmed()) {
 			// Nobody drops everything for a sheep for long, but everybody does for a survivor.
 			disturb(160 + this.mob.getRandom().nextInt(360));
 			return;
 		}
+		if (this.escape != null) { return; }
 		if (this.rising > 0) {
 			this.rising--;
 			// First up, then away from the log.
 			if (this.rising < RISE_LIMIT - 12 && (this.exit == null || near(this.exit) || !shuffle(this.exit))) { this.rising = 0; }
+			// Once is enough, even if somebody else stands there.
+			if (this.rising == 0) { this.exit = null; }
 			return;
 		}
 		if (this.place == null || this.mob.getCampActivity().moves()) { return; }
@@ -172,6 +188,8 @@ public final class CampRole {
 		if (left > SHUFFLE + 0.4D || !this.mob.isOnGround()) { return false; }
 		if (left > 0.03D) {
 			double step = Math.min(SHUFFLE_STEP, left);
+			Vec3d next = this.mob.getPos().add(dx / left * 0.3D, 0.0D, dz / left * 0.3D);
+			if (CampPieceBlock.Fire.burnsAt(this.mob.getWorld(), next) && !CampPieceBlock.Fire.burnsAt(this.mob.getWorld(), this.mob.getPos())) { return false; }
 			this.mob.move(MovementType.SELF, new Vec3d(dx / left * step, 0.0D, dz / left * step));
 		}
 		return true;
@@ -185,7 +203,7 @@ public final class CampRole {
 				this.settling = 0;
 				this.mob.setCampPose(this.pending, this.posture);
 			}
-		} else if (!this.mob.getPos().isInRange(this.place, 0.6D)) {
+		} else if (!this.mob.getPos().isInRange(this.place, this.posture == CampPosture.STAND ? 0.6D : 0.35D)) {
 			// Somebody pushed them off their place.
 			this.settling = 1;
 			this.pending = this.mob.getCampActivity();

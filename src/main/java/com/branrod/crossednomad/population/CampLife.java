@@ -186,11 +186,13 @@ final class CampLife {
 			if (role.alarmed()) {
 				drop(body);
 				body.setRoamDestination(null, 1.0D);
+				if (body.getTarget() == null && !role.steppingOut() && com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(this.world, body.getPos())) { stepOut(body); }
 				continue;
 			}
-			if (role.rising()) { continue; }
+			if (role.rising() || role.steppingOut()) { continue; }
 			Errand errand = this.errands.get(body.getUuid());
 			if (errand == null && role.activity() != CampActivity.NONE && role.place() != null) { errand = resume(body); }
+			if (errand == null && besideCamp(body) && stepOut(body)) { continue; }
 			if (errand == null) { errand = think(group, ground, company, body, now); }
 			if (errand != null) { pursue(ground, company, body, errand, now); }
 		}
@@ -201,7 +203,7 @@ final class CampLife {
 	private void alert(List<Crossed> here) {
 		Crossed alarmed = null;
 		for (Crossed body : here) {
-			if (body.getTarget() instanceof PlayerEntity || body.hurtTime > 0 && body.getAttacker() != null) { alarmed = body; }
+			if (body.getTarget() instanceof PlayerEntity || body.hurtTime > 0 && body.getAttacker() != null && !(body.getAttacker() instanceof Crossed)) { alarmed = body; }
 		}
 		if (alarmed == null) { return; }
 		for (Crossed body : here) {
@@ -246,8 +248,20 @@ final class CampLife {
 	/** This group has something to do elsewhere. */
 	void release(Crossed body) {
 		if (!body.getCampRole().resident()) { return; }
+		if (body.getCampRole().steppingOut()) { return; }
 		if (!body.getCampRole().rising()) { leaveOff(body); }
-		if (!body.getCampRole().rising()) { body.getCampRole().setResident(false); }
+		if (!body.getCampRole().rising() && !(body.getTarget() == null && besideCamp(body) && stepOut(body))) { body.getCampRole().setResident(false); }
+	}
+
+	/**
+	 * Done with whatever they were at, and to go where they are sent rather than straight to their leader, who may be out
+	 * of reach by now. Returns false while they are still getting up or out of a corner.
+	 */
+	boolean onTheirWay(Crossed body) {
+		CampRole role = body.getCampRole();
+		role.setResident(true);
+		if (this.errands.containsKey(body.getUuid()) || role.activity() != CampActivity.NONE) { leaveOff(body); }
+		return !role.rising() && !role.steppingOut() && !(besideCamp(body) && stepOut(body));
 	}
 
 	/** For a look behind the scenes: what they are up to, and whether they have got there. */
@@ -519,6 +533,86 @@ final class CampLife {
 		return path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(body, path, body.getMaximumPlannedDrop());
 	}
 
+	/** Whether an ordinary walk can start here. Between a log and the fire, or up on the stones, it cannot. */
+	boolean free(Crossed body) {
+		BlockPos at = body.getBlockPos();
+		for (int[] way : new int[][] {{4, 0}, {-4, 0}, {0, 4}, {0, -4}, {5, 5}, {-5, -5}}) {
+			BlockPos to = ground(new Ground(null, body.getPos(), Direction.SOUTH, false, 0.0D), at.getX() + 0.5D + way[0], at.getZ() + 0.5D + way[1]);
+			if (to != null && reachable(body, to)) { return true; }
+		}
+		return false;
+	}
+
+	/** There is a fence around a camp and one way through it. In front of the entrance for whoever is inside, otherwise null. */
+	BlockPos gate(Crossed body) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (!camp.built || camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) >= 9.0D * 9.0D || Math.abs(body.getY() - camp.y) > 4.0D) { continue; }
+			BlockPos middle = camp.middle();
+			Ground around = new Ground(camp, Vec3d.of(middle), camp.facing, true, CampSpots.INSIDE);
+			for (double out : new double[] {12.0D, 11.0D, 10.0D}) {
+				for (double side : new double[] {0.0D, 1.5D, -1.5D}) {
+					Vec3d at = CampLayout.turn(side, 0.0D, out, camp.facing);
+					BlockPos front = ground(around, middle.getX() + at.x, middle.getZ() + at.z);
+					if (front != null) { return front; }
+				}
+			}
+		}
+		return null;
+	}
+
+	private boolean besideCamp(Crossed body) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (camp.built && camp.distanceSquared(body.getX(), body.getZ()) < 11.0D * 11.0D) { return true; }
+		}
+		return false;
+	}
+
+	/** Pushed into a corner, or left standing on a log: a few steps to where walking is possible again. */
+	private boolean stepOut(Crossed body) {
+		if (!body.isOnGround() || body.age < 2 || free(body)) { return false; }
+		BlockPos out = wayOut(body);
+		if (out == null) { return false; }
+		body.getCampRole().stepOut(Vec3d.ofBottomCenter(out));
+		return true;
+	}
+
+	/** The nearest block, straight ahead over nothing higher than a step, that is no corner itself. */
+	BlockPos wayOut(Crossed body) {
+		BlockPos at = body.getBlockPos();
+		Vec3d here = body.getPos();
+		List<BlockPos> ways = new ArrayList<>();
+		for (BlockPos pos : BlockPos.iterate(at.add(-3, -1, -3), at.add(3, 0, 3))) {
+			double far = Math.sqrt(apart(pos, here));
+			if (far > 0.4D && far <= CampRole.SHUFFLE && Math.abs(pos.getY() - here.y) < 0.7D && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
+					&& roomy(pos)) { ways.add(pos.toImmutable()); }
+		}
+		ways.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, here)));
+		for (BlockPos pos : ways) {
+			if (clear(body, here, Vec3d.ofBottomCenter(pos)) && !throughFire(here, Vec3d.ofBottomCenter(pos))) { return pos; }
+		}
+		return null;
+	}
+
+	/** Open on at least three sides. */
+	private boolean roomy(BlockPos pos) {
+		int open = 0;
+		for (Direction side : Direction.Type.HORIZONTAL) {
+			if (CrossedNavigationHelper.isValidGroundPos(this.world, pos.offset(side))) { open++; }
+		}
+		return open >= 3;
+	}
+
+	/** Out of the flames is fine, into them is not. */
+	private boolean throughFire(Vec3d from, Vec3d to) {
+		boolean inside = com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(this.world, from);
+		for (int i = 1; i <= 16; i++) {
+			boolean burns = com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(this.world, from.lerp(to, i / 16.0D));
+			if (burns && !inside) { return true; }
+			inside = burns;
+		}
+		return inside;
+	}
+
 	/** The nearest open block that can be walked to and from which this place is only a few steps away. */
 	BlockPos beside(Crossed body, Vec3d place, double reach) {
 		BlockPos at = BlockPos.ofFloored(place);
@@ -602,6 +696,8 @@ final class CampLife {
 			leaveOff(body);
 			return;
 		}
+		// The time only counts from when they are in place.
+		if (!role.settled()) { errand.until = Math.max(errand.until, time + 60L); }
 		if (time < errand.until) { return; }
 		finish(ground, errand);
 		leaveOff(body);
