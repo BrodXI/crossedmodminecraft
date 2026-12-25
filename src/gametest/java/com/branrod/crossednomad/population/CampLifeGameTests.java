@@ -309,4 +309,188 @@ public final class CampLifeGameTests implements FabricGameTest {
 			}
 		});
 	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_alarm", tickLimit = 3600, required = true)
+	public void aSurvivorEndsTheIdyllAndLaterItGoesOn(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(8, true);
+		Guest[] guest = {null};
+		int[] calm = {-1};
+		Set<Integer> looked = new java.util.HashSet<>();
+		Map<Crossed, Boolean> idle = new HashMap<>();
+		Map<Crossed, Integer> fighting = new HashMap<>();
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 500) {
+				context.assertTrue(site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 4, "they are at it");
+				guest[0] = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 0, 11)), GameMode.SURVIVAL);
+				guest[0].player().addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(net.minecraft.entity.effect.StatusEffects.RESISTANCE, 20000, 4));
+				for (Crossed body : site.bodies) { idle.put(body, body.getCampActivity() == CampActivity.NONE); }
+			}
+			if (tick > 500 && tick <= 900) {
+				for (Crossed body : site.bodies) {
+					boolean now = body.getCampActivity() == CampActivity.NONE;
+					if (now && !idle.put(body, true)) { looked.add((int) tick); }
+					fighting.merge(body, body.getTarget() != null && !now ? 1 : 0, (before, more) -> more == 0 ? 0 : before + 1);
+					context.assertTrue(fighting.get(body) <= 2, "nobody fights sitting down");
+				}
+			}
+			if (tick == 900) {
+				long after = site.bodies.stream().filter(body -> body.getTarget() == guest[0].player()).count();
+				long busy = site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count();
+				CrossedNomad.LOGGER.info("[Camp] alarm: {} after the survivor, {} still busy, got up in ticks {}", after, busy, looked);
+				guest[0].leave();
+				guest[0] = null;
+				if (after < 5 || busy > 1) { site.clear(); }
+				context.assertTrue(after >= 5 && busy <= 1, "a survivor at the gate is everybody's business: " + after + " " + busy);
+			}
+			if (tick > 960 && calm[0] < 0 && site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 5) {
+				calm[0] = (int) tick - 900;
+				CrossedNomad.LOGGER.info("[Camp] back to normal after {} ticks", calm[0]);
+				String fault = site.director.checkConsistency();
+				site.clear();
+				context.assertTrue(calm[0] > 160, "nobody forgets that quickly");
+				context.assertTrue(fault == null, "" + fault);
+				context.complete();
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_reload", tickLimit = 1200, required = true)
+	public void whoeverSatByTheFireStillSitsThereAfterwards(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(8, true);
+		context.runAtTick(700, () -> {
+			record Kept(NbtCompound nbt, CampActivity activity, Vec3d at) { }
+			Map<UUID, Kept> before = new HashMap<>();
+			PopulationDirector.detach(site.director);
+			for (Crossed body : site.bodies) {
+				NbtCompound nbt = new NbtCompound();
+				body.saveSelfNbt(nbt);
+				before.put(body.getUuid(), new Kept(nbt, body.getCampRole().settled() ? body.getCampActivity() : CampActivity.NONE, body.getPos()));
+				body.remove(Entity.RemovalReason.UNLOADED_TO_CHUNK);
+			}
+			NbtCompound saved = site.state.writeNbt(new NbtCompound(), site.world.getRegistryManager());
+			PopulationState restored = PopulationState.fromNbt(saved, site.world.getRegistryManager());
+			context.assertEquals(restored.camps.size(), 1, "one camp");
+			context.assertTrue(restored.camps.get(0).built, "that is not put up a second time");
+			PopulationDirector director = new PopulationDirector(site.world, restored, () -> site.config, 2L, true);
+			PopulationDirector.attach(director);
+			site.director = director;
+			site.bodies.clear();
+			// One tick later their chunks are back, too.
+			context.runAtTick(702, () -> {
+				for (Kept kept : before.values()) { site.world.spawnEntity(net.minecraft.entity.EntityType.getEntityFromNbt(kept.nbt(), site.world).orElseThrow()); }
+			});
+			context.runAtTick(740, () -> {
+				List<Crossed> there = site.world.getEntitiesByClass(Crossed.class, new Box(site.middle).expand(40.0D), Entity::isAlive);
+				int sat = 0;
+				int same = 0;
+				for (Crossed body : there) {
+					Kept kept = before.get(body.getUuid());
+					context.assertTrue(kept != null, "somebody new has turned up");
+					// Whose time was up meanwhile may well have gone on to something else.
+					if (kept.activity() == CampActivity.NONE || kept.nbt().getCompound("CampRole").getLong("Until") <= site.world.getTime()) { continue; }
+					sat++;
+					if (body.getCampActivity() == kept.activity() && body.getPos().isInRange(kept.at(), 0.3D)) { same++; }
+				}
+				CrossedNomad.LOGGER.info("[Camp] after the reload: {} of 8 there, {} of {} still doing the same", there.size(), same, sat);
+				String fault = director.checkConsistency();
+				int people = restored.groups().stream().mapToInt(PopulationGroup::size).sum();
+				site.clear();
+				context.assertEquals(there.size(), 8, "nobody twice, nobody lost");
+				context.assertEquals(people, 8, "records");
+				context.assertTrue(fault == null, "" + fault);
+				context.assertTrue(sat >= 1 && same >= sat - 1 && same >= 1, same + " of " + sat);
+				context.complete();
+			});
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_party", tickLimit = 6000, required = true)
+	public void someGoOutAndComeBackWithSomething(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(9, true);
+		// Without anybody near they would only be records.
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 14, 0)), GameMode.CREATIVE);
+		PopulationGroup[] party = {null};
+		List<Crossed> gone = new ArrayList<>();
+		int[] stage = {0};
+		double[] farthest = {0.0D};
+		Set<CampActivity> outside = EnumSet.noneOf(CampActivity.class);
+		Map<Crossed, Vec3d> last = new HashMap<>();
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			for (Crossed body : site.bodies) {
+				Vec3d was = last.put(body, body.getPos());
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "everybody is still there, not " + body.getRemovalReason() + " " + body.getRecentDamageSource() + " at " + body.getPos().subtract(Vec3d.of(site.middle)) + (gone.contains(body) ? " of the party" : ""));
+				context.assertTrue(was == null || was.distanceTo(body.getPos()) < 0.9D, "nobody may teleport");
+			}
+			if (tick == 200) {
+				party[0] = site.director.engine().sendParty(site.crew, site.camp, 3);
+				context.assertTrue(party[0] != null && party[0].size() == 3 && site.crew.size() == 6, "three get up and go");
+				party[0].assign(GroupObjective.SCAVENGE, site.middle.getX() + 50.0D, site.middle.getZ(), 1_000_000L);
+				for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { gone.add(body); } }
+			}
+			if (stage[0] == 0 && tick > 200) {
+				for (Crossed body : gone) {
+					farthest[0] = Math.max(farthest[0], body.getX() - site.middle.getX());
+					if (body.getX() - site.middle.getX() > 30.0D) { outside.add(body.getCampActivity()); }
+				}
+				if (outside.size() >= 3 && gone.stream().allMatch(body -> body.getX() - site.middle.getX() > 28.0D)) {
+					stage[0] = 1;
+					CrossedNomad.LOGGER.info("[Camp] tick {}: the party is out and does {}", tick, outside);
+					party[0].assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
+				}
+			}
+			if (stage[0] == 1 && site.state.group(party[0].id()) == null) {
+				stage[0] = 2;
+				CrossedNomad.LOGGER.info("[Camp] tick {}: back home, {} there, {} to put away", tick, site.crew.size(), site.camp.hauls);
+				context.assertEquals(site.crew.size(), 9, "all nine are together again");
+				context.assertTrue(site.camp.hauls == 1, "and there is something to put away");
+				String fault = site.director.checkConsistency();
+				context.assertTrue(fault == null, "" + fault);
+			}
+			if (stage[0] == 2 && site.camp.hauls == 0) {
+				CrossedNomad.LOGGER.info("[Camp] tick {}: put away", tick);
+				watcher.leave();
+				site.clear();
+				context.complete();
+			}
+			if (tick == 1400 || tick == 5990) {
+				CrossedNomad.LOGGER.info("[Camp] stuck in stage {} farthest {} {} {}", stage[0], farthest[0], outside, party[0] == null ? "" : party[0].objective());
+				for (Crossed body : gone) { CrossedNomad.LOGGER.info("[Camp]   {} {} {}", body.getPos().subtract(Vec3d.of(site.middle)), body.getRoamDestination(), body.getTerrainDebugSummary()); }
+				if (tick == 5990) {
+					watcher.leave();
+					site.clear();
+				}
+			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_raise", tickLimit = 400, required = true)
+	public void aCampIsNeverPutUpBeforeSomebodysEyes(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(6, false);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 8, 21)), GameMode.CREATIVE);
+		context.runAtTick(120, () -> {
+			boolean built = site.camp.built;
+			watcher.leave();
+			if (built) { site.clear(); }
+			context.assertTrue(!built, "not while somebody watches");
+		});
+		context.runAtEveryTick(() -> {
+			if (context.getTick() <= 121 || !site.camp.built) { return; }
+			BlockPos middle = site.camp.middle();
+			boolean stands = CampSite.burning(site.world, middle, site.camp.facing);
+			int people = site.state.groups().stream().mapToInt(PopulationGroup::size).sum();
+			String fault = site.director.checkConsistency();
+			CrossedNomad.LOGGER.info("[Camp] put up at {} facing {}, {} people", middle.subtract(site.middle).toShortString(), site.camp.facing, people);
+			site.clear();
+			context.assertTrue(stands, "the fire burns");
+			context.assertEquals(people, 6, "those who stood in the way are records again, not gone");
+			context.assertTrue(fault == null, "" + fault);
+			context.complete();
+		});
+	}
 }

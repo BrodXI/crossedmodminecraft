@@ -1064,6 +1064,48 @@ public final class PopulationDirector {
 		return lines;
 	}
 
+	/** For trying things out: puts a camp and a crew of its own in front of a player, who may well watch. Null if there is no fitting ground. */
+	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size) {
+		double yaw = Math.toRadians(player.getYaw());
+		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, (int) (player.getX() - Math.sin(yaw) * 40.0D), (int) (player.getZ() + Math.cos(yaw) * 40.0D), 24);
+		if (middle == null || player.getBlockPos().isWithinDistance(middle, 14.0D)) { return null; }
+		var random = new java.util.SplittableRandom(this.world.getRandom().nextLong());
+		PopulationGroup crew = new PopulationGroup(PopulationSeeder.uuid(random), middle.getX(), middle.getZ(), this.state.clock());
+		for (int i = 0; i < size; i++) {
+			PopulationSeeder.add(crew, i < size / 3 ? CrossedArchetype.NAMED_CREW : i < 2 * size / 3 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK, random);
+		}
+		crew.crew = true;
+		crew.leader();
+		this.state.add(crew);
+		crew.assign(GroupObjective.REST, crew.x, crew.z, this.state.clock() + 6000L);
+		PopulationCamp camp = new PopulationCamp(crew.id(), false, middle.getX(), middle.getZ());
+		camp.nextPartyAt = this.state.clock() + 2400L;
+		this.state.camps.add(camp);
+		this.camps.build(camp, crew, middle);
+		for (PopulationMember member : List.copyOf(crew.members())) {
+			for (int attempt = 0; attempt < 24 && !member.physical(); attempt++) {
+				BlockPos at = this.camps.arrivalSpot(camp);
+				Crossed body = at == null ? null : embody(crew, member, at);
+				if (body != null) { this.camps.startInPlace(crew, camp, body, -1.0D); }
+			}
+		}
+		return middle;
+	}
+
+	/** The nearest camps, who lives there and what is going on. */
+	public List<String> campLines(ServerPlayerEntity player, int limit) {
+		return this.state.camps().stream()
+				.sorted(Comparator.comparingDouble(camp -> camp.distanceSquared(player.getX(), player.getZ())))
+				.limit(limit)
+				.map(camp -> {
+					PopulationGroup owner = this.state.group(camp.owner);
+					return (camp.siege ? "Camp before an attack" : "Camp") + " at " + (int) camp.x + ", " + (int) camp.z + " | "
+							+ (int) Math.sqrt(camp.distanceSquared(player.getX(), player.getZ())) + " blocks | "
+							+ (camp.abandoned || owner == null ? "deserted" : owner.size() + " at home, " + this.engine.away(owner) + " out scavenging, "
+									+ camp.mood.name().toLowerCase(java.util.Locale.ROOT)) + (camp.built ? "" : " | not put up yet");
+				}).toList();
+	}
+
 	public List<String> summary() {
 		int crews = 0;
 		int hunters = 0;
@@ -1088,6 +1130,8 @@ public final class PopulationDirector {
 		lines.add("Watching: started " + this.state.metric(PopulationState.Metric.WATCHES_BEGUN) + ", visits " + this.state.metric(PopulationState.Metric.WATCH_VISITS)
 				+ ", signs left " + this.state.metric(PopulationState.Metric.WATCH_SIGNS) + ", scouts lost " + this.state.metric(PopulationState.Metric.WATCH_SCOUTS_LOST)
 				+ ", silent discoveries " + this.state.metric(PopulationState.Metric.SILENT_DISCOVERIES));
+		lines.add("Camps: " + this.state.camps().stream().filter(camp -> !camp.abandoned).count() + " lived in, " + this.state.camps().stream().filter(camp -> camp.built).count()
+				+ " standing | parties sent " + this.state.metric(PopulationState.Metric.PARTIES_SENT) + ", returned " + this.state.metric(PopulationState.Metric.PARTIES_RETURNED));
 		for (ServerPlayerEntity player : this.world.getPlayers()) {
 			lines.add(String.format(java.util.Locale.ROOT, "Heat on %s: %.0f%% (%.1f recent dead), raids survived here %d, takeovers %d", player.getName().getString(),
 					100.0D * this.engine.heat(player.getUuid()), this.engine.lostTo(player.getUuid()),

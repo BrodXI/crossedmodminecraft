@@ -702,7 +702,7 @@ final class CampLife {
 		body.getCampRole().setResident(true);
 		Ground ground = new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, true, CampSpots.INSIDE);
 		Errand errand = think(group, ground, List.of(body), body, 0L);
-		if (errand == null || errand.place == null || !HiddenGround.unseen(this.world, BlockPos.ofFloored(errand.place), minimum)) { return; }
+		if (errand == null || errand.place == null || minimum >= 0.0D && !HiddenGround.unseen(this.world, BlockPos.ofFloored(errand.place), minimum)) { return; }
 		body.refreshPositionAndAngles(errand.place.x, errand.place.y, errand.place.z, body.getYaw(), 0.0F);
 		errand.doing = true;
 		start(body, errand);
