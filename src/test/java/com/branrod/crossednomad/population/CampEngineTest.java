@@ -202,4 +202,25 @@ final class CampEngineTest {
 		assertEquals(null, draw(at(6000L, CampRoutine.Mood.EVERYDAY, CrossedArchetype.SCATTERED, false)).get(CampActivity.PLAN));
 		assertEquals(EnumSet.allOf(CampActivity.class).size(), CampActivity.values().length);
 	}
+
+	@Test
+	void whoCannotGetThereLooksElsewhereOrGoesHomeAndDoesNotStandAbout() {
+		int elsewhere = 0;
+		for (int seed = 0; seed < 40; seed++) {
+			Land land = new Land(seed);
+			land.crew(11);
+			PopulationGroup party = land.party();
+			double x = party.targetX();
+			double z = party.targetZ();
+			land.engine.giveUpErrand(party);
+			assertTrue(party.objective() == GroupObjective.SCAVENGE || party.objective() == GroupObjective.HAUL, "not " + party.objective());
+			if (party.objective() == GroupObjective.SCAVENGE) {
+				elsewhere++;
+				assertTrue(x != party.targetX() || z != party.targetZ(), "the same place again");
+			}
+			for (int tries = 0; tries < 60 && party.objective() == GroupObjective.SCAVENGE; tries++) { land.engine.giveUpErrand(party); }
+			assertTrue(party.objective() == GroupObjective.HAUL, "in the end they go home");
+		}
+		assertTrue(elsewhere > 15 && elsewhere < 40, elsewhere + " of 40 tried elsewhere");
+	}
 }

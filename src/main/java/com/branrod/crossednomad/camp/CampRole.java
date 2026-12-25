@@ -26,6 +26,7 @@ public final class CampRole {
 	private static final float TURN = 9.0F;
 
 	private final Crossed mob;
+	private boolean foraging;
 	private boolean resident;
 	private Vec3d place;
 	private float yaw;
@@ -49,6 +50,11 @@ public final class CampRole {
 	public CampRole(Crossed mob) { this.mob = mob; }
 
 	/** Belongs to a camp and is at home there, so keeping close to the leader does not matter. */
+	/** Out for the camp with a few others. Told anew with every round, so never saved. */
+	public boolean foraging() { return this.foraging; }
+
+	public void setForaging(boolean foraging) { this.foraging = foraging; }
+
 	public boolean resident() { return this.resident; }
 
 	public void setResident(boolean resident) {

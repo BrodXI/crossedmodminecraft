@@ -438,6 +438,49 @@ public final class CampLifeGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_party_behind", tickLimit = 6000, required = true)
 	public void whoeverComesHomeFromBehindGoesRoundToTheGate(TestContext context) { thereAndBack(context, Direction.WEST); }
 
+	/** Neither the crew at home nor somebody in a hole keeps the others from going. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_party_hole", tickLimit = 3000, required = true)
+	public void theOthersGoOnWithoutWhoeverIsTrapped(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(9, true);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 14, 0)), GameMode.CREATIVE);
+		PopulationGroup[] party = {null};
+		List<Crossed> gone = new ArrayList<>();
+		Crossed[] trapped = {null};
+		String[] fault = {null};
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 200) {
+				party[0] = site.director.engine().sendParty(site.crew, site.camp, 3);
+				party[0].assign(GroupObjective.SCAVENGE, site.middle.getX() + 50.0D, site.middle.getZ(), 1_000_000L);
+				for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { gone.add(body); } }
+			}
+			if (tick < 240 || fault[0] != null) { return; }
+			for (Crossed body : gone) {
+				if (body.getTarget() == null && body.getTerrainDebugSummary().contains("GROUP_REJOIN")) { fault[0] = body.getArchetype() + " goes back to the crew at home"; }
+			}
+			Crossed lead = site.director.body(party[0].leader().id());
+			if (trapped[0] == null && lead != null && lead.getX() - site.middle.getX() > 16.0D && lead.isOnGround()) {
+				trapped[0] = lead;
+				for (BlockPos pos : BlockPos.iterate(lead.getBlockPos().add(-2, 0, -2), lead.getBlockPos().add(2, 4, 2))) {
+					if (Math.max(Math.abs(pos.getX() - lead.getBlockX()), Math.abs(pos.getZ() - lead.getBlockZ())) == 2) { site.world.setBlockState(pos, Blocks.BEDROCK.getDefaultState(), 18); }
+				}
+			}
+			boolean on = trapped[0] != null && gone.stream().filter(body -> body != trapped[0] && body.getX() - site.middle.getX() > 36.0D).count() >= 1L;
+			if (fault[0] == null && tick == 2900) { fault[0] = "they wait for " + (trapped[0] == null ? "nobody" : "the one in the hole"); }
+			if (on || fault[0] != null) {
+				if (trapped[0] != null) {
+					for (BlockPos pos : BlockPos.iterate(trapped[0].getBlockPos().add(-4, 0, -4), trapped[0].getBlockPos().add(4, 5, 4))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+				}
+				watcher.leave();
+				site.clear();
+				context.assertTrue(fault[0] == null, "" + fault[0]);
+				CrossedNomad.LOGGER.info("[Camp] tick {}: on without the one in the hole", tick);
+				context.complete();
+			}
+		});
+	}
+
 	private static void thereAndBack(TestContext context, Direction gate) {
 		Site site = new Site(context, 48);
 		site.gate = gate;

@@ -555,7 +555,7 @@ final class CampLife {
 	}
 
 	/** Whether the traversal goal is going to find its way there. Whoever has only just been put into the world does not walk. */
-	private boolean reachable(Crossed body, BlockPos to) {
+	boolean reachable(Crossed body, BlockPos to) {
 		if (body.age == 0) { return true; }
 		var path = CrossedNaturalPathProbe.findFreshPathTo(body, to, 0);
 		return path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(body, path, body.getMaximumPlannedDrop());

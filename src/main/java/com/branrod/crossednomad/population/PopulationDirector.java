@@ -66,6 +66,7 @@ public final class PopulationDirector {
 	private static final double RAID_HANDOVER_RANGE = 64.0D;
 	private static final double STRAGGLER_RANGE = 72.0D;
 	private static final long HOMECOMING_TICKS = 2400L;
+	private static final int OPEN_WAY_PROBES = 10;
 	/** Slower than any of them walks. */
 	private static final int GO_ROUND_TICKS = 500;
 	private static final double GO_ROUND_BLOCKS = 40.0D;
@@ -630,7 +631,8 @@ public final class PopulationDirector {
 			// Succession inside a crew that is out in the world is the crew's own business, and one whose nerve broke stays
 			// broken for as long as anybody is looking. Only somebody who changed groups is told where they belong.
 			UUID squad = group.squadId(member.tier(), member.squad());
-			if (squad.equals(group.id()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
+			body.getCampRole().setForaging(group.foraging());
+			if (!group.foraging() && squad.equals(group.id()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
 				group.leader = member.id();
 			} else if (!squad.equals(body.getCrewId()) && !body.hasBrokenCohesion()) {
 				joinSquad(group, member, body, false);
@@ -785,7 +787,7 @@ public final class PopulationDirector {
 		BlockPos now = body.getRoamDestination();
 		if (next == null && (blocked || now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L)) {
 			// One stretch aside, wider each time, and then towards them again: ever wider for good would lead away.
-			next = nextWaypoint(body, x, z, blocked ? 1 + (way.blocked - 1) % 4 : 0);
+			next = nextWaypoint(body, x, z, blocked ? 1 + (way.blocked - 1) % 4 : 0, true);
 		}
 		if (next != null && !next.equals(now)) { body.setRoamDestination(next, 1.0D); }
 	}
@@ -902,7 +904,9 @@ public final class PopulationDirector {
 		long tried = this.ticks - travel.since;
 		boolean stuck = travel.waypoint != null && !reached && distance > travel.startDistance - 4.0D
 				&& (tried > 240L || tried > 100L && lead.getTarget() == null && lead.getNavigation().isIdle());
-		if (travel.at == null || !travel.at.isInRange(lead.getPos(), 1.0D)) {
+		// Whoever still has to get up is not held up by anything out there.
+		if (lead.getCampRole().rising() || lead.getCampRole().steppingOut()) { travel.since = this.ticks; }
+		if (travel.at == null || !travel.at.isInRange(lead.getPos(), 1.0D) || travel.since == this.ticks) {
 			travel.at = lead.getPos();
 			travel.standing = this.ticks;
 		}
@@ -911,6 +915,13 @@ public final class PopulationDirector {
 				&& travel.waypoint != null && !reached && tried > 60L && this.ticks - travel.standing > 60L) { stuck = true; }
 		if (stuck && !(lead.getTarget() instanceof ServerPlayerEntity)) { travel.blocked++; }
 		if (stuck && travel.blocked >= 3 && goRound(group, here)) { return; }
+		if (stuck && travel.blocked == 3 && group.foraging() && here.size() > 1) {
+			// Fallen into a hole, or after some animal: the others do not wait at the edge.
+			Crossed other = here.get((here.indexOf(lead) + 1) % here.size());
+			group.leader = other.getUuid();
+			this.travels.remove(group.id());
+			return;
+		}
 		if (stuck && lead.getTarget() == null && travel.blocked >= 6) {
 			this.travels.remove(group.id());
 			this.engine.giveUpErrand(group);
@@ -925,7 +936,7 @@ public final class PopulationDirector {
 			travel.waypoint = group.objective().evasive() && travel.blocked == 0
 					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
 			if (travel.waypoint == null) { travel.waypoint = this.camps.gate(lead); }
-			if (travel.waypoint == null) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0); }
+			if (travel.waypoint == null) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
 			travel.since = this.ticks;
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
 		}
@@ -978,7 +989,26 @@ public final class PopulationDirector {
 		return true;
 	}
 
-	private BlockPos nextWaypoint(Crossed lead, double goalX, double goalZ, int blocked) {
+	/** The straightest way on that they can really walk, in shorter stretches where the land is rough. */
+	private BlockPos openWay(Crossed lead, double heading, double left) {
+		int probes = 0;
+		for (double turn : new double[] {0.0D, 0.5D, -0.5D, 1.0D, -1.0D, 1.6D, -1.6D}) {
+			for (double stride : new double[] {20.0D, 11.0D}) {
+				if (probes >= OPEN_WAY_PROBES) { return null; }
+				double onward = Math.min(left, stride);
+				double x = lead.getX() + Math.cos(heading + turn) * onward;
+				double z = lead.getZ() + Math.sin(heading + turn) * onward;
+				if (onward < left && this.camps.standsAt(x, z) || !this.world.isChunkLoaded(ChunkPos.toLong(BlockPos.ofFloored(x, 0.0D, z)))) { continue; }
+				BlockPos spot = ground(x, this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, (int) Math.floor(x), (int) Math.floor(z)), z);
+				if (spot == null || spot.isWithinDistance(lead.getBlockPos(), 7.0D)) { continue; }
+				probes++;
+				if (this.camps.reachable(lead, spot)) { return spot; }
+			}
+		}
+		return null;
+	}
+
+	private BlockPos nextWaypoint(Crossed lead, double goalX, double goalZ, int blocked, boolean careful) {
 		BlockPos front = this.camps.front(goalX, goalZ);
 		if (front != null) {
 			goalX = front.getX() + 0.5D;
@@ -987,6 +1017,10 @@ public final class PopulationDirector {
 		double heading = Math.atan2(goalZ - lead.getZ(), goalX - lead.getX());
 		double left = Math.hypot(goalX - lead.getX(), goalZ - lead.getZ());
 		// Blocked ahead: try ever wider detours on alternating sides.
+		if (blocked > 0 || careful) {
+			BlockPos open = openWay(lead, heading, left);
+			if (open != null) { return open; }
+		}
 		double detour = blocked == 0 ? 0.0D : (blocked % 2 == 0 ? 1 : -1) * (0.5D + blocked * 0.35D);
 		for (double turn : new double[] {0.0D, 0.6D, -0.6D, 1.2D, -1.2D, 1.9D, -1.9D}) {
 			for (double stride = Math.min(left, WAYPOINT_STRIDE); stride >= 10.0D || stride == left; stride -= 9.0D) {

@@ -335,8 +335,15 @@ public final class PopulationEngine {
 			camp(group, group.x, group.z);
 			return;
 		}
+		PopulationGroup home = group.foraging ? this.state.group(group.parent) : null;
+		if (home != null && group.objective == GroupObjective.SCAVENGE) {
+			// There is something to be found elsewhere too, and otherwise at home.
+			double[] next = this.random.nextDouble() < 0.75D ? placeAround(home, group.x, group.z, 30.0D + this.random.nextInt(50)) : null;
+			if (next == null) { returnTo(group, home); } else { group.assign(GroupObjective.SCAVENGE, next[0], next[1], now() + DAY / 2L); }
+			return;
+		}
 		group.warning = null;
-		group.assign(GroupObjective.REST, group.x, group.z, now() + 1000L);
+		group.assign(GroupObjective.REST, group.x, group.z, now() + (home == null ? 1000L : 200L));
 	}
 
 	/** Called by the live side: where the physical part of a group really is. */
