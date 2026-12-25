@@ -119,6 +119,8 @@ final class CrossedMotion {
 		boolean attacking, windingUp, swinging, ground, water, climbing, riding, sneaking;
 		int swingTicks;
 		float swim;
+		/** Whether there is still water a whole block below the feet. */
+		boolean deep;
 		float hurt;
 		/** Where the last blow came from, seen from the body; length 0 when unknown. */
 		float fromFront, fromRight;
@@ -149,7 +151,7 @@ final class CrossedMotion {
 		private float steadyRise;
 		private float climbed;
 		float phase;
-		float moving, alert, air, tread, climb, ride, sneak, aim;
+		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
 		private float airTime;
 		private float level = 9.0F;
 		private boolean leading;
@@ -234,6 +236,7 @@ final class CrossedMotion {
 			this.moving = to(this.moving, this.speed > 0.12F ? ramp(this.speed, 0.1F, 0.6F) : 0.0F, 0.4F, ticks, fresh);
 			this.alert = to(this.alert, in.attacking || in.windingUp ? 1.0F : 0.0F, in.attacking ? 0.35F : 0.1F, ticks, fresh);
 			this.air = to(this.air, aloft && this.airTime > 1.5F ? 1.0F : 0.0F, 0.5F, ticks, fresh);
+			this.sunk = to(this.sunk, in.deep ? 1.0F : 0.0F, 0.12F, ticks, fresh);
 			this.tread = to(this.tread, in.water && !in.ground && !in.riding ? 1.0F : 0.0F, 0.2F, ticks, fresh);
 			this.climb = to(this.climb, climbing && !in.ground ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.ride = to(this.ride, in.riding ? 1.0F : 0.0F, 0.4F, ticks, fresh);
@@ -582,6 +585,8 @@ final class CrossedMotion {
 			v[NOD] = -0.3F;
 			v[SWAY] = 0.05F * sin(round);
 			v[DROP] = 0.5F * sin(2.0F * round);
+			// Whoever floats is held up so high that they would seem to run on the water: only drawn lower, chest deep.
+			v[RAISE] = -12.0F * this.sunk;
 			foot(v, RIGHT_FOOT, 1.3F + 0.9F * sin(round), 2.6F + 1.6F * sin(round), 2.8F * sin(round + 0.25F) - 0.6F);
 			foot(v, LEFT_FOOT, 1.3F - 0.9F * sin(round), 2.6F - 1.6F * sin(round), -2.8F * sin(round + 0.25F) - 0.6F);
 			v[RIGHT_FOOT + 3] = v[LEFT_FOOT + 3] = 0.6F;
@@ -945,6 +950,7 @@ final class CrossedMotion {
 		in.swingTicks = body.handSwingTicks;
 		in.ground = body.isOnGround();
 		in.water = body.isTouchingWater();
+		in.deep = in.water && body.getWorld().getFluidState(body.getBlockPos().down()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
 		in.climbing = body.isClimbing();
 		in.riding = body.hasVehicle();
 		in.sneaking = body.isInSneakingPose();
