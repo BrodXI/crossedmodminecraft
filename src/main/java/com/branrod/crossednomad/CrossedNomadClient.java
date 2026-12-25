@@ -2,9 +2,11 @@ package com.branrod.crossednomad;
 
 import com.branrod.crossednomad.client.BruteModel;
 import com.branrod.crossednomad.client.CampModels;
+import com.branrod.crossednomad.client.CrossedArmorModel;
 import com.branrod.crossednomad.client.CrossedEntityModel;
 import com.branrod.crossednomad.client.CrossedEntityRenderer;
 import com.branrod.crossednomad.client.CrossedNomadHud;
+import com.branrod.crossednomad.client.CrossedPeople;
 import com.branrod.crossednomad.client.HeadStakeRenderer;
 import com.branrod.crossednomad.client.MarkingRenderer;
 import com.branrod.crossednomad.client.NamedCrewRenderer;
@@ -16,7 +18,6 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
-import net.minecraft.client.model.Dilation;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.block.entity.BlockEntityRendererFactories;
 
@@ -33,18 +34,16 @@ public final class CrossedNomadClient implements ClientModInitializer {
 		BlockEntityRendererFactories.register(ModBlocks.HEAD_STAKE_ENTITY, HeadStakeRenderer::new);
 		BlockRenderLayerMap.INSTANCE.putBlock(ModBlocks.HEAD_STAKE, RenderLayer.getCutout());
 		EntityModelLayerRegistry.registerModelLayer(
-				CrossedEntityModel.MAIN_LAYER,
-				() -> CrossedEntityModel.createTexturedModelData(Dilation.NONE));
-		EntityModelLayerRegistry.registerModelLayer(
 				CrossedEntityModel.INNER_ARMOR_LAYER,
-				() -> CrossedEntityModel.createTexturedModelData(new Dilation(0.5F)));
+				() -> CrossedArmorModel.create(0.5F));
 		EntityModelLayerRegistry.registerModelLayer(
 				CrossedEntityModel.OUTER_ARMOR_LAYER,
-				() -> CrossedEntityModel.createTexturedModelData(new Dilation(1.0F)));
+				() -> CrossedArmorModel.create(1.0F));
 		EntityModelLayerRegistry.registerModelLayer(BruteModel.LAYER, BruteModel::createTexturedModelData);
-		EntityRendererRegistry.register(ModEntities.SCATTERED_CROSSED, context -> new CrossedEntityRenderer<>(context, "scattered_crossed.png"));
-		EntityRendererRegistry.register(ModEntities.PACK_CROSSED, context -> new CrossedEntityRenderer<>(context, "pack_crossed.png"));
-		EntityRendererRegistry.register(ModEntities.HUNTER_CROSSED, context -> new CrossedEntityRenderer<>(context, "hunter_crossed.png"));
+		CrossedPeople.registerLayers();
+		EntityRendererRegistry.register(ModEntities.SCATTERED_CROSSED, CrossedEntityRenderer::ordinary);
+		EntityRendererRegistry.register(ModEntities.PACK_CROSSED, CrossedEntityRenderer::ordinary);
+		EntityRendererRegistry.register(ModEntities.HUNTER_CROSSED, CrossedEntityRenderer::hunter);
 		EntityRendererRegistry.register(ModEntities.NAMED_CREW_CROSSED, NamedCrewRenderer::new);
 	}
 }

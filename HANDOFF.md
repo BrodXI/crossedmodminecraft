@@ -1,5 +1,42 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - LIVELIER CROSSED, NOT INSTALLED
+
+The user found the first version of the animations too stiff. Still client only: AI, damage, hitboxes and damage timing unchanged.
+
+- **Faces:** jaws that open, teeth, tongue, blinking (`research/models/crossed_people/README.md`). The Brute's jaw moves too.
+- **Weight:** everything above the hips hangs on springs (`CrossedMotion.State.follow`), so it lags and swings past. Stiff while a blow lands, so that the contact pose stays on the damage tick. Feet are exact.
+- **Behavior:** idle with real steps, quick glances and 13 gestures; feints, screams and beckoning between blows; three reactions to spotting prey; five ways of running; three of coming down from a jump. The Brute's held combat stance gets the same restlessness on top.
+- **Crash fixed:** a Brute who went out of view during a wind-up and was striking when he came back crashed the client (`BruteAnimator`, in the branch since `52c4610`). RED test: `aBlowAfterTimeUnseenDoesNotCrash`.
+- **Tests:** full build passed, JUnit 782/782, GameTests 680/680 (code of `5a1e91e`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death, 60 at once, faces of nine close up. Also swimming, climbing (lifted by command), armor, axe, bow, crossbow and a camp.
+- **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play.
+- **Install:** not installed. JAR SHA-256 `a96b71b88096cf1f3e507da37a4420b21855fcb73a1e252d36583bdcb7c7dbf6`, built in the cloud.
+
+## 2026-12-25 - EVERY CROSSED MOVES LIKE A PERSON, NOT INSTALLED
+
+All Crossed have elbows, knees and ankles and one custom motion system (`client/CrossedMotion`) instead of the vanilla zombie animation. Hunter and Named got two modelled people each. Models and checks: `research/models/crossed_people/README.md`.
+
+- **Gameplay:** AI, damage, hitboxes and damage timing unchanged. One new synced boolean, `Crossed.isWindingUp`, lets the client show the wind-up before the hit.
+- **Models, two rounds:** `audit.py` found 11 to 19 pairs of flickering faces on each old model, now 0. Extreme poses of the ten people checked from several sides.
+- **Final code:** build passed, JUnit 781/781, GameTests 680/680 (code of `ff61096`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death; swimming; climbing (lifted by command, nobody climbed a ladder on their own in that scene); armor, axe, bow, crossbow; camp seats and beds; 60 at once.
+- **Cost:** 500 bodies posed in about 0.5 ms a frame (JUnit, CPU only, without drawing).
+- **Drawn lower in deep water:** the body is drawn 14 px below its true place while treading, because vanilla floating holds it far out of the water. The hitbox does not move.
+- **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play, riding, the crawl stroke of strong swimmers.
+- **Unused now:** `hunter_crossed.png`, `named_crew_crossed.png`; left in place.
+- **Install:** not installed. JAR SHA-256 `6092f88caafdbc138ff83988a7d293af563b2a5b3bf96ffefd1409d083e1eb06`, built in the cloud.
+
+## 2026-12-25 - SIX FACES FOR THE ORDINARY CROSSED, NOT INSTALLED
+
+Scattered and Pack Crossed are now one of six modelled people, chosen by UUID, instead of the flat placeholder. Rules and how to rebuild: `research/models/crossed_people/README.md`. Client only; no AI, spawning, saving or networking changed.
+
+- **Armor bug fixed on the way:** the armor layers of all Crossed were declared 64x64 although vanilla armor textures are 64x32, so armor was drawn garbled. This also changes how Hunter and Named look in armor.
+- **JUnit:** 772/772, build passed. New: `CrossedPeopleTest` (2).
+- **Client (Xvfb, software rendering, dedicated server):** all six from the front and back, with weapons, leather, chain and iron, and a group chasing a villager. The Blockbench projects open in the web version of Blockbench.
+- **Not checked:** GameTests were not run; camp poses and swimming with the new models, Hunter and Named in armor, Sodium, shaders, hand play.
+- **Install:** not installed.
+
 ## 2026-12-25 - CAMPS PEOPLE LIVE IN, NOT INSTALLED
 
 Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.

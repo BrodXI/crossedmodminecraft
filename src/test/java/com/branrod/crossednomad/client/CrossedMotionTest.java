@@ -1,0 +1,207 @@
+package com.branrod.crossednomad.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.Set;
+
+import org.joml.Vector3f;
+import org.junit.jupiter.api.Test;
+
+import net.minecraft.client.model.ModelPart;
+import net.minecraft.client.util.math.MatrixStack;
+
+class CrossedMotionTest {
+	private final ModelPart root = CrossedPeople.ALL.getFirst().model().createModel();
+	private final CrossedMotion.Rig rig = new CrossedMotion.Rig(this.root);
+
+	/** Where a planted boot stands on the ground must not change while the body passes over it. */
+	@Test
+	void plantedFeetDoNotSlide() {
+		for (float speed : new float[] {0.05F, 0.10F, 0.16F, 0.23F, 0.30F}) {
+			for (long body = 0; body < 12; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+				float age = walk(state, 0.0F, speed, 60.0F);
+				float worst = 0.0F;
+				float last = Float.NaN;
+				for (int frame = 0; frame < 200; frame++) {
+					float before = state.phase;
+					CrossedMotion.Input in = ground(age += 0.25F);
+					in.front = speed * 0.25F;
+					state.advance(in);
+					float ahead = state.now[CrossedMotion.RIGHT_FOOT + 2];
+					boolean planted = state.phase < state.stance() && before < state.phase;
+					if (planted && !Float.isNaN(last)) { worst = Math.max(worst, Math.abs(ahead - last + speed * 0.25F * 16.0F)); }
+					last = planted ? ahead : Float.NaN;
+				}
+				assertTrue(worst < 0.12F, "speed " + speed + " slides " + worst + " px a frame");
+			}
+		}
+	}
+
+	@Test
+	void bootsNeitherSinkNorHover() {
+		for (float speed : new float[] {0.0F, 0.10F, 0.28F}) {
+			CrossedMotion.State state = new CrossedMotion.State(99L);
+			float age = 0.0F;
+			for (int frame = 0; frame < 600; frame++) {
+				CrossedMotion.Input in = ground(age += 0.25F);
+				in.front = speed * 0.25F;
+				state.advance(in);
+				this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+				float low = Math.max(sole(this.root, "right"), sole(this.root, "left"));
+				assertTrue(low < 24.5F, "sinks to " + low + " at speed " + speed);
+				if (speed < 0.2F) { assertTrue(low > 23.2F, "hovers at " + low + " at speed " + speed); }
+			}
+		}
+	}
+
+	@Test
+	void everyStateStaysFiniteAndNothingSnaps() {
+		for (long body = 0; body < 40; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body);
+			float[] last = null;
+			float age = 0.0F;
+			for (int frame = 0; frame < 1600; frame++) {
+				CrossedMotion.Input in = ground(age += 0.25F);
+				int part = frame / 160;
+				in.front = part % 3 == 1 ? 0.06F : 0.0F;
+				in.attacking = part >= 2;
+				in.windingUp = part == 4 && frame % 80 > 55;
+				in.swinging = part == 4 && frame % 80 < 24;
+				in.swingTicks = frame % 80 / 4;
+				in.hurt = part == 5 ? Math.max(0, 10 - frame % 60 / 4) : 0;
+				in.fromFront = 1.0F;
+				in.ground = part != 6;
+				in.height = part == 6 ? -0.1F : 0.0F;
+				in.water = part == 7;
+				in.swim = part == 8 ? Math.min(1.0F, (frame - 1280) / 28.0F) : part == 9 ? Math.max(0.0F, 1.0F - (frame - 1440) / 28.0F) : 0.0F;
+				in.riding = part == 9;
+				in.armed = body % 2 == 0;
+				state.advance(in);
+				for (int i = 0; i < CrossedMotion.SIZE; i++) {
+					assertTrue(Float.isFinite(state.now[i]));
+					// A quarter of a tick. Blows are meant to be fast, so the limit is wide.
+					if (last != null) { assertTrue(Math.abs(state.now[i] - last[i]) < (i < CrossedMotion.LEAN || i >= CrossedMotion.RIGHT_FOOT ? 3.2F : 1.1F),
+							"value " + i + " jumps from " + last[i] + " to " + state.now[i] + " in part " + part + " frame " + frame); }
+				}
+				last = state.now.clone();
+				this.rig.apply(state.now, 20.0F, 5.0F, state.standing);
+				assertTrue(Float.isFinite(this.root.getChild("right_arm").pitch) && Float.isFinite(this.root.getChild("left_leg").pitch));
+			}
+		}
+	}
+
+	/** The hand is out in front within two ticks of the damage, whether or not the blow was seen coming. */
+	@Test
+	void blowsReachOutWhenTheDamageLands() {
+		for (long body = 0; body < 30; body++) {
+			for (boolean seen : new boolean[] {true, false}) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				float age = 0.0F;
+				for (int tick = 0; tick < 20; tick++) {
+					CrossedMotion.Input in = ground(age += 1.0F);
+					in.attacking = true;
+					in.windingUp = seen && tick > 13;
+					state.advance(in);
+				}
+				for (int tick = 0; tick < 2; tick++) {
+					CrossedMotion.Input in = ground(age += tick == 0 ? 0.01F : CrossedMotion.CONTACT);
+					in.attacking = in.swinging = true;
+					in.swingTicks = tick;
+					state.advance(in);
+				}
+				this.rig.apply(state.now, 0.0F, 0.0F, true);
+				float reach = Math.min(hand(this.root, "right").z, hand(this.root, "left").z);
+				assertTrue(reach < -9.0F, "hand only " + reach + " px ahead, body " + body);
+			}
+		}
+	}
+
+	@Test
+	void aCrowdDoesNotMoveAsOne() {
+		Set<String> poses = new HashSet<>();
+		for (long body = 0; body < 100; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body);
+			walk(state, 0.0F, 0.12F, 40.0F);
+			StringBuilder pose = new StringBuilder();
+			// About three degrees, or a twentieth of a stride.
+			for (float value : new float[] {state.phase, state.now[CrossedMotion.LEAN], state.now[CrossedMotion.TILT],
+					state.now[CrossedMotion.RIGHT_ARM], state.now[CrossedMotion.LEFT_ARM]}) { pose.append(Math.round(value * 20.0F)).append(' '); }
+			poses.add(pose.toString());
+		}
+		assertTrue(poses.size() > 90, "only " + poses.size() + " different poses");
+	}
+
+	@Test
+	void theDeadEndUpFlatOnTheGround() {
+		for (long body = 0; body < 60; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body);
+			walk(state, 0.0F, body % 2 == 0 ? 0.25F : 0.0F, 30.0F);
+			for (int tick = 0; tick <= 20; tick++) {
+				CrossedMotion.Input in = ground(31.0F + tick);
+				in.death = tick;
+				state.advance(in);
+			}
+			double tipped = Math.hypot(state.now[CrossedMotion.TIP_X], state.now[CrossedMotion.TIP_Z]);
+			assertEquals(Math.PI / 2.0D, tipped, 0.12D);
+		}
+	}
+
+	/** Five hundred bodies must cost far less than a frame. */
+	@Test
+	void aHordeIsCheap() {
+		CrossedMotion.State[] horde = new CrossedMotion.State[500];
+		for (int i = 0; i < horde.length; i++) { horde[i] = new CrossedMotion.State(i); }
+		long best = Long.MAX_VALUE;
+		for (int frame = 1; frame < 200; frame++) {
+			long begun = System.nanoTime();
+			for (CrossedMotion.State state : horde) {
+				CrossedMotion.Input in = ground(frame * 0.5F);
+				in.front = 0.1F;
+				in.attacking = true;
+				state.advance(in);
+				this.rig.apply(state.now, 0.0F, 0.0F, true);
+			}
+			best = Math.min(best, System.nanoTime() - begun);
+		}
+		System.out.println("500 bodies: " + best / 1000L + " microseconds a frame");
+		assertTrue(best < 8_000_000L, best + " ns");
+	}
+
+	private static float walk(CrossedMotion.State state, float age, float speed, float ticks) {
+		for (float end = age + ticks; age < end; age += 0.25F) {
+			CrossedMotion.Input in = ground(age);
+			in.front = speed * 0.25F;
+			state.advance(in);
+		}
+		return age - 0.25F;
+	}
+
+	private static CrossedMotion.Input ground(float age) {
+		CrossedMotion.Input in = new CrossedMotion.Input();
+		in.age = age;
+		in.ground = true;
+		return in;
+	}
+
+	private static float sole(ModelPart root, String side) {
+		MatrixStack matrices = new MatrixStack();
+		root.getChild(side + "_leg").rotate(matrices);
+		root.getChild(side + "_leg").getChild(side + "_shin").rotate(matrices);
+		root.getChild(side + "_leg").getChild(side + "_shin").getChild(side + "_foot").rotate(matrices);
+		float low = 0.0F;
+		for (float z : new float[] {-4.0F, 2.0F}) {
+			low = Math.max(low, matrices.peek().getPositionMatrix().transformPosition(new Vector3f(0.0F, 2.0F, z).div(16.0F)).y * 16.0F);
+		}
+		return low;
+	}
+
+	private static Vector3f hand(ModelPart root, String side) {
+		MatrixStack matrices = new MatrixStack();
+		root.getChild(side + "_arm").rotate(matrices);
+		root.getChild(side + "_arm").getChild(side + "_forearm").rotate(matrices);
+		return matrices.peek().getPositionMatrix().transformPosition(new Vector3f(0.0F, 6.0F, 0.0F).div(16.0F)).mul(16.0F);
+	}
+}

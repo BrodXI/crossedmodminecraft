@@ -63,6 +63,7 @@ public class CrossedRangedAttackGoal extends Goal {
 	@Override
 	public void stop() {
 		clearContinuedAssignedTarget();
+		this.mob.setWindingUp(false);
 		this.warmupTicks = 0;
 		this.cooldownTicks = 0;
 		this.lostSightTicks = 0;
@@ -89,6 +90,7 @@ public class CrossedRangedAttackGoal extends Goal {
 
 		if (!canSee) {
 			this.lostSightTicks++;
+			this.mob.setWindingUp(false);
 			this.warmupTicks = 0;
 			return;
 		}
@@ -97,6 +99,7 @@ public class CrossedRangedAttackGoal extends Goal {
 		this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
 
 		if (!this.mob.shouldUseRangedAttack(target, canSee)) {
+			this.mob.setWindingUp(false);
 			this.warmupTicks = 0;
 			return;
 		}
@@ -107,12 +110,14 @@ public class CrossedRangedAttackGoal extends Goal {
 		}
 
 		this.warmupTicks++;
+		this.mob.setWindingUp(true);
 
 		if (this.warmupTicks < this.mob.getRangedAttackWarmupTicks()) {
 			return;
 		}
 
 		this.mob.shootAt(target, 1.0F);
+		this.mob.setWindingUp(false);
 		this.warmupTicks = 0;
 		this.cooldownTicks = this.mob.getRangedAttackCooldownTicks() + this.mob.getRandom().nextInt(12);
 	}

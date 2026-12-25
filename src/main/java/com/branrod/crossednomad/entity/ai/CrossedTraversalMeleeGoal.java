@@ -12,6 +12,9 @@ import net.minecraft.util.math.Vec3d;
 
 /** Attack-only V2 combat. No path requests, navigation stops, or independent stall detector. */
 public final class CrossedTraversalMeleeGoal extends Goal {
+	/** How long before a blow, and how near, clients get to see it coming. Neither has a say in when it lands. */
+	private static final int WIND_UP_TICKS = 6;
+	private static final double WIND_UP_RANGE_SQUARED = 3.4D * 3.4D;
 	private final Crossed mob;
 	private long nextAttackAt;
 	private LivingEntity continuedAssignedTarget;
@@ -45,6 +48,7 @@ public final class CrossedTraversalMeleeGoal extends Goal {
 	public void stop() {
 		clearContinuedAssignedTarget();
 		this.mob.setAttacking(false);
+		this.mob.setWindingUp(false);
 	}
 
 	@Override
@@ -59,6 +63,7 @@ public final class CrossedTraversalMeleeGoal extends Goal {
 		// Target admission may be reused from the selector's same-tick continuation check,
 		// but ranged preference stays fresh in case combat visibility changed meanwhile.
 		if (!canUseMeleeAgainstAdmittedTarget(target, false)) {
+			this.mob.setWindingUp(false);
 			return;
 		}
 		this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
@@ -70,6 +75,8 @@ public final class CrossedTraversalMeleeGoal extends Goal {
 			this.mob.swingHand(Hand.MAIN_HAND);
 			this.mob.tryAttack(target);
 		}
+		this.mob.setWindingUp(now >= this.nextAttackAt - WIND_UP_TICKS
+				&& this.mob.squaredDistanceTo(target) < WIND_UP_RANGE_SQUARED);
 	}
 
 	private boolean admitCurrentTarget() {
