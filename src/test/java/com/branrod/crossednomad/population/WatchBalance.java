@@ -20,6 +20,8 @@ final class WatchBalance {
 			world.config.watching.watchingEnabled = watching;
 			if (!watching) { world.config.watching.hunterSilentChance = world.config.watching.namedSilentChance = 0.0D; }
 			world.config.raids.silentGlimpseTrust = Double.parseDouble(System.getProperty("trust", Double.toString(world.config.raids.silentGlimpseTrust)));
+			world.config.heat.heatEnabled = !Boolean.getBoolean("noheat");
+			world.config.heat.resolveBonus = Double.parseDouble(System.getProperty("bonus", Double.toString(world.config.heat.resolveBonus)));
 			world.run(100);
 			return new Life(world, world.state);
 		}).toList();
@@ -53,6 +55,10 @@ final class WatchBalance {
 						lives.stream().mapToInt(life -> life.world().signs.size()).max().orElse(0),
 						gaps.isEmpty() ? "-" : String.format("%.1f", gaps.get(gaps.size() / 2)), mean(lives, life -> life.world().signsAtOldHome),
 						mean(lives, life -> life.count(Metric.WARNINGS_BEGUN)), raids, spread, mean(lives, life -> life.count(Metric.RAIDS_ENGAGED)));
+				System.out.printf("            raids survived %.2f won by them %.2f takeovers %.2f heat at the end %.2f kills %.0f, crossed left %.0f%n",
+						mean(lives, life -> life.count(Metric.RAIDS_REPELLED)), mean(lives, life -> life.count(Metric.RAIDS_SUCCEEDED)),
+						mean(lives, life -> life.count(Metric.TAKEOVERS)), mean(lives, life -> life.world().heat()),
+						mean(lives, life -> life.count(Metric.DEATHS)), mean(lives, life -> life.state().population()));
 				System.out.println("            raids per world " + lives.stream().map(life -> Integer.toString(life.count(Metric.RAIDS_LAUNCHED))).collect(java.util.stream.Collectors.joining(" ")));
 				if (watching) {
 					long besieged = lives.stream().filter(life -> !life.world().warnings.isEmpty()).count();

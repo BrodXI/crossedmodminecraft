@@ -179,7 +179,7 @@ public final class PopulationDirector {
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			for (PopulationDirector director : DIRECTORS) {
 				if (entity instanceof Crossed crossed) {
-					director.crossedDied(crossed);
+					director.crossedDied(crossed, source);
 				} else if (entity instanceof ServerPlayerEntity player) {
 					director.survivorDied(player, source);
 				}
@@ -876,7 +876,7 @@ public final class PopulationDirector {
 
 	// ---------------------------------------------------------------- deaths and raids
 
-	private void crossedDied(Crossed dead) {
+	private void crossedDied(Crossed dead, DamageSource source) {
 		if (this.bodies.get(dead.getUuid()) != dead) { return; }
 		this.bodies.remove(dead.getUuid());
 		for (Crossed witness : this.bodies.values()) {
@@ -885,7 +885,13 @@ public final class PopulationDirector {
 			}
 		}
 		dead.setPopulationGeneration(-1);
-		this.engine.memberDied(dead.getUuid(), dead.getBlockX(), dead.getBlockY(), dead.getBlockZ());
+		this.engine.memberDied(dead.getUuid(), dead.getBlockX(), dead.getBlockY(), dead.getBlockZ(), killer(dead, source));
+	}
+
+	/** Also whoever knocked them off a cliff or set them alight. */
+	private static UUID killer(Crossed dead, DamageSource source) {
+		if (source.getAttacker() instanceof ServerPlayerEntity player) { return player.getUuid(); }
+		return source.getAttacker() == null && dead.getPrimeAdversary() instanceof ServerPlayerEntity player ? player.getUuid() : null;
 	}
 
 	private void survivorDied(ServerPlayerEntity player, DamageSource source) {
@@ -998,6 +1004,11 @@ public final class PopulationDirector {
 		lines.add("Watching: started " + this.state.metric(PopulationState.Metric.WATCHES_BEGUN) + ", visits " + this.state.metric(PopulationState.Metric.WATCH_VISITS)
 				+ ", signs left " + this.state.metric(PopulationState.Metric.WATCH_SIGNS) + ", scouts lost " + this.state.metric(PopulationState.Metric.WATCH_SCOUTS_LOST)
 				+ ", silent discoveries " + this.state.metric(PopulationState.Metric.SILENT_DISCOVERIES));
+		for (ServerPlayerEntity player : this.world.getPlayers()) {
+			lines.add(String.format(java.util.Locale.ROOT, "Heat on %s: %.0f%% (%.1f recent dead), raids survived here %d, takeovers %d", player.getName().getString(),
+					100.0D * this.engine.heat(player.getUuid()), this.engine.lostTo(player.getUuid()),
+					this.engine.raidsWithstood(player.getX(), player.getZ()), this.state.metric(PopulationState.Metric.TAKEOVERS)));
+		}
 		if (!active()) { lines.add("Paused: spawning is off, the world is peaceful or nobody is online."); }
 		String fault = checkConsistency();
 		if (fault != null) {

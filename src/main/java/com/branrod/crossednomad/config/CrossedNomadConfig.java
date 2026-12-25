@@ -12,6 +12,7 @@ public final class CrossedNomadConfig {
 	public Raids raids = new Raids();
 	public Warnings warnings = new Warnings();
 	public Watching watching = new Watching();
+	public Heat heat = new Heat();
 	public Debug debug = new Debug();
 
 	public static CrossedNomadConfig createDefault() {
@@ -61,6 +62,9 @@ public final class CrossedNomadConfig {
 			this.warnings = new Warnings();
 		}
 
+		if (this.heat == null) {
+			this.heat = new Heat();
+		}
 		if (this.watching == null) {
 			this.watching = new Watching();
 		}
@@ -80,6 +84,7 @@ public final class CrossedNomadConfig {
 		this.raids.validate();
 		this.warnings.validate();
 		this.watching.validate();
+		this.heat.validate();
 		this.targeting.normalizePriorities();
 	}
 
@@ -187,7 +192,7 @@ public final class CrossedNomadConfig {
 		}
 	}
 
-	/** Deliberate attacks. There is no timer and no threat score: a leader needs a witness, people and a reason. */
+	/** Deliberate attacks. There is no timer: a leader needs a witness, people and a reason. {@link Heat} only sways one who has them. */
 	public static final class Raids {
 		public boolean raidsEnabled = true;
 		public int minRaidMembers = 5;
@@ -237,6 +242,33 @@ public final class CrossedNomadConfig {
 			this.namedMarkingNights = clampInt(this.namedMarkingNights, 3, 1, 7);
 			this.hunterStakeChance = clampDouble(this.hunterStakeChance, 0.15D, 0.0D, 1.0D);
 			this.namedStakeChance = clampDouble(this.namedStakeChance, 0.40D, 0.0D, 1.0D);
+		}
+	}
+
+	/** What the Crossed hold against a survivor for the people they lost to them. Only a leader who already knows
+	 * that survivor's base acts on it, so it never finds anybody. */
+	public static final class Heat {
+		public boolean heatEnabled = true;
+		/** Days after which half of the dead are forgotten. */
+		public double memoryDays = 8.0D;
+		/** Recent dead at which heat reaches about 63%. It nears 100% at three times as many. */
+		public double lossScale = 20.0D;
+		/** How much full heat adds to a leader's resolve, which has to reach 1.2 for an attack. */
+		public double resolveBonus = 0.35D;
+		/** Raiders beyond maxRaidSize, and people a leader first tries to gather beyond minRaidMembers, at full heat. */
+		public int extraRaiders = 8;
+		/** Share of the rest between attacks that full heat takes away. */
+		public double recoveryCut = 0.5D;
+		/** Raids survived at one base before a beaten crew hands it to a stronger one. */
+		public int takeoverRaids = 2;
+
+		private void validate() {
+			this.memoryDays = clampDouble(this.memoryDays, 8.0D, 0.5D, 200.0D);
+			this.lossScale = clampDouble(this.lossScale, 20.0D, 1.0D, 1000.0D);
+			this.resolveBonus = clampDouble(this.resolveBonus, 0.35D, 0.0D, 2.0D);
+			this.extraRaiders = clampInt(this.extraRaiders, 8, 0, 20);
+			this.recoveryCut = clampDouble(this.recoveryCut, 0.5D, 0.0D, 0.9D);
+			this.takeoverRaids = clampInt(this.takeoverRaids, 2, 1, 20);
 		}
 	}
 

@@ -1,6 +1,6 @@
 # Base markings
 
-Art and rules: `research/models/base_markings/README.md`. Built: marks, stakes and drops; signs of being watched; warnings and raids; crew signatures. Not built: the takeover rule.
+Art and rules: `research/models/base_markings/README.md`. Built: marks, stakes and drops; signs of being watched; warnings and raids; crew signatures; heat and the takeover rule.
 
 ## How it works
 
@@ -49,6 +49,20 @@ Scattered and Pack never raid here, because they cannot remember a base, so thei
 - Settings: `warnings` in the config file.
 
 Balance, 24 seeds of 100 modelled days, raids launched per seed with warnings on / off: concealed 0 / 0, ordinary 0.29 / 0.25, aggressive 0.08 / 0.08, exposed 1.25 / 1.29.
+
+## Heat and the takeover
+
+The user asked for it in these words: "the heat and them coming should depend on how much guys they lose from you".
+
+- **Heat** is what they hold against one player, 0 to 100%: `1 - e^(-recent dead / 20)`. The dead count half after 8 days. A kill counts when the player struck the blow or was the last to hit them, and so does everybody lost on a raid meant for that player.
+- **It never finds a base.** Only `considerIntelligence` reads it, for a leader who already knows that player's base. A hidden player can kill as many as they like.
+- **What it does at 100%:** 0.35 more resolve (1.2 is needed to attack), dead comrades and failed raids no longer frighten the leader, they first try to gather up to 13 people instead of 5, 24 raiders may come instead of 16, and a crew rests half as long.
+- **Survived raids** are counted per base (128 blocks), only if the raiders really met a player and did not kill the one they came for. Forgotten after 60 days.
+- **Takeover:** after the second one the beaten crew walks to a Named Crew within 1800 blocks, or else to stronger Hunters, and tells them. From then on nobody doubts the place, a grudge outweighs a leader's calm temper, and failed raids no longer make them give the base up while heat is 20% or more. If all raiders die, there is nobody to tell and the base has to be found again.
+- **If they kill the player** during a raid, half of the heat is gone and the count of survived raids starts again.
+- `/crossednomad population` shows heat, survived raids and takeovers. Settings: `heat` in the config file; `heatEnabled: false` gives the old behaviour.
+
+Modelled raids launched in 100 days, 24 worlds, heat off / on: concealed 0 / 0, aggressive 0.04 / 0.38, ordinary 0.13 / 0.67, exposed 0.46 / 1.88. Takeovers per world: ordinary 0.08, exposed 0.33.
 
 ## Signs of being watched
 

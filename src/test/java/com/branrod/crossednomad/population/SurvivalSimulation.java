@@ -297,7 +297,7 @@ final class SurvivalSimulation implements PopulationWorld {
 		if (occupied && this.visitorLuck.nextDouble() < VISITOR_SPOTTED) {
 			if (this.visitorLuck.nextDouble() < this.style.fights) {
 				PopulationMember caught = group.members().iterator().next();
-				this.engine.memberDied(caught.id(), (int) group.x(), 64, (int) group.z());
+				this.engine.memberDied(caught.id(), (int) group.x(), 64, (int) group.z(), this.player);
 				this.kills++;
 				return;
 			}
@@ -346,7 +346,7 @@ final class SurvivalSimulation implements PopulationWorld {
 				for (PopulationMember member : members) {
 					boolean slips = witnesses.contains(member.id()) && this.random.nextDouble() < this.style.witnessEscapes;
 					if (!slips && this.random.nextDouble() < 0.6D && this.state.groupOf(member.id()) != null) {
-						this.engine.memberDied(member.id(), (int) group.x(), 64, (int) group.z());
+						this.engine.memberDied(member.id(), (int) group.x(), 64, (int) group.z(), this.player);
 						this.kills++;
 					}
 				}
@@ -368,6 +368,8 @@ final class SurvivalSimulation implements PopulationWorld {
 			}
 		}
 	}
+
+	double heat() { return this.engine.heat(this.player); }
 
 	private static String percent(int[] counts) {
 		double total = Math.max(1, java.util.Arrays.stream(counts).sum());

@@ -1,6 +1,6 @@
 # Living population
 
-Replaces natural spawning, Heat, Trace, Disturbance, hunting parties, player progression stages and scheduled raids. Nothing in the mod counts points against a player any more.
+Replaces natural spawning, Heat, Trace, Disturbance, hunting parties, player progression stages and scheduled raids. Since 2026-12-25 leaders who know a base are driven by how many they lost to its owner ("Heat and the takeover" in `docs/BASE_MARKINGS.md`); nothing else counts points against a player.
 
 ## Shape
 

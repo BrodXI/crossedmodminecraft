@@ -647,7 +647,8 @@ public final class PopulationEngine {
 			}
 			PopulationMember scout = spareScout(group);
 			RaidJudgement judgement = RaidJudgement.judge(base, now(), group.strength(), group.size(), distance, danger,
-					group.aggression(), group.scoutAttempts, group.recruitAttempts, scout != null && !group.physical(), raids);
+					group.aggression(), group.scoutAttempts, group.recruitAttempts, scout != null && !group.physical(), raids,
+					this.config.get().heat, heat(base.subject()), takenOver(base.x(), base.z()));
 			switch (judgement.decision()) {
 				case ATTACK -> {
 					// A plan that looks good is still not carried out the moment it is made.
@@ -1242,10 +1243,11 @@ public final class PopulationEngine {
 		for (PopulationRaid other : this.state.raids.values()) {
 			if (target.distanceSquared(other.x(), other.z()) < 256.0D * 256.0D) { return null; }
 		}
-		if (group.size() > raids.maxRaidSize) {
+		int most = raids.maxRaidSize + (int) Math.round(heat(target.subject()) * this.config.get().heat.extraRaiders);
+		if (group.size() > most) {
 			List<PopulationMember> staying = new ArrayList<>();
 			PopulationMember leader = group.leader();
-			for (int i = group.size() - 1; i >= 0 && group.size() - staying.size() > raids.maxRaidSize; i--) {
+			for (int i = group.size() - 1; i >= 0 && group.size() - staying.size() > most; i--) {
 				if (group.members().get(i) != leader) { staying.add(group.members().get(i)); }
 			}
 			PopulationGroup garrison = detach(group, staying);
@@ -1304,6 +1306,7 @@ public final class PopulationEngine {
 			case NOBODY_FOUND -> Metric.RAIDS_NOBODY_FOUND;
 			case ABORTED -> Metric.RAIDS_ABORTED;
 		});
+		settleScore(raid, outcome);
 		PopulationGroup group = this.state.group(raid.group());
 		if (group != null) {
 			// An empty house is searched and left with a sign that they came. They do not go looking for its owner.
@@ -1314,7 +1317,7 @@ public final class PopulationEngine {
 			double lossShare = raid.deaths / (double) Math.max(1, raid.initialMembers());
 			double days = raids.minRecoveryDays + this.random.nextDouble() * (raids.maxRecoveryDays - raids.minRecoveryDays);
 			group.raidId = null;
-			group.recoveringUntil = now() + Math.round(days * (0.7D + lossShare) * DAY);
+			group.recoveringUntil = now() + Math.round(days * (0.7D + lossShare) * (1.0D - this.config.get().heat.recoveryCut * heat(raid.subject())) * DAY);
 			for (PopulationMember member : group.members()) {
 				Iterator<PopulationMemory> iterator = member.memories().iterator();
 				while (iterator.hasNext()) {
@@ -1325,13 +1328,22 @@ public final class PopulationEngine {
 					switch (outcome) {
 						// Nothing left worth taking, or nobody there at all.
 						case SUCCEEDED, NOBODY_FOUND -> iterator.remove();
-						case REPELLED, ABORTED -> memory.recordFailedAttack();
+						case REPELLED, ABORTED -> {
+							memory.recordFailedAttack();
+							// They stood in front of it. Nobody has to wonder whether the place is real.
+							if (raid.engaged() && this.config.get().heat.heatEnabled) { memory.refresh(memory.x(), memory.y(), memory.z(), now()); }
+						}
 					}
 				}
 			}
 			PopulationMember leader = group.leader();
 			if (leader != null && raid.deaths > 0) {
 				rememberDanger(leader, raid.x(), raid.y(), raid.z(), now(), raid.deaths);
+			}
+			if (outcome != PopulationRaid.Outcome.SUCCEEDED && outcome != PopulationRaid.Outcome.NOBODY_FOUND
+					&& takenOver(raid.x(), raid.z()) && handOver(group)) {
+				this.listener.raidFinished(raid, outcome);
+				return;
 			}
 			double angle = Math.atan2(group.territoryZ - raid.z(), group.territoryX - raid.x());
 			double away = Math.hypot(group.territoryX - raid.x(), group.territoryZ - raid.z());
@@ -1344,10 +1356,86 @@ public final class PopulationEngine {
 		this.listener.raidFinished(raid, outcome);
 	}
 
+	// ---------------------------------------------------------------- heat
+
+	/** How much the Crossed hold against this survivor, 0 to 1, for those they lost to them lately. */
+	public double heat(UUID survivor) {
+		CrossedNomadConfig.Heat settings = this.config.get().heat;
+		return settings.heatEnabled ? 1.0D - Math.exp(-lostTo(survivor) / settings.lossScale) : 0.0D;
+	}
+
+	/** Recent dead, the older ones counting less. */
+	public double lostTo(UUID survivor) {
+		PopulationState.Losses losses = survivor == null ? null : this.state.lostTo.get(survivor);
+		return losses == null ? 0.0D : losses.count * Math.pow(0.5D, (now() - losses.at) / (double) DAY / this.config.get().heat.memoryDays);
+	}
+
+	private void setLostTo(UUID survivor, double count) {
+		PopulationState.Losses losses = this.state.lostTo.computeIfAbsent(survivor, ignored -> new PopulationState.Losses());
+		losses.count = count;
+		losses.at = now();
+	}
+
+	/** Raids this place has lived through. */
+	public int raidsWithstood(double x, double z) {
+		PopulationState.Withstood base = withstood(x, z);
+		return base == null ? 0 : base.raids();
+	}
+
+	private PopulationState.Withstood withstood(double x, double z) {
+		for (PopulationState.Withstood base : this.state.withstood) {
+			double dx = base.x() - x;
+			double dz = base.z() - z;
+			if (dx * dx + dz * dz < 128.0D * 128.0D && now() - base.at() < 60L * DAY) { return base; }
+		}
+		return null;
+	}
+
+	private boolean takenOver(double x, double z) {
+		CrossedNomadConfig.Heat settings = this.config.get().heat;
+		return settings.heatEnabled && raidsWithstood(x, z) >= settings.takeoverRaids;
+	}
+
+	private void settleScore(PopulationRaid raid, PopulationRaid.Outcome outcome) {
+		this.state.withstood.removeIf(base -> now() - base.at() >= 60L * DAY);
+		PopulationState.Withstood before = withstood(raid.x(), raid.z());
+		if (outcome == PopulationRaid.Outcome.SUCCEEDED) {
+			// They had their revenge.
+			this.state.withstood.remove(before);
+			if (raid.subject() != null) { setLostTo(raid.subject(), lostTo(raid.subject()) * 0.5D); }
+		} else if (raid.engaged() && outcome != PopulationRaid.Outcome.NOBODY_FOUND) {
+			this.state.withstood.remove(before);
+			this.state.withstood.add(new PopulationState.Withstood(before == null ? raid.x() : before.x(), before == null ? raid.z() : before.z(),
+					before == null ? 1 : before.raids() + 1, now()));
+		}
+	}
+
+	/** Beaten here once too often: they walk to a Named crew, or to stronger Hunters, and tell them. */
+	private boolean handOver(PopulationGroup group) {
+		if (!group.intelligent()) { return false; }
+		PopulationGroup best = null;
+		double reach = this.config.get().raids.maxRaidDistance;
+		for (PopulationGroup other : this.state.groups.values()) {
+			boolean named = other.highestTier() == CrossedArchetype.NAMED_CREW;
+			if (other == group || !other.intelligent() || other.raidId != null || other.warning != null || now() < other.recoveringUntil
+					|| other.size() < this.config.get().raids.minRaidMembers || !named && other.strength() <= group.strength()
+					|| Math.hypot(other.territoryX - group.x, other.territoryZ - group.z) > reach) { continue; }
+			boolean bestNamed = best != null && best.highestTier() == CrossedArchetype.NAMED_CREW;
+			if (best == null || named && !bestNamed || named == bestNamed && other.strength() > best.strength()) { best = other; }
+		}
+		if (best == null) { return false; }
+		group.assign(GroupObjective.REPORT, best.territoryX, best.territoryZ, now() + 3L * DAY);
+		this.state.count(Metric.TAKEOVERS);
+		return true;
+	}
+
 	// ---------------------------------------------------------------- live events
 
 	/** A Crossed died for good. Its record, and everything only it knew, is gone. */
-	public void memberDied(UUID memberId, int x, int y, int z) {
+	public void memberDied(UUID memberId, int x, int y, int z) { memberDied(memberId, x, y, z, null); }
+
+	/** @param killer the survivor who did it, or null. Whoever dies on a raid is held against the one it was for. */
+	public void memberDied(UUID memberId, int x, int y, int z, UUID killer) {
 		PopulationGroup group = this.state.groupOf(memberId);
 		if (group == null) { return; }
 		PopulationMember dead = group.member(memberId);
@@ -1358,6 +1446,10 @@ public final class PopulationEngine {
 		PopulationRaid raid = this.state.raid(group.raidId);
 		if (raid != null) {
 			raid.deaths++;
+			if (killer == null) { killer = raid.subject(); }
+		}
+		if (killer != null) { setLostTo(killer, lostTo(killer) + 1.0D); }
+		if (raid != null) {
 			if (group.members().isEmpty() || raid.broken()) { finishRaid(raid.id(), PopulationRaid.Outcome.REPELLED); }
 		}
 		if (wasLeader && !group.members().isEmpty() && group.objective != GroupObjective.RETREAT) {

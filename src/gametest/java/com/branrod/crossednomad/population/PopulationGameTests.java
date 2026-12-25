@@ -130,6 +130,28 @@ public final class PopulationGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_heat", required = true)
+	public void onlyThoseAPlayerKilledAreHeldAgainstThem(TestContext context) {
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 4);
+		PopulationDirector.attach(fixture.director);
+		List<Crossed> bodies = embody(context, fixture);
+		var client = ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(), "heat"), false);
+		var player = new ServerPlayerEntity(context.getWorld().getServer(), context.getWorld(), client.gameProfile(), client.syncedOptions());
+		var sources = context.getWorld().getDamageSources();
+		bodies.get(0).damage(sources.playerAttack(player), 1000.0F);
+		bodies.get(1).damage(sources.playerAttack(player), 1.0F);
+		bodies.get(1).kill();
+		bodies.get(2).kill();
+		PopulationDirector.detach(fixture.director);
+		PopulationState.Losses losses = fixture.state.lostTo.get(player.getUuid());
+		context.assertEquals(fixture.state.population(), 1, "three died");
+		context.assertTrue(losses != null && Math.abs(losses.count - 2.0D) < 0.01D, "one struck down and one finished off by something else count, the third does not: "
+				+ (losses == null ? "none" : losses.count));
+		context.assertEquals(fixture.state.lostTo.size(), 1, "nobody else is blamed");
+		bodies.forEach(Crossed::discard);
+		context.complete();
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_base_evidence", required = true)
 	public void aBaseIsOnlyFoundByLookingAtIt(TestContext context) {
 		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 1);
