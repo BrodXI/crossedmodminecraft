@@ -6,13 +6,13 @@ All Crossed have elbows, knees and ankles and one custom motion system (`client/
 
 - **Gameplay:** AI, damage, hitboxes and damage timing unchanged. One new synced boolean, `Crossed.isWindingUp`, lets the client show the wind-up before the hit.
 - **Models, two rounds:** `audit.py` found 11 to 19 pairs of flickering faces on each old model, now 0. Extreme poses of the ten people checked from several sides.
-- **Final code:** full build still running when this was written. Before the last client-only drawing fix: JUnit 781/781, GameTests 680/680 (cloud session).
+- **Final code:** build passed, JUnit 781/781, GameTests 680/680 (code of `ff61096`, cloud session).
 - **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death; swimming; climbing (lifted by command, nobody climbed a ladder on their own in that scene); armor, axe, bow, crossbow; camp seats and beds; 60 at once.
 - **Cost:** 500 bodies posed in about 0.5 ms a frame (JUnit, CPU only, without drawing).
 - **Drawn lower in deep water:** the body is drawn 14 px below its true place while treading, because vanilla floating holds it far out of the water. The hitbox does not move.
 - **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play, riding, the crawl stroke of strong swimmers.
 - **Unused now:** `hunter_crossed.png`, `named_crew_crossed.png`; left in place.
-- **Install:** not installed.
+- **Install:** not installed. JAR SHA-256 `6092f88caafdbc138ff83988a7d293af563b2a5b3bf96ffefd1409d083e1eb06`, built in the cloud.
 
 ## 2026-12-25 - SIX FACES FOR THE ORDINARY CROSSED, NOT INSTALLED
 
