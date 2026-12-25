@@ -465,9 +465,9 @@ public final class CampLifeGameTests implements FabricGameTest {
 				site.clear();
 				context.complete();
 			}
-			if (tick == 1400 || tick == 5990) {
-				CrossedNomad.LOGGER.info("[Camp] stuck in stage {} farthest {} {} {}", stage[0], farthest[0], outside, party[0] == null ? "" : party[0].objective());
-				for (Crossed body : gone) { CrossedNomad.LOGGER.info("[Camp]   {} {} {}", body.getPos().subtract(Vec3d.of(site.middle)), body.getRoamDestination(), body.getTerrainDebugSummary()); }
+			if (tick == 1400 || tick == 2200 || tick == 5990) {
+				CrossedNomad.LOGGER.info("[Camp] stuck in stage {} farthest {} {} {} target {} {}", stage[0], farthest[0], outside, party[0] == null ? "" : party[0].objective(), party[0] == null ? 0 : party[0].targetX() - site.middle.getX(), site.state.groups().size());
+				for (Crossed body : gone) { CrossedNomad.LOGGER.info("[Camp]   {} {} {}", body.getPos().subtract(Vec3d.of(site.middle)), body.getRoamDestination(), site.director.campBusiness(body) + " " + body.getHealth() + " " + body.getTerrainDebugSummary()); }
 				if (tick == 5990) {
 					watcher.leave();
 					site.clear();
@@ -542,7 +542,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 						points++;
 						body.setPosition(at);
 						body.setOnGround(true);
-						if (!life.free(body)) {
+						if (!life.free(body) || com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, at)) {
 							// Out of a deep corner it may take two goes.
 							BlockPos out = null;
 							for (int go = 0; go < 3 && (go == 0 || out != null && !life.free(body)); go++) {
@@ -578,6 +578,48 @@ public final class CampLifeGameTests implements FabricGameTest {
 				site.clear();
 				context.complete();
 			}
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_flames", tickLimit = 400, required = true)
+	public void whoeverStumblesIntoTheFireGetsOut(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(4, true);
+		// Everywhere in the flames that has room for somebody.
+		List<double[]> all = new ArrayList<>();
+		CampLife room = new CampLife(site.world, site.state, null, () -> site.config);
+		for (double x = -0.9D; x <= 0.9D; x += 0.1D) {
+			for (double z = -0.3D; z <= 1.6D; z += 0.1D) {
+				for (double y : new double[] {0.375D, 0.5D, 0.5625D, 0.625D}) {
+					Vec3d at = new Vec3d(site.middle.getX() + x, site.middle.getY() + y, site.middle.getZ() + z);
+					if (com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, at) && room.fits(site.bodies.get(0), at, true)) { all.add(new double[] {x, y, z}); }
+				}
+			}
+		}
+		context.assertTrue(all.size() >= 7, "room in the fire: " + all.size());
+		double[][] spots = new double[7][];
+		for (int i = 0; i < 7; i++) { spots[i] = all.get(i * (all.size() - 1) / 6); }
+		Crossed body = site.bodies.get(0);
+		List<String> stuck = new ArrayList<>();
+		for (int i = 0; i < spots.length; i++) {
+			double[] spot = spots[i];
+			context.runAtTick(20 + i * 50, () -> {
+				body.setHealth(body.getMaxHealth());
+				body.getCampRole().stop();
+				body.refreshPositionAndAngles(site.middle.getX() + spot[0], site.middle.getY() + spot[1], site.middle.getZ() + spot[2], 0.0F, 0.0F);
+			});
+			context.runAtTick(20 + i * 50 + 47, () -> {
+				if (com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, body.getPos())) {
+					CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
+					stuck.add(java.util.Arrays.toString(spot) + " now " + body.getPos().subtract(Vec3d.of(site.middle)) + " ground " + body.isOnGround() + " stepping " + body.getCampRole().steppingOut()
+							+ " out " + life.wayOut(body) + " free " + life.free(body) + " target " + body.getTarget() + " " + site.director.campBusiness(body));
+				}
+			});
+		}
+		context.runAtTick(380, () -> {
+			site.clear();
+			context.assertTrue(stuck.isEmpty(), "" + stuck);
+			context.complete();
 		});
 	}
 }

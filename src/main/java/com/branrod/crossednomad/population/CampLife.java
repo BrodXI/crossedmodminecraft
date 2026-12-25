@@ -12,6 +12,7 @@ import java.util.function.Supplier;
 import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.camp.CampCrateBlockEntity;
 import com.branrod.crossednomad.camp.CampLayout;
+import com.branrod.crossednomad.camp.CampPieceBlock;
 import com.branrod.crossednomad.camp.CampPosture;
 import com.branrod.crossednomad.camp.CampRole;
 import com.branrod.crossednomad.camp.CampSite;
@@ -186,7 +187,7 @@ final class CampLife {
 			if (role.alarmed()) {
 				drop(body);
 				body.setRoamDestination(null, 1.0D);
-				if (body.getTarget() == null && !role.steppingOut() && com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(this.world, body.getPos())) { stepOut(body); }
+				if (body.getTarget() == null && !role.steppingOut() && burns(body.getPos())) { stepOut(body); }
 				continue;
 			}
 			if (role.rising() || role.steppingOut()) { continue; }
@@ -535,6 +536,9 @@ final class CampLife {
 
 	/** Whether an ordinary walk can start here. Between a log and the fire, or up on the stones, it cannot. */
 	boolean free(Crossed body) {
+		// In a camp that means: to the gate.
+		BlockPos gate = gate(body);
+		if (gate != null) { return reachable(body, gate); }
 		BlockPos at = body.getBlockPos();
 		for (int[] way : new int[][] {{4, 0}, {-4, 0}, {0, 4}, {0, -4}, {5, 5}, {-5, -5}}) {
 			BlockPos to = ground(new Ground(null, body.getPos(), Direction.SOUTH, false, 0.0D), at.getX() + 0.5D + way[0], at.getZ() + 0.5D + way[1]);
@@ -569,7 +573,7 @@ final class CampLife {
 
 	/** Pushed into a corner, or left standing on a log: a few steps to where walking is possible again. */
 	private boolean stepOut(Crossed body) {
-		if (!body.isOnGround() || body.age < 2 || free(body)) { return false; }
+		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && free(body)) { return false; }
 		BlockPos out = wayOut(body);
 		if (out == null) { return false; }
 		body.getCampRole().stepOut(Vec3d.ofBottomCenter(out));
@@ -604,14 +608,15 @@ final class CampLife {
 
 	/** Out of the flames is fine, into them is not. */
 	private boolean throughFire(Vec3d from, Vec3d to) {
-		boolean inside = com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(this.world, from);
+		if (burns(from)) { return burns(to); }
 		for (int i = 1; i <= 16; i++) {
-			boolean burns = com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(this.world, from.lerp(to, i / 16.0D));
-			if (burns && !inside) { return true; }
-			inside = burns;
+			if (burns(from.lerp(to, i / 16.0D))) { return true; }
 		}
-		return inside;
+		return false;
 	}
+
+	private boolean burns(Vec3d at) { return CampPieceBlock.Fire.burnsAt(this.world, at); }
+
 
 	/** The nearest open block that can be walked to and from which this place is only a few steps away. */
 	BlockPos beside(Crossed body, Vec3d place, double reach) {
