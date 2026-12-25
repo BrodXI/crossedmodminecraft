@@ -1,5 +1,14 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-25 - HEAT AND THE TAKEOVER RULE, NOT INSTALLED
+
+The user confirmed the takeover and asked that heat and attacks depend on how many the Crossed lose, meaning angrier, not frightened. Rules, numbers and simulation: "Heat and the takeover" in `docs/BASE_MARKINGS.md`.
+
+- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run on the same commit: 51720194526, result in PR #2.
+- **New tests:** `PopulationHeatTest` (9) and `onlyThoseAPlayerKilledAreHeldAgainstThem`.
+- **Seen on the way:** a crew that failed twice used to forget a base for good, and a crew's rest outlasted its memory of the base, so a bare "after two raids" rule would hardly ever have applied.
+- **Live test:** request `grudge-1` in PR #2.
+
 ## 2026-12-25 - SNEAKING PASSED LIVE TESTS BY DOT, NOT INSTALLED
 
 Dot tests in a real client through draft PR #2; rules in `docs/DOT_BRIDGE.md`. Do not push this branch into `merge/parkour-swimming` while the bridge is in use: GitHub would mark the PR as merged and close it.
@@ -23,7 +32,6 @@ Groups led by a Hunter or Named that come upon a survivor at home now usually wa
 - **Client (Xvfb, scripted, flat world, before the wander fix):** a Hunter spawned about 50 blocks from a player at home, among placed trees and on open ground, watched, never targeted the player and left to report. The script gave the group its roam destination near the house.
 - **Not checked:** hand play, natural terrain, multiplayer, Sodium, shaders. The Brute has no crouching pose.
 - **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `fbc9b3073f730746d318a28959579ed5dd5e2d954759978766d3626e8bfd1385`.
-- **Next:** the takeover rule, once the user confirms it.
 
 ## 2026-12-24 - SIGNS OF BEING WATCHED, NOT INSTALLED
 
