@@ -25,6 +25,7 @@ final class RaidOperationTest {
 
 	private static final class House implements RaidOperation.Site {
 		final Map<BlockPos, Want> blocks = new HashMap<>();
+		boolean weak;
 
 		House(int half) {
 			for (int x = -half; x <= half; x++) {
@@ -42,7 +43,7 @@ final class RaidOperationTest {
 		public Want want(BlockPos pos) { return this.blocks.get(pos); }
 
 		@Override
-		public boolean burns(BlockPos pos) { return this.blocks.get(pos) == Want.WALL; }
+		public boolean able(BlockPos pos) { return this.blocks.get(pos) != Want.WALL || !this.weak; }
 	}
 
 	@Test
@@ -119,5 +120,28 @@ final class RaidOperationTest {
 		assertEquals(2, loaded.broken());
 		loaded.close(10L);
 		assertNull(loaded.pick(who, 0.0D, 64.0D, 0.0D, house, 20L));
+	}
+
+	@Test
+	void whatOneOfThemCannotBreakIsLeftForTheOthers() {
+		RaidOperation operation = new RaidOperation(UUID.randomUUID(), MIDDLE, 6, Temper.AVERAGE, new CrossedNomadConfig.RaidDestruction(), 0L, new SplittableRandom(2L));
+		House house = new House(5);
+		house.blocks.values().removeIf(want -> want != Want.WALL);
+		house.blocks.forEach(operation::found);
+		house.weak = true;
+		assertNull(operation.pick(new UUID(1L, 1L), MIDDLE.getX(), 64.0D, MIDDLE.getZ(), house, 0L));
+		house.weak = false;
+		assertEquals(Want.WALL, house.want(operation.pick(new UUID(1L, 2L), MIDDLE.getX(), 64.0D, MIDDLE.getZ(), house, 0L)));
+	}
+
+	@Test
+	void comingBackAfterABreakGoesOnWithWhatIsLeft() {
+		RaidOperation operation = new RaidOperation(UUID.randomUUID(), MIDDLE, 6, Temper.AVERAGE, new CrossedNomadConfig.RaidDestruction(), 0L, new SplittableRandom(2L));
+		while (operation.mayBreach()) { operation.recordBreach(); }
+		int spent = operation.broken();
+		operation.close(5L);
+		operation.resume();
+		assertEquals(spent, operation.broken());
+		assertTrue(!operation.mayBreach() && !operation.wrecking());
 	}
 }

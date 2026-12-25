@@ -33,8 +33,8 @@ public final class RaidOperation {
 		/** Null for whatever is none of their business: ground, trees, ore, chests, anything protected. */
 		Want want(BlockPos pos);
 
-		/** Whether fire could eat this. Never true for anything {@link #want} does not name. */
-		boolean burns(BlockPos pos);
+		/** Whether this one could break it. What is beyond one of them may be easy for another. */
+		boolean able(BlockPos pos);
 	}
 
 	/** What kind of attack it is: how violent, and how likely to bring fire. 1 is average. */
@@ -182,6 +182,7 @@ public final class RaidOperation {
 				iterator.remove();
 				continue;
 			}
+			if (!site.able(pos)) { continue; }
 			least = cost;
 			best = pos;
 		}
@@ -202,6 +203,9 @@ public final class RaidOperation {
 		this.targets.remove(pos.asLong());
 		this.hopeless.add(pos.asLong());
 	}
+
+	/** Things change while a place is taken apart, so now and then they look at everything again. */
+	void reconsider() { this.hopeless.clear(); }
 
 	/** Asked again right before the block goes. */
 	public boolean mayBreak(UUID who, BlockPos pos, long now) { return wrecking() && inside(pos) && claimedBy(who, pos, now); }
@@ -225,6 +229,9 @@ public final class RaidOperation {
 		this.burned++;
 		this.targets.remove(pos.asLong());
 	}
+
+	/** They are back at it. What was done before still counts. */
+	void resume() { this.closed = false; }
 
 	void close(long now) {
 		if (this.closed) { return; }

@@ -567,7 +567,7 @@ public final class CrossedNomadConfig {
 		public int baseBlocks = 12;
 		public double blocksPerRaider = 2.5D;
 		public int maxBlocks = 56;
-		/** Nothing farther than this from the middle of the target is ever touched. */
+		/** The place under attack. Nothing outside is wrecked or burned; on the way there everybody is bound by the usual rules for breaking through. */
 		public int boundaryRadius = 24;
 		/** Share of the raiders that wreck things at the same time. The others go on hunting. */
 		public double wreckerShare = 0.6D;

@@ -46,7 +46,8 @@ public final class PopulationState extends PersistentState {
 	}
 
 	/** Bodies on the ground that a passing group may find. Whoever knows how to read them can tell who did it. */
-	record Remains(int x, int y, int z, long at, int count, UUID killer) {
+	/** @param killedAt when somebody known last killed here, which is all that tells anything about them */
+	record Remains(int x, int y, int z, long at, int count, UUID killer, long killedAt) {
 	}
 
 	/** Where food and supplies come from and where they end up. What goes in less what goes out is what they have. */
@@ -198,6 +199,7 @@ public final class PopulationState extends PersistentState {
 			NbtCompound entry = new NbtCompound();
 			entry.putIntArray("Pos", new int[] {site.x(), site.y(), site.z(), site.count()});
 			entry.putLong("At", site.at());
+			entry.putLong("KilledAt", site.killedAt());
 			PopulationGroup.putUuid(entry, "Killer", site.killer());
 			remainsList.add(entry);
 		}
@@ -303,7 +305,7 @@ public final class PopulationState extends PersistentState {
 			int[] pos = remainsList.getCompound(i).getIntArray("Pos");
 			if (pos.length == 4) {
 				state.remains.add(new Remains(pos[0], pos[1], pos[2], remainsList.getCompound(i).getLong("At"), pos[3],
-						PopulationGroup.getUuid(remainsList.getCompound(i), "Killer")));
+						PopulationGroup.getUuid(remainsList.getCompound(i), "Killer"), remainsList.getCompound(i).getLong(remainsList.getCompound(i).contains("KilledAt") ? "KilledAt" : "At")));
 			}
 		}
 		NbtList markList = nbt.getList("PendingMarks", NbtElement.COMPOUND_TYPE);

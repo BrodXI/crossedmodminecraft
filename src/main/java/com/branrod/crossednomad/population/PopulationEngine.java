@@ -177,9 +177,10 @@ public final class PopulationEngine {
 		if (camp != null && !camp.siege && away(group) == 0 && group.objective.idle()) {
 			boolean ruined = camp.neglect >= 5.0D;
 			if (ruined || group.hunger >= 1.5D && this.random.nextDouble() < 0.6D * days) {
-				this.state.count(ruined ? Metric.CAMPS_FAILED : Metric.CAMPS_LEFT_HUNGRY);
-				moveOn(group, camp);
-				return true;
+				if (moveOn(group, camp)) {
+					this.state.count(ruined ? Metric.CAMPS_FAILED : Metric.CAMPS_LEFT_HUNGRY);
+					return true;
+				}
 			}
 		}
 		if (group.hunger < 1.0D) { return false; }
@@ -202,15 +203,18 @@ public final class PopulationEngine {
 		return false;
 	}
 
-	/** Away from ground that no longer feeds them, with what they can carry. */
-	private void moveOn(PopulationGroup group, PopulationCamp camp) {
-		this.economy.pack(group, camp);
+	/** Away from ground that no longer feeds them, with what they can carry. Returns false if there is nowhere to go. */
+	private boolean moveOn(PopulationGroup group, PopulationCamp camp) {
 		migrate(group);
+		// Nowhere to go for now. They stay in what is left of it and try again.
+		if (!group.objective.travels()) { return false; }
+		this.economy.pack(group, camp);
 		if (group.objective == GroupObjective.MIGRATE) { group.objective = GroupObjective.RELOCATE; }
 		leave(camp);
 		// Where they are is home until they get there, so nobody puts the same camp up again behind them.
 		group.territoryX = group.targetX;
 		group.territoryZ = group.targetZ;
+		return true;
 	}
 
 	/** The one way out of a group for whoever is dead. */
@@ -1469,7 +1473,6 @@ public final class PopulationEngine {
 				&& (group.objective.idle() || group.objective == GroupObjective.CAMP || group.objective == GroupObjective.HAUL);
 	}
 
-	/** How many are out scavenging. */
 	/** Everybody of theirs who is elsewhere, whatever for. */
 	int outside(PopulationGroup group) {
 		int out = 0;
@@ -1477,6 +1480,7 @@ public final class PopulationEngine {
 		return out;
 	}
 
+	/** How many are out scavenging. */
 	int away(PopulationGroup group) {
 		int out = 0;
 		for (PopulationGroup party : this.state.groups.values()) {
@@ -1553,7 +1557,8 @@ public final class PopulationEngine {
 
 	private void leave(PopulationCamp camp) {
 		camp.abandoned = true;
-		camp.neglect = 0.0D;
+		// Whoever moves in later has to do the repairs.
+		camp.neglect = Math.min(4.0D, camp.neglect);
 		if (!camp.built) {
 			this.economy.destroyed(camp);
 			this.state.camps.remove(camp);
@@ -1961,12 +1966,13 @@ public final class PopulationEngine {
 			double dx = site.x() - x;
 			double dz = site.z() - z;
 			if (dx * dx + dz * dz < 24.0D * 24.0D) {
-				this.state.remains.set(i, new PopulationState.Remains(site.x(), site.y(), site.z(), now(), site.count() + count, killer == null ? site.killer() : killer));
+				this.state.remains.set(i, new PopulationState.Remains(site.x(), site.y(), site.z(), now(), site.count() + count, killer == null ? site.killer() : killer,
+						killer == null ? site.killedAt() : now()));
 				return;
 			}
 		}
 		if (this.state.remains.size() >= MAX_REMAINS) { this.state.remains.remove(0); }
-		this.state.remains.add(new PopulationState.Remains(x, y, z, now(), count, killer));
+		this.state.remains.add(new PopulationState.Remains(x, y, z, now(), count, killer, now()));
 	}
 
 	/** Takes somebody out of the population without a death, for example into another dimension. */
@@ -2110,6 +2116,10 @@ public final class PopulationEngine {
 		head(group, GroupObjective.RETREAT, group.x, group.z, angle, 260.0D + this.random.nextInt(200), DAY);
 		// Hemmed in by the sea or by villages, some distance is still better than none.
 		if (group.objective != GroupObjective.RETREAT) { head(group, GroupObjective.RETREAT, group.x, group.z, angle, 120.0D, DAY); }
+		// Nowhere good to go at all. Still nobody lies down where they have just been shot at.
+		if (group.objective != GroupObjective.RETREAT) {
+			group.assign(GroupObjective.RETREAT, group.x + Math.cos(angle) * 64.0D, group.z + Math.sin(angle) * 64.0D, now() + 2400L);
+		}
 	}
 
 	private PopulationMember memberOf(UUID memberId) {
@@ -2338,7 +2348,8 @@ public final class PopulationEngine {
 			change(village, State.PEACEFUL);
 			return;
 		}
-		for (int i = 0; i < turned && group.size() < 30; i++) {
+		int room = group.crewId == null ? 30 : Math.min(30, this.chronicle.maxSize() - outside(group));
+		for (int i = 0; i < turned && group.size() < room; i++) {
 			this.state.addMember(group, new PopulationMember(PopulationSeeder.uuid(this.random), CrossedArchetype.SCATTERED));
 		}
 		if (village.villagers <= 0) {

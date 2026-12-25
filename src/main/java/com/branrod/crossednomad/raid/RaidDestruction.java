@@ -2,7 +2,6 @@ package com.branrod.crossednomad.raid;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +17,7 @@ import com.branrod.crossednomad.raid.RaidOperation.Want;
 import com.branrod.crossednomad.registry.ModBlocks;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 
@@ -58,6 +58,7 @@ public final class RaidDestruction {
 	private static final long ERRAND_TICKS = 700L;
 	/** A village that was wrecked is left alone for a while, even by others. */
 	private static final long REMEMBERED_TICKS = 3L * 24000L;
+	private static final long UNSEEN_TICKS = 300L;
 	private static final double REACH_SQUARED = 10.0D;
 
 	private static final Map<UUID, Live> LIVE = new HashMap<>();
@@ -71,7 +72,10 @@ public final class RaidDestruction {
 		final RegistryKey<World> dimension;
 		final Map<UUID, Errand> errands = new HashMap<>();
 		final Map<UUID, Long> resting = new HashMap<>();
-		final Set<UUID> members = new HashSet<>();
+		/** Everybody taking part, and when they were last seen doing so. Several bands may be at it. */
+		final Map<UUID, Long> members = new HashMap<>();
+		final Map<UUID, Integer> failures = new HashMap<>();
+		long searchedAt;
 		long cursor;
 		long nextScanAt;
 		long lastSeenAt;
@@ -105,7 +109,14 @@ public final class RaidDestruction {
 	/** Begins what these may do to this place, once per raid or, for a village, once in a while. */
 	public static RaidOperation open(ServerWorld world, UUID id, BlockPos center, int raiders, Temper temper) {
 		Live known = LIVE.get(id);
-		if (known != null) { return known.operation; }
+		if (known != null) {
+			if (known.operation.closed() && settings().destructionEnabled) {
+				known.operation.resume();
+				known.lastSeenAt = world.getTime();
+				Damage.of(world).markDirty();
+			}
+			return known.operation;
+		}
 		if (!settings().destructionEnabled) { return null; }
 		RaidOperation operation = new RaidOperation(id, center, raiders, temper, settings(), world.getTime(), new java.util.SplittableRandom(world.getRandom().nextLong()));
 		LIVE.put(id, new Live(operation, world.getRegistryKey(), world.getTime()));
@@ -119,11 +130,17 @@ public final class RaidDestruction {
 	public static void attend(ServerWorld world, UUID id, List<? extends Crossed> present, boolean arrived) {
 		Live live = LIVE.get(id);
 		if (live == null || live.operation.closed()) { return; }
-		live.lastSeenAt = world.getTime();
+		long now = world.getTime();
+		live.lastSeenAt = now;
 		live.arrived |= arrived;
-		live.members.clear();
-		for (Crossed body : present) { live.members.add(body.getUuid()); }
-		live.errands.keySet().removeIf(member -> !live.members.contains(member));
+		for (Crossed body : present) { live.members.put(body.getUuid(), now); }
+		live.members.entrySet().removeIf(member -> {
+			if (now - member.getValue() <= UNSEEN_TICKS) { return false; }
+			drop(live, member.getKey());
+			live.resting.remove(member.getKey());
+			live.failures.remove(member.getKey());
+			return true;
+		});
 	}
 
 	public static void close(ServerWorld world, UUID id) {
@@ -132,6 +149,8 @@ public final class RaidDestruction {
 		live.operation.close(world.getTime());
 		live.errands.clear();
 		live.members.clear();
+		live.resting.clear();
+		live.failures.clear();
 		Damage.of(world).markDirty();
 	}
 
@@ -144,22 +163,25 @@ public final class RaidDestruction {
 		UUID raid = mob.getActiveRaidId();
 		Live live = raid == null ? null : LIVE.get(raid);
 		if (live != null) { return live; }
-		for (Live other : LIVE.values()) { if (other.members.contains(mob.getUuid())) { return other; } }
+		for (Live other : LIVE.values()) { if (other.members.containsKey(mob.getUuid())) { return other; } }
 		return null;
 	}
 
 	/** Whether this one is part of an attack with a limit of its own. */
 	public static boolean limited(Crossed mob) { return !LIVE.isEmpty() && of(mob) != null; }
 
-	/** Whether they may still break their way through something. Those not on a raid are bound by their usual rules only. */
-	public static boolean mayBreach(Crossed mob) {
+	/**
+	 * Whether they may still break their way through something here. Those not on a raid, or not at the place under attack yet,
+	 * are bound by their usual rules only.
+	 */
+	public static boolean mayBreach(Crossed mob, BlockPos pos) {
 		Live live = LIVE.isEmpty() ? null : of(mob);
-		return live == null || live.operation.closed() || live.operation.mayBreach();
+		return live == null || live.operation.closed() || !live.operation.inside(pos) || live.operation.mayBreach();
 	}
 
-	public static void breached(Crossed mob) {
+	public static void breached(Crossed mob, BlockPos pos) {
 		Live live = LIVE.isEmpty() ? null : of(mob);
-		if (live == null || live.operation.closed() || !(mob.getWorld() instanceof ServerWorld world)) { return; }
+		if (live == null || live.operation.closed() || !live.operation.inside(pos) || !(mob.getWorld() instanceof ServerWorld world)) { return; }
 		live.operation.recordBreach();
 		Damage.of(world).markDirty();
 	}
@@ -198,6 +220,8 @@ public final class RaidDestruction {
 				drop(live, who);
 			}
 		}
+		// Nobody plans a way in mid-air, and one search a tick is enough for all of them.
+		if (!mob.isOnGround() || live.searchedAt == now) { return null; }
 		if (now < live.resting.getOrDefault(who, 0L) || !live.operation.knowsTargets()
 				|| live.errands.size() >= live.operation.wreckers(live.members.size())
 				|| !live.operation.inside(mob.getBlockPos()) && live.operation.center().getSquaredDistance(mob.getBlockPos()) > 40.0D * 40.0D) { return null; }
@@ -206,12 +230,14 @@ public final class RaidDestruction {
 			live.resting.put(who, now + 60L);
 			return null;
 		}
+		live.searchedAt = now;
 		BlockPos stand = stand(world, mob, target);
 		if (stand == null) {
 			live.operation.giveUp(who, target);
-			live.resting.put(who, now + 10L);
+			live.resting.put(who, now + (10L << Math.min(4, live.failures.merge(who, 1, Integer::sum))));
 			return null;
 		}
+		live.failures.remove(who);
 		boolean torch = live.operation.mayLight() && burns(world, target) && world.getGameRules().getBoolean(GameRules.DO_FIRE_TICK) && !world.hasRain(target.up())
 				&& kindling(world, target) != null && mob.getRandom().nextInt(4) == 0;
 		errand = new Errand(live.operation.id(), target, stand, want(world, target, mob), torch, now);
@@ -240,7 +266,7 @@ public final class RaidDestruction {
 		spots.sort(java.util.Comparator.comparingDouble(spot -> spot.getSquaredDistance(mob.getPos())));
 		for (BlockPos spot : spots) { if (mob.getBlockPos().equals(spot)) { return spot; } }
 		if (spots.isEmpty()) { return null; }
-		Path path = mob.getNavigation().findPathTo(Set.copyOf(spots), 0);
+		Path path = CrossedNaturalPathProbe.findFreshPathToAny(mob, Set.copyOf(spots), 0);
 		return path == null || !path.reachesTarget() ? null : path.getTarget();
 	}
 
@@ -366,10 +392,10 @@ public final class RaidDestruction {
 	private static RaidOperation.Site site(ServerWorld world, Crossed mob) {
 		return new RaidOperation.Site() {
 			@Override
-			public Want want(BlockPos pos) { return RaidDestruction.want(world, pos, mob); }
+			public Want want(BlockPos pos) { return world.isChunkLoaded(new ChunkPos(pos).toLong()) ? kind(world.getBlockState(pos)) : null; }
 
 			@Override
-			public boolean burns(BlockPos pos) { return RaidDestruction.burns(world, pos); }
+			public boolean able(BlockPos pos) { return RaidDestruction.want(world, pos, mob) != null; }
 		};
 	}
 
@@ -413,6 +439,7 @@ public final class RaidDestruction {
 			if (live.cursor >= volume) {
 				live.cursor = 0L;
 				live.nextScanAt = now + RESCAN_TICKS;
+				live.operation.reconsider();
 				return budget;
 			}
 			long at = live.cursor++;

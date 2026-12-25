@@ -140,7 +140,11 @@ final class GroupEconomy {
 
 	/** One stretch of time in the life of a group. {@code home} is their camp if that is where they are. */
 	void live(PopulationGroup group, PopulationCamp home, boolean arrived, long elapsed) {
-		if (!enabled()) { return; }
+		if (!enabled()) {
+			group.hunger = 0.0D;
+			if (home != null) { home.neglect = 0.0D; }
+			return;
+		}
 		provision(group);
 		double days = elapsed / DAY;
 		if (home == null && !group.foraging) { gather(group, arrived, days); }

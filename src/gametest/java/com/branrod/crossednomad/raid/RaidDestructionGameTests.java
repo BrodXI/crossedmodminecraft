@@ -192,6 +192,21 @@ public final class RaidDestructionGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "raid_destruction_resumed", tickLimit = 200)
+	public void aRaidThatComesBackHasNoFreshLimitAndNoFreeHand(TestContext context) {
+		Homestead home = new Homestead(context);
+		home.attack(4);
+		while (home.operation.mayBreach()) { home.operation.recordBreach(); }
+		int spent = home.operation.broken();
+		CrossedRaidManager.end(home.world, home.raid, "players left area");
+		CrossedRaidManager.begin(home.world, home.raid, home.middle.south(5), CrossedRaidTarget.Source.BASE, CrossedArchetype.HUNTER, home.raiders, home.raiders.getFirst(), 4);
+		Crossed raider = home.raiders.getFirst();
+		context.assertTrue(RaidDestruction.operation(home.raid) == home.operation && home.operation.broken() == spent, "the same limit, already spent");
+		context.assertTrue(!RaidDestruction.mayBreach(raider, home.middle), "nobody digs any further into the place");
+		context.assertTrue(RaidDestruction.mayBreach(raider, home.middle.add(200, 0, 0)), "elsewhere the usual rules apply");
+		home.done();
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "raid_destruction_no_griefing", tickLimit = 900)
 	public void withoutMobGriefingNothingIsTouched(TestContext context) {
 		Homestead home = new Homestead(context);

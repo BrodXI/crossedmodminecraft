@@ -57,6 +57,11 @@ public final class CrossedNaturalPathProbe {
 		return probe(mob, navigation -> navigation.findPathTo(pos, distance));
 	}
 
+	/** Freshly computed vanilla route to whichever of these is easiest to reach, or {@code null} when vanilla finds none. */
+	public static Path findFreshPathToAny(MobEntity mob, java.util.Set<BlockPos> spots, int distance) {
+		return mob == null || spots.isEmpty() ? null : probe(mob, navigation -> navigation.findPathTo(spots, distance));
+	}
+
 	private static Path probe(MobEntity mob, PathRequest request) {
 		EntityNavigation navigation = mob.getNavigation();
 		EntityNavigationAccessor accessor = (EntityNavigationAccessor) navigation;

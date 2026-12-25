@@ -3395,7 +3395,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	/** Raiders share one limit, and when it is spent nobody of them digs any further. */
-	private boolean mayBreach(TraversalObjective objective) { return allowsBreaching(objective) && RaidDestruction.mayBreach(this.mob); }
+	private boolean mayBreach(TraversalObjective objective) { return allowsBreaching(objective) && RaidDestruction.mayBreach(this.mob, this.mob.getBlockPos()); }
 
 	static boolean allowsBreaching(TraversalObjective objective) {
 		return objective != null && objective.destructiveEntryAllowed();

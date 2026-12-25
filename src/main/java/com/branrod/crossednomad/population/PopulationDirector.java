@@ -858,9 +858,11 @@ public final class PopulationDirector {
 	private void ravage(PopulationGroup group, List<Crossed> here) {
 		CrossedNomadConfig.RaidDestruction settings = this.config.get().raidDestruction;
 		PopulationVillage village = group.objective() == GroupObjective.INVADE_VILLAGE ? this.state.village(group.subjectDiscovery) : null;
-		if (village == null || !settings.villagesEnabled || group.distanceSquared(village.x(), village.z()) > 40.0D * 40.0D) { return; }
+		if (village == null || !settings.villagesEnabled) { return; }
+		List<Crossed> there = here.stream().filter(body -> body.squaredDistanceTo(village.x(), body.getY(), village.z()) <= 40.0D * 40.0D).toList();
+		if (there.isEmpty()) { return; }
 		RaidDestruction.open(this.world, village.id(), new BlockPos(village.x(), village.y(), village.z()), group.size(), temper(group, null));
-		RaidDestruction.attend(this.world, village.id(), here, true);
+		RaidDestruction.attend(this.world, village.id(), there, true);
 	}
 
 	/** Food or supplies this one has carried off and that are gone from where they were. */

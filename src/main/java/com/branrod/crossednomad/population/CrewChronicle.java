@@ -395,7 +395,7 @@ final class CrewChronicle {
 	void foundBodies(PopulationGroup group, PopulationState.Remains site) {
 		NamedCrew crew = of(group);
 		if (crew == null || !group.crew || site.killer() == null) { return; }
-		note(crew, site.killer(), Lead.Source.EVIDENCE, site.x(), site.y(), site.z(), site.at());
+		note(crew, site.killer(), Lead.Source.EVIDENCE, site.x(), site.y(), site.z(), site.killedAt());
 	}
 
 	private void note(NamedCrew crew, UUID subject, Lead.Source source, int x, int y, int z, long at) {

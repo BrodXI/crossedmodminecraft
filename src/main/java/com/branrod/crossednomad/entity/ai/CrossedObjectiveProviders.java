@@ -41,10 +41,23 @@ public final class CrossedObjectiveProviders {
 	}
 
 	public static List<CrossedObjectiveProvider> defaults() {
-		return List.of(pursuitProvider(), CrossedObjectiveProviders::wrecking, formationProvider(), CrossedObjectiveProviders::withdrawal,
+		return List.of(pursuitProvider(), unlessWrecking(formationProvider()), CrossedObjectiveProviders::wrecking, CrossedObjectiveProviders::withdrawal,
 				CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
 				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
+	}
+
+	/** Whoever has been given something to wreck is excused from keeping formation. */
+	private static CrossedObjectiveProvider unlessWrecking(CrossedObjectiveProvider formation) {
+		return new CrossedObjectiveProvider() {
+			@Override
+			public TraversalObjective currentObjective(Crossed mob) { return RaidDestruction.errand(mob) != null ? null : formation.currentObjective(mob); }
+
+			@Override
+			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot snapshot) {
+				return RaidDestruction.errand(mob) != null ? null : formation.currentObjective(mob, snapshot);
+			}
+		};
 	}
 
 	/** Wrecking what a raid came to wreck. They walk there like anybody would; only the target itself is broken. */
