@@ -98,6 +98,9 @@ import net.minecraft.util.math.MathHelper;
 	private static final double GOLEM_RETALIATION_RADIUS = 18.0D;
 	private static final double GOLEM_RETALIATION_RADIUS_SQUARED = GOLEM_RETALIATION_RADIUS * GOLEM_RETALIATION_RADIUS;
 	private static final double LOST_TARGET_FORGET_DISTANCE_MULTIPLIER = 2.0D;
+	/** How long somebody stands still over a player they do not see before that pursuit is over. */
+	private static final int PURSUIT_PATIENCE_TICKS = 400;
+	private static final double PURSUIT_STAND_RADIUS = 3.0D;
 	private static final int LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS = 40;
 	private static final int PRIORITY_TARGET_RECHECK_TICKS = 10;
 	private static final int PRIORITY_PLAYER_PATH_RECHECK_TICKS = 40;
@@ -168,6 +171,9 @@ import net.minecraft.util.math.MathHelper;
 			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.BOOLEAN);
 	private final CampRole campRole = new CampRole(this);
 	private BlockPos roamDestination;
+	private UUID pursuedPlayerUuid;
+	private Vec3d pursuitStand;
+	private int pursuitStandSince;
 	private double roamArrival = ROAM_ARRIVAL;
 	private double roamSpeed = 1.0D;
 	private boolean withdrawing;
@@ -2850,6 +2856,13 @@ import net.minecraft.util.math.MathHelper;
 					rememberLastKnownTarget(player);
 				}
 
+			if (hasLostPursuit(player, observed)) {
+				startSearchFromRememberedPlayer();
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+				return;
+			}
+
 			if (!player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
 					&& isTooFarFromDirectPlayerTarget(player)
 					&& (this.traversalGoal == null || !this.traversalGoal.isCertifiedConfinedBreachFor(player))) {
@@ -3252,6 +3265,20 @@ import net.minecraft.util.math.MathHelper;
 
 	private boolean isValidDirectPlayerTarget(PlayerEntity player) {
 		return isValidLiveTarget(player);
+	}
+
+	/** Out of sight, with no way there and nothing to do about it: after a while they go and look where they saw them last instead of standing there. */
+	private boolean hasLostPursuit(PlayerEntity player, boolean observed) {
+		if (observed || isTerrainAccessActive() || !player.getUuid().equals(this.pursuedPlayerUuid)
+				|| this.pursuitStand == null || !this.pursuitStand.isInRange(this.getPos(), PURSUIT_STAND_RADIUS)) {
+			this.pursuedPlayerUuid = player.getUuid();
+			this.pursuitStand = this.getPos();
+			this.pursuitStandSince = this.age;
+			return false;
+		}
+		if (this.age - this.pursuitStandSince < PURSUIT_PATIENCE_TICKS) { return false; }
+		this.pursuitStand = null;
+		return true;
 	}
 
 	private boolean isTooFarFromDirectPlayerTarget(PlayerEntity player) {

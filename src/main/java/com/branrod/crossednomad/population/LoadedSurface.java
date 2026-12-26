@@ -42,6 +42,8 @@ final class LoadedSurface implements OverlandRoute.Land {
 		BlockState in = this.world.getBlockState(this.at.set(x, y, z));
 		boolean deadly = under.getFluidState().isIn(FluidTags.LAVA) || under.isOf(Blocks.MAGMA_BLOCK) || under.isOf(Blocks.CACTUS)
 				|| under.isIn(BlockTags.CAMPFIRES) || under.isOf(Blocks.POWDER_SNOW) || in.isOf(Blocks.POWDER_SNOW) || in.isIn(BlockTags.FIRE);
+		// Nobody steps onto a fence from the ground, but from a bank beside it they do.
+		if (!deadly && under.getCollisionShape(this.world, this.at.set(x, y - 1, z)).getMax(net.minecraft.util.math.Direction.Axis.Y) > 1.0D) { return y + 1; }
 		return deadly ? OverlandRoute.NOWHERE : under.getFluidState().isIn(FluidTags.WATER) ? y - 1 : y;
 	}
 

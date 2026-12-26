@@ -82,6 +82,8 @@ public final class PopulationDirector {
 	private static final double WAYPOINT_STRIDE = 28.0D;
 	private static final int ROUTE_STRIDE = 14;
 	private static final long ROUTE_RETRY_TICKS = 200L;
+	/** Whoever wants to get away and gets no nearer for this long looks whether they are shut in. */
+	private static final long SHUT_IN_TICKS = 200L;
 	private static final int ROUTE_PLACES_PER_TICK = 500;
 	private static final double NOTICE_RANGE = 64.0D;
 	private static final double SPY_NEAREST = 10.0D;
@@ -818,7 +820,12 @@ public final class PopulationDirector {
 	 * get no closer, and in the end finds it out of sight, which takes them as long as the walk would.
 	 */
 	private void catchUp(PopulationGroup group, Crossed body, double x, double z) {
-		if (!this.camps.onTheirWay(body)) { return; }
+		if (group.foraging() && !this.camps.onTheirWay(body)) { return; }
+		BlockPos off = offFence(body, x, z);
+		if (off != null) {
+			body.setRoamDestination(off, 1.0D, 0.5D);
+			return;
+		}
 		Straggler way = this.stragglers.computeIfAbsent(body.getUuid(), ignored -> new Straggler());
 		double left = Math.hypot(x - body.getX(), z - body.getZ());
 		boolean blocked = false;
@@ -837,6 +844,7 @@ public final class PopulationDirector {
 			fold(group.member(body.getUuid()), body);
 			return;
 		}
+		if (blocked && way.blocked >= 2 && group.objective() == GroupObjective.RETREAT) { RaidDestruction.breakOut(this.world, body, x, z); }
 		if (way.blocked >= 2 && way.route == null) { way.route = new Travel(); }
 		if (way.route != null) {
 			// The way round leads away at first. Held up is only who does not move.
@@ -1051,6 +1059,8 @@ public final class PopulationDirector {
 				&& (tried > 240L || tried > 100L && lead.getTarget() == null && lead.getNavigation().isIdle());
 		// Whoever still has to get up is not held up by anything out there.
 		if (lead.getCampRole().rising() || lead.getCampRole().steppingOut()) { travel.since = this.ticks; }
+		// Nor whoever waits for one of them to open the way out.
+		if (group.objective() == GroupObjective.RETREAT && here.stream().anyMatch(body -> RaidDestruction.current(body) != null)) { travel.since = this.ticks; }
 		if (travel.at == null || !travel.at.isInRange(lead.getPos(), 1.0D) || travel.since == this.ticks) {
 			travel.at = lead.getPos();
 			travel.standing = this.ticks;
@@ -1058,7 +1068,20 @@ public final class PopulationDirector {
 		// Out for something to eat, nobody stands before an obstacle for long.
 		if ((group.objective() == GroupObjective.SCAVENGE || group.objective() == GroupObjective.HAUL) && lead.getTarget() == null
 				&& travel.waypoint != null && !reached && tried > 60L && this.ticks - travel.standing > 60L) { stuck = true; }
+		// Nor does anybody who wants to get away.
+		if (group.objective() == GroupObjective.RETREAT && lead.getTarget() == null && travel.waypoint != null && !reached && tried > 100L && this.ticks - travel.standing > 100L) { stuck = true; }
 		if (stuck && !(lead.getTarget() instanceof ServerPlayerEntity)) { travel.blocked++; }
+		if (group.objective() == GroupObjective.RETREAT) {
+			// Up and down along a fence nobody is ever held up either.
+			double left = Math.hypot(goalX - lead.getX(), goalZ - lead.getZ());
+			if (changedMind || left < travel.nearest - 4.0D || lead.getTarget() != null) {
+				travel.nearest = left;
+				travel.nearestAt = this.ticks;
+			} else if (this.ticks - travel.nearestAt > SHUT_IN_TICKS) {
+				travel.nearestAt += SHUT_IN_TICKS / 2L;
+				RaidDestruction.breakOut(this.world, lead, goalX, goalZ);
+			}
+		}
 		if (stuck && travel.blocked >= 3 && goRound(group, here)) { return; }
 		if (stuck && travel.blocked == 3 && group.foraging() && here.size() > 1) {
 			// Fallen into a hole, or after some animal: the others do not wait at the edge.
@@ -1093,7 +1116,7 @@ public final class PopulationDirector {
 			travel.waypoint = group.objective().evasive() && travel.blocked == 0
 					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
 			if (travel.waypoint == null) { travel.waypoint = this.camps.gate(lead); }
-			if (travel.waypoint == null && (group.objective() == GroupObjective.RAID || group.objective() == GroupObjective.INVADE_VILLAGE)) {
+			if (travel.waypoint == null && (group.objective() == GroupObjective.RAID || group.objective() == GroupObjective.RETREAT || group.objective() == GroupObjective.INVADE_VILLAGE)) {
 				travel.waypoint = alongRoute(travel, lead, goalX, goalZ, changedMind, stuck);
 			}
 			// Better a moment's thought than the first thing that comes to mind.
@@ -1115,7 +1138,17 @@ public final class PopulationDirector {
 				catchUp(group, body, homeward ? goalX : lead.getX(), homeward ? goalZ : lead.getZ());
 				continue;
 			}
+			if (group.objective() == GroupObjective.RETREAT && body != lead && body.squaredDistanceTo(lead) > FAR_BEHIND * FAR_BEHIND) {
+				// The others got away. Nobody is left standing where it happened.
+				catchUp(group, body, lead.getX(), lead.getZ());
+				continue;
+			}
 			this.stragglers.remove(body.getUuid());
+			BlockPos off = offFence(body, goalX, goalZ);
+			if (off != null) {
+				body.setRoamDestination(off, pace, 0.5D);
+				continue;
+			}
 			BlockPos own = travel.waypoint;
 			if (own != null && body != lead) {
 				double angle = index * 2.4D;
@@ -1272,6 +1305,28 @@ public final class PopulationDirector {
 			}
 		}
 		return null;
+	}
+
+	/** From the top of a fence or a wall there is no way along, only down. Where to, or null for whoever stands anywhere else. */
+	private BlockPos offFence(Crossed body, double goalX, double goalZ) {
+		if (!body.isOnGround() || body.getTarget() != null) { return null; }
+		BlockPos on = BlockPos.ofFloored(body.getX(), body.getY() - 1.0D, body.getZ());
+		if (this.world.getBlockState(on).getCollisionShape(this.world, on).getMax(net.minecraft.util.math.Direction.Axis.Y) <= 1.0D) { return null; }
+		BlockPos best = null;
+		double least = Double.MAX_VALUE;
+		for (net.minecraft.util.math.Direction side : net.minecraft.util.math.Direction.Type.HORIZONTAL) {
+			for (int down = -1; down <= 1; down++) {
+				BlockPos feet = on.offset(side).down(down);
+				if (!CrossedNavigationHelper.isValidGroundPos(this.world, feet)) { continue; }
+				double left = Math.hypot(goalX - feet.getX(), goalZ - feet.getZ());
+				if (left < least) {
+					least = left;
+					best = feet;
+				}
+				break;
+			}
+		}
+		return best;
 	}
 
 	private BlockPos ground(double x, double y, double z) {

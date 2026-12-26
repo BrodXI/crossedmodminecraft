@@ -35,6 +35,8 @@
       "com.branrod.crossednomad.raid.RaidDestructionGameTests",
       "com.branrod.crossednomad.raid.RaidTacticsGameTests",
       "com.branrod.crossednomad.population.PopulationGameTests",
+      "com.branrod.crossednomad.population.RetreatGameTests",
+      "com.branrod.crossednomad.population.StalledPursuitGameTests",
       "com.branrod.crossednomad.population.GroupFactionGameTests",
       "com.branrod.crossednomad.entity.NamedCrewNaturalRoleGameTests",
       "com.branrod.crossednomad.entity.CrossedEncounterGameTests",

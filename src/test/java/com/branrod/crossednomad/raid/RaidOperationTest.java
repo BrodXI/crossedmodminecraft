@@ -211,4 +211,22 @@ final class RaidOperationTest {
 		house.blocks.forEach(operation::found);
 		assertEquals(Want.DOOR, house.want(operation.pick(who, MIDDLE.getX(), 64.0D, MIDDLE.getZ() + 9.0D, house, 0L)));
 	}
+
+	@Test
+	void thoseLeavingOpenOneFenceAndNoMore() {
+		House house = new House(5);
+		RaidOperation operation = new RaidOperation(UUID.randomUUID(), MIDDLE, 8, Temper.AVERAGE, new CrossedNomadConfig.RaidDestruction(), 0L, new SplittableRandom(1L));
+		UUID one = new UUID(1L, 1L);
+		UUID other = new UUID(1L, 2L);
+		BlockPos fence = MIDDLE.add(0, 0, 9);
+		assertTrue(!operation.claimExit(one, fence, 0L), "while it lasts nobody is leaving");
+		operation.close(10L);
+		assertTrue(!operation.claimBreach(one, fence, house, 20L), "the attack itself is over");
+		assertTrue(operation.claimExit(one, fence, 20L) && operation.mayOpen(one, fence, 30L));
+		assertTrue(!operation.claimExit(other, MIDDLE.add(12, 0, 9), 30L), "one at a time");
+		operation.release(one);
+		operation.opened(fence, true);
+		assertTrue(!RaidOperation.fromNbt(operation.writeNbt()).claimExit(other, MIDDLE.add(12, 0, 9), 40L), "one is enough, after a restart too");
+		assertEquals(operation.broken(), 1, "counted like everything else");
+	}
 }

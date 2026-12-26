@@ -21,6 +21,15 @@ A village attack spent five minutes on fences. Fences had the lowest "reluctance
 
 Unchanged: breaking speed, budgets, boundary, `mobGriefing` and `doFireTick`, who may raid, scouting, population records, `CrossedTraversalGoal` as only owner of movement. Furnaces, chests and everything else with a block entity stay protected; going for them is a separate proposal that has not been approved.
 
+### Getting away again
+
+Dot saw a Hunter stand on a fence for two minutes after a raid, and the band around it stay inside the closed fence.
+
+- **On a fence:** the way down was found, but the safety check took its first point, half a block above the feet, for thin air. Whoever stands on a fence or wall now climbs down on the side that leads away.
+- **Way over land:** retreating bands look for it as attacking ones do, and a fence no longer counts as something to step onto from the ground.
+- **Shut in:** no nearer for 10 seconds and really no way out on foot, through a door or by water: one of them opens one fence, once per attack, within what the attack was allowed to break. With block breaking switched off they stay shut in.
+- **Left behind:** more than 32 blocks after the leader, each finds their own way; nobody disappears in view.
+
 ## Measured
 
 `RaidTacticsGameTests`: two cabins, 88 fences around them where fenced, Hunters, real server ticks (20 per second). Before is `c46a62f` with the same tests.

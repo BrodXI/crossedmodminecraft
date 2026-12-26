@@ -6,6 +6,11 @@ Branch `claude/busy-ride-ypql9k`: pull requests 1, 2, 4, 5 and 7. The default br
 
 - **Put together by hand:** only this file and the place in `PopulationGameTests` where 4 and 5 both added tests. Camps and raid tactics were read side by side: builders are only bound to their camp while the group is at home, so a raid or a village attack frees them.
 - **Fault found in the raid tactics, not from the camps:** `whileOneOutOfReachIsWatchedSomeOfThemTurnToThePlace` failed at random (18 of 90 runs, also without the camps). A raid only knew its members after its first five-second round, so a defender seen before that was ignored. `CrossedRaidManager.begin` now reports them at once: 0 of 60. The new test `whoeverIsSeenOnTheWayInIsNotForgotten` failed 16 of 16 without the fix and passed 16 of 16 with it.
+- **Dot, all of it together (`final-1` on `8937a20`, FAIL):** defenders first, no fence or board broken, save and reload, attack on a half-built camp and cost passed. Two faults, both reproduced here and fixed, each with a test that failed first:
+  - *A Hunter stood on a fence for two minutes after the raid, the band stayed inside it.* Climbing down was refused by the safety check, retreating bands had no way over land, and nobody opened a way out. Rules: `docs/RAID_TACTICS_2026-12-26.md`, "Getting away again". `RetreatGameTests`: 0 of 6 out after 2400 ticks before, all 6 out after 546 to 1031 now, one fence opened.
+  - *A Named stood still for five minutes after a player it neither saw nor could reach.* Nothing ended a pursuit within twice the sight range. Now 20 seconds of standing still (3 blocks) without sight or terrain work end it, and they look where they last saw the player. `StalledPursuitGameTests`; whoever is in sight is never given up.
+  - Dot could not certify that every builder walks the whole way to a raid: four went on as records out of view.
+- **Seen, not changed:** `RaidDestruction.wayAround` only looks at floors, so it takes a closed fence for passable and raiders open one later than intended. Raids passed Dot's test this way.
 - **Known random failure:** `realMovingSurvivalPlayerRevealsActualStarvationOrDuplicateWork` failed once here and passed 9 of 9 afterwards; the cause is the entity cramming described further down.
 - **Not checked:** all parts together in a real client, several players, the user's worlds.
 

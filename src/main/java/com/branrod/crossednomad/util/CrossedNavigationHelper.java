@@ -460,6 +460,8 @@ public final class CrossedNavigationHelper {
 			}
 			PathNode node = path.getNode(index);
 			BlockPos nodePos = node == null ? null : node.getBlockPos();
+			// On top of a fence vanilla begins the path in the cell above the one they stand in.
+			if (index == 0 && node != null && standsJustBelow(mob, origin, originY, node)) { continue; }
 			boolean powderSnowNode = isPowderSnowStand(world, nodePos);
 			if (powderSnowNode && !escapingPowderSnow) {
 				return false;
@@ -484,6 +486,12 @@ public final class CrossedNavigationHelper {
 		}
 
 		return !escapingPowderSnow;
+	}
+
+	/** Whether this first node is only where they are already, rounded up because what holds them is taller than a block. */
+	private static boolean standsJustBelow(MobEntity mob, BlockPos origin, double originY, PathNode node) {
+		return node.type == PathNodeType.OPEN && mob.isOnGround() && originY == mob.getY() && originY - origin.getY() >= 0.5D
+				&& node.getBlockPos().equals(origin.up()) && !Double.isFinite(CrossedTerrainGeometry.findStandY(mob.getWorld(), origin, mob.getWidth()));
 	}
 
 	private static boolean isPowderSnowStand(World world, BlockPos feetPos) {

@@ -19,6 +19,7 @@ import com.branrod.crossednomad.registry.ModBlocks;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 
@@ -218,8 +219,12 @@ public final class RaidDestruction {
 		UUID raid = mob.getActiveRaidId();
 		Live live = raid == null ? null : LIVE.get(raid);
 		if (live != null) { return live; }
-		for (Live other : LIVE.values()) { if (other.members.containsKey(mob.getUuid())) { return other; } }
-		return null;
+		Live present = null;
+		for (Live other : LIVE.values()) {
+			if (other.errands.containsKey(mob.getUuid())) { return other; }
+			if (present == null && other.members.containsKey(mob.getUuid())) { present = other; }
+		}
+		return present;
 	}
 
 	/** Whether this one is part of an attack with a limit of its own. */
@@ -270,6 +275,7 @@ public final class RaidDestruction {
 		UUID who = mob.getUuid();
 		long now = world.getTime();
 		Errand errand = live.errands.get(who);
+		if (errand != null && live.operation.closed()) { return leaving(mob, live, world, errand, now); }
 		if (!fit(mob, live, world)) {
 			drop(live, who);
 			return null;
@@ -374,6 +380,15 @@ public final class RaidDestruction {
 
 	/** Whether one can walk from one side of a fence to the other without breaking anything. */
 	private static boolean wayAround(ServerWorld world, Live live, BlockPos from, BlockPos to, double width) {
+		Map<BlockPos, Double> ground = around(world, live, from, to, width);
+		return ground != null && ground.containsKey(to);
+	}
+
+	/**
+	 * All the ground that can be walked to from here at this place, or only until {@code to} is found.
+	 * Without {@code to}: null as soon as it leads away from the place, or is too much to look at.
+	 */
+	private static Map<BlockPos, Double> around(ServerWorld world, Live live, BlockPos from, BlockPos to, double width) {
 		BlockPos center = live.operation.center();
 		int reach = live.operation.radius() + 6;
 		Map<BlockPos, Double> known = new HashMap<>();
@@ -387,17 +402,84 @@ public final class RaidDestruction {
 				for (int dy = 1; dy >= -2; dy--) {
 					BlockPos next = at.offset(side).up(dy);
 					if (known.containsKey(next)) { break; }
-					if (Math.abs(next.getX() - center.getX()) > reach || Math.abs(next.getZ() - center.getZ()) > reach || !world.isChunkLoaded(new ChunkPos(next).toLong())) { continue; }
-					double y = CrossedTerrainGeometry.findStandY(world, next, width);
+					if (Math.abs(next.getX() - center.getX()) > reach || Math.abs(next.getZ() - center.getZ()) > reach || !world.isChunkLoaded(new ChunkPos(next).toLong())) {
+						if (to == null) { return null; }
+						continue;
+					}
+					// They swim and open doors. Whoever can do that is not shut in.
+					if (to == null && (!world.getFluidState(next).isEmpty() || world.getBlockState(next).getBlock() instanceof DoorBlock)) { return null; }
+					double y = to != null || CrossedNavigationHelper.isValidGroundPos(world, next) ? CrossedTerrainGeometry.findStandY(world, next, width) : Double.NaN;
 					if (!Double.isFinite(y) || y - height > 1.0D || height - y > 3.0D) { continue; }
-					if (next.equals(to)) { return true; }
 					known.put(next, y);
+					if (next.equals(to)) { return known; }
 					open.add(next);
 					break;
 				}
 			}
 		}
+		return to == null && !open.isEmpty() ? null : known;
+	}
+
+	// ---------------------------------------------------------------- getting out again
+
+	private static Errand leaving(Crossed mob, Live live, ServerWorld world, Errand errand, long now) {
+		UUID who = mob.getUuid();
+		if (mob.isWithdrawing() && mob.getTarget() == null && allowed(world) && now - errand.since() <= ERRAND_TICKS && !stalled(mob, live, errand, now)
+				&& live.operation.mayOpen(who, errand.target(), now) && want(world, errand.target(), mob) == errand.want()) { return errand; }
+		drop(live, who);
+		return null;
+	}
+
+	/**
+	 * It is over and this one wants to leave, but dropped over a fence on the way in and cannot get out. If there really is no
+	 * way, one of them opens one fence on the side they are heading for, out of what the attack was allowed to break anyway.
+	 */
+	public static boolean breakOut(ServerWorld world, Crossed mob, double goalX, double goalZ) {
+		long now = world.getTime();
+		if (LIVE.isEmpty() || !mob.isWithdrawing() || mob.getTarget() != null || !mob.isOnGround() || !allowed(world)) { return false; }
+		for (Live live : LIVE.values()) {
+			if (!live.dimension.equals(world.getRegistryKey()) || !live.operation.mayLeave() || !live.operation.inside(mob.getBlockPos())) { continue; }
+			if (live.operation.breaching(now) || now < live.nextWayInAt) { return false; }
+			live.nextWayInAt = now + WAY_IN_INTERVAL;
+			Errand errand = wayOut(world, mob, live, goalX, goalZ, now);
+			if (errand == null || !live.operation.claimExit(mob.getUuid(), errand.target(), now)) { return false; }
+			live.errands.put(mob.getUuid(), errand);
+			live.approaches.remove(mob.getUuid());
+			return true;
+		}
 		return false;
+	}
+
+	private static Errand wayOut(ServerWorld world, Crossed mob, Live live, double goalX, double goalZ, long now) {
+		Map<BlockPos, Double> ground = around(world, live, mob.getBlockPos(), null, mob.getWidth());
+		if (ground == null) { return null; }
+		RaidOperation.Site site = site(world, mob);
+		record Gap(BlockPos near, BlockPos fence, BlockPos far, double cost) {
+		}
+		List<Gap> gaps = new ArrayList<>();
+		for (BlockPos near : ground.keySet()) {
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				BlockPos fence = near.offset(side);
+				BlockPos far = fence.offset(side);
+				if (site.want(fence) != Want.BARRICADE || !site.able(fence) || !live.operation.inside(fence) || ground.containsKey(far)
+						|| !CrossedNavigationHelper.isValidGroundPos(world, far)) { continue; }
+				gaps.add(new Gap(near, fence, far, Math.sqrt(near.getSquaredDistance(mob.getPos())) + Math.hypot(goalX - far.getX(), goalZ - far.getZ())));
+			}
+		}
+		gaps.sort(java.util.Comparator.comparingDouble(Gap::cost));
+		Map<BlockPos, BlockPos> sides = new java.util.LinkedHashMap<>();
+		int looked = 0;
+		for (Gap gap : gaps) {
+			if (looked >= 6 || sides.size() >= 3) { break; }
+			if (sides.containsKey(gap.near())) { continue; }
+			looked++;
+			// What lies behind it must lead somewhere.
+			if (around(world, live, gap.far(), null, mob.getWidth()) == null) { sides.put(gap.near(), gap.fence()); }
+		}
+		if (sides.isEmpty()) { return null; }
+		Path path = CrossedNaturalPathProbe.findFreshPathToAny(mob, Set.copyOf(sides.keySet()), 0);
+		BlockPos fence = path == null || !path.reachesTarget() ? null : sides.get(path.getTarget());
+		return fence == null ? null : new Errand(live.operation.id(), fence, path.getTarget(), Want.BARRICADE, false, true, now);
 	}
 
 	// ---------------------------------------------------------------- resistance

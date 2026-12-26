@@ -85,6 +85,8 @@ public final class RaidOperation {
 	private final Set<Long> openings = new HashSet<>();
 	/** The one block somebody is about to break so that the others get through. */
 	private Long breach;
+	/** Whether somebody has already broken out since they were done here. */
+	private boolean brokenOut;
 
 	private record Claim(UUID who, long until) {
 	}
@@ -121,6 +123,7 @@ public final class RaidOperation {
 		this.burned = counts[8];
 		this.spread = counts.length > 9 ? counts[9] : 0;
 		this.closed = nbt.getBoolean("Closed");
+		this.brokenOut = nbt.getBoolean("BrokenOut");
 		this.closedAt = nbt.getLong("ClosedAt");
 	}
 
@@ -167,6 +170,7 @@ public final class RaidOperation {
 	/** There is a new way in, so whatever was out of reach is worth another look. */
 	void opened(BlockPos pos, boolean fence) {
 		recordBreach();
+		this.brokenOut |= this.closed;
 		this.targets.remove(pos.asLong());
 		if (fence) { this.openings.add(pos.asLong()); }
 		this.hopeless.clear();
@@ -202,8 +206,18 @@ public final class RaidOperation {
 		return true;
 	}
 
+	/** Those who are leaving and are shut in open one fence, if there is still something left of what the attack could break. */
+	boolean mayLeave() { return this.closed && !this.brokenOut && this.broken < this.maxBlocks; }
+
+	boolean claimExit(UUID who, BlockPos pos, long now) {
+		if (!mayLeave() || !inside(pos) || breaching(now)) { return false; }
+		this.breach = pos.asLong();
+		this.claims.put(this.breach, new Claim(who, now + CLAIM_TICKS));
+		return true;
+	}
+
 	/** Asked again right before the fence goes. */
-	boolean mayOpen(UUID who, BlockPos pos, long now) { return mayBreach() && inside(pos) && this.breach != null && this.breach == pos.asLong() && claimedBy(who, pos, now); }
+	boolean mayOpen(UUID who, BlockPos pos, long now) { return (mayBreach() || mayLeave()) && inside(pos) && this.breach != null && this.breach == pos.asLong() && claimedBy(who, pos, now); }
 
 	/** How many of them wreck things at the same time. The others keep looking for whoever lives here. */
 	public int wreckers(int present) { return present <= 2 ? present : Math.max(1, (int) Math.round(present * this.wreckerShare)); }
@@ -296,7 +310,10 @@ public final class RaidOperation {
 	}
 
 	/** They are back at it. What was done before still counts. */
-	void resume() { this.closed = false; }
+	void resume() {
+		this.closed = false;
+		this.brokenOut = false;
+	}
 
 	void close(long now) {
 		if (this.closed) { return; }
@@ -317,6 +334,7 @@ public final class RaidOperation {
 		nbt.putDouble("Share", this.wreckerShare);
 		nbt.putIntArray("Counts", new int[] {this.raiders, this.maxBlocks, this.broken, this.walls, this.breached, this.maxFires, this.lit, this.maxBurned, this.burned, this.spread});
 		nbt.putBoolean("Closed", this.closed);
+		nbt.putBoolean("BrokenOut", this.brokenOut);
 		nbt.putLong("ClosedAt", this.closedAt);
 		return nbt;
 	}
