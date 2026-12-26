@@ -62,6 +62,22 @@ public final class PopulationSoak implements ModInitializer {
 	private double raidClosest = Double.MAX_VALUE;
 	private final Set<UUID> raiders = new HashSet<>();
 	private int visited;
+	private Approach approach;
+	private int approaches = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
+	private int arrived;
+	private boolean placed;
+	private int approachTicks;
+	private final java.util.SplittableRandom places = new java.util.SplittableRandom(11L);
+
+	/** One band on its way to one place, set down 190 blocks from it. */
+	private static final class Approach {
+		UUID raid;
+		UUID group;
+		int since;
+		int entered;
+		double closest = Double.MAX_VALUE;
+		String last = "";
+	}
 
 	@Override
 	public void onInitialize() {
@@ -95,6 +111,8 @@ public final class PopulationSoak implements ModInitializer {
 		put(world, spawn.getX(), spawn.getZ());
 		this.home = this.player.getBlockPos();
 		if (SCENARIO.contains("raid")) { buildCamp(world); }
+		// A new world has hardly a band able to raid.
+		if (SCENARIO.contains("approach")) { ConfigManager.get().progression.worldAgeOffsetDays = 90.0D; }
 		server.getTickManager().startSprint(TICKS + 200);
 		CrossedNomad.LOGGER.info("[Soak] {} begins with population {}", SCENARIO, this.startPopulation);
 	}
@@ -158,6 +176,7 @@ public final class PopulationSoak implements ModInitializer {
 			visitNextVillage(world);
 		}
 		if (SCENARIO.contains("raid")) { watchRaid(world, director); }
+		if (SCENARIO.contains("approach") && this.tick > 400) { watchApproach(world, director); }
 		this.maxBodies = Math.max(this.maxBodies, director.bodyCount());
 		if (this.tick % 20 == 0 && this.fault == null) { this.fault = check(world, director); }
 		if (SCENARIO.contains("raid") && this.tick % 100 == 0 && this.tick >= 1000) {
@@ -241,6 +260,103 @@ public final class PopulationSoak implements ModInitializer {
 		}
 	}
 
+	/** Bands sent one after another to places all over the land. Only the start is arranged: how they get there is up to them. */
+	private void watchApproach(ServerWorld world, PopulationDirector director) {
+		if (this.approach == null) {
+			// The land has to be there before anybody sets out, as it would be round somebody who lives here.
+			if (this.tick % 20 != 0) { return; }
+			for (int way = 0; this.placed && way < 12; way++) {
+				BlockPos edge = this.player.getBlockPos().add((int) (Math.cos(way * 0.5236D) * 155.0D), 0, (int) (Math.sin(way * 0.5236D) * 155.0D));
+				if (!world.shouldTickEntity(edge)) { return; }
+			}
+			if (this.placed) {
+				this.placed = false;
+				this.approach = nextApproach(world, director);
+			} else {
+				this.placed = nextPlace(world);
+			}
+			return;
+		}
+		Approach now = this.approach;
+		PopulationGroup group = director.state().group(now.group);
+		int took = this.tick - now.since;
+		boolean over = group == null || !now.raid.equals(group.raidId());
+		if (!over) {
+			double distance = Math.sqrt(group.distanceSquared(this.player.getX(), this.player.getZ()));
+			now.closest = Math.min(now.closest, distance);
+			Crossed lead = director.body(group.leaderId());
+			// The way starts where they come in. How long the land takes to load is not their doing.
+			if (now.entered == 0 && lead != null) { now.entered = took; }
+			if (took % 100 == 0) {
+				now.last += String.format(Locale.ROOT, " %d:%d%s", took, (int) distance, lead == null ? "r" : lead.isTouchingWater() ? "w" : "");
+				if (lead != null && took >= 600 && took % 200 == 0) {
+					java.util.List<Crossed> with = group.members().stream().map(member -> director.body(member.id())).filter(java.util.Objects::nonNull).toList();
+					StringBuilder band = new StringBuilder();
+					for (Crossed body : with) {
+						band.append(' ').append((int) body.distanceTo(lead)).append(body.isTouchingWater() ? "w" : "").append('/').append(body.getPersistedCohesionValue())
+								.append(body.getHealth() < body.getMaxHealth() * 0.6F ? "hurt" : "");
+					}
+					CrossedNomad.LOGGER.info("[Soak] band {} at {}: {}/{} blocks from the leader/cohesion{} | {}", this.approaches, took, with.size(), group.size(), band,
+							com.branrod.crossednomad.cohesion.CrewCohesionManager.getNearestDebugLines(this.player, 200).stream().filter(line -> line.startsWith("Last change")).findFirst().orElse(""));
+				}
+				if (lead != null && took >= 800 && took % 400 == 0) {
+					CrossedNomad.LOGGER.info("[Soak] slow approach {}: {} on {} to {} target {} idle {} | {}", this.approaches, lead.getBlockPos().toShortString(),
+							world.getBlockState(lead.getBlockPos().down()).getBlock(), lead.getRoamDestination(), lead.getTarget() == null ? null : lead.getTarget().getType(),
+							lead.getNavigation().isIdle(), lead.getTerrainDebugSummary());
+				}
+			}
+		}
+		boolean there = now.closest <= 32.0D;
+		if (!there && !over && took < (now.entered == 0 ? 6000 : now.entered + 4000)) { return; }
+		if (there) {
+			this.arrived++;
+			this.approachTicks += took - now.entered;
+		}
+		CrossedNomad.LOGGER.info("[Soak] APPROACH {} to {} {} after {} closest {} |{}", this.approaches, this.player.getBlockPos().toShortString(),
+				there ? "arrived" : over ? "GAVE UP" : "TOO SLOW", took - now.entered, (int) now.closest, now.last);
+		if (!over) { director.engine().finishRaid(now.raid, PopulationRaid.Outcome.ABORTED); }
+		if (Integer.getInteger("crossed.soak.from", -1) >= 0) { this.tick = Math.max(this.tick, TICKS - 1); }
+		this.approach = null;
+	}
+
+	private boolean nextPlace(ServerWorld world) {
+		double angle = this.approaches * 2.4D;
+		double out = 250.0D * Math.sqrt(this.approaches);
+		double x = this.home.getX() + Math.cos(angle) * out;
+		double z = this.home.getZ() + Math.sin(angle) * out;
+		this.approaches++;
+		if (new OverworldTerrain(world).suitability((int) x, (int) z) <= 0.0D) { return false; }
+		put(world, x, z);
+		if (this.player.isTouchingWater() || !world.getFluidState(this.player.getBlockPos().down()).isEmpty()) { return false; }
+		return true;
+	}
+
+	private Approach nextApproach(ServerWorld world, PopulationDirector director) {
+		OverworldTerrain land = new OverworldTerrain(world);
+		double x = this.player.getX();
+		double z = this.player.getZ();
+		PopulationGroup band = director.state().groups().stream().filter(group -> group.intelligent() && !group.physical() && group.raidId() == null
+				&& !group.foraging() && group.size() >= 5 && group.size() <= 16).min(java.util.Comparator.comparing(PopulationGroup::id)).orElse(null);
+		if (band == null) { return null; }
+		for (int attempt = 0; attempt < 12; attempt++) {
+			double from = this.places.nextDouble() * Math.PI * 2.0D;
+			int startX = (int) (x + Math.cos(from) * 190.0D);
+			int startZ = (int) (z + Math.sin(from) * 190.0D);
+			if (land.suitability(startX, startZ) <= 0.0D) { continue; }
+			director.engine().setPhysicalPosition(band, startX, startZ);
+			band.members().forEach(member -> member.setPosition(startX, 64.0D, startZ));
+			BlockPos at = this.player.getBlockPos();
+			PopulationRaid raid = director.engine().orderRaid(band, this.player.getUuid(), at.getX(), at.getY(), at.getZ());
+			if (raid == null) { return null; }
+			Approach next = new Approach();
+			next.raid = raid.id();
+			next.group = band.id();
+			next.since = this.tick;
+			return next;
+		}
+		return null;
+	}
+
 	private void report(ServerWorld world, PopulationDirector director) {
 		PopulationState state = director.state();
 		int measured = Math.max(1, this.tick - 400);
@@ -254,6 +370,9 @@ public final class PopulationSoak implements ModInitializer {
 				state.groups().size(), director.bodyCount(), this.maxBodies, this.appeared, this.appearedInSight,
 				this.appeared == 0 ? -1.0D : this.closest, this.fault));
 		CrossedNomad.LOGGER.info("[Soak] METRICS {}", counters);
+		if (SCENARIO.contains("approach")) {
+			CrossedNomad.LOGGER.info("[Soak] APPROACHES arrived={} meanTicks={}", this.arrived, this.approachTicks / Math.max(1, this.arrived));
+		}
 		if (SCENARIO.contains("raid")) {
 			CrossedNomad.LOGGER.info("[Soak] RAID size={} startedAt={} closest={} engaged={} stillKnown={}", this.raidSize, (int) this.raidStart,
 					(int) this.raidClosest, state.metric(Metric.RAIDS_ENGAGED), this.raiders.stream().filter(id -> state.groupOf(id) != null).count());

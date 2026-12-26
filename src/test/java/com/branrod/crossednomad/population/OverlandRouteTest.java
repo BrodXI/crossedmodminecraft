@@ -1,0 +1,109 @@
+package com.branrod.crossednomad.population;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.function.IntBinaryOperator;
+
+import org.junit.jupiter.api.Test;
+
+/** Ways round what used to stop a raid. */
+final class OverlandRouteTest {
+	private record Drawn(IntBinaryOperator ground, java.util.function.BiPredicate<Integer, Integer> lake) implements OverlandRoute.Land {
+		@Override
+		public int height(int x, int z) { return Math.abs(x) > 150 || Math.abs(z) > 150 ? OverlandRoute.NOWHERE : this.ground.applyAsInt(x, z); }
+
+		@Override
+		public boolean water(int x, int z) { return this.lake.test(x, z); }
+	}
+
+	private static void walkable(OverlandRoute route, OverlandRoute.Land land) {
+		OverlandRoute.Step last = null;
+		for (OverlandRoute.Step step : route.steps) {
+			assertEquals(land.height(step.x(), step.z()), step.y());
+			if (last != null) {
+				assertTrue(Math.abs(step.x() - last.x()) <= 1 && Math.abs(step.z() - last.z()) <= 1);
+				assertTrue(step.y() - last.y() <= 1 && last.y() - step.y() <= 3);
+			}
+			last = step;
+		}
+	}
+
+	@Test
+	void roundALakeInsteadOfThroughIt() {
+		Drawn land = new Drawn((x, z) -> 64, (x, z) -> x > 30 && x < 70 && Math.abs(z) < 25);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		walkable(route, land);
+		assertTrue(route.steps.stream().noneMatch(step -> land.water(step.x(), step.z())));
+	}
+
+	@Test
+	void acrossARiverWithNoWayRound() {
+		Drawn land = new Drawn((x, z) -> 64, (x, z) -> x > 40 && x < 50);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		assertTrue(route.steps.stream().filter(step -> land.water(step.x(), step.z())).count() <= 10);
+	}
+
+	@Test
+	void intoAndOutOfWaterOnlyWhereTheBankIsLow() {
+		// Swimmers are at 62. The near bank is four above them but for one place, the far one two but for another.
+		Drawn land = new Drawn((x, z) -> Math.abs(z) > 40 ? OverlandRoute.NOWHERE : x > 40 && x < 50 ? 62 : x <= 40 ? z == 20 ? 65 : 66 : z == -20 ? 63 : 64, (x, z) -> x > 40 && x < 50);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		walkable(route, land);
+		assertTrue(route.steps.stream().anyMatch(step -> step.x() == 40 && step.z() == 20));
+		assertTrue(route.steps.stream().anyMatch(step -> step.x() == 50 && step.z() == -20));
+	}
+
+	@Test
+	void toTheOneCrossingOfARavine() {
+		Drawn land = new Drawn((x, z) -> x > 40 && x < 48 && z != 60 && z != 61 && z != 62 ? 30 : 64, (x, z) -> false);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		walkable(route, land);
+	}
+
+	@Test
+	void upWhereACliffCanBeClimbed() {
+		Drawn land = new Drawn((x, z) -> x < 50 ? 64 : z < -40 ? 64 + Math.min(12, x - 50) : 76, (x, z) -> false);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		walkable(route, land);
+	}
+
+	@Test
+	void awayFromTheEdgeOfADrop() {
+		Drawn land = new Drawn((x, z) -> z < 0 ? 40 : 64, (x, z) -> false);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		assertTrue(route.steps.stream().filter(step -> step.z() == 0).count() < 10);
+	}
+
+	@Test
+	void upToAHouseNobodyCanWalkInto() {
+		Drawn land = new Drawn((x, z) -> Math.abs(x - 100) <= 5 && Math.abs(z) <= 5 ? 69 : 64, (x, z) -> false);
+		assertTrue(OverlandRoute.find(land, 0, 0, 100, 0).complete);
+	}
+
+	@Test
+	void noPretendingWhereThereIsNoWay() {
+		Drawn walled = new Drawn((x, z) -> Math.max(Math.abs(x), Math.abs(z)) == 8 ? 80 : 64, (x, z) -> false);
+		assertNull(OverlandRoute.find(walled, 0, 0, 100, 0));
+		Drawn gorge = new Drawn((x, z) -> x > 60 && x < 70 ? 20 : 64, (x, z) -> false);
+		OverlandRoute route = OverlandRoute.find(gorge, 0, 0, 100, 0);
+		assertNotNull(route);
+		assertTrue(!route.complete && route.steps.get(route.steps.size() - 1).x() >= 55);
+	}
+
+	@Test
+	void followedFromWhereTheyStandNow() {
+		OverlandRoute route = OverlandRoute.find(new Drawn((x, z) -> 64, (x, z) -> false), 0, 0, 100, 0);
+		assertTrue(route.next(0.5D, 0.5D, 16).x() >= 15);
+		assertTrue(route.next(40.5D, 0.5D, 16).x() >= 55);
+		assertTrue(!route.lost(40.5D, 5.0D) && route.lost(40.5D, 30.0D));
+	}
+}

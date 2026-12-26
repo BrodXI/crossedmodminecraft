@@ -977,6 +977,8 @@ public final class CrossedTraversalGoal extends Goal {
 				if (this.pendingAction == null
 						&& !isArrived(next)
 						&& this.waterExit.isAtWaterSource()
+						// Whoever is going somewhere swims on while there is a way on; put back on the near bank they would only step in again.
+						&& !(next.target() == null && this.lastSearchUsable)
 						// Leaving the water abandons a swimming chase. The last search that really ran decides;
 						// one merely postponed by the shared budget says nothing.
 						&& !(next.kind() == TraversalObjective.Kind.PURSUIT
@@ -1729,7 +1731,8 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob.setSwimsFreely(chase);
 		if (!(this.mob.getWorld() instanceof ServerWorld world) || !this.mob.isStrongSwimmer()
 				|| !this.mob.isTouchingWater() || this.mob.hasVehicle()
-				|| !chase && !(next.kind() == TraversalObjective.Kind.SEARCH && quarry == null)) {
+				|| !chase && !((next.kind() == TraversalObjective.Kind.SEARCH || next.kind() == TraversalObjective.Kind.ACTIVITY
+						|| next.kind() == TraversalObjective.Kind.RAID) && quarry == null)) {
 			return false;
 		}
 		if (!this.swimSteering.update(world, chase ? quarry : null, next.position(),

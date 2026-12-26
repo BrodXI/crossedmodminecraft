@@ -40,6 +40,7 @@ import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
@@ -73,6 +74,9 @@ public final class PopulationDirector {
 	private static final int GO_ROUND_TICKS = 500;
 	private static final double GO_ROUND_BLOCKS = 40.0D;
 	private static final double WAYPOINT_STRIDE = 28.0D;
+	private static final int ROUTE_STRIDE = 14;
+	private static final long ROUTE_RETRY_TICKS = 200L;
+	private static final int ROUTE_PLACES_PER_TICK = 500;
 	private static final double NOTICE_RANGE = 64.0D;
 	private static final double SPY_NEAREST = 10.0D;
 
@@ -96,6 +100,9 @@ public final class PopulationDirector {
 	private final List<Crossed> strangers = new ArrayList<>();
 	private final Map<UUID, Integer> missing = new HashMap<>();
 	private final Map<UUID, Travel> travels = new HashMap<>();
+	/** Whose way round is being looked for right now. */
+	private Travel searching;
+	private OverlandRoute.Search search;
 	private final Map<UUID, Straggler> stragglers = new HashMap<>();
 	private final Map<UUID, Homecoming> homecomings = new HashMap<>();
 	private final Map<UUID, Long> nextEntry = new HashMap<>();
@@ -120,6 +127,10 @@ public final class PopulationDirector {
 		double startDistance;
 		long since;
 		int blocked;
+		OverlandRoute route;
+		long routedAt = Long.MIN_VALUE / 2;
+		/** Where they got stuck before. The next way leads somewhere else. */
+		final List<BlockPos> trouble = new ArrayList<>();
 	}
 
 	public PopulationDirector(ServerWorld world, PopulationState state, Supplier<CrossedNomadConfig> config, long seed, boolean alwaysActive) {
@@ -254,6 +265,7 @@ public final class PopulationDirector {
 		processArrivals(active);
 		if (!active) { return; }
 		this.ticks++;
+		lookForWays();
 		if (this.ticks % PULSE_TICKS == 0L) { pulse(); }
 		if (this.ticks % STEP_TICKS == STEP_TICKS / 2) { this.engine.step(STEP_TICKS); }
 		if (this.ticks % 10L == 3L) {
@@ -977,7 +989,11 @@ public final class PopulationDirector {
 			travel.waypoint = group.objective().evasive() && travel.blocked == 0
 					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
 			if (travel.waypoint == null) { travel.waypoint = this.camps.gate(lead); }
-			if (travel.waypoint == null) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
+			if (travel.waypoint == null && (group.objective() == GroupObjective.RAID || group.objective() == GroupObjective.INVADE_VILLAGE)) {
+				travel.waypoint = alongRoute(travel, lead, goalX, goalZ, changedMind, stuck);
+			}
+			// Better a moment's thought than the first thing that comes to mind.
+			if (travel.waypoint == null && this.searching != travel) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
 			travel.since = this.ticks;
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
 		}
@@ -1028,6 +1044,47 @@ public final class PopulationDirector {
 		this.travels.remove(group.id());
 		this.nextEntry.put(group.id(), this.ticks + GO_ROUND_TICKS);
 		return true;
+	}
+
+	/** One band at a time, and only so much of the land every tick. */
+	private void lookForWays() {
+		if (this.searching == null || !this.search.advance(ROUTE_PLACES_PER_TICK)) { return; }
+		this.searching.route = this.search.result();
+		this.searching.routedAt = this.ticks;
+		this.searching = null;
+		this.search = null;
+	}
+
+	/** Those who come to attack know the land and go round what is in the way. Null where no way is known. */
+	private BlockPos alongRoute(Travel travel, Crossed lead, double goalX, double goalZ, boolean changedMind, boolean stuck) {
+		if (changedMind) { travel.trouble.clear(); }
+		if (stuck && travel.route != null) {
+			// What holds them up is right in front of them, not where they were heading.
+			OverlandRoute.Step held = travel.route.next(lead.getX(), lead.getZ(), 4);
+			if (travel.trouble.size() >= 8) { travel.trouble.remove(0); }
+			travel.trouble.add(new BlockPos(held.x(), held.y(), held.z()));
+		}
+		if (changedMind || stuck || travel.route != null && (travel.route.finished() || travel.route.lost(lead.getX(), lead.getZ()))) {
+			travel.route = null;
+			travel.routedAt = Long.MIN_VALUE / 2;
+		}
+		if (travel.route == null && this.searching != travel && this.searching == null && this.ticks - travel.routedAt >= ROUTE_RETRY_TICKS) {
+			this.searching = travel;
+			this.search = new OverlandRoute.Search(new LoadedSurface(this.world, this.camps, List.copyOf(travel.trouble)), lead.getBlockX(), lead.getBlockZ(),
+					(int) Math.floor(goalX), (int) Math.floor(goalZ));
+		}
+		if (travel.route == null) { return null; }
+		for (int ahead = ROUTE_STRIDE; ahead <= ROUTE_STRIDE * 3; ahead += 3) {
+			OverlandRoute.Step step = travel.route.next(lead.getX(), lead.getZ(), ahead);
+			BlockPos spot = ground(step.x(), step.y(), step.z());
+			// Too wide to see across: they head for the open water first.
+			if (spot == null) {
+				BlockPos surface = new BlockPos(step.x(), step.y(), step.z());
+				if (this.world.getFluidState(surface).isIn(FluidTags.WATER)) { spot = surface; }
+			}
+			if (spot != null && !spot.isWithinDistance(lead.getBlockPos(), 7.0D)) { return spot; }
+		}
+		return null;
 	}
 
 	/** The straightest way on that they can really walk, in shorter stretches where the land is rough. */
