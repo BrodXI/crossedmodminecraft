@@ -4,7 +4,7 @@ This repository is the canonical source for Crossed Nomad code and portable proj
 
 ## Start here
 
-1. Read `HANDOFF.md` completely for the current milestone, validation receipts, deployment state, and known review targets.
+1. Find the affected domain in `docs/README.md` and read only the relevant document. `HANDOFF.md` is a very large history ledger: when milestone, validation or deployment state matters, list its headings and read the first, last and relevant sections instead of the whole file.
 2. Read `.claude/skills/crossed-nomad/SKILL.md` and follow it for repo-specific workflow and safety rules.
 3. Read `docs/AGENT_SKILLS.md` when using or prompting external agent skill packs such as Universal Modder, Agentic Gamedev Skills, Game Superpowers, or Anthropic Skills.
 4. Read the relevant source and tests before changing behavior.

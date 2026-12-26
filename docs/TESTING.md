@@ -47,6 +47,28 @@ git diff --check
 
 The latest verified counts and exact build artifact hash belong in `HANDOFF.md`, because they change over time.
 
+## Focused commands (Linux/cloud)
+
+`gradlew` is not executable in git, so call it through `bash`:
+
+```bash
+bash gradlew test --no-daemon --console=plain --tests '*CrossedRaidTest'
+bash gradlew runGameTest --no-daemon --console=plain
+python3 tools/verify_cloud_test_registration.py
+```
+
+`runGameTest` runs every registered GameTest on a headless server in `build/run/gameTest` (port 25672). Never run two at once. The registration check is static and fast: it finds GameTest classes missing from `src/gametest/resources/fabric.mod.json`, which would otherwise silently not run.
+
+## CI and simulations
+
+| Workflow | Trigger | Proves |
+| --- | --- | --- |
+| `.github/workflows/crossed-build.yml` | Push to `main`, `cloud/**`, `feature/**`; pull requests | JUnit and remapped JAR only, **no GameTests** |
+| `.github/workflows/crossed-gametest.yml` | Manual | Registration check, JUnit, all GameTests |
+| `.github/workflows/crossed-64-named.yml` | Manual | 64-Named server stress (`tools/cloud64/`) |
+
+A green automatic build is not physical acceptance. The [2026-11-09 CI audit](CLOUD_CI_TEST_AUDIT_2026-11-09.md) recorded 399 of 400 GameTests passing; the failure was `physicalBuiltStandHasLowerFirstHigherPartialAndIndependentShortUpRoute` in `NamedCrewFirstLowerHigherPartialGameTests`. Check for a newer run before attributing that failure to your change.
+
 ## Parkour acceptance evidence
 
 When claiming a physical jump, use evidence appropriate to the scenario:

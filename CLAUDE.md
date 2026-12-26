@@ -1,123 +1,76 @@
-# Crossed Nomad - Claude Project Instructions
+# Crossed Nomad
 
-This repository is the canonical source for Crossed Nomad code and portable project AI context.
+Fabric survival-horror mod for Minecraft Java 1.21.1 (Yarn mappings, Java 21): human-like infected ("Crossed") that track, hunt, raid and physically pursue players. Server-authoritative. This repo is the canonical source for code and portable AI context.
 
-## Start here
+User instructions outrank repo guidance. Source, tests and runtime evidence outrank documentation.
 
-1. Read `HANDOFF.md` completely for the current milestone, validation receipts, deployment state, and known review targets.
-2. Read `.claude/skills/crossed-nomad/SKILL.md` and follow it for repo-specific workflow and safety rules.
-3. Read `docs/AGENT_SKILLS.md` when external skill packs are relevant. Do not assume a CoS skill is also installed in Claude Code; verify discovery before depending on it.
-4. Read the relevant source and tests before changing behavior.
-5. Run `git status --short --branch` before meaningful work.
+## Working convention
 
-Current source/tests/runtime evidence outrank stale documentation. User instructions outrank all repository guidance.
+1. Run `git status --short --branch`. Dirty files may be the user's work; never discard them.
+2. Pick the affected domain below and read only that document.
+3. Inspect the actual implementation and its tests. Confirm a documented claim in source before relying on it.
+4. Open connected domains only when the evidence leads there.
+5. Run the most relevant checks (`docs/TESTING.md`).
 
-## Claude 5.5 model routing (researched 2026-10-11)
+For code changes, debugging, testing or deployment, follow the `crossed-nomad` skill (`.claude/skills/crossed-nomad/SKILL.md`). Small tasks need no formal plan.
 
-Use the best model for the **risk, ambiguity, and evidence demands** of each task, not the cheapest one. These are delegation recommendations, not a Claude Code setting that automatically switches the active model. Select a model explicitly only when the current agent/tool supports it; honor user-selected models, existing worker ownership, available model access, and the standing quality-first policy below. Verified model IDs: `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`.
+## Domain index
 
-| Model | Assign in Crossed Nomad | Relative weaknesses / limits |
-| --- | --- | --- |
-| **Opus 5.5** (`claude-opus-5-5`) | Lead ambiguous or high-risk architecture and cross-system work: movement ownership, parkour/physics design, interception and recovery logic, emergent AI behavior, significant refactors, unfamiliar regressions, native/mapped-code reasoning, adversarial audits, and final review of risky Sonnet/Haiku changes. Use for open-ended root-cause diagnosis or when a scoped implementation reveals deeper architectural uncertainty. | Slower and pricier per token than Sonnet/Haiku. It still makes mistakes in open-ended, long-horizon judgment; never substitute its confidence for source/bytecode evidence, RED regressions, GameTests, or live acceptance. |
-| **Sonnet 5.5** (`claude-sonnet-5-5`) | Primary **well-scoped implementation** worker: implement an Opus-reviewed design, fix localized bugs with proven first wrong transition, build Java/JUnit/GameTests, refactor bounded components, add tooling, inspect logs and decompiled methods, and iterate on test failures. Also use for independent focused code review. May lead a task when boundaries and invariants are already clear. | Excellent agentic coding, but somewhat behind Opus on ambiguous multi-file work and sustained judgment; raise ownership/physics/safety ambiguities to Opus instead of silently redefining the design. |
-| **Haiku 5.5** (`claude-haiku-5-5`) | Fast supporting subagent for narrowly specified, readily verified work: find usages/call sites, extract symbols and log facts, inventory files, summarize bounded source/docs, draft test matrices, categorize failures, and prepare small documentation changes. Tiny mechanical code edits are acceptable only with explicit scope, deterministic verification, and review by the owner. | Weaker on difficult terminal agent tasks, complex reasoning and codebase-wide architectural interactions. Do **not** independently own movement physics, entity safety, traversal design, risky refactors, deployment, or final approval of gameplay changes. |
+Code root: `src/main/java/com/branrod/crossednomad/`. Startup wiring: `CrossedNomad.java`, `CrossedNomadClient.java`.
 
-### Delegation and verification rules
+| Working on | Read |
+| --- | --- |
+| Pursuit movement, pathfinding, parkour, climbing, swimming | `docs/domains/navigation.md` |
+| Building, breaching, doors, block-change safety, route claims | `docs/domains/terrain.md` |
+| Who is attacked, senses, memory, objectives, melee/ranged | `docs/domains/targeting-combat.md` |
+| Spawning, hunting parties, progression, conversion, duplicates | `docs/domains/population.md` |
+| Raid target choice, lifecycle, composition | `docs/domains/raids.md` |
+| Trace, heat, disturbance, activity signs | `docs/domains/pressure.md` |
+| Crew roles, leaders, cohesion, villages, villager flight | `docs/domains/groups-villages.md` |
+| Saved data, config, networking, commands, rendering | `docs/domains/platform.md` |
+| Tests, CI, simulations | `docs/TESTING.md` |
 
-1. For a consequential navigation/AI/physics feature, have **Opus** own the design, failure modes, invariant review, and critical architectural decisions; delegate bounded implementation and focused tests to **Sonnet**; give **Haiku** independent retrieval/triage work where useful. An Opus owner can also implement directly when splitting the task would lose context or quality.
-2. For **exceptionally complicated, highly coupled, or research-heavy tasks**, use **two Opus 5.5 workers as active, equal problem-solving partners** when both are available. Both should deeply investigate, co-design, challenge assumptions, compare approaches, and work on complementary substantial parts of the solution. They are **not** a fixed implementer-and-passive-reviewer pair: either can propose architecture, implement an isolated component, diagnose failures, or test the other's reasoning. Agree on interfaces and file ownership before parallel edits; communicate discoveries and disagreements, reconcile one coherent design, then jointly examine the integrated result. Designate one integration coordinator only to prevent merge/ownership conflicts, not as a higher-authority thinker. Use Sonnet/Haiku for appropriately bounded supporting tasks. If a second Opus worker is unavailable, proceed with one Opus and report that limitation instead of claiming a two-Opus collaboration happened.
-3. For a small, well-understood fix, use **Sonnet** as the owner and optionally **Haiku** for locating evidence; escalate to **Opus** if scope, physics, conflicting invariants, or repeated failures make it nontrivial. Do not invoke Opus or extra agents for ceremonial reviews that yield no additional evidence.
-4. Give every subagent exact files/symbols, success criteria, test expectations, boundaries, and prohibited changes. Prefer independent checks to repeated agreement. The implementation owner or agreed integration coordinator inspects actual diffs, resolves disagreements, runs validation, and preserves the one-subphase playable release boundary.
-5. **No model can approve its own unverified assumptions.** In particular: source/decompilation is not live-game proof; passing unit tests is not proof of player-like parkour; no cloud agent may claim local Prism/gameplay evidence it cannot access. Follow the repo's RED -> GREEN -> JUnit -> GameTests -> live-acceptance/deployment rules where applicable.
-6. Use stronger reasoning/effort on hard investigations and safety-sensitive review as supported. On explicitly narrow work, lower effort is fine when it does not reduce necessary correctness. If the requested model is unavailable, report the limitation and use the strongest *available appropriate* model rather than silently substituting an older Haiku.
+Everything else, including which systems do **not** exist: `docs/README.md`.
 
-### Benchmark basis and caveats
+`HANDOFF.md` is a very large history ledger (about 390 KB). Do not read it whole by default. When milestone, validation or deployment state matters, list headings with `grep -n '^## ' HANDOFF.md`, then read the first and last `##` sections (new entries were added at both ends) and any relevant one.
 
-- **Anthropic launch evaluations (2026-09-22 to 2026-10-07):** Terminal-Bench 4.0: Opus **66.4%**, Sonnet **70.6%**, Haiku **39.2%**; FrontierCode 1.1 Main: Opus **54.4%**, Sonnet **52.1% at Xhigh** (46.2% at Max), Haiku **46.4%**; Humanity's Last Exam **with tools**: Opus **67.7%**, Sonnet **64.5%**, Haiku **57.4%**. This supports Sonnet's strong terminal execution and Opus's advantage on broader complex judgment; do not infer that Opus wins every coding benchmark.
-- **Independent Artificial Analysis Intelligence Index v4.3.2:** Opus **58**, Sonnet **56**, Haiku **43** at their highest tested effort configurations. The index aggregates heterogeneous tasks and is **not** a Crossed-specific game-physics evaluation. Model effort, fallbacks, safeguards, and evaluation harnesses can change the comparison. Anthropic launch numbers and independent runs are not interchangeable.
-- **METR's 2026-09-22 Opus evaluation:** Opus improved on earlier models, but showed remaining expert-level weaknesses in foresight and open-ended, long-horizon research judgment. Treat model rankings as routing hypotheses, and use observed Crossed source/test/live-game outcomes to revise assignments.
-- Sources: https://www.anthropic.com/claude-opus-5-5 ; https://www.anthropic.com/claude-sonnet-5-5 ; https://www.anthropic.com/claude-haiku-5-5 ; https://platform.claude.com/docs/en/models/overview ; https://artificialanalysis.ai/models/releases/claude-opus-5-5 ; https://artificialanalysis.ai/models/releases/claude-sonnet-5-5/ ; https://artificialanalysis.ai/models/releases/claude-haiku-5-5 ; https://metr.org/blog/2026-09-22-claude-opus-5-5/
+## Critical invariants
 
-## Standing research and quality preference
-
-**Do not optimize for tokens, model calls, or context cost.** Spend whatever research, engineering, review and verification effort materially improves correctness and results. For consequential Minecraft movement/parkour/AI work, **proactively examine real mapped/decompiled Minecraft 1.21.1 methods and relevant compiled behavior** with source/bytecode analysis, Universal Modder, REA and appropriate decompilers; document actual tools, methods and evidence rather than simply claiming reverse engineering. A REA JAR inventory is not evidence of game-physics fidelity. Verify with reproducible RED regressions, JUnit, required Minecraft GameTests and live gameplay when useful. Keep safety/CPU restrictions, user-authorized incremental phases, game ownership, backups and dirty source intact. Detailed standing policy: `docs/AI_WORKFLOW.md`.
-
-## Core behavioral invariants
-
-- `CrossedTraversalGoal` is the sole purposeful MOVE owner unless an explicit architecture change says otherwise and is covered by regressions.
-- Complete safe vanilla navigation remains authoritative by default.
-- Parkour is physical. Do not implement teleport traversal.
+- `CrossedTraversalGoal` is the sole purposeful MOVE owner. Changing that is an explicit architecture decision with regression coverage.
+- Complete safe vanilla navigation is authoritative by default. Parkour is physical, never teleportation.
 - Revalidate live geometry immediately before movement or terrain-changing commitment.
-- Prefer natural traversal and parkour over unnecessary building or breaking.
-- For bugs, identify the first wrong transition, add the smallest focused RED regression, then make the smallest owner-level fix.
-- Do not weaken safety rules or acceptance tests to make a change pass.
+- Prefer natural traversal and parkour over building or breaking.
+- For bugs: find the first wrong transition, add the smallest RED regression, then make the smallest owner-level fix.
+- Never weaken safety rules or acceptance tests to make a change pass.
 
-## Validation
+## Build and test
 
-Use the Gradle wrapper in this repo. For gameplay-affecting traversal changes, the expected broad gate is:
+Linux/cloud (`gradlew` is not executable in git; call it through `bash`):
+
+```bash
+bash gradlew test --no-daemon --console=plain --tests '*CrossedRaidTest'   # focused JUnit
+bash gradlew test --no-daemon --console=plain                              # all JUnit
+bash gradlew runGameTest --no-daemon --console=plain                       # in-world GameTests (slow)
+```
+
+Broad gate for gameplay-affecting traversal changes, including GameTests (Windows):
 
 ```powershell
 .\gradlew.bat build --no-daemon --console=plain
 git diff --check
 ```
 
-The build includes required GameTests. Keep focused unit/GameTest evidence for the specific behavior being changed.
+JUnit proves decision logic only. Physical behavior needs GameTests; report incomplete runs as incomplete.
 
-See `docs/TESTING.md` for the test model and `HANDOFF.md` for the latest verified counts and hashes.
+## Standing policies
 
-## Cloud versus local Claude
+- **Quality over tokens.** Do not trim research, review or verification to save tokens; selective reading is for removing irrelevant context, not evidence. For consequential movement, parkour or AI work, proactively examine the real mapped/decompiled Minecraft 1.21.1 behavior. Policy: `docs/AI_WORKFLOW.md`.
+- **Delegation and model choice:** `docs/MODEL_ROUTING.md`. External skill packs: `docs/AGENT_SKILLS.md`; verify a skill is available before depending on it.
+- **Cloud limits.** Cloud sessions see only committed files: no Prism instance, worlds, videos, local `latest.log` or local MCP tools. Never claim that evidence.
+- **Deployment.** Deploy a genuinely deploy-ready mod change locally without asking again, following `docs/DEPLOYMENT.md`. Never deploy partial, exploratory or docs-only work.
+- **Completion reports** follow the format in the `crossed-nomad` skill.
+- **Never commit** `.claude/settings.local.json`, `.agents/`, build/IDE caches, worlds, logs, Graphify output, gameplay videos, credentials or personal memory stores.
 
-Claude Cloud can see what is committed to this repository. It cannot assume access to the user's local Prism instance, Minecraft worlds, gameplay videos, local `latest.log`, IDE state, MCP connections, or uncommitted files.
+## Keeping docs current
 
-Use cloud work for source review, bounded code changes, architecture analysis, unit/GameTest work, and independent parallel review.
-
-Use local work when the task requires Prism deployment, local logs/videos, a live Minecraft client, local MCP tools, or other machine-only evidence.
-
-See `docs/AI_WORKFLOW.md`.
-
-## Deployment
-
-For a mod-changing system/update that is genuinely deploy-ready, deploy it locally without asking for an additional confirmation. "Deploy-ready" means the required validation for that class of change has completed, there are no known blocking regressions, the intended diff has been reviewed, and the remapped JAR is ready to install.
-
-Do not auto-deploy exploratory, partial, source-only, documentation-only, or otherwise not-yet-ready work. Report it using the completion format below instead.
-
-When deploying, follow `docs/DEPLOYMENT.md` and the project skill exactly: back up the active JAR, record hashes, install the new JAR, verify installed hash equality, and verify exactly one active Crossed JAR.
-
-## Completion reporting
-
-When work finishes but is **not deploy-ready**, report:
-
-- a short description of what changed
-- the next steps the user should do
-- what is still needed to proceed
-- recommendations, when useful
-- ideas discovered during coding, when useful
-
-When a **mod-changing system/update is deploy-ready**:
-
-- give a descriptive explanation of what changed and what the player should expect in practice; do not reduce this to a one-line summary
-- follow that explanation with clear bullet points covering the important new behaviors, visible differences, limitations, and anything the player should notice
-- deploy it locally without asking for another confirmation
-- give concrete ideas or situations for testing the new behavior
-
-## Repository hygiene
-
-Portable project context belongs in GitHub. Machine-specific/private state does not.
-
-Tracked AI/project context includes:
-
-- `AGENTS.md`
-- `CLAUDE.md`
-- `HANDOFF.md`
-- `.claude/skills/crossed-nomad/SKILL.md`
-- durable docs under `docs/`
-
-Do not commit:
-
-- `.claude/settings.local.json`
-- `.agents/`
-- Gradle/build/IDE caches
-- runtime worlds or logs
-- Graphify generated output
-- gameplay videos
-- API keys, tokens, credentials, or personal memory stores
+Update the affected domain document in the same change when architecture, entry points, ownership, critical behavior or test procedures materially change. Skip it for ordinary bug fixes. Correct stale statements when you find them. Keep one home per fact, and keep session logs, progress notes and planned features out of domain docs.

@@ -14,6 +14,8 @@ Planner/service classes decide what action is appropriate, but they do not creat
 
 Complete safe vanilla navigation is the authoritative default. Parkour or terrain modification should not replace a valid complete route merely because another option looks more direct.
 
+One deliberate exception exists: a Named Crew member pursuing a player may replace a complete walk with a live-certified, faster V3 route, climb or shortcut. See [navigation](domains/navigation.md) for the entry points and tick order.
+
 When normal navigation cannot provide a complete safe continuation, the traversal layer may use additional evidence and fallbacks such as:
 
 1. demonstrated player parkour,
@@ -31,7 +33,7 @@ The exact current ordering must be verified in `CrossedTraversalGoal` before cha
 
 `PursuitTargetPredictor` keeps a short motion history of the pursued player and predicts a nearby intercept point (lead capped at a few blocks, last grounded height). It only informs parkour route scoring; vanilla navigation and arrival keep using the live target.
 
-`AutonomousParkourPlanner` runs a bounded beam search (up to 4 hops) over hops of the form *optional straight run-up across the current crown top to an edge, then one jump*. It scores routes by real (linear) pursuit progress toward the predicted target minus per-hop and heading-reversal costs, with a small bonus for stands the player demonstrably used. A route that lands back beside anywhere already walkable on the route is a loop and is never produced. When the target is at or above launch height, a first-hop descent is excluded whenever a bounded elevated continuation exists. Corridor validation and safe-stand probing have hard per-plan budgets.
+`AutonomousParkourPlanner` runs a bounded beam search (up to `MAX_ROUTE_HOPS`, currently 5) over hops of the form *optional straight run-up across the current crown top to an edge, then one jump*. It scores routes by real (linear) pursuit progress toward the predicted target minus per-hop and heading-reversal costs, with a small bonus for stands the player demonstrably used. A route that lands back beside anywhere already walkable on the route is a loop and is never produced. When the target is at or above launch height, a first-hop descent is excluded whenever a bounded elevated continuation exists. Corridor validation and safe-stand probing have hard per-plan budgets.
 
 `ParkourRouteCommitment` retains the chosen route across landings. Each later hop is rebuilt from Named's actual stand and revalidated live; the route is replanned when exhausted, idle, stale, off-route, when the player turns away, when the remainder no longer closes the gap, or when it would descend under an elevated target.
 
