@@ -33,6 +33,11 @@ public final class ModBlocks {
 			Registries.BLOCK_ENTITY_TYPE, id("camp_crate"),
 			BlockEntityType.Builder.create(CampCrateBlockEntity::new, CAMP_CRATE).build(null));
 
+	/** Set by raiders. Has no item and drops nothing. */
+	public static final Block RAID_FIRE = Registry.register(Registries.BLOCK, id("raid_fire"), new com.branrod.crossednomad.raid.RaidFireBlock(
+			AbstractBlock.Settings.create().mapColor(MapColor.BRIGHT_RED).replaceable().noCollision().breakInstantly().luminance(state -> 15)
+					.sounds(BlockSoundGroup.WOOL).pistonBehavior(PistonBehavior.DESTROY).dropsNothing()));
+
 	private ModBlocks() {
 	}
 

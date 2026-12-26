@@ -166,6 +166,7 @@ import net.minecraft.util.math.MathHelper;
 	private double roamArrival = ROAM_ARRIVAL;
 	private double roamSpeed = 1.0D;
 	private boolean withdrawing;
+	private boolean marching;
 	private UUID crewId;
 	private UUID crewLeaderUuid;
 	private CrewRole crewRole = CrewRole.NORMAL;
@@ -1383,6 +1384,16 @@ import net.minecraft.util.math.MathHelper;
 
 	public boolean isWithdrawing() {
 		return this.withdrawing;
+	}
+
+	/**
+	 * On the way to a raid that has not begun yet. As in the raid itself, nobody stops for an animal, and villagers and
+	 * golems only matter up close. Whoever attacks them is still fought.
+	 */
+	public void setMarching(boolean marching) {
+		this.marching = marching;
+		LivingEntity prey = super.getTarget();
+		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
 	}
 
 	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
@@ -3410,6 +3421,8 @@ import net.minecraft.util.math.MathHelper;
 			return this.squaredDistanceTo(target) <= distractedDistance;
 		}
 
+		if (this.marching) { return this.squaredDistanceTo(target) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED; }
+
 		if (!this.isTravelingToHuntingGoal()) {
 			return true;
 		}
@@ -3428,7 +3441,7 @@ import net.minecraft.util.math.MathHelper;
 			return true;
 		}
 
-		if (this.hasActiveLastKnownTargetSearch()) {
+		if (this.marching || this.hasActiveLastKnownTargetSearch()) {
 			return false;
 		}
 
@@ -3487,6 +3500,7 @@ import net.minecraft.util.math.MathHelper;
 
 		// Nobody gets up from the fire for a chicken.
 		if (busyInCamp()
+				|| this.marching
 				|| currentTarget instanceof PlayerEntity
 				|| currentTarget instanceof GolemEntity
 				|| isPriorityCivilian(currentTarget)

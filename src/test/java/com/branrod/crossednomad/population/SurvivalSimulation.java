@@ -98,6 +98,24 @@ final class SurvivalSimulation implements PopulationWorld {
 	/** Set to make the survivor move house on that day. */
 	long relocateOnDay = -1L;
 
+	/** Whom the survivor met, by ten days of the world's age and by who led them. */
+	final int[][] metByTier = new int[11][4];
+
+	/** Called once a day with the day that has just begun, for measuring over time. */
+	java.util.function.LongConsumer daily = day -> { };
+
+	/** The world as it was before food, world age and founded crews. Runs of this must equal those of the version before them. */
+	SurvivalSimulation legacy() {
+		legacy(this.config);
+		return this;
+	}
+
+	static void legacy(CrossedNomadConfig config) {
+		config.economy.economyEnabled = false;
+		config.progression.progressionEnabled = false;
+		config.namedCrews.rareCrewsEnabled = false;
+	}
+
 	SurvivalSimulation(long seed, Survivor style) {
 		this.random = new Random(seed);
 		this.terrainSeed = new Random(seed * 31L).nextLong();
@@ -156,6 +174,7 @@ final class SurvivalSimulation implements PopulationWorld {
 			if (step % 240 == 0) {
 				String problem = this.engine.checkConsistency();
 				if (problem != null) { throw new AssertionError("day " + this.state.clock() / PopulationEngine.DAY + ": " + problem); }
+				this.daily.accept(this.state.clock() / PopulationEngine.DAY);
 			}
 		}
 		for (PopulationGroup group : this.state.groups()) {
@@ -311,6 +330,7 @@ final class SurvivalSimulation implements PopulationWorld {
 		PopulationMember leader = group.leader();
 		boolean fresh = this.state.clock() - group.lastEncounterAt > 1200L;
 		if (fresh) {
+			this.metByTier[(int) Math.min(10L, this.state.clock() / PopulationEngine.DAY / 10L)][leader.tier().ordinal()]++;
 			if (group.raidId() == null && group.homeVillage() == null) { this.sizesMet[PopulationSeeder.SizeClass.of(group).ordinal()]++; }
 		} else if (this.random.nextInt(3) != 0) {
 			return;
@@ -381,6 +401,7 @@ final class SurvivalSimulation implements PopulationWorld {
 	public static void main(String[] args) {
 		int seeds = args.length > 0 ? Integer.parseInt(args[0]) : 20;
 		int days = args.length > 1 ? Integer.parseInt(args[1]) : 100;
+		boolean legacy = args.length > 2 && args[2].equals("legacy");
 		System.out.printf("%-11s %6s %6s %6s %7s %7s %6s %6s %6s %6s %6s %6s %6s %6s %6s %6s%n", "style", "launch", "engage", "noRaid", "enc/day", "pack/d",
 				"scout", "bases", "kills", "pdeath", "pop0", "pop1", "peak", "hunt%", "named%", "us/st");
 		for (Survivor style : Survivor.values()) {
@@ -393,7 +414,7 @@ final class SurvivalSimulation implements PopulationWorld {
 			List<Long> gaps = new ArrayList<>();
 			int[] roaming = new int[6];
 			List<Result> results = java.util.stream.IntStream.rangeClosed(1, seeds).parallel()
-					.mapToObj(seed -> new SurvivalSimulation(seed, style).run(days)).toList();
+					.mapToObj(seed -> legacy ? new SurvivalSimulation(seed, style).legacy().run(days) : new SurvivalSimulation(seed, style).run(days)).toList();
 			for (Result result : results) {
 				for (PopulationGroup group : result.state().groups()) {
 					if (group.homeVillage() == null) { roaming[PopulationSeeder.SizeClass.of(group).ordinal()]++; }

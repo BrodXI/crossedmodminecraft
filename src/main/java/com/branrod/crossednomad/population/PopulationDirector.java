@@ -22,8 +22,11 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.CrossedTierGroups;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.RaidDestruction;
+import com.branrod.crossednomad.raid.RaidOperation;
 import com.branrod.crossednomad.raid.CrossedRaidTarget;
 import com.branrod.crossednomad.registry.ModEntities;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -38,6 +41,7 @@ import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
@@ -64,6 +68,7 @@ public final class PopulationDirector {
 	private static final double RAID_RANGE = 160.0D;
 	/** A live raid asks for one path to its target, which only works over a distance the ground can be searched for. */
 	private static final double RAID_HANDOVER_RANGE = 64.0D;
+	private static final double RAID_CLOSE_RANGE = 32.0D;
 	private static final double STRAGGLER_RANGE = 72.0D;
 	private static final long HOMECOMING_TICKS = 2400L;
 	private static final int OPEN_WAY_PROBES = 10;
@@ -71,6 +76,9 @@ public final class PopulationDirector {
 	private static final int GO_ROUND_TICKS = 500;
 	private static final double GO_ROUND_BLOCKS = 40.0D;
 	private static final double WAYPOINT_STRIDE = 28.0D;
+	private static final int ROUTE_STRIDE = 14;
+	private static final long ROUTE_RETRY_TICKS = 200L;
+	private static final int ROUTE_PLACES_PER_TICK = 500;
 	private static final double NOTICE_RANGE = 64.0D;
 	private static final double SPY_NEAREST = 10.0D;
 
@@ -94,6 +102,9 @@ public final class PopulationDirector {
 	private final List<Crossed> strangers = new ArrayList<>();
 	private final Map<UUID, Integer> missing = new HashMap<>();
 	private final Map<UUID, Travel> travels = new HashMap<>();
+	/** Whose way round is being looked for right now. */
+	private Travel searching;
+	private OverlandRoute.Search search;
 	private final Map<UUID, Straggler> stragglers = new HashMap<>();
 	private final Map<UUID, Homecoming> homecomings = new HashMap<>();
 	private final Map<UUID, Long> nextEntry = new HashMap<>();
@@ -118,6 +129,11 @@ public final class PopulationDirector {
 		double startDistance;
 		long since;
 		int blocked;
+		OverlandRoute route;
+		long routedAt = Long.MIN_VALUE / 2;
+		int refused;
+		/** Where they got stuck before. The next way leads somewhere else. */
+		final List<BlockPos> trouble = new ArrayList<>();
 	}
 
 	public PopulationDirector(ServerWorld world, PopulationState state, Supplier<CrossedNomadConfig> config, long seed, boolean alwaysActive) {
@@ -252,6 +268,7 @@ public final class PopulationDirector {
 		processArrivals(active);
 		if (!active) { return; }
 		this.ticks++;
+		lookForWays();
 		if (this.ticks % PULSE_TICKS == 0L) { pulse(); }
 		if (this.ticks % STEP_TICKS == STEP_TICKS / 2) { this.engine.step(STEP_TICKS); }
 		if (this.ticks % 10L == 3L) {
@@ -632,7 +649,7 @@ public final class PopulationDirector {
 			// broken for as long as anybody is looking. Only somebody who changed groups is told where they belong.
 			UUID squad = group.squadId(member.tier(), member.squad());
 			body.getCampRole().setForaging(group.foraging());
-			if (!group.foraging() && squad.equals(group.id()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
+			if (!group.foraging() && squad.equals(group.signature()) && squad.equals(body.getCrewId()) && body.isCrewLeader()) {
 				group.leader = member.id();
 			} else if (!squad.equals(body.getCrewId()) && !body.hasBrokenCohesion()) {
 				joinSquad(group, member, body, false);
@@ -641,13 +658,16 @@ public final class PopulationDirector {
 			here.add(body);
 		}
 		if (here.isEmpty()) { return; }
-		if (group.raidId() != null && raidAtHand(group, here, lead)) {
+		boolean raiding = group.raidId() != null && raidAtHand(group, here, lead);
+		for (Crossed body : here) { body.setMarching(group.raidId() != null && !raiding); }
+		if (raiding) {
 			for (Crossed body : here) {
 				this.camps.release(body);
 				body.setRoamDestination(null, 1.0D);
 			}
 			return;
 		}
+		ravage(group, here);
 		boolean close = group.objective() == GroupObjective.SPY || group.objective().visits()
 				&& group.distanceSquared(group.targetX(), group.targetZ()) <= Sneaking.CROUCH_RANGE * Sneaking.CROUCH_RANGE;
 		for (Crossed body : here) {
@@ -821,12 +841,12 @@ public final class PopulationDirector {
 		boolean live = CrossedRaidManager.isRaidActive(raid.id());
 		if (!live && (group.distanceSquared(raid.x(), raid.z()) > RAID_HANDOVER_RANGE * RAID_HANDOVER_RANGE
 				|| this.terrain.nearestSurvivorSquared(raid.x(), raid.z()) > RAID_RANGE * RAID_RANGE
-				|| !this.terrain.ticking(raid.x(), raid.z()))) {
+				|| !this.terrain.ticking(raid.x(), raid.z()) || !closeEnough(group, raid, here, lead))) {
 			return false;
 		}
 		if (!live) {
 			CrossedRaidManager.begin(this.world, raid.id(), new BlockPos(raid.x(), raid.y(), raid.z()), CrossedRaidTarget.Source.BASE,
-					group.highestTier(), here, lead, group.size());
+					group.highestTier(), here, lead, group.size(), temper(group, raid.subject()));
 			return true;
 		}
 		for (Crossed body : here) {
@@ -834,6 +854,45 @@ public final class PopulationDirector {
 		}
 		return true;
 	}
+
+	/** A raid heads straight for its target. Until that is a way they can walk, they are better off on the one they know. */
+	private boolean closeEnough(PopulationGroup group, PopulationRaid raid, List<Crossed> here, Crossed lead) {
+		if (group.distanceSquared(raid.x(), raid.z()) <= RAID_CLOSE_RANGE * RAID_CLOSE_RANGE) { return true; }
+		Travel travel = this.travels.get(group.id());
+		return travel != null && travel.blocked >= 3
+				|| here.stream().anyMatch(body -> body.getTarget() instanceof ServerPlayerEntity)
+				|| this.camps.reachable(lead, new BlockPos(raid.x(), raid.y(), raid.z()));
+	}
+
+	/** Violent leaders and old scores make for more broken doors. Some crews are known for fire. */
+	private RaidOperation.Temper temper(PopulationGroup group, UUID subject) {
+		double fury = switch (group.highestTier()) {
+			case SCATTERED -> 0.65D;
+			case PACK -> 0.9D;
+			case HUNTER -> 1.05D;
+			case NAMED_CREW -> 1.2D;
+		};
+		fury *= 0.8D + 0.4D * group.aggression() + 0.3D * this.engine.heat(subject);
+		// Whoever is after food carries it off instead of burning it.
+		double arson = group.hunger() > 0.5D ? 0.4D : 1.0D;
+		if (this.engine.chronicle().has(group, NamedCrew.Temper.FIREBRAND)) { arson *= 2.5D; }
+		if (this.engine.chronicle().has(group, NamedCrew.Temper.RUTHLESS)) { fury *= 1.2D; }
+		return new RaidOperation.Temper(fury, arson);
+	}
+
+	/** Those who came for a village do to it what raiders do to a base. */
+	private void ravage(PopulationGroup group, List<Crossed> here) {
+		CrossedNomadConfig.RaidDestruction settings = this.config.get().raidDestruction;
+		PopulationVillage village = group.objective() == GroupObjective.INVADE_VILLAGE ? this.state.village(group.subjectDiscovery) : null;
+		if (village == null || !settings.villagesEnabled) { return; }
+		List<Crossed> there = here.stream().filter(body -> body.squaredDistanceTo(village.x(), body.getY(), village.z()) <= 40.0D * 40.0D).toList();
+		if (there.isEmpty()) { return; }
+		RaidDestruction.open(this.world, village.id(), new BlockPos(village.x(), village.y(), village.z()), group.size(), temper(group, null));
+		RaidDestruction.attend(this.world, village.id(), there, true);
+	}
+
+	/** Food or supplies this one has carried off and that are gone from where they were. */
+	public void plundered(Crossed body, double food, double supplies) { this.engine.plundered(body.getUuid(), food, supplies); }
 
 	/** Nobody moves except into cover, and everybody looks at the house. */
 	private void spy(PopulationGroup group, List<Crossed> here) {
@@ -942,7 +1001,11 @@ public final class PopulationDirector {
 			travel.waypoint = group.objective().evasive() && travel.blocked == 0
 					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
 			if (travel.waypoint == null) { travel.waypoint = this.camps.gate(lead); }
-			if (travel.waypoint == null) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
+			if (travel.waypoint == null && (group.objective() == GroupObjective.RAID || group.objective() == GroupObjective.INVADE_VILLAGE)) {
+				travel.waypoint = alongRoute(travel, lead, goalX, goalZ, changedMind, stuck);
+			}
+			// Better a moment's thought than the first thing that comes to mind.
+			if (travel.waypoint == null && this.searching != travel) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
 			travel.since = this.ticks;
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
 		}
@@ -953,12 +1016,15 @@ public final class PopulationDirector {
 		};
 		if (lead.isSneaking()) { pace = Sneaking.PACE; }
 		int index = 0;
+		LoadedSurface land = travel.route == null ? null : new LoadedSurface(this.world, this.camps, List.of());
 		for (Crossed body : here) {
 			BlockPos own = travel.waypoint;
 			if (own != null && body != lead) {
 				double angle = index * 2.4D;
 				double ring = 1.5D + Math.sqrt(index);
 				own = ground(own.getX() + Math.cos(angle) * ring, own.getY(), own.getZ() + Math.sin(angle) * ring);
+				// Beside the way there may be a drop. Nobody is sent to stand at it.
+				if (own != null && land != null && OverlandRoute.edge(land, own.getX(), own.getZ()) > 0.0D) { own = null; }
 			}
 			BlockPos gate = body.getTarget() == null ? this.camps.gate(body) : null;
 			if (gate != null) {
@@ -993,6 +1059,72 @@ public final class PopulationDirector {
 		this.travels.remove(group.id());
 		this.nextEntry.put(group.id(), this.ticks + GO_ROUND_TICKS);
 		return true;
+	}
+
+	/** One band at a time, and only so much of the land every tick. */
+	private void lookForWays() {
+		if (this.searching == null || !this.search.advance(ROUTE_PLACES_PER_TICK)) { return; }
+		this.searching.route = this.search.result();
+		this.searching.routedAt = this.ticks;
+		this.searching = null;
+		this.search = null;
+	}
+
+	/** Those who come to attack know the land and go round what is in the way. Null where no way is known. */
+	private BlockPos alongRoute(Travel travel, Crossed lead, double goalX, double goalZ, boolean changedMind, boolean stuck) {
+		if (changedMind) { travel.trouble.clear(); }
+		if (stuck && travel.route != null) {
+			// What holds them up is right in front of them, not where they were heading.
+			avoid(travel, travel.route.next(lead.getX(), lead.getZ(), 4));
+		}
+		if (changedMind || stuck || travel.route != null && (travel.route.finished() || travel.route.lost(lead.getX(), lead.getZ()))) {
+			travel.route = null;
+			travel.routedAt = Long.MIN_VALUE / 2;
+		}
+		if (travel.route != null) {
+			BlockPos spot = onRoute(travel.route, lead);
+			// From the surface a bank or a ledge can look better than it is. Whoever stands in front of it knows, and says so three times at most.
+			if (spot == null || !lead.isOnGround() && !lead.isTouchingWater()) { return spot; }
+			if (travel.refused >= 3) {
+				travel.refused = 0;
+				return spot;
+			}
+			var path = CrossedNaturalPathProbe.findFreshPathTo(lead, spot, 0);
+			if (path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(lead, path, lead.getMaximumPlannedDrop())) {
+				travel.refused = 0;
+				return spot;
+			}
+			travel.refused++;
+			BlockPos end = path == null || path.getEnd() == null || path.reachesTarget() ? lead.getBlockPos() : path.getEnd().getBlockPos();
+			avoid(travel, travel.route.past(end.getX() + 0.5D, end.getZ() + 0.5D));
+			travel.route = null;
+			travel.routedAt = Long.MIN_VALUE / 2;
+		}
+		if (this.searching == null && this.ticks - travel.routedAt >= ROUTE_RETRY_TICKS) {
+			this.searching = travel;
+			this.search = new OverlandRoute.Search(new LoadedSurface(this.world, this.camps, List.copyOf(travel.trouble)), lead.getBlockX(), lead.getBlockZ(),
+					(int) Math.floor(goalX), (int) Math.floor(goalZ));
+		}
+		return null;
+	}
+
+	private static void avoid(Travel travel, OverlandRoute.Step step) {
+		if (travel.trouble.size() >= 8) { travel.trouble.remove(0); }
+		travel.trouble.add(new BlockPos(step.x(), step.y(), step.z()));
+	}
+
+	private BlockPos onRoute(OverlandRoute route, Crossed lead) {
+		for (int ahead = ROUTE_STRIDE; ahead <= ROUTE_STRIDE * 3; ahead += 3) {
+			OverlandRoute.Step step = route.next(lead.getX(), lead.getZ(), ahead);
+			BlockPos spot = ground(step.x(), step.y(), step.z());
+			// Too wide to see across: they head for the open water first.
+			if (spot == null) {
+				BlockPos surface = new BlockPos(step.x(), step.y(), step.z());
+				if (this.world.getFluidState(surface).isIn(FluidTags.WATER)) { spot = surface; }
+			}
+			if (spot != null && !spot.isWithinDistance(lead.getBlockPos(), 7.0D)) { return spot; }
+		}
+		return null;
 	}
 
 	/** The straightest way on that they can really walk, in shorter stretches where the land is rough. */
@@ -1297,8 +1429,23 @@ public final class PopulationDirector {
 					return (camp.siege ? "Camp before an attack" : "Camp") + " at " + (int) camp.x + ", " + (int) camp.z + " | "
 							+ (int) Math.sqrt(camp.distanceSquared(player.getX(), player.getZ())) + " blocks | "
 							+ (camp.abandoned || owner == null ? "deserted" : (owner.size() - late(owner, camp)) + " at home, " + (late(owner, camp) > 0 ? late(owner, camp) + " on their way back, " : "") + this.engine.away(owner) + " out scavenging, "
-									+ camp.mood.name().toLowerCase(java.util.Locale.ROOT)) + (camp.built ? "" : " | not put up yet");
+									+ camp.mood.name().toLowerCase(java.util.Locale.ROOT)
+									+ (this.engine.economy().enabled() ? String.format(java.util.Locale.ROOT, ", food for %.1f days, supplies %.1f", this.engine.economy().daysLeft(owner, camp), camp.supplies) : ""))
+							+ (camp.built ? "" : " | not put up yet");
 				}).toList();
+	}
+
+	/** Every Named crew this world has had, the living first. */
+	public List<String> crewLines() {
+		List<String> lines = new ArrayList<>();
+		this.state.crews().stream().sorted(java.util.Comparator.comparing((NamedCrew crew) -> crew.status().over()).thenComparingLong(NamedCrew::founded)).limit(12).forEach(crew -> {
+			PopulationGroup group = this.state.group(crew.group());
+			lines.add(crew.name() + " (" + crew.temper().name().toLowerCase(java.util.Locale.ROOT) + ", " + crew.status().name().toLowerCase(java.util.Locale.ROOT) + ") since day "
+					+ crew.founded() / PopulationEngine.DAY + " | riding " + crew.riding() + ", recruited " + crew.recruited() + ", dead " + crew.casualties() + " | leaders " + crew.reigns().size()
+					+ " | raids " + crew.raids() + ", trails " + crew.leads().size() + " (lost " + crew.trailsLost() + ", found again " + crew.trailsRegained() + ")"
+					+ (group == null ? "" : " | " + group.objective().name().toLowerCase(java.util.Locale.ROOT) + " at " + (int) group.x() + ", " + (int) group.z()));
+		});
+		return lines;
 	}
 
 	public List<String> summary() {
@@ -1327,6 +1474,15 @@ public final class PopulationDirector {
 				+ ", silent discoveries " + this.state.metric(PopulationState.Metric.SILENT_DISCOVERIES));
 		lines.add("Camps: " + this.state.camps().stream().filter(camp -> !camp.abandoned).count() + " lived in, " + this.state.camps().stream().filter(camp -> camp.built).count()
 				+ " standing | parties sent " + this.state.metric(PopulationState.Metric.PARTIES_SENT) + ", returned " + this.state.metric(PopulationState.Metric.PARTIES_RETURNED));
+		int[] tiers = new int[4];
+		for (PopulationGroup group : this.state.groups()) { for (PopulationMember member : group.members()) { tiers[member.tier().ordinal()]++; } }
+		double share = 100.0D / Math.max(1, this.state.population());
+		lines.add(String.format(java.util.Locale.ROOT, "World age: day %.1f, %.0f%% mature | tiers %.1f / %.1f / %.1f / %.2f %%", this.engine.progression().age(),
+				100.0D * this.engine.progression().maturity(), tiers[0] * share, tiers[1] * share, tiers[2] * share, tiers[3] * share));
+		lines.add("Food: gathered " + Math.round(this.state.flow(PopulationState.Flow.GATHERED, true)) + ", eaten " + Math.round(this.state.flow(PopulationState.Flow.EATEN, true))
+				+ ", lost " + Math.round(this.state.flow(PopulationState.Flow.LOST, true)) + " | hungry groups " + this.state.groups().stream().filter(group -> group.hunger() > 0.25D).count()
+				+ ", starved " + this.state.metric(PopulationState.Metric.STARVED) + " | parties empty-handed " + this.state.metric(PopulationState.Metric.PARTIES_EMPTY)
+				+ ", never back " + this.state.metric(PopulationState.Metric.PARTIES_LOST));
 		for (ServerPlayerEntity player : this.world.getPlayers()) {
 			lines.add(String.format(java.util.Locale.ROOT, "Heat on %s: %.0f%% (%.1f recent dead), raids survived here %d, takeovers %d", player.getName().getString(),
 					100.0D * this.engine.heat(player.getUuid()), this.engine.lostTo(player.getUuid()),

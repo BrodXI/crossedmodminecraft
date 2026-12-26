@@ -155,6 +155,120 @@ public final class PopulationGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	/** A band on its way to a raid used to stop for every flock, often until the raid was called off. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_raid_flock", required = true, tickLimit = 300)
+	public void onTheWayToARaidNobodyStopsForASheep(TestContext context) { flock(context, true); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_idle_flock", required = true, tickLimit = 300)
+	public void withNowhereToBeTheyDoGoForTheSheep(TestContext context) { flock(context, false); }
+
+	private static void flock(TestContext context, boolean raid) {
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 6);
+		for (int x = 0; x < 8; x++) {
+			for (int z = 0; z < 8; z++) {
+				if (x == 0 || z == 0 || x == 7 || z == 7) { for (int y = 2; y < 5; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.BARRIER); } }
+			}
+		}
+		if (raid) {
+			BlockPos far = context.getAbsolutePos(new BlockPos(300, 2, 4));
+			context.assertTrue(fixture.director.engine().orderRaid(fixture.group, UUID.randomUUID(), far.getX(), far.getY(), far.getZ()) != null, "the raid must start");
+		}
+		PopulationDirector.attach(fixture.director);
+		List<Crossed> bodies = embody(context, fixture);
+		var sheep = context.spawnMob(net.minecraft.entity.EntityType.SHEEP, new BlockPos(5, 2, 5));
+		sheep.setAiDisabled(true);
+		boolean[] tempted = new boolean[1];
+		// The band has to know where it is going before anybody looks around.
+		context.runAtTick(25L, () -> bodies.forEach(body -> body.setAiDisabled(false)));
+		for (long tick = 26L; tick < 200L; tick++) {
+			context.runAtTick(tick, () -> tempted[0] |= bodies.stream().anyMatch(body -> body.getTarget() == sheep));
+		}
+		context.runAtTick(201L, () -> {
+			PopulationDirector.detach(fixture.director);
+			bodies.forEach(Crossed::discard);
+			sheep.discard();
+			context.assertEquals(tempted[0], !raid, "somebody went for the sheep");
+			context.complete();
+		});
+	}
+
+	/** Whoever travelled into a river was put back on the bank they came from, again and again, until the raid was called off. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_river", required = true, tickLimit = 6000)
+	public void aRiverOnTheWayIsSwumAcross(TestContext context) {
+		// Longer than the ground a test gets to itself, and nobody moves where nothing is loaded.
+		holdLoaded(context, 24, 8, true);
+		for (int x = -1; x <= 24; x++) {
+			for (int z = -1; z <= 8; z++) {
+				boolean river = x >= 6 && x <= 15;
+				context.setBlockState(new BlockPos(x, 0, z), Blocks.STONE);
+				boolean edge = x == -1 || x == 24 || z == -1 || z == 8;
+				context.setBlockState(new BlockPos(x, 1, z), river && !edge ? Blocks.WATER : Blocks.STONE);
+				context.setBlockState(new BlockPos(x, 2, z), river && !edge ? Blocks.WATER : Blocks.STONE);
+				for (int y = 3; y < 7; y++) { context.setBlockState(new BlockPos(x, y, z), edge ? Blocks.BARRIER : Blocks.AIR); }
+			}
+		}
+		Crossed traveller = context.spawnEntity(ModEntities.PACK_CROSSED, new BlockPos(2, 3, 4));
+		BlockPos across = context.getAbsolutePos(new BlockPos(20, 3, 4));
+		traveller.setRoamDestination(across, 1.12D);
+		boolean[] over = new boolean[1];
+		// Their own age counts: the test's clock runs before the land around them does.
+		context.forEachRemainingTick(() -> {
+			if (over[0]) { return; }
+			boolean there = traveller.squaredDistanceTo(Vec3d.ofBottomCenter(across)) < 16.0D;
+			if (!there && traveller.age < 700) { return; }
+			over[0] = true;
+			String where = traveller.getPos().subtract(Vec3d.of(context.getAbsolutePos(BlockPos.ORIGIN))) + " " + traveller.getTerrainDebugSummary();
+			traveller.discard();
+			holdLoaded(context, 24, 8, false);
+			context.assertTrue(there, "still not across: " + where);
+			context.complete();
+		});
+	}
+
+	/** The only way over is far to the side, farther than anybody can see from where the ravine stops them. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_ravine", required = true, tickLimit = 8000)
+	public void aRavineOnTheWayIsWalkedRound(TestContext context) {
+		holdLoaded(context, 66, 48, true);
+		for (int x = -1; x <= 66; x++) {
+			for (int z = -1; z <= 48; z++) {
+				boolean ravine = x >= 22 && x <= 27 && z < 42;
+				boolean edge = x == -1 || x == 66 || z == -1 || z == 48;
+				context.setBlockState(new BlockPos(x, 8, z), ravine && !edge ? Blocks.AIR : Blocks.STONE);
+				// Also takes away the walls every test is given.
+				for (int y = 9; y < 13; y++) { context.setBlockState(new BlockPos(x, y, z), edge ? Blocks.BARRIER : Blocks.AIR); }
+			}
+		}
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 6);
+		BlockPos there = context.getAbsolutePos(new BlockPos(62, 9, 4));
+		context.assertTrue(fixture.director.engine().orderRaid(fixture.group, UUID.randomUUID(), there.getX(), there.getY(), there.getZ()) != null, "the raid must start");
+		List<Crossed> bodies = embody(context, fixture);
+		for (int i = 0; i < bodies.size(); i++) {
+			bodies.get(i).refreshPositionAndAngles(Vec3d.ofBottomCenter(context.getAbsolutePos(new BlockPos(3 + i % 3 * 2, 9, 3 + i / 3 * 2))), 0.0F, 0.0F);
+			bodies.get(i).setAiDisabled(false);
+		}
+		PopulationDirector.attach(fixture.director);
+		Crossed leader = bodies.stream().filter(body -> body.getUuid().equals(fixture.group.leaderId())).findFirst().orElseThrow();
+		boolean[] over = new boolean[1];
+		context.forEachRemainingTick(() -> {
+			if (over[0]) { return; }
+			boolean across = !leader.isRemoved() && leader.squaredDistanceTo(Vec3d.ofBottomCenter(there)) < 24.0D * 24.0D;
+			if (!across && !leader.isRemoved() && leader.age < 1500 && fixture.group.raidId() != null) { return; }
+			over[0] = true;
+			String where = leader.getPos().subtract(Vec3d.of(context.getAbsolutePos(BlockPos.ORIGIN))) + " after " + leader.age + (leader.isRemoved() ? " gone" : "") + (fixture.group.raidId() == null ? " raid called off" : "");
+			PopulationDirector.detach(fixture.director);
+			bodies.forEach(Crossed::discard);
+			holdLoaded(context, 66, 48, false);
+			context.assertTrue(across, "never got round it: " + where);
+			context.complete();
+		});
+	}
+
+	private static void holdLoaded(TestContext context, int x, int z, boolean loaded) {
+		ChunkPos from = new ChunkPos(context.getAbsolutePos(new BlockPos(-1, 2, -1)));
+		ChunkPos to = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+		ChunkPos.stream(from, to).forEach(chunk -> context.getWorld().setChunkForced(chunk.x, chunk.z, loaded));
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_base_evidence", required = true)
 	public void aBaseIsOnlyFoundByLookingAtIt(TestContext context) {
 		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 1);

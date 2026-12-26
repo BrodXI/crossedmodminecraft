@@ -161,7 +161,7 @@ final class CampLife {
 		camp.facing = facing;
 		camp.built = true;
 		// They have lived here for a while already.
-		camp.hauls = Math.max(camp.hauls, this.random().nextInt(3));
+		if (!this.engine.economy().enabled() || camp.supplies >= 1.0D) { camp.hauls = Math.max(camp.hauls, this.random().nextInt(3)); }
 		if (!camp.siege) {
 			owner.x = camp.x;
 			owner.z = camp.z;
@@ -859,7 +859,10 @@ final class CampLife {
 			for (BlockPos pos : BlockPos.iterateOutwards(BlockPos.ofFloored(errand.look), 1, 1, 1)) {
 				// A chest nobody has opened yet still has its own things coming.
 				if (this.world.getBlockEntity(pos) instanceof CampCrateBlockEntity crate && crate.getLootTable() == null) {
-					crate.store(new ItemStack(FINDS[this.random().nextInt(FINDS.length)], 1 + this.random().nextInt(3)));
+					ItemStack find = new ItemStack(FINDS[this.random().nextInt(FINDS.length)], 1 + this.random().nextInt(3));
+					boolean edible = find.contains(net.minecraft.component.DataComponentTypes.FOOD);
+					// What a player can take out of a crate is no longer there for those who live here.
+					if (this.engine.economy().stash(camp, edible ? find.getCount() * 0.4D : 0.0D, edible ? 0.0D : find.getCount() * 0.25D)) { crate.store(find); }
 					break;
 				}
 			}

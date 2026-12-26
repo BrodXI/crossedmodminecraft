@@ -517,6 +517,8 @@ public final class CampLifeGameTests implements FabricGameTest {
 				if (enough || outside.size() >= 3 && gone.stream().allMatch(body -> body.getX() - site.middle.getX() > 28.0D)) {
 					stage[0] = 1;
 					CrossedNomad.LOGGER.info("[Camp] tick {}: the party is out and does {}", tick, outside);
+					// Called home early, with what lies about where they are.
+					site.director.engine().economy().collect(party[0], site.crew, site.camp);
 					party[0].assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
 				}
 			}

@@ -14,6 +14,9 @@ public final class CrossedNomadConfig {
 	public Watching watching = new Watching();
 	public Camps camps = new Camps();
 	public Heat heat = new Heat();
+	public Economy economy = new Economy();
+	public Progression progression = new Progression();
+	public RaidDestruction raidDestruction = new RaidDestruction();
 	public Debug debug = new Debug();
 
 	public static CrossedNomadConfig createDefault() {
@@ -77,6 +80,10 @@ public final class CrossedNomadConfig {
 			this.debug = new Debug();
 		}
 
+		if (this.economy == null) { this.economy = new Economy(); }
+		if (this.progression == null) { this.progression = new Progression(); }
+		if (this.raidDestruction == null) { this.raidDestruction = new RaidDestruction(); }
+
 		this.spawning.validate();
 		this.population.validate();
 		this.villages.validate();
@@ -90,6 +97,9 @@ public final class CrossedNomadConfig {
 		this.watching.validate();
 		this.camps.validate();
 		this.heat.validate();
+		this.economy.validate();
+		this.progression.validate();
+		this.raidDestruction.validate();
 		this.targeting.normalizePriorities();
 	}
 
@@ -438,9 +448,148 @@ public final class CrossedNomadConfig {
 		public boolean rangedCrossedEnabled = true;
 		public boolean rangedAmmoLimitEnabled = true;
 		public boolean leaderRangedSupportEnabled = false;
+		/**
+		 * Crews are not placed in the world but founded by a seasoned Hunter and the band behind them. Off: they are seeded as
+		 * before, by {@code population.crewWeight} and {@code villages.headquartersChance}.
+		 */
+		public boolean rareCrewsEnabled = true;
+		/** How many are founded in 100 days, on average, in the whole world, while there is a band fit to do it. */
+		public double crewsPer100Days = 3.5D;
+		/** Never more than this many new ones in any 100 days, and never more than this many at once. */
+		public int maxNewCrewsPer100Days = 4;
+		public int maxActiveCrews = 3;
+		/** No crew is founded before this day. */
+		public double firstCrewDay = 12.0D;
+		public int maxCrewSize = 18;
+		/** Seasoned Hunters of a crew are taken into its inner circle one by one, up to this many. */
+		public int maxNamedMembers = 6;
+		/** A crew takes in strangers at most this often. */
+		public double recruitIntervalDays = 2.0D;
+		/** How long a crew keeps an old trail, and how often it searches in vain before giving it up. */
+		public double leadMemoryDays = 30.0D;
+		public int searchesPerLead = 3;
+		/** Days a crew whose attack was beaten off leaves the survivors alone at the least; twice that if half of them died. */
+		public double crewRegroupDays = 8.0D;
 
 		private void validate() {
 			this.bruteLeaderChance = clampDouble(this.bruteLeaderChance, 0.25D, 0.0D, 1.0D);
+			this.crewsPer100Days = clampDouble(this.crewsPer100Days, 3.5D, 0.0D, 100.0D);
+			this.maxNewCrewsPer100Days = clampInt(this.maxNewCrewsPer100Days, 4, 0, 100);
+			this.maxActiveCrews = clampInt(this.maxActiveCrews, 3, 0, 50);
+			this.firstCrewDay = clampDouble(this.firstCrewDay, 12.0D, 0.0D, 1000.0D);
+			this.maxCrewSize = clampInt(this.maxCrewSize, 18, 5, 50);
+			this.maxNamedMembers = clampInt(this.maxNamedMembers, 6, 1, 20);
+			this.recruitIntervalDays = clampDouble(this.recruitIntervalDays, 2.0D, 0.0D, 100.0D);
+			this.leadMemoryDays = clampDouble(this.leadMemoryDays, 30.0D, 1.0D, 365.0D);
+			this.searchesPerLead = clampInt(this.searchesPerLead, 3, 1, 20);
+			this.crewRegroupDays = clampDouble(this.crewRegroupDays, 8.0D, 0.0D, 1000.0D);
+		}
+	}
+
+	/** What a band eats and needs, where it comes from, and what happens when there is none. One unit of food feeds one Hunter for a day. */
+	public static final class Economy {
+		public boolean economyEnabled = true;
+		public double foodPerMemberPerDay = 1.0D;
+		/** Food and useful things an ordinary 128x128 patch of land holds, and how much of it comes back per day. */
+		public double landFood = 18.0D;
+		public double landFoodRegrowthPerDay = 1.8D;
+		public double landSupplies = 10.0D;
+		public double landSuppliesRegrowthPerDay = 0.5D;
+		/** What one Crossed without a camp finds in a day of living off the land. */
+		public double gatherPerMemberPerDay = 2.0D;
+		/** Days of food they can carry, and days of food a camp can store for those who live there. */
+		public double carryDays = 4.0D;
+		public double campStoreDays = 14.0D;
+		/** What one scavenger can bring home. */
+		public double partyLoad = 5.0D;
+		/** Supplies a camp uses up per day, and for everybody who lives there. */
+		public double campUpkeepPerDay = 0.30D;
+		public double campUpkeepPerMember = 0.05D;
+		/** Days without food before they begin to die, and the chance per day that one does. */
+		public double starvationDays = 5.0D;
+		public double starvationChancePerDay = 0.35D;
+		/** How much hunger can add to a leader's resolve to attack a base they already know. It never tells them of one. */
+		public double hungerRaidResolve = 0.08D;
+
+		private void validate() {
+			this.foodPerMemberPerDay = clampDouble(this.foodPerMemberPerDay, 1.0D, 0.0D, 20.0D);
+			this.landFood = clampDouble(this.landFood, 18.0D, 0.0D, 10000.0D);
+			this.landFoodRegrowthPerDay = clampDouble(this.landFoodRegrowthPerDay, 1.8D, 0.0D, 10000.0D);
+			this.landSupplies = clampDouble(this.landSupplies, 10.0D, 0.0D, 10000.0D);
+			this.landSuppliesRegrowthPerDay = clampDouble(this.landSuppliesRegrowthPerDay, 0.5D, 0.0D, 10000.0D);
+			this.gatherPerMemberPerDay = clampDouble(this.gatherPerMemberPerDay, 2.0D, 0.0D, 100.0D);
+			this.carryDays = clampDouble(this.carryDays, 4.0D, 0.5D, 100.0D);
+			this.campStoreDays = clampDouble(this.campStoreDays, 14.0D, 1.0D, 365.0D);
+			this.partyLoad = clampDouble(this.partyLoad, 5.0D, 0.5D, 100.0D);
+			this.campUpkeepPerDay = clampDouble(this.campUpkeepPerDay, 0.30D, 0.0D, 100.0D);
+			this.campUpkeepPerMember = clampDouble(this.campUpkeepPerMember, 0.05D, 0.0D, 100.0D);
+			this.starvationDays = clampDouble(this.starvationDays, 5.0D, 0.5D, 100.0D);
+			this.starvationChancePerDay = clampDouble(this.starvationChancePerDay, 0.35D, 0.0D, 1.0D);
+			this.hungerRaidResolve = clampDouble(this.hungerRaidResolve, 0.08D, 0.0D, 1.0D);
+		}
+	}
+
+	/** How the population changes as the world grows older. Everything between the first days and maturity is gradual. */
+	public static final class Progression {
+		public boolean progressionEnabled = true;
+		/** Until this day nearly everybody out there is an ordinary Scattered. */
+		public double earlyDays = 10.0D;
+		/** From this day on the world is as dangerous as it gets. */
+		public double matureDays = 80.0D;
+		/** Added to the age of the world, for those who want to start later or have more time. */
+		public double worldAgeOffsetDays = 0.0D;
+		/** Those who live long enough harden: Scattered become Pack, Pack become Hunters. Nobody is added. */
+		public boolean hardeningEnabled = true;
+		/** Fed days it takes at least. */
+		public double daysToPack = 6.0D;
+		public double daysToHunter = 22.0D;
+		/** Shares of a mature population beyond which nobody else hardens. The rest stays Scattered. */
+		public double maturePackShare = 0.42D;
+		public double matureHunterShare = 0.035D;
+
+		private void validate() {
+			this.earlyDays = clampDouble(this.earlyDays, 10.0D, 0.0D, 1000.0D);
+			this.matureDays = Math.max(this.earlyDays + 1.0D, clampDouble(this.matureDays, 80.0D, 1.0D, 10000.0D));
+			this.worldAgeOffsetDays = clampDouble(this.worldAgeOffsetDays, 0.0D, -10000.0D, 10000.0D);
+			this.daysToPack = clampDouble(this.daysToPack, 6.0D, 0.0D, 1000.0D);
+			this.daysToHunter = clampDouble(this.daysToHunter, 22.0D, 0.0D, 1000.0D);
+			this.maturePackShare = clampDouble(this.maturePackShare, 0.42D, 0.0D, 0.7D);
+			this.matureHunterShare = clampDouble(this.matureHunterShare, 0.035D, 0.0D, 0.25D);
+		}
+	}
+
+	/** What raiders do to the place they attack. Needs {@code raids.raidBlockDamageEnabled} and the mobGriefing game rule. */
+	public static final class RaidDestruction {
+		public boolean destructionEnabled = true;
+		/** Whether bands that attack a village do it there too. */
+		public boolean villagesEnabled = true;
+		/** Blocks a raid may destroy altogether: a base amount, more for every raider, never more than the maximum. */
+		public int baseBlocks = 12;
+		public double blocksPerRaider = 2.5D;
+		public int maxBlocks = 56;
+		/** The place under attack. Nothing outside is wrecked or burned; on the way there everybody is bound by the usual rules for breaking through. */
+		public int boundaryRadius = 24;
+		/** Share of the raiders that wreck things at the same time. The others go on hunting. */
+		public double wreckerShare = 0.6D;
+		public boolean arsonEnabled = true;
+		/** Chance that a raid of average temper brings fire at all. */
+		public double arsonChance = 0.30D;
+		/** Fires a raid may light, and blocks they may burn down altogether. */
+		public int maxFires = 5;
+		public int maxBurnedBlocks = 12;
+		/** Chance that a fire, each time it eats something, moves on to one neighbouring block. */
+		public double fireSpreadChance = 0.35D;
+
+		private void validate() {
+			this.baseBlocks = clampInt(this.baseBlocks, 12, 0, 500);
+			this.blocksPerRaider = clampDouble(this.blocksPerRaider, 2.5D, 0.0D, 50.0D);
+			this.maxBlocks = clampInt(this.maxBlocks, 56, 0, 1000);
+			this.boundaryRadius = clampInt(this.boundaryRadius, 24, 6, 48);
+			this.wreckerShare = clampDouble(this.wreckerShare, 0.6D, 0.0D, 1.0D);
+			this.arsonChance = clampDouble(this.arsonChance, 0.30D, 0.0D, 1.0D);
+			this.maxFires = clampInt(this.maxFires, 5, 0, 64);
+			this.maxBurnedBlocks = clampInt(this.maxBurnedBlocks, 12, 0, 256);
+			this.fireSpreadChance = clampDouble(this.fireSpreadChance, 0.35D, 0.0D, 1.0D);
 		}
 	}
 

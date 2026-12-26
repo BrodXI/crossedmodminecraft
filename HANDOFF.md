@@ -1,5 +1,30 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-26 - RAID DAMAGE, FOOD, WORLD AGE, NAMED CREWS, NOT INSTALLED
+
+Four systems on the existing population records. Rules, settings, measurements, pictures: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
+
+- **Raids** wreck fences, doors, windows and crops within one shared, saved budget and boundary, and may set fires that burn nothing else.
+- **Groups eat.** What they eat was carried home from land that runs out. Shortage makes them forage, move, split and starve.
+- **New worlds start mild.** Until day 10 almost only Scattered; the usual mix by day 80. Worlds from before are old ones.
+- **Named crews are founded, not placed:** 1.6 per 100 simulated days, never more than 4.
+- **Review:** an independent review found 12 faults, all fixed. The largest: a resumed raid could break without limit.
+- **Switches off** equals the version before, number for number (simulation, six habits, 3 seeds, 60 days).
+- **Tests:** JUnit 799/799 and the four raid GameTests on the final code. All GameTests green on GitHub for `a45010d` (run 51864710498).
+- **Dot, RTX 3070 (`survival-1`, BLOCKED, no failure):** house raid, fire and restart in the middle of a raid worked. A village attack passed in `survival-2`; 100% arson was not reached. Found: spreading fire was counted as lit; now counted apart, same total limit.
+- **Changed test setup:** in `CampLifeGameTests` the scripted party now really collects before walking home. What it checks is unchanged.
+- **Real Minecraft (Xvfb, software rendering, dedicated server):** a raid with fire, a party leaving and one returning, a founded crew before and after a restart, one world from day 0 to 106.
+- **Not checked:** several players, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
+- **Raids that never arrived, fixed:** bands on their way chased every animal until the raid was called off (found by Dot in `survival-2`). Older than these systems. Five of five raids arrived afterwards in a real server.
+- **Raids stopped by water and ravines, fixed:** they were put back on the bank they came from, saw only 20 blocks ahead, and dropped their way at 64 blocks. 23 of 24 raids on natural land arrive, 17 of 24 before. RED-GREEN GameTests for a river and a ravine. JUnit 808/808 on `6d6de89`.
+- **Known limit:** over rough land a raid can take minutes; one of 24 did not arrive within 200 seconds.
+- **Dot, `survival-4`, on `dfdccbf`:** arrival and average cost PASS (4/4), coming and going in view at a wide lake not cleared. It lost members down a stepped chasm; fixed since, reproduced and tested here. JUnit 810/810, full GameTests green on `b6d0912` (run 51918861063).
+- **Coming and going at the wide lake, checked headless:** seed 20261, player at -41, 198 looking across the lake, three raids: 67 bodies came or went, none within 128 blocks in view (nearest 129), nobody died, all arrived. Dot, `survival-4b`, on `1cd9540`, real client: PASS, 9 changes, none within 128 blocks, nobody lost, arrived in 60 seconds. That was a band of five; a crowded one was seen headless only.
+- **Open:** single ticks of about 100 ms while a band travels, mostly the older terrain planner.
+- **Random test, older than this:** `theOthersGoOnWithoutWhoeverIsTrapped` fails now and then (1 of 7 on `c46a62f`, 0 of 10 locally and once on GitHub on `6d6de89`). Cause not looked into. `whoeverSatByTheFireStillSitsThereAfterwards` failed once in 10. `everybodyWalksOutOfEveryCornerThemselves` failed once on GitHub on `8140483` (run 51912094660), as it had on `f38c71d` before passing there. The full GitHub run of the same code on `5c2f43a` (run 51913493948) is green; the two before it each had one of these camp tests red.
+- **Dot, `survival-3`, PASS:** four of four raids arrived, fires at 100% arson stayed within the limits and went out.
+- **Install:** not installed. JAR SHA-256 `552928da37c8815c6ac1040f94d71858b896d5984584887362055ccd918ec0d8`, built in the cloud.
+
 ## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
 
 Pull request 3 (jointed people and `CrossedMotion`) is merged into the camp branch as `63e9ccf`. No conflicts, nothing changed by hand.

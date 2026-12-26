@@ -52,6 +52,16 @@ public final class PopulationGroup {
 	UUID weighed;
 	/** For a scout who has been to a watched base: null until then, and whether somebody lives there. */
 	Boolean foundOccupied;
+	/** What they carry with them. Negative: from before anybody kept count. */
+	double food = -1.0D;
+	double supplies;
+	/** Days they have gone without, 0 while they eat. */
+	double hunger;
+	/** For a party: patches of land already picked clean on this outing, and how often it has moved on. */
+	Long barren;
+	int stops;
+	/** The Named crew all of them ride with, wherever each part of it happens to be. See {@link NamedCrew}. */
+	UUID crewId;
 
 	public PopulationGroup(UUID id, double x, double z, long now) {
 		this.id = id;
@@ -83,6 +93,10 @@ public final class PopulationGroup {
 	public int markStage() { return this.markStage; }
 	public UUID parent() { return this.parent; }
 	public boolean foraging() { return this.foraging; }
+	public double food() { return Math.max(0.0D, this.food); }
+	public double supplies() { return this.supplies; }
+	public double hunger() { return this.hunger; }
+	public UUID crewId() { return this.crewId; }
 	public UUID subjectDiscovery() { return this.subjectDiscovery; }
 
 	public PopulationMember leader() {
@@ -144,7 +158,7 @@ public final class PopulationGroup {
 	}
 
 	/** Whose marks these are. Only a named crew has a name to sign with, everybody has habits. */
-	UUID signature() { return this.id; }
+	UUID signature() { return this.crewId != null && this.parent == null ? this.crewId : this.id; }
 
 	/** A stable temperament in 0..1, so different leaders really do decide differently. */
 	double aggression() {
@@ -180,9 +194,9 @@ public final class PopulationGroup {
 		newcomer.setSquad(squad);
 	}
 
-	/** Stable crew identity of a squad; the Named squad shares the group's own id and therefore its name. */
+	/** Stable crew identity of a squad; the Named squad shares the crew's own id and therefore its name. */
 	public UUID squadId(CrossedArchetype tier, int squad) {
-		if (tier == highestTier() && squad == 0) { return this.id; }
+		if (tier == highestTier() && squad == 0) { return signature(); }
 		long salt = (tier.ordinal() + 1L) * 0x9E3779B97F4A7C15L + squad * 0xC2B2AE3D27D4EB4FL;
 		return new UUID(this.id.getMostSignificantBits() ^ salt, this.id.getLeastSignificantBits() ^ Long.rotateLeft(salt, 31));
 	}
@@ -219,6 +233,12 @@ public final class PopulationGroup {
 		if (this.watch != null) { nbt.put("Watch", this.watch.writeNbt()); }
 		putUuid(nbt, "Weighed", this.weighed);
 		if (this.foundOccupied != null) { nbt.putBoolean("FoundOccupied", this.foundOccupied); }
+		nbt.putDouble("Food", this.food);
+		nbt.putDouble("Supplies", this.supplies);
+		nbt.putDouble("Hunger", this.hunger);
+		if (this.barren != null) { nbt.putLong("Barren", this.barren); }
+		nbt.putByte("Stops", (byte) this.stops);
+		putUuid(nbt, "CrewId", this.crewId);
 		NbtList list = new NbtList();
 		for (PopulationMember member : this.members) { list.add(member.writeNbt()); }
 		nbt.put("Members", list);
@@ -254,6 +274,12 @@ public final class PopulationGroup {
 		if (nbt.contains("Watch")) { group.watch = PopulationWatch.fromNbt(nbt.getCompound("Watch")); }
 		group.weighed = getUuid(nbt, "Weighed");
 		if (nbt.contains("FoundOccupied")) { group.foundOccupied = nbt.getBoolean("FoundOccupied"); }
+		if (nbt.contains("Food")) { group.food = nbt.getDouble("Food"); }
+		group.supplies = nbt.getDouble("Supplies");
+		group.hunger = nbt.getDouble("Hunger");
+		if (nbt.contains("Barren")) { group.barren = nbt.getLong("Barren"); }
+		group.stops = nbt.getByte("Stops");
+		group.crewId = getUuid(nbt, "CrewId");
 		NbtList list = nbt.getList("Members", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < list.size(); i++) {
 			PopulationMember member = PopulationMember.fromNbt(list.getCompound(i));
