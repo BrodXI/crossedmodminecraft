@@ -1,9 +1,5 @@
 package com.branrod.crossednomad.client;
 
-import java.util.Locale;
-
-import com.branrod.crossednomad.pressure.PressureSettings;
-
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.font.TextRenderer;
@@ -37,39 +33,6 @@ public final class CrossedNomadHud {
 
 		if (ClientDebugData.isEnabled()) {
 			renderDebug(drawContext, client.textRenderer);
-			return;
-		}
-
-		if (!PressureSettings.isHudEnabled()
-				|| !ClientPressureData.hasSynced()
-				|| (!PressureSettings.shouldShowTraceHud()
-				&& !PressureSettings.shouldShowHeatHud()
-				&& !PressureSettings.shouldShowDisturbanceHud())) {
-			return;
-		}
-
-		TextRenderer textRenderer = client.textRenderer;
-		int x = Math.max(0, PressureSettings.getHudX());
-		int configuredY = PressureSettings.getHudY();
-		int y = configuredY < 0
-				? Math.max(8, drawContext.getScaledWindowHeight() + configuredY)
-				: Math.max(0, configuredY);
-
-		if (PressureSettings.shouldShowTraceHud()) {
-			String traceLine = "Trace: " + format(ClientPressureData.getTrace()) + " - " + ClientPressureData.getTraceLevel();
-			drawContext.drawTextWithShadow(textRenderer, traceLine, x, y, colorForTrace(ClientPressureData.getTraceLevel()));
-			y += 10;
-		}
-
-		if (PressureSettings.shouldShowHeatHud()) {
-			String heatLine = "Heat: " + format(ClientPressureData.getHeat()) + " - " + ClientPressureData.getHeatLevel();
-			drawContext.drawTextWithShadow(textRenderer, heatLine, x, y, colorForHeat(ClientPressureData.getHeatLevel()));
-			y += 10;
-		}
-
-		if (PressureSettings.shouldShowDisturbanceHud()) {
-			String disturbanceLine = "Disturbance: " + format(ClientPressureData.getDisturbance()) + " - " + ClientPressureData.getDisturbanceLevel();
-			drawContext.drawTextWithShadow(textRenderer, disturbanceLine, x, y, colorForDisturbance(ClientPressureData.getDisturbanceLevel()));
 		}
 	}
 
@@ -134,36 +97,5 @@ public final class CrossedNomadHud {
 		}
 
 		return value.length() <= 84 ? value : value.substring(0, 81) + "...";
-	}
-
-	private static String format(double value) {
-		return String.format(Locale.ROOT, "%.0f", value);
-	}
-
-	private static int colorForTrace(String level) {
-		return switch (level) {
-			case "Noticeable" -> NOTICE_COLOR;
-			case "Risky" -> RISKY_COLOR;
-			case "Very High" -> DANGER_COLOR;
-			default -> LOW_COLOR;
-		};
-	}
-
-	private static int colorForHeat(String level) {
-		return switch (level) {
-			case "Noticed" -> NOTICE_COLOR;
-			case "Watched" -> RISKY_COLOR;
-			case "Hunted", "Marked" -> DANGER_COLOR;
-			default -> LOW_COLOR;
-		};
-	}
-
-	private static int colorForDisturbance(String level) {
-		return switch (level) {
-			case "Stirred" -> NOTICE_COLOR;
-			case "Loud" -> RISKY_COLOR;
-			case "Chaotic", "Frenzied" -> DANGER_COLOR;
-			default -> LOW_COLOR;
-		};
 	}
 }

@@ -2,10 +2,15 @@ package com.branrod.crossednomad.entity;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
+import com.branrod.crossednomad.camp.CampActivity;
+import com.branrod.crossednomad.camp.CampPosture;
+import com.branrod.crossednomad.camp.CampRole;
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.cohesion.CohesionState;
 import com.branrod.crossednomad.cohesion.CrewCohesionData;
@@ -19,6 +24,7 @@ import com.branrod.crossednomad.entity.ai.CrossedPlayerTargetGoal;
 import com.branrod.crossednomad.entity.ai.CrossedRangedAttackGoal;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
@@ -76,6 +82,9 @@ import net.minecraft.world.ServerWorldAccess;
 import net.minecraft.world.World;
 
 import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
+import com.branrod.crossednomad.entity.ai.CrossedSwimMotion;
+import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.util.math.MathHelper;
 
 		public abstract class Crossed extends HostileEntity implements RangedAttackMob {
 			private static final String TERRAIN_DEBUG_COMMAND_TAG = "crossed_nomad.terrain_debug";
@@ -89,6 +98,9 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	private static final double GOLEM_RETALIATION_RADIUS = 18.0D;
 	private static final double GOLEM_RETALIATION_RADIUS_SQUARED = GOLEM_RETALIATION_RADIUS * GOLEM_RETALIATION_RADIUS;
 	private static final double LOST_TARGET_FORGET_DISTANCE_MULTIPLIER = 2.0D;
+	/** How long somebody stands still, without a way to a player they do not see, before that pursuit is over. */
+	private static final int PURSUIT_PATIENCE_TICKS = 1200;
+	private static final double PURSUIT_STAND_RADIUS = 3.0D;
 	private static final int LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS = 40;
 	private static final int PRIORITY_TARGET_RECHECK_TICKS = 10;
 	private static final int PRIORITY_PLAYER_PATH_RECHECK_TICKS = 40;
@@ -103,6 +115,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	private static final double HUNTING_TRAVEL_PLAYER_NOTICE_RANGE = 18.0D;
 	private static final double HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE = 24.0D;
 	private static final double SNEAKING_NOTICE_MULTIPLIER = 0.55D;
+	private static final double WITHDRAWAL_FIGHT_DISTANCE_SQUARED = 4.0D * 4.0D;
 	private static final int TERRAIN_CLAIM_WAIT_ALLOWANCE_TICKS = 400;
 	private static final int TERRAIN_OBJECTIVE_TRANSITION_ALLOWANCE_TICKS = 40;
 	private static final int TERRAIN_MAX_BREAK_ACTION_ALLOWANCE_TICKS = 4200;
@@ -123,6 +136,10 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	private long huntingPartyInvestigationCopiedExpiryCap = -1L;
 	private boolean huntingPartyInvestigationReached;
 	private boolean huntLeaderStatsApplied;
+	private long nextStrikeAt = Long.MIN_VALUE / 2L;
+	private static final int PREY_PATIENCE_TICKS = 400;
+	private static final int PREY_FORGONE_TICKS = 6000;
+	private static final int STRIKE_APPROACH_TICKS = 6;
 	private UUID rememberedPlayerTargetUuid;
 	private long rememberedPlayerTargetRevision;
 	private BlockPos lastKnownTargetPos;
@@ -144,6 +161,30 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	private UUID priorityCivilianTargetUuid;
 	private BlockPos priorityCivilianTargetPos;
 	private long priorityCivilianTargetUntil = -1L;
+	/** Which copy of its population record this body is, or -1 for a Crossed nobody keeps a record of. */
+	private int populationGeneration = -1;
+	/** Activity and posture in one, so that a client never sees one without the other. */
+	private static final net.minecraft.entity.data.TrackedData<Integer> CAMP_POSE = net.minecraft.entity.data.DataTracker.registerData(
+			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.INTEGER);
+	/** Shown only: lets clients draw back an arm before the blow that is about to come. */
+	private static final net.minecraft.entity.data.TrackedData<Boolean> WINDING_UP = net.minecraft.entity.data.DataTracker.registerData(
+			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.BOOLEAN);
+	private final CampRole campRole = new CampRole(this);
+	private BlockPos roamDestination;
+	private UUID pursuedPlayerUuid;
+	private Vec3d pursuitStand;
+	private int pursuitStandSince;
+	private double roamArrival = ROAM_ARRIVAL;
+	private double roamSpeed = 1.0D;
+	private boolean withdrawing;
+	private boolean marching;
+	private boolean settled;
+	private UUID prey;
+	private double preyClosest;
+	private float preyHealth;
+	private int preySince;
+	/** Animals out of reach, and until when they are left alone. */
+	private final Map<UUID, Integer> forgonePrey = new HashMap<>();
 	private UUID crewId;
 	private UUID crewLeaderUuid;
 	private CrewRole crewRole = CrewRole.NORMAL;
@@ -185,13 +226,18 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	public long getTraversalTargetRevision() { return this.traversalTargetRevision; }
 	public long getVillageWarningInvestigationRevision() { return this.villageWarningInvestigationRevision; }
 	private CrossedTraversalGoal traversalGoal;
+	private static final double ROAM_ARRIVAL = 6.25D;
+	private static final float WATER_PENALTY = 4.0F;
+	private static final float WATER_BORDER_PENALTY = 6.0F;
+	/** Fluid depth at the feet up to which a swimmer against a wall is climbing out rather than over a ledge. */
+	private static final double BANK_DEPTH = 1.5D;
+	private boolean swimsFreely;
 
 		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
 			super(entityType, world);
-		// All other archetypes keep the original vanilla controller and allocations.
-		if (getArchetype() == CrossedArchetype.NAMED_CREW) {
-			this.moveControl = new CrossedGroundMoveControl(this);
-		}
+		// Every archetype can run a certified straight chase; without one, all but Named fall through
+		// to the unchanged vanilla controller.
+		this.moveControl = new CrossedGroundMoveControl(this);
 		this.coordinateObjectiveDimension = world.getRegistryKey().getValue().toString();
 		this.experiencePoints = experiencePoints;
 	}
@@ -219,11 +265,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		this.goalSelector.add(1, new SwimGoal(this) {
 			@Override
 			public boolean canStart() {
-				// Only suppress the random surface jump while the Named's scheduled
-				// traversal has a fresh, certified depth pursuit. Normal escape,
-				// lava and every other archetype keep vanilla buoyancy.
-				return !(getMoveControl() instanceof CrossedGroundMoveControl control
-						&& control.isSwimPursuitActive()) && super.canStart();
+				// Its random upward kicks are what make a swimming chase bob; steering keeps its own depth.
+				return !Crossed.this.isSwimPursuing() && super.canStart();
 			}
 		});
 		this.goalSelector.add(2, new CrossedOpenDoorGoal(this));
@@ -231,12 +274,29 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		this.goalSelector.add(3, this.traversalGoal);
 		this.goalSelector.add(4, new CrossedRangedAttackGoal(this));
 		this.goalSelector.add(4, new CrossedTraversalMeleeGoal(this));
-		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()));
-		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
-		this.goalSelector.add(10, new LookAroundGoal(this));
+		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()) {
+			// Somebody in hiding does not go for a stroll.
+			@Override
+			public boolean canStart() { return !isSneaking() && !campRole.resident() && super.canStart(); }
+
+			@Override
+			public boolean shouldContinue() { return !isSneaking() && !campRole.resident() && super.shouldContinue(); }
+		});
+		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F) {
+			@Override
+			public boolean canStart() { return !busyInCamp() && super.canStart(); }
+		});
+		this.goalSelector.add(10, new LookAroundGoal(this) {
+			@Override
+			public boolean canStart() { return !busyInCamp() && super.canStart(); }
+
+			@Override
+			public boolean shouldContinue() { return !busyInCamp() && super.shouldContinue(); }
+		});
 
 		this.targetSelector.add(playerPriority, new CrossedPlayerTargetGoal(this, getPlayerTargetChance()));
-		this.targetSelector.add(playerPriority + 1, new RevengeGoal(this));
+		// A stray arrow from one of their own is no reason to kill him. It only hurts.
+		this.targetSelector.add(playerPriority + 1, new RevengeGoal(this, Crossed.class));
 		this.targetSelector.add(villagerPriority, new RememberingTargetGoal<>(
 				this,
 				VillagerEntity.class,
@@ -277,6 +337,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			tickAssignedHuntingPlayer();
 			tickPlayerTargetMemory();
 			tickPriorityTargeting();
+			tickPrey();
 				tickThreatAudio();
 			tickTerrainDebugLogging();
 		}
@@ -396,6 +457,15 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	/** Archetypes opt in explicitly; Pack/Scattered inherit their ordinary pursuit speed. */
 	protected double getOpenGroundSprintPursuitSpeed() {
 		return getTraversalPursuitSpeed();
+	}
+
+	/**
+	 * Pace for a straight run whose whole ground has been swept. The sweep replaces the level-ground
+	 * edge check, so the existing sprint tier also holds on slopes and survivable steps.
+	 */
+	public double getCertifiedCorridorPursuitSpeed(PlayerEntity player) {
+		double ordinary = getTraversalPursuitSpeed();
+		return player.isSprinting() ? Math.max(ordinary, getOpenGroundSprintPursuitSpeed()) : ordinary;
 	}
 
 	private boolean canUseOpenGroundSprintPace(LivingEntity target) {
@@ -670,6 +740,76 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		return isTerrainAccessActive();
 	}
 
+	/**
+	 * Vanilla scales off-ground input by a mob's small forward input, so every ledge or hop bleeds a
+	 * running mob to a crawl. A steered chase holds its running pace instead, as a player's input does.
+	 */
+	@Override
+	protected float getOffGroundSpeed() {
+		return this.getMoveControl() instanceof CrossedGroundMoveControl control && control.getSteeredAirSpeed() > 0.0F
+				? control.getSteeredAirSpeed() : super.getOffGroundSpeed();
+	}
+
+	/** Hunter tier and above chase through water; the lower tiers keep vanilla's paddling. */
+	public boolean isStrongSwimmer() {
+		return this.getArchetype() == CrossedArchetype.HUNTER || this.getArchetype() == CrossedArchetype.NAMED_CREW;
+	}
+
+	public boolean isSwimPursuing() { return this.traversalGoal != null && this.traversalGoal.isSwimPursuing(); }
+
+	/** Route costs that match how fast this body swims; used only while chasing a player. */
+	public void setSwimsFreely(boolean chasing) {
+		boolean free = chasing && isStrongSwimmer();
+		if (free == this.swimsFreely) { return; }
+		this.swimsFreely = free;
+		this.setPathfindingPenalty(PathNodeType.WATER, free ? 0.4F : WATER_PENALTY);
+		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, free ? 0.4F : WATER_BORDER_PENALTY);
+	}
+
+	/** Like Drowned, a swimming chase replaces buoyancy and drag with free motion; collision stays vanilla's. */
+	@Override
+	public void travel(Vec3d movementInput) {
+		Vec3d wanted = this.isLogicalSideForUpdatingMovement() && !this.getWorld().isClient() && this.isTouchingWater()
+				&& this.traversalGoal != null ? this.traversalGoal.getSwimVelocity() : null;
+		if (wanted == null) {
+			super.travel(movementInput);
+			return;
+		}
+		Vec3d velocity = CrossedSwimMotion.accelerate(this.getVelocity(), wanted);
+		this.setVelocity(velocity);
+		this.move(MovementType.SELF, velocity);
+		if (this.horizontalCollision && wanted.horizontalLengthSquared() > 0.0004D) {
+			Vec3d ahead = wanted.multiply(1.0D, 0.0D, 1.0D).normalize().multiply(0.3D);
+			if (this.getWorld().isBlockSpaceEmpty(this, this.getBoundingBox().offset(ahead.x, 1.05D, ahead.z))) {
+				// The same push vanilla gives any swimmer against a bank, gentler over a ledge below the surface.
+				boolean bank = this.getFluidHeight(FluidTags.WATER) < BANK_DEPTH;
+				Vec3d after = this.getVelocity();
+				this.setVelocity(after.x, Math.max(after.y, bank ? 0.3D : 0.14D), after.z);
+			}
+		}
+		float pitch = (float) -Math.toDegrees(Math.atan2(velocity.y, Math.max(0.05D, velocity.horizontalLength())));
+		this.setPitch(MathHelper.clamp(pitch, this.getPitch() - 8.0F, this.getPitch() + 8.0F));
+	}
+
+	@Override
+	public void updateSwimming() {
+		if (!isStrongSwimmer()) {
+			super.updateSwimming();
+		} else if (!this.getWorld().isClient()) {
+			// Level out once there is depth to swim in; ankle-deep water is waded through upright.
+			this.setSwimming(isSwimPursuing() && this.isTouchingWater()
+					&& this.getFluidHeight(FluidTags.WATER) > (this.isSwimming() ? 0.95D : 1.05D));
+		}
+	}
+
+	@Override
+	public boolean isInSwimmingPose() {
+		return isStrongSwimmer() ? this.isSwimming() : super.isInSwimmingPose();
+	}
+
+	@Override
+	public boolean isPushedByFluids() { return !(isStrongSwimmer() && this.isSwimming()) && super.isPushedByFluids(); }
+
 	/** Last physical fence for a grounded Named chasing a player beyond unsupported
 	 * terrain. Vanilla travel can contain sideways impulses from several crewmates
 	 * even after MoveControl has stopped its own outward command. A certified jump,
@@ -686,6 +826,10 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		}
 		super.move(movementType, movement);
 	}
+
+	/** Whoever sits or lies there stays where they are. Those who come past give way. */
+	@Override
+	public boolean isPushable() { return !(busyInCamp() && getCampPosture() != CampPosture.STAND) && super.isPushable(); }
 
 	@Override
 	public void pushAwayFrom(Entity entity) {
@@ -815,7 +959,54 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		BlockPos projected = BlockPos.ofFloored(
 				this.getX() + dx * probe, this.getY(), this.getZ() + dz * probe);
 		if (projected.getX() == current.getX() && projected.getZ() == current.getZ()) {
-			return false;
+			// A grounded body can still touch a neighboring block after its
+			// center is over air. A same-cell shove only needs a fresh check if
+			// the projection vacates a column the body currently straddles.
+			Box body = this.getBoundingBox();
+			double sx = dx * probe;
+			double sz = dz * probe;
+			int x = current.getX();
+			int z = current.getZ();
+			if (!(body.minX < x && body.minX + sx >= x
+					|| body.maxX > x + 1 && body.maxX + sx <= x + 1
+					|| body.minZ < z && body.minZ + sz >= z
+					|| body.maxZ > z + 1 && body.maxZ + sz <= z + 1)) {
+				return false;
+			}
+			// The stepping block can be stale after a live edit. Probe the actual
+			// feet plane (including half slabs), not the integer cell below it.
+			BlockPos under = BlockPos.ofFloored(this.getX(), body.minY - 1.0E-6D, this.getZ());
+			if (!world.isChunkLoaded(new ChunkPos(under).toLong())) {
+				return true;
+			}
+			BlockState center = world.getBlockState(under);
+			if (CrossedTerrainGeometry.isHazardous(center)) {
+				return true;
+			}
+			if (Math.abs(body.minY - (under.getY() + 1.0D)) < 1.0E-6D && center.isFullCube(world, under)) {
+				return false;
+			}
+			// A far bank can touch the projected box across a gap even though
+			// the first real impulse would drop this body. Require a live contact
+			// shared by both footprints, not just contact at the far endpoint.
+			double minX = body.minX + Math.max(0.0D, sx);
+			double maxX = body.maxX + Math.min(0.0D, sx);
+			double minZ = body.minZ + Math.max(0.0D, sz);
+			double maxZ = body.maxZ + Math.min(0.0D, sz);
+			if (minX >= maxX || minZ >= maxZ) {
+				return true;
+			}
+			Box contact = new Box(minX, body.minY - 1.0E-6D, minZ, maxX, body.minY, maxZ);
+			// Include the block-collision iterator's one-cell padding. A Named
+			// footprint centered in this cell reaches at most one cell either side.
+			for (int cx = (x - 2) >> 4; cx <= (x + 2) >> 4; cx++) {
+				for (int cz = (z - 2) >> 4; cz <= (z + 2) >> 4; cz++) {
+					if (!world.isChunkLoaded(ChunkPos.toLong(cx, cz))) {
+						return true;
+					}
+				}
+			}
+			return !world.getBlockCollisions(this, contact).iterator().hasNext();
 		}
 		BlockPos projectedFloor = projected.down();
 		if (!world.isChunkLoaded(new ChunkPos(projectedFloor).toLong())) {
@@ -1106,6 +1297,172 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		}
 	}
 
+	/**
+	 * Puts an individual back into a crew it already belonged to, or moves it to another one, without the stats, healing
+	 * and equipment a first assignment gives.
+	 */
+	public void restoreCrewMembership(UUID crewId, UUID leaderUuid, CrewRole role) {
+		if (!java.util.Objects.equals(crewId, this.crewId) || !java.util.Objects.equals(leaderUuid, this.crewLeaderUuid)) { this.traversalEvidenceRevision++; }
+		this.crewId = crewId;
+		this.crewLeaderUuid = leaderUuid;
+		this.crewRole = role == null ? CrewRole.NORMAL : role;
+		onCrewMembershipRestored();
+	}
+
+	protected void onCrewMembershipRestored() {
+	}
+
+	public int getPopulationGeneration() {
+		return this.populationGeneration;
+	}
+
+	public void setPopulationGeneration(int generation) {
+		this.populationGeneration = generation;
+	}
+
+	@Override
+	protected void playStepSound(BlockPos pos, net.minecraft.block.BlockState state) {
+		if (!this.isSneaking()) { super.playStepSound(pos, state); }
+	}
+
+	@Override
+	protected void initDataTracker(net.minecraft.entity.data.DataTracker.Builder builder) {
+		super.initDataTracker(builder);
+		builder.add(CAMP_POSE, 0);
+		builder.add(WINDING_UP, false);
+	}
+
+	public boolean isWindingUp() { return this.dataTracker.get(WINDING_UP); }
+
+	public void setWindingUp(boolean windingUp) { this.dataTracker.set(WINDING_UP, windingUp); }
+
+	public CampRole getCampRole() { return this.campRole; }
+
+	public CampActivity getCampActivity() { return CampActivity.read(this.dataTracker.get(CAMP_POSE) & 255); }
+
+	public CampPosture getCampPosture() { return CampPosture.read(this.dataTracker.get(CAMP_POSE) >> 8); }
+
+	/** Settled down to something, with their own idea of what to look at. */
+	boolean busyInCamp() {
+		CampActivity activity = getCampActivity();
+		return activity != CampActivity.NONE && !activity.moves();
+	}
+
+	@Override
+	public void playAmbientSound() {
+		if (getCampActivity() != CampActivity.SLEEP) { super.playAmbientSound(); }
+	}
+
+	/** Only for {@link CampRole}. */
+	public void setCampPose(CampActivity activity, CampPosture posture) {
+		this.dataTracker.set(CAMP_POSE, activity.ordinal() | posture.ordinal() << 8);
+	}
+
+	@Override
+	protected void mobTick() {
+		super.mobTick();
+		this.campRole.tick();
+	}
+
+	/** Whoever sits, lies or leans keeps their body where it is and turns only their head. */
+	@Override
+	protected net.minecraft.entity.ai.control.BodyControl createBodyControl() {
+		return new net.minecraft.entity.ai.control.BodyControl(this) {
+			@Override
+			public void tick() {
+				CampActivity activity = Crossed.this.getCampActivity();
+				if (activity == CampActivity.NONE || activity.moves()) {
+					super.tick();
+					return;
+				}
+				Crossed.this.bodyYaw = Crossed.this.getYaw();
+				Crossed.this.headYaw = MathHelper.clampAngle(Crossed.this.headYaw, Crossed.this.bodyYaw, 75.0F);
+			}
+		};
+	}
+
+	/** Next waypoint of this individual's group, walked by the ordinary traversal goal when nothing else matters more. */
+	public void setRoamDestination(BlockPos destination, double speed) { setRoamDestination(destination, speed, ROAM_ARRIVAL); }
+
+	/** @param arrival squared distance at which they have got there */
+	public void setRoamDestination(BlockPos destination, double speed, double arrival) {
+		this.roamArrival = arrival;
+		this.roamDestination = destination == null ? null : destination.toImmutable();
+		this.roamSpeed = speed;
+	}
+
+	public BlockPos getRoamDestination() {
+		return this.roamDestination;
+	}
+
+	public double getRoamArrival() { return this.roamArrival; }
+
+	public double getRoamSpeed() {
+		return this.roamSpeed;
+	}
+
+	public boolean isWithdrawing() {
+		return this.withdrawing;
+	}
+
+	/**
+	 * On the way to a raid that has not begun yet. As in the raid itself, nobody stops for an animal, and villagers and
+	 * golems only matter up close. Whoever attacks them is still fought.
+	 */
+	public void setMarching(boolean marching) {
+		this.marching = marching;
+		LivingEntity prey = super.getTarget();
+		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
+	}
+
+	/**
+	 * Some animal on a ledge or across a gorge. Whoever has got no nearer to it for a while, and it has not been hurt either,
+	 * leaves it alone for some minutes. Players, villagers and golems are hunted as always.
+	 */
+	private void tickPrey() {
+		LivingEntity prey = super.getTarget();
+		if (!(prey instanceof PassiveEntity) || isPriorityCivilian(prey)) {
+			this.prey = null;
+			return;
+		}
+		double distance = Math.sqrt(this.squaredDistanceTo(prey));
+		boolean hurt = prey.getHealth() < this.preyHealth;
+		this.preyHealth = prey.getHealth();
+		if (!prey.getUuid().equals(this.prey) || hurt || distance < this.preyClosest - 1.0D) {
+			this.prey = prey.getUuid();
+			this.preyClosest = distance;
+			this.preySince = this.age;
+		} else if (this.age - this.preySince > PREY_PATIENCE_TICKS) {
+			this.forgonePrey.values().removeIf(until -> until <= this.age);
+			this.forgonePrey.put(this.prey, this.age + PREY_FORGONE_TICKS);
+			this.prey = null;
+			setTarget(null);
+		}
+	}
+
+	public boolean isSettled() { return this.settled; }
+
+	/** Has a camp to put up. Nobody leaves that for an animal; everybody else is met as always. */
+	public void setSettled(boolean settled) {
+		this.settled = settled;
+		LivingEntity prey = super.getTarget();
+		if (settled && prey instanceof PassiveEntity && !isPriorityCivilian(prey) && this.getAttacker() != prey) { super.setTarget(null); }
+	}
+
+	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
+	public void setWithdrawing(boolean withdrawing) {
+		if (withdrawing && !this.withdrawing) {
+			clearLastKnownTargetSearch();
+			this.rememberedPlayerTargetUuid = null;
+		}
+		this.withdrawing = withdrawing;
+		if (withdrawing && super.getTarget() != null && !canTrackLiveTarget(super.getTarget())) {
+			super.setTarget(null);
+			this.traversalTargetRevision++;
+			clearLastKnownTargetSearch();
+		}
+	}
+
 	public boolean isCrewLeader() {
 		return this.crewRole == CrewRole.LEADER && this.crewLeaderUuid != null && this.crewLeaderUuid.equals(this.getUuid());
 	}
@@ -1149,6 +1506,57 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	protected void onCrewRoleAssigned(CrewRole role) {
 	}
 
+	/** Takes over an existing crew: same markers and authority as a leader, no stats, healing or new weapons. */
+	protected void assumeCommand(UUID crewId) {
+		this.traversalEvidenceRevision++;
+		this.crewId = crewId;
+		this.crewLeaderUuid = this.getUuid();
+		this.crewRole = CrewRole.LEADER;
+		this.crossedRole = CrossedRole.HUNT_LEADER;
+		this.huntingPartyLeaderUuid = this.getUuid();
+		equipHuntLeaderMarker(this.getRandom());
+		onCrewRoleAssigned(this.crewRole);
+	}
+
+	public void noteStrike(long nextStrikeAt) {
+		this.nextStrikeAt = nextStrikeAt;
+	}
+
+	/** Has swung recently enough that repositioning costs no attack. */
+	public boolean isRecoveringFromStrike() {
+		return this.nextStrikeAt - this.getWorld().getTime() > STRIKE_APPROACH_TICKS;
+	}
+
+	/** Ticks between melee swings. */
+	public int getMeleeIntervalTicks() {
+		return 20;
+	}
+
+	/** True while a coordinated attacker should let a crewmate's hit run out before swinging. */
+	public boolean shouldHoldStrike(LivingEntity target) {
+		return false;
+	}
+
+	/** World bearing, in radians around the target, this member was told to close in from; NaN for none. */
+	public double getCrewApproachBearing(LivingEntity target) {
+		return Double.NaN;
+	}
+
+	/** True while this member was told to wait a few steps short of the target for its crewmates. */
+	public boolean isHoldingApproach(LivingEntity target) {
+		return false;
+	}
+
+	/** Longest jump chain this individual plans ahead, within the planner's own hard cap. */
+	public int getParkourPlanHops() {
+		return Integer.MAX_VALUE;
+	}
+
+	/** How long an unchanged failed jump plan is accepted before another look. */
+	public int getParkourReplanTicks() {
+		return 10;
+	}
+
 	public void makeConvertedVillagerCrossed() {
 		for (EquipmentSlot slot : EquipmentSlot.values()) {
 			this.equipStack(slot, ItemStack.EMPTY);
@@ -1177,6 +1585,9 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			}
 			return false;
 		}
+		if (this.withdrawing && !isCorneredBy(target) || RaidDestruction.leftToOthers(this, target)) {
+			return false;
+		}
 		if (this.traversalGoal != null && this.traversalGoal.isCertifiedConfinedBreachFor(target)) {
 			return true;
 		}
@@ -1184,6 +1595,12 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 					|| this.huntingPartyPlayerTargetUuid == null
 					|| !player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
 					|| canObserveAssignedPlayer(player);
+	}
+
+	/** Somebody leaving a fight only turns on whoever is right there and has just hit them. */
+	private boolean isCorneredBy(LivingEntity target) {
+		return this.squaredDistanceTo(target) <= WITHDRAWAL_FIGHT_DISTANCE_SQUARED
+				&& this.getAttacker() == target && this.age - this.getLastAttackedTime() < 60;
 	}
 
 	/** True when V2 admission already proved fresh LOS for this exact assigned player reference. */
@@ -1204,7 +1621,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			this.traversalTargetRevision++;
 			super.setTarget(null);
 			if (isValidLiveTarget(target)) {
-				startSearchFromRememberedPlayer();
+				if (!this.withdrawing) { startSearchFromRememberedPlayer(); }
 				this.rememberedPlayerTargetUuid = null;
 			}
 			if (target instanceof PlayerEntity player && (player.isCreative() || player.isSpectator())) {
@@ -1433,7 +1850,6 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		applyHuntLeaderStats(extremePressure);
 		equipHuntLeaderGear(random, extremePressure);
 		this.rangedShotsRemaining = 0;
-		// TODO: Future milestone can add special leader replacement after cohesion loss.
 	}
 
 	public boolean isHuntLeader() {
@@ -1454,6 +1870,11 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			resetHuntingObjectiveCreditForIdentityChange();
 		}
 		this.huntingPartyId = huntingPartyId;
+	}
+
+	/** Player this actor's hunting party was sent after, or null. */
+	public UUID getHuntingPartyPlayerTargetUuid() {
+		return this.huntingPartyPlayerTargetUuid;
 	}
 
 	public UUID getHuntingPartyId() {
@@ -1513,6 +1934,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 
 		return this.getAttacker() == player
 				|| this.squaredDistanceTo(player) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED
+				|| RaidDestruction.defending(this, player)
 				|| isDirectHuntingPathBlocker(player);
 	}
 
@@ -1549,6 +1971,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	}
 
 	public boolean canUseRangedAttack() {
+		// Swimming takes both arms: stopping to aim left the marksman treading water for the whole chase.
+		if (isStrongSwimmer() && this.isTouchingWater()) { return false; }
 		boolean hasAmmo = !PressureSettings.isRangedAmmoLimitEnabled() || this.rangedShotsRemaining > 0;
 		boolean canUseLeaderSupport = this.isHuntLeader() && PressureSettings.isLeaderRangedSupportEnabled();
 		boolean canUseCrewRanged = this.getCrewRole() == CrewRole.RANGED && PressureSettings.isRangedCrossedEnabled();
@@ -1591,6 +2015,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 				|| target instanceof Crossed) {
 			return false;
 		}
+		// Arrows die within a few blocks of water, so go in after a diver instead.
+		if (isStrongSwimmer() && target.isSubmergedInWater()) { return false; }
 
 		if (target instanceof PlayerEntity player && (player.isSpectator() || player.isCreative())) {
 			return false;
@@ -1675,7 +2101,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		}
 	}
 
-	private float getRangedInaccuracy() {
+	protected float getRangedInaccuracy() {
 		if (isDedicatedRangedRole()) {
 			return 10.0F;
 		}
@@ -2053,9 +2479,13 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			nbt.remove("TerrainRecoveryObjective"); nbt.remove("TerrainRecoveryObjectiveDeadline");
 		}
 		decayTerrainBreakChain();
+		this.campRole.writeNbt(nbt);
 		nbt.putString("CrossedRole", this.crossedRole.name());
 		nbt.putBoolean("HuntLeaderStatsApplied", this.huntLeaderStatsApplied);
 		nbt.putInt("CohesionValue", this.persistedCohesionValue);
+		if (this.populationGeneration >= 0) {
+			nbt.putInt("PopulationGeneration", this.populationGeneration);
+		}
 
 		if (this.huntingPartyId != null) {
 			nbt.putUuid("HuntingPartyId", this.huntingPartyId);
@@ -2159,11 +2589,13 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		boolean validCoordinateDimension = !nbt.contains("CoordinateObjectiveDimension")
 				|| this.coordinateObjectiveDimension.equals(nbt.getString("CoordinateObjectiveDimension"));
 		clearPriorityCivilianTarget();
+		this.campRole.readNbt(nbt);
 		this.crossedRole = readRole(nbt.getString("CrossedRole"));
 		this.huntLeaderStatsApplied = nbt.getBoolean("HuntLeaderStatsApplied");
 		this.persistedCohesionValue = nbt.contains("CohesionValue")
 				? Math.max(CrewCohesionData.MIN_COHESION, Math.min(CrewCohesionData.MAX_COHESION, nbt.getInt("CohesionValue")))
 				: CrewCohesionData.MAX_COHESION;
+		this.populationGeneration = nbt.contains("PopulationGeneration") ? nbt.getInt("PopulationGeneration") : -1;
 		this.huntingPartyId = nbt.containsUuid("HuntingPartyId") ? nbt.getUuid("HuntingPartyId") : null;
 		this.activeRaidId = nbt.containsUuid("ActiveRaidId") ? nbt.getUuid("ActiveRaidId") : null;
 		setHuntingPartyPlayerTargetUuid(this.activeRaidId == null && nbt.containsUuid("HuntingPartyPlayerTarget")
@@ -2424,6 +2856,13 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 					rememberLastKnownTarget(player);
 				}
 
+			if (hasLostPursuit(player, observed)) {
+				startSearchFromRememberedPlayer();
+				this.setTarget(null);
+				this.rememberedPlayerTargetUuid = null;
+				return;
+			}
+
 			if (!player.getUuid().equals(this.huntingPartyPlayerTargetUuid)
 					&& isTooFarFromDirectPlayerTarget(player)
 					&& (this.traversalGoal == null || !this.traversalGoal.isCertifiedConfinedBreachFor(player))) {
@@ -2637,7 +3076,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	}
 
 	private double getPlayerNoticeRange() {
-		double noticeRange = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
+		double noticeRange = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE) * getCampActivity().attention();
 
 		if (this.isTravelingToHuntingGoal()) {
 			double huntingTravelRange = this.isHuntLeader() ? HUNTING_LEADER_TRAVEL_PLAYER_NOTICE_RANGE : HUNTING_TRAVEL_PLAYER_NOTICE_RANGE;
@@ -2828,6 +3267,20 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		return isValidLiveTarget(player);
 	}
 
+	/** Out of sight, with no way there and nothing to do about it: after a while they go and look where they saw them last instead of standing there. */
+	private boolean hasLostPursuit(PlayerEntity player, boolean observed) {
+		if (observed || isTerrainAccessActive() || this.traversalGoal != null && this.traversalGoal.knowsWay() || !player.getUuid().equals(this.pursuedPlayerUuid)
+				|| this.pursuitStand == null || !this.pursuitStand.isInRange(this.getPos(), PURSUIT_STAND_RADIUS)) {
+			this.pursuedPlayerUuid = player.getUuid();
+			this.pursuitStand = this.getPos();
+			this.pursuitStandSince = this.age;
+			return false;
+		}
+		if (this.age - this.pursuitStandSince < PURSUIT_PATIENCE_TICKS) { return false; }
+		this.pursuitStand = null;
+		return true;
+	}
+
 	private boolean isTooFarFromDirectPlayerTarget(PlayerEntity player) {
 		double followRange = this.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE);
 		double maxDistance = Math.max(followRange + 16.0D, followRange * LOST_TARGET_FORGET_DISTANCE_MULTIPLIER);
@@ -2913,13 +3366,19 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			equipHuntLeaderMarker(random);
 	}
 
+	protected boolean carriesLeaderBanner() {
+		return true;
+	}
+
 	private void equipHuntLeaderMarker(Random random) {
 		this.equipStack(EquipmentSlot.HEAD, damagedStack(Items.GOLDEN_HELMET, random));
 		this.setEquipmentDropChance(EquipmentSlot.HEAD, 0.004F);
 
-		ItemStack banner = new ItemStack(Items.RED_BANNER);
-		this.equipStack(EquipmentSlot.OFFHAND, banner);
-		this.setEquipmentDropChance(EquipmentSlot.OFFHAND, 0.0F);
+		if (carriesLeaderBanner()) {
+			ItemStack banner = new ItemStack(Items.RED_BANNER);
+			this.equipStack(EquipmentSlot.OFFHAND, banner);
+			this.setEquipmentDropChance(EquipmentSlot.OFFHAND, 0.0F);
+		}
 		// TODO: Add a dedicated leader texture or decorated shield when the renderer gets more variants.
 	}
 
@@ -2953,8 +3412,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 		this.setPathfindingPenalty(
 				PathNodeType.DOOR_WOOD_CLOSED,
 				canOpenCrossedDoors() && PressureSettings.canOpenWoodDoors() ? 0.0F : -1.0F);
-		this.setPathfindingPenalty(PathNodeType.WATER, 4.0F);
-		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, 6.0F);
+		this.setPathfindingPenalty(PathNodeType.WATER, WATER_PENALTY);
+		this.setPathfindingPenalty(PathNodeType.WATER_BORDER, WATER_BORDER_PENALTY);
 		this.setPathfindingPenalty(PathNodeType.DANGER_FIRE, 12.0F);
 		this.setPathfindingPenalty(PathNodeType.DAMAGE_FIRE, 16.0F);
 		this.setPathfindingPenalty(PathNodeType.DANGER_OTHER, 10.0F);
@@ -3037,6 +3496,8 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			return this.squaredDistanceTo(target) <= distractedDistance;
 		}
 
+		if (this.marching || RaidDestruction.fighting(this)) { return this.squaredDistanceTo(target) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED; }
+
 		if (!this.isTravelingToHuntingGoal()) {
 			return true;
 		}
@@ -3055,7 +3516,7 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 			return true;
 		}
 
-		if (this.hasActiveLastKnownTargetSearch()) {
+		if (this.marching || this.hasActiveLastKnownTargetSearch()) {
 			return false;
 		}
 
@@ -3112,10 +3573,15 @@ import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 	private boolean canTargetPassive(LivingEntity target) {
 		LivingEntity currentTarget = this.getTarget();
 
-		if (currentTarget instanceof PlayerEntity
+		// Nobody gets up from the fire for a chicken.
+		if (busyInCamp()
+				|| this.marching
+				|| this.settled
+				|| currentTarget instanceof PlayerEntity
 				|| currentTarget instanceof GolemEntity
 				|| isPriorityCivilian(currentTarget)
 				|| hasActivePriorityCivilianCommitment()
+				|| this.forgonePrey.getOrDefault(target.getUuid(), 0) > this.age
 				|| target instanceof Crossed) {
 			return false;
 		}

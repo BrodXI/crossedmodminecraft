@@ -60,6 +60,8 @@ public final class CrossedWorldModificationPolicy {
 		for (Direction direction : Direction.values()) {
 			BlockPos neighborPos = pos.offset(direction);
 			BlockState neighbor = world.getBlockState(neighborPos);
+			// Fire that loses what it burns on goes out. Nobody misses it.
+			if (neighbor.isIn(BlockTags.FIRE)) { continue; }
 			if (!neighbor.isAir() && (!neighbor.canPlaceAt(withoutSupport, neighborPos) || withoutSupport.hadUnloadedRead())) {
 				return false;
 			}

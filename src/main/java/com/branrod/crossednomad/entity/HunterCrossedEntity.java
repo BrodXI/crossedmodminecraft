@@ -1,7 +1,5 @@
 package com.branrod.crossednomad.entity;
 
-import com.branrod.crossednomad.pressure.ActivitySign;
-import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 
@@ -56,24 +54,6 @@ public class HunterCrossedEntity extends Crossed {
 	@Override
 	protected int getMaxLastKnownSearchTicks() {
 		return 1800;
-	}
-
-	@Override
-	public void tick() {
-		super.tick();
-
-		if (PressureSettings.isActivitySignsEnabled() && !this.getWorld().isClient() && this.age % 40 == 0 && this.getWorld() instanceof ServerWorld world) {
-			LivingEntity target = this.getTarget();
-
-			// getTarget() already performed the exact fresh assigned-player V2 admission.
-			// Reuse that proof here instead of immediately raycasting the same player again;
-			// raid and non-assigned targets retain the visibility-cache check.
-			if (target instanceof PlayerEntity player
-					&& (this.requiresFreshAssignedPlayerObservation(player)
-							|| this.getVisibilityCache().canSee(player))) {
-				ActivitySignManager.recordSign(world, player.getBlockPos(), ActivitySign.Type.TRACE, 5.5D, player.getUuid());
-			}
-		}
 	}
 
 	@Override

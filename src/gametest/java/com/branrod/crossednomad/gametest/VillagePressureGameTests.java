@@ -7,8 +7,6 @@ import java.util.UUID;
 
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.village.VillagePressureManager;
 
@@ -21,7 +19,6 @@ import net.minecraft.test.BeforeBatch;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.random.Random;
 
 public final class VillagePressureGameTests implements FabricGameTest {
@@ -87,12 +84,12 @@ public final class VillagePressureGameTests implements FabricGameTest {
 				context.getAbsolutePos(bellPos),
 				0,
 				8).stream()
-				.filter(sign -> sign.getType() == ActivitySign.Type.DISTURBANCE)
+				.filter(sign -> sign.getType() == ActivitySign.Type.ALARM)
 				.toList();
 		context.assertEquals(signs.size(), 1,
-				"one successful bell warning must publish exactly one disturbance activity sign");
+				"one successful bell warning must publish exactly one alarm activity sign");
 		context.assertTrue(Math.abs(signs.getFirst().getStrength() - 11.0D) < 0.0001D,
-				"bell warning activity strength must not be reinforced by heat/disturbance helpers");
+				"bell warning activity strength must not be reinforced by any second report of the same bell");
 		villager.discard();
 		threat.discard();
 		context.complete();
@@ -108,10 +105,7 @@ public final class VillagePressureGameTests implements FabricGameTest {
 		threat.setAiDisabled(true);
 		ServerWorld world = context.getWorld();
 		BlockPos absoluteBell = context.getAbsolutePos(bellPos);
-		ChunkPos bellChunk = new ChunkPos(absoluteBell);
 		boolean warningBefore = VillagePressureManager.findRecentWarning(world, absoluteBell, 0).isPresent();
-		double heatBefore = HeatManager.getHeat(world, bellChunk);
-		double disturbanceBefore = DisturbanceManager.getDisturbance(world, bellChunk);
 		int signsBefore = ActivitySignManager.getNearbySigns(world, absoluteBell, 0, 32).size();
 		int fearBudgetBefore = VillageWarningEvidenceIsolation.currentVillagerFearWorkBudgetUsed(world);
 		int pathBudgetBefore = VillageWarningEvidenceIsolation.currentVillagerPathProbeBudgetUsed(world);
@@ -133,10 +127,6 @@ public final class VillagePressureGameTests implements FabricGameTest {
 		context.assertTrue(
 				VillagePressureManager.findRecentWarning(world, absoluteBell, 0).isPresent() == warningBefore,
 				"snapshot restore must return recent-warning state to its exact pre-test value");
-		context.assertTrue(Math.abs(HeatManager.getHeat(world, bellChunk) - heatBefore) < 0.0001D,
-				"snapshot restore must return heat to its exact pre-test value");
-		context.assertTrue(Math.abs(DisturbanceManager.getDisturbance(world, bellChunk) - disturbanceBefore) < 0.0001D,
-				"snapshot restore must return disturbance to its exact pre-test value");
 		context.assertEquals(ActivitySignManager.getNearbySigns(world, absoluteBell, 0, 32).size(), signsBefore,
 				"snapshot restore must return activity signs to their exact pre-test value");
 		context.assertEquals(VillageWarningEvidenceIsolation.currentVillagerFearWorkBudgetUsed(world), fearBudgetBefore,
@@ -164,10 +154,8 @@ public final class VillagePressureGameTests implements FabricGameTest {
 		var threat = context.spawnEntity(ModEntities.PACK_CROSSED, new BlockPos(2, 2, 4));
 		threat.setAiDisabled(true);
 		BlockPos absoluteBell = context.getAbsolutePos(bellPos);
-		ChunkPos bellChunk = new ChunkPos(absoluteBell);
 		int warningsBefore = recentWarningCount();
-		double heatBefore = HeatManager.getHeat(world, bellChunk);
-		double disturbanceBefore = DisturbanceManager.getDisturbance(world, bellChunk);
+		double alarmBefore = VillageWarningEvidenceIsolation.alarmStrengthAt(world, absoluteBell);
 		long warningAttemptTick = world.getTime();
 		var exhaustedBudget = exhaustPathProbeBudget(world);
 
@@ -177,10 +165,8 @@ public final class VillagePressureGameTests implements FabricGameTest {
 				"a pre-exhausted path budget must preserve the zero-probe warning when the villager already occupies a valid bell stand");
 		context.assertTrue(VillagePressureManager.findRecentWarning(world, absoluteBell, 0).isPresent(),
 				"the exhausted-budget current-stand path must publish the real bell warning");
-		context.assertTrue(HeatManager.getHeat(world, bellChunk) > heatBefore,
-				"the exhausted-budget current-stand path must preserve bell-warning heat side effects");
-		context.assertTrue(DisturbanceManager.getDisturbance(world, bellChunk) > disturbanceBefore,
-				"the exhausted-budget current-stand path must preserve bell-warning disturbance side effects");
+		context.assertTrue(VillageWarningEvidenceIsolation.alarmStrengthAt(world, absoluteBell) > alarmBefore,
+				"the exhausted-budget current-stand path must preserve the audible alarm other Crossed can investigate");
 		context.assertEquals(
 				warningSearchCooldown(villager.getUuid()),
 				warningAttemptTick + VillagePressureManager.pathBudgetRetryDelayTicks(villager.getUuid()),

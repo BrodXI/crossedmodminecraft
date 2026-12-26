@@ -19,6 +19,15 @@ final class CrossedBreachService implements CrossedExactTerrainService {
 		return this.executor.beginTask(objective, action, permit);
 	}
 
+	/** Whether this member decides to dig now; asked before anything is claimed or begun. */
+	boolean decidesToBreak(TraversalObjective objective, boolean waiting) {
+		return this.executor.decidesToBreak(objective, waiting);
+	}
+
+	boolean startDecided(TraversalObjective objective, TerrainAction action, BooleanSupplier permit) {
+		return this.executor.beginDecidedBreak(objective, action, permit);
+	}
+
 	public boolean atSource(TerrainAction action) { return this.executor.atSource(action); }
 	public boolean isActive() { return this.executor.isActive(); }
 	public boolean completedExactly() { return this.executor.completedExactly(); }

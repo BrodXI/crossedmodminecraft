@@ -1,0 +1,155 @@
+{
+	"format_version": "1.9.0",
+	"credit": "Made with Blockbench",
+	"textures": {
+		"0": "crossed_nomad:block/base_markings/soil",
+		"1": "crossed_nomad:block/base_markings/stone",
+		"2": "crossed_nomad:block/base_markings/stake_wood",
+		"3": "crossed_nomad:block/base_markings/stake_wood_bloody",
+		"4": "crossed_nomad:block/base_markings/twine",
+		"5": "crossed_nomad:block/base_markings/player_a",
+		"6": "crossed_nomad:block/base_markings/wound_fresh",
+		"7": "crossed_nomad:block/base_markings/gore"
+	},
+	"elements": [
+		{
+			"name": "mound",
+			"from": [5, 0, 5],
+			"to": [11, 1, 11],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [0, 0, 6, 1], "texture": "#0"},
+				"east": {"uv": [0, 0, 6, 1], "texture": "#0"},
+				"south": {"uv": [0, 0, 6, 1], "texture": "#0"},
+				"west": {"uv": [0, 0, 6, 1], "texture": "#0"},
+				"up": {"uv": [0, 0, 6, 6], "texture": "#0"},
+				"down": {"uv": [0, 0, 6, 6], "texture": "#0"}
+			}
+		},
+		{
+			"name": "wedge_stone",
+			"from": [9.5, -1, 8.4],
+			"to": [12.5, 2, 11.4],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [2, 2, 3.5, 3.5], "texture": "#1"},
+				"east": {"uv": [2, 2, 3.5, 3.5], "texture": "#1"},
+				"south": {"uv": [2, 2, 3.5, 3.5], "texture": "#1"},
+				"west": {"uv": [2, 2, 3.5, 3.5], "texture": "#1"},
+				"up": {"uv": [2, 2, 3.5, 3.5], "texture": "#1"},
+				"down": {"uv": [2, 2, 3.5, 3.5], "texture": "#1"}
+			}
+		},
+		{
+			"name": "pole_low",
+			"from": [7, -1, 7],
+			"to": [9, 11.2, 9],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [1, 6, 2, 12.1], "texture": "#2"},
+				"east": {"uv": [1, 6, 2, 12.1], "texture": "#2"},
+				"south": {"uv": [1, 6, 2, 12.1], "texture": "#2"},
+				"west": {"uv": [1, 6, 2, 12.1], "texture": "#2"},
+				"up": {"uv": [1, 6, 2, 7], "texture": "#2"},
+				"down": {"uv": [1, 6, 2, 7], "texture": "#2"}
+			}
+		},
+		{
+			"name": "pole_high",
+			"from": [7.5, 8.6, 6.5],
+			"to": [9.5, 20, 8.5],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [0, 1.5, 1, 7.2], "texture": "#3"},
+				"east": {"uv": [0, 1.5, 1, 7.2], "texture": "#3"},
+				"south": {"uv": [0, 1.5, 1, 7.2], "texture": "#3"},
+				"west": {"uv": [0, 1.5, 1, 7.2], "texture": "#3"},
+				"up": {"uv": [0, 1.5, 1, 2.5], "texture": "#3"},
+				"down": {"uv": [0, 1.5, 1, 2.5], "texture": "#3"}
+			}
+		},
+		{
+			"name": "lashing",
+			"from": [6.5, 9, 6.2],
+			"to": [10, 11, 9.2],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [0, 0, 3.5, 2], "texture": "#4"},
+				"east": {"uv": [0, 0, 3, 2], "texture": "#4"},
+				"south": {"uv": [0, 0, 3.5, 2], "texture": "#4"},
+				"west": {"uv": [0, 0, 3, 2], "texture": "#4"},
+				"up": {"uv": [0, 0, 3.5, 3], "texture": "#4"},
+				"down": {"uv": [0, 0, 3.5, 3], "texture": "#4"}
+			}
+		},
+		{
+			"name": "head",
+			"from": [4.5, 18, 3.5],
+			"to": [12.5, 26, 11.5],
+			"rotation": {"angle": -22.5, "axis": "z", "origin": [8.5, 19, 7.5]},
+			"faces": {
+				"north": {"uv": [6, 2, 8, 4], "texture": "#5"},
+				"east": {"uv": [4, 2, 6, 4], "texture": "#5"},
+				"south": {"uv": [2, 2, 4, 4], "texture": "#5"},
+				"west": {"uv": [0, 2, 2, 4], "texture": "#5"},
+				"up": {"uv": [2, 0, 4, 2], "texture": "#5"},
+				"down": {"uv": [4, 0, 6, 2], "texture": "#5"}
+			}
+		},
+		{
+			"name": "head_overlay",
+			"from": [4.25, 17.75, 3.25],
+			"to": [12.75, 26.25, 11.75],
+			"rotation": {"angle": -22.5, "axis": "z", "origin": [8.5, 19, 7.5]},
+			"faces": {
+				"north": {"uv": [6, 2, 8, 4], "texture": "#6"},
+				"east": {"uv": [4, 2, 6, 4], "texture": "#6"},
+				"south": {"uv": [2, 2, 4, 4], "texture": "#6"},
+				"west": {"uv": [0, 2, 2, 4], "texture": "#6"},
+				"up": {"uv": [2, 0, 4, 2], "texture": "#6"}
+			}
+		},
+		{
+			"name": "tip",
+			"from": [8, 26, 7],
+			"to": [9, 28, 8],
+			"rotation": {"angle": 0, "axis": "y", "origin": [8, 8, 8]},
+			"faces": {
+				"north": {"uv": [2.5, 0, 3, 1], "texture": "#3"},
+				"east": {"uv": [2.5, 0, 3, 1], "texture": "#3"},
+				"south": {"uv": [2.5, 0, 3, 1], "texture": "#3"},
+				"west": {"uv": [2.5, 0, 3, 1], "texture": "#3"},
+				"up": {"uv": [2.5, 0, 3, 0.5], "texture": "#3"},
+				"down": {"uv": [2.5, 0, 3, 0.5], "texture": "#3"}
+			}
+		},
+		{
+			"name": "neck_shreds",
+			"from": [6, 16.5, 5],
+			"to": [11, 17.9, 10],
+			"rotation": {"angle": -22.5, "axis": "z", "origin": [8.5, 19, 7.5]},
+			"faces": {
+				"north": {"uv": [0, 0, 5, 1.4], "texture": "#7"},
+				"east": {"uv": [0, 0, 5, 1.4], "texture": "#7"},
+				"south": {"uv": [0, 0, 5, 1.4], "texture": "#7"},
+				"west": {"uv": [0, 0, 5, 1.4], "texture": "#7"},
+				"up": {"uv": [0, 0, 5, 5], "texture": "#7"},
+				"down": {"uv": [0, 0, 5, 5], "texture": "#7"}
+			}
+		},
+		{
+			"name": "hang_flesh",
+			"from": [10.3, 14, 8],
+			"to": [11.3, 17, 9],
+			"rotation": {"angle": -22.5, "axis": "z", "origin": [8.5, 19, 7.5]},
+			"faces": {
+				"north": {"uv": [3, 2, 4, 5], "texture": "#7"},
+				"east": {"uv": [3, 2, 4, 5], "texture": "#7"},
+				"south": {"uv": [3, 2, 4, 5], "texture": "#7"},
+				"west": {"uv": [3, 2, 4, 5], "texture": "#7"},
+				"up": {"uv": [3, 2, 4, 3], "texture": "#7"},
+				"down": {"uv": [3, 2, 4, 3], "texture": "#7"}
+			}
+		}
+	]
+}

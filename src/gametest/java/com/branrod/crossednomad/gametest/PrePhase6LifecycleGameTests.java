@@ -411,7 +411,7 @@ public final class PrePhase6LifecycleGameTests implements FabricGameTest {
 	private static CrossedRaid raid(TestContext context, Crossed member, UUID raidId, BlockPos target) {
 		return new CrossedRaid(
 				raidId,
-				new CrossedRaidTarget(context.getWorld().getRegistryKey(), target, CrossedRaidTarget.Source.DEBUG, 0.0D, 0.0D),
+				new CrossedRaidTarget(context.getWorld().getRegistryKey(), target, CrossedRaidTarget.Source.DEBUG),
 				CrossedRaid.Tier.SMALL,
 				List.of(member.getUuid()),
 				member.getUuid(),

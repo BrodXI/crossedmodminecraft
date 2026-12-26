@@ -14,7 +14,7 @@ import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
@@ -100,6 +100,8 @@ final class CrossedTerrainActionExecutor {
 	private long dynamicObstacleWaitExpiresAt;
 	/** Bounded wait for idle same-target bodies to vacate a claimed PLACE_STEP cell. */
 	private long placementClearanceExpiresAt;
+	/** Identities observed eligible in the preceding initialized clearance check. */
+	private Set<UUID> initializedClearanceBodies = Set.of();
 	private long buildBudgetWaitExpiresAt;
 	private int actionTicks;
 	private int requiredActionTicks;
@@ -200,6 +202,23 @@ final class CrossedTerrainActionExecutor {
 		return true;
 	}
 
+	/** An urgent break is never put off; otherwise a member still {@code waiting} after a refusal is not asked again. */
+	boolean decidesToBreak(TraversalObjective work, boolean waiting) {
+		return isUrgentTerrainBreak(work) || !waiting && !declinesToBreak();
+	}
+
+	/** Begins a break its owner already decided on, so {@link #tickBreak} does not ask a second time. */
+	boolean beginDecidedBreak(TraversalObjective objective, TerrainAction action,
+			java.util.function.BooleanSupplier permit) {
+		boolean begun = beginTask(objective, action, permit);
+		this.breakAttemptChecked = begun;
+		return begun;
+	}
+
+	private boolean declinesToBreak() {
+		return this.mob.getRandom().nextFloat() > this.mob.getEffectiveBlockBreakAttemptChance();
+	}
+
 	boolean beginWaterExitRoute(TraversalObjective objective, TerrainPlan route) {
 		if (this.mode != Mode.WATER_EXIT || objective == null || route == null
 				|| route.actions().isEmpty()
@@ -258,6 +277,7 @@ final class CrossedTerrainActionExecutor {
 						this.mob.getWorld(), action.blockPos(), placement, this.mob)
 				|| !onlyClearableCrewOccupy(new Box(action.blockPos()))) {
 			this.placementClearanceExpiresAt = 0L;
+			this.initializedClearanceBodies = Set.of();
 			return false;
 		}
 		if (this.mob.getBoundingBox().intersects(new Box(action.blockPos()))) {
@@ -269,6 +289,12 @@ final class CrossedTerrainActionExecutor {
 		} else if (now > this.placementClearanceExpiresAt) {
 			yieldPlanForContention(now);
 			return true;
+		}
+		if (this.initializedActionIndex == this.actionIndex) {
+			// Preserve the completed windup during the existing bounded body wait.
+			this.actionExpiresAt = actionExpiryAfterObstaclePause(
+					this.actionExpiresAt, now, this.placementClearanceExpiresAt);
+			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 		}
 		holdPositionForTerrainWait();
 		return true;
@@ -285,12 +311,50 @@ final class CrossedTerrainActionExecutor {
 		if (bodies.isEmpty() || this.mob.getTarget() == null) {
 			return false;
 		}
+		boolean initialized = this.initializedActionIndex == this.actionIndex;
 		for (var body : bodies) {
 			if (!(body instanceof Crossed other) || other.getArchetype() != CrossedArchetype.NAMED_CREW
 					|| !other.isAlive() || other.isAiDisabled() || other.getTarget() != this.mob.getTarget()
-					|| !other.isOnGround() || other.hasVehicle() || other.isInFluid()
+					|| other.hasVehicle() || other.isInFluid()
 					|| other.getTraversalGoal().hasPendingConstruction()) {
 				return false;
+			}
+			// A real horizontal clearance step can transiently clear the vanilla
+			// grounded flag before the next gravity tick. Only retain an existing
+			// initialized wait for the same previously eligible body, and only
+			// with exact, loaded, solid support beneath its whole current footprint.
+			// This never sets onGround or grants movement/mutation authority.
+			if (!other.isOnGround() && !(initialized && this.placementClearanceExpiresAt > 0L
+					&& this.initializedClearanceBodies.contains(other.getUuid())
+					&& hasExactClearanceFloor(other))) {
+				return false;
+			}
+		}
+		if (initialized) {
+			Set<UUID> eligible = new LinkedHashSet<>();
+			for (var body : bodies) { eligible.add(body.getUuid()); }
+			this.initializedClearanceBodies = Set.copyOf(eligible);
+		}
+		return true;
+	}
+
+	private static boolean hasExactClearanceFloor(Crossed actor) {
+		Box body = actor.getBoundingBox();
+		int feetY = (int)Math.floor(body.minY);
+		if (body.minY != feetY) { return false; }
+		World world = actor.getWorld();
+		int minX = (int)Math.floor(body.minX + 0.000001D);
+		int maxX = (int)Math.floor(body.maxX - 0.000001D);
+		int minZ = (int)Math.floor(body.minZ + 0.000001D);
+		int maxZ = (int)Math.floor(body.maxZ - 0.000001D);
+		if (minX > maxX || minZ > maxZ) { return false; }
+		for (int x = minX; x <= maxX; x++) {
+			for (int z = minZ; z <= maxZ; z++) {
+				BlockPos floor = new BlockPos(x, feetY - 1, z);
+				if (!isLoaded(world, floor)) { return false; }
+				BlockState state = world.getBlockState(floor);
+				if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()
+						|| state.getCollisionShape(world, floor) != VoxelShapes.fullCube()) { return false; }
 			}
 		}
 		return true;
@@ -301,7 +365,6 @@ final class CrossedTerrainActionExecutor {
 		if (this.mode != Mode.CONSTRUCTION || this.plan == null
 				|| this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()
 				|| this.claimedActionIndex != this.actionIndex
-				|| this.initializedActionIndex == this.actionIndex
 				|| this.placementClearanceExpiresAt <= 0L || now > this.placementClearanceExpiresAt) {
 			return false;
 		}
@@ -844,8 +907,10 @@ final class CrossedTerrainActionExecutor {
 		return dx * dx + dz * dz;
 	}
 
-	private boolean isUrgentTerrainBreak() {
-		LivingEntity target = this.objective == null ? null : this.objective.target();
+	private boolean isUrgentTerrainBreak() { return isUrgentTerrainBreak(this.objective); }
+
+	private boolean isUrgentTerrainBreak(TraversalObjective work) {
+		LivingEntity target = work == null ? null : work.target();
 		return target != null
 				&& (this.mob.squaredDistanceTo(target) <= 25.0D
 						|| this.mob.getVisibilityCache().canSee(target));
@@ -1290,9 +1355,7 @@ final class CrossedTerrainActionExecutor {
 				return;
 			}
 
-			if (!urgent
-					&& !this.breakAttemptChecked
-					&& this.mob.getRandom().nextFloat() > this.mob.getEffectiveBlockBreakAttemptChance()) {
+			if (!urgent && !this.breakAttemptChecked && declinesToBreak()) {
 				this.breakAttemptChecked = true;
 				this.nextPlanAt = Math.max(
 					this.nextPlanAt,
@@ -1346,7 +1409,7 @@ final class CrossedTerrainActionExecutor {
 				action.blockPos(),
 				this.mob.getMaxBreakTier(),
 				this.mob);
-		if (commitTier == BreakTier.NONE) {
+		if (commitTier == BreakTier.NONE || !com.branrod.crossednomad.raid.RaidDestruction.mayBreach(this.mob, action.blockPos())) {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
@@ -1377,10 +1440,11 @@ final class CrossedTerrainActionExecutor {
 
 		if (world instanceof ServerWorld serverWorld) {
 			serverWorld.syncWorldEvent(null, BLOCK_BREAK_WORLD_EVENT, action.blockPos(), Block.getRawIdFromState(state));
-			DisturbanceManager.recordCrossedBlockBreak(serverWorld, action.blockPos(), state);
+			ActivitySignManager.recordCrossedBlockBreak(serverWorld, action.blockPos(), state);
 		}
 
 		this.mob.recordTerrainBreak();
+		com.branrod.crossednomad.raid.RaidDestruction.breached(this.mob, action.blockPos(), state);
 		recordCommittedTerrainCell(action.blockPos());
 
 		if (this.mob.isTerrainBreakRecoveryActive()) {
@@ -1819,7 +1883,10 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		prepareWorldAction(action.blockPos());
-		this.actionTicks++;
+		// Once the exact step is ready, clearance is a wait, not extra windup.
+		if (this.placementClearanceExpiresAt <= 0L || this.actionTicks < this.requiredActionTicks) {
+			this.actionTicks++;
+		}
 
 		if (this.actionTicks == 1 || this.actionTicks % 5 == 0) {
 			this.mob.swingHand(Hand.MAIN_HAND);
@@ -1838,6 +1905,13 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 		if (!CrossedWorldModificationPolicy.canPlace(world, action.blockPos(), placement, this.mob)) {
+			// The exact final policy denied placement. Only a still-legal cell
+			// occupied exclusively by eligible crew can use the same bounded wait
+			// as preinitialization. A later tick must acquire a fresh permit and
+			// pass the full final placement policy before material or world changes.
+			if (waitForStepPlacementClearance(action, placement, now)) {
+				return;
+			}
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
@@ -2807,13 +2881,22 @@ final class CrossedTerrainActionExecutor {
 					standY,
 					this.mob.getBlockPos().getY(),
 					this.mob.getY())
-					&& squaredHorizontalDistanceToCenter(waypoint) <= 0.36D;
+					&& isDryShoreArrival(squaredHorizontalDistanceToCenter(waypoint),
+							this.mob.getBlockPos(), waypoint, isWaterAtCurrentFeet());
 		}
 		return isWaterWaypointReached(
 				waypoint.getY(),
 				this.mob.getBlockPos().getY(),
 				this.mob.getY(),
 				squaredHorizontalDistanceToCenter(waypoint));
+	}
+
+	// A 0.60 radius overlaps the adjacent water column. Keep steering there,
+	// but preserve a certified shore column even on a waterlogged support.
+	static boolean isDryShoreArrival(
+			double horizontalDistanceSquared, BlockPos actorFeet, BlockPos shore, boolean atWaterSource) {
+		return horizontalDistanceSquared <= 0.36D
+				&& (!atWaterSource || (actorFeet.getX() == shore.getX() && actorFeet.getZ() == shore.getZ()));
 	}
 
 	static boolean isWaterWaypointReached(
@@ -2945,6 +3028,7 @@ final class CrossedTerrainActionExecutor {
 		this.pillarPhase = PillarPhase.CENTERING;
 		this.pillarObstructionDeadline = 0L;
 		this.placementClearanceExpiresAt = 0L;
+		this.initializedClearanceBodies = Set.of();
 		this.openDropPhase = OpenDropPhase.CENTERING;
 		this.openDropDescentObserved = false;
 		this.committedFallDimension = null;

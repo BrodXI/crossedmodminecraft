@@ -75,6 +75,10 @@ Use local work when the task requires Prism deployment, local logs/videos, a liv
 
 See `docs/AI_WORKFLOW.md`.
 
+## Testing with Dot
+
+Dot is the user's external testing agent, reached through pull request comments (`docs/DOT_BRIDGE.md`). The user's permission is needed once per chat. If they have not given it yet and Dot would help, ask for it. Once they have given it in a chat, use Dot for testing as much as the work needs for the rest of that chat, also while building, without asking again. The rules in `docs/DOT_BRIDGE.md` still apply, and this permission covers testing only, not merging or anything else.
+
 ## Deployment
 
 For a mod-changing system/update that is genuinely deploy-ready, deploy it locally without asking for an additional confirmation. "Deploy-ready" means the required validation for that class of change has completed, there are no known blocking regressions, the intended diff has been reviewed, and the remapped JAR is ready to install.

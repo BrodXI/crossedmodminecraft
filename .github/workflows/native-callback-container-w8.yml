@@ -1,0 +1,74 @@
+name: Native callback container exact physical qualification W8
+on:
+  push:
+    branches: [candidate/nomad-native-callback-container-w8-20261211]
+    paths: ['.github/workflows/native-callback-container-w8.yml']
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Exact source and registration lock
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 4d5f0039cc11d9525f4ecb789237c751c9ea3b13
+          git diff --check HEAD^ HEAD
+          git diff --name-only HEAD^ HEAD
+          python3 tools/verify_cloud_test_registration.py
+      - name: Java 21 JUnit and remapped production jar
+        run: |
+          chmod +x gradlew
+          ./gradlew test remapJar --no-daemon --console=plain --stacktrace
+      - name: Complete unfiltered physical suite and actual transformed code
+        env:
+          JAVA_TOOL_OPTIONS: '-Dmixin.debug.export=true'
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace | tee evidence/physical.log
+          grep -F '585 GAME TESTS COMPLETE' evidence/physical.log
+          grep -F 'W8_NATIVE_CALLBACK_CONTAINER_APPLIED exact Fabric neighbor hook' evidence/physical.log
+          grep -F 'W8_NATIVE_CALLBACK_CURSOR_EQUIVALENCE' evidence/physical.log
+          grep -F 'NATIVE_REGISTRY_EQUIVALENCE' evidence/physical.log
+          if grep -F 'W8_NATIVE_CALLBACK_CONTAINER_SKIPPED' evidence/physical.log; then exit 1; fi
+          for cls in net/minecraft/entity/ai/pathing/PathContext net/minecraft/entity/ai/pathing/LandPathNodeMaker net/fabricmc/fabric/api/registry/LandPathNodeTypesRegistry; do
+            mapfile -t paths < <(find "$GITHUB_WORKSPACE" -type f -path "*/.mixin.out/class/$cls.class")
+            test "${#paths[@]}" -eq 1
+            javap -p -c -s "${paths[0]}" > "evidence/${cls##*/}.javap.txt"
+            sha256sum "${paths[0]}" | tee -a evidence/class-sha256.txt
+          done
+          python3 - <<'PY'
+          import pathlib,re
+          s=pathlib.Path("evidence/PathContext.javap.txt").read_text()
+          m=re.search(r"(?ms)^  public .* getNodeType\(int, int, int\);\n(.*?)(?=^  (?:public|private|protected) )",s)
+          assert m, "actual transformed neighbor method missing"
+          body=m.group(1)
+          assert "CallbackInfoReturnable" not in body and body.count("LandPathNodeTypesRegistry.getPathNodeType:")==1
+          assert body.count("PathNodeTypeCache.add:")==1 and body.count("LandPathNodeMaker.getCommonNodeType:")==1
+          print(m.group(0))
+          print("W8_NATIVE_CALLBACK_CONTAINER_BYTECODE_VERIFIED")
+          PY
+          git diff --exit-code HEAD -- src
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-callback-container-w8-full
+          path: |
+            evidence/
+            build/reports/**
+            build/test-results/**
+            build/run/gameTest/logs/**
+            build/run/gameTest/crash-reports/**
+            build/libs/*.jar
+          retention-days: 7

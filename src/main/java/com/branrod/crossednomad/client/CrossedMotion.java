@@ -1,0 +1,1334 @@
+package com.branrod.crossednomad.client;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.WeakHashMap;
+
+import com.branrod.crossednomad.entity.Crossed;
+
+import net.minecraft.client.model.ModelPart;
+import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.item.RangedWeaponItem;
+import net.minecraft.util.Arm;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+/**
+ * How the Crossed move. Every frame the whole body is worked out from what the entity really does: ground covered, blows,
+ * wounds, falls. Feet are placed first and the legs follow them, so a planted foot stays where it is. Purely visual.
+ * <p>
+ * Lengths are model pixels, angles radians, times ticks. Arms are given in the space of the torso and count inward and
+ * outward from the body, so one pose serves either side.
+ */
+final class CrossedMotion {
+	static final int HIP_X = 0, DROP = 1, PUSH = 2, LEAN = 3, TWIST = 4, SWAY = 5, NOD = 6, SHAKE = 7, TILT = 8, LOOK = 9;
+	/** Four values each: raise, inward, outward, elbow. */
+	static final int RIGHT_ARM = 10, LEFT_ARM = 14;
+	/** Four values each: outward, up, ahead, and how far the heel is raised over the toes. */
+	static final int RIGHT_FOOT = 18, LEFT_FOOT = 22;
+	/** The whole body tipping over: how far to its right and to its back, and how far it is raised for that. */
+	static final int TIP_X = 26, TIP_Z = 27, RAISE = 28;
+	/** How far the jaw hangs open, and how far the shoulders are pulled up. */
+	static final int JAW = 29, SHRUG = 30;
+	static final int SIZE = 31;
+	/** As wide as a mouth goes. */
+	private static final float SCREAM = 0.46F;
+
+	private static final float HIP = 12.0F;
+	private static final float TOE = -4.0F;
+	private static final float HEEL = 2.0F;
+	private static final float TAU = MathHelper.TAU;
+	/** The blow reaches its target this long after the damage arrives. */
+	static final float CONTACT = 1.2F;
+	static final float FOLLOW = 4.5F;
+	static final float RECOVERED = 11.0F;
+	static final float DEATH = 20.0F;
+
+	private static final Map<Crossed, State> STATES = new WeakHashMap<>();
+
+	private CrossedMotion() {
+	}
+
+	// ---------------------------------------------------------------- blows
+
+	/** Lean, twist, sway, nod, right arm, left arm, drop, push, right foot ahead, left foot ahead: drawn back, landing, followed through. */
+	private enum Blow {
+		SLASH(new float[][] {
+				{0.0F, 0.65F, -0.1F, 0.0F, -2.5F, -0.3F, 0.5F, -1.2F, -0.7F, 0.2F, 0.2F, -0.9F, 0.6F, -1.0F, -3.0F, 2.0F},
+				{0.35F, -0.35F, 0.08F, 0.1F, -1.5F, 0.2F, 0.1F, -0.25F, 0.3F, 0.0F, 0.4F, -0.8F, 1.6F, 2.5F, -1.0F, 4.0F},
+				{0.5F, -0.8F, 0.15F, 0.15F, -0.5F, 0.9F, 0.0F, -0.3F, 0.6F, 0.0F, 0.5F, -0.7F, 2.0F, 3.0F, 0.0F, 4.0F}}),
+		CHOP(new float[][] {
+				{-0.22F, 0.3F, 0.0F, -0.15F, -2.9F, 0.1F, 0.1F, -1.3F, -1.1F, 0.2F, 0.1F, -0.9F, 0.0F, -1.5F, -3.0F, 2.0F},
+				{0.5F, -0.2F, 0.0F, 0.2F, -1.5F, 0.1F, 0.0F, -0.15F, 0.2F, 0.0F, 0.3F, -0.6F, 2.0F, 3.0F, -1.0F, 4.0F},
+				{0.75F, -0.35F, 0.0F, 0.3F, -0.35F, 0.35F, 0.0F, -0.2F, 0.5F, 0.0F, 0.4F, -0.5F, 2.6F, 3.0F, 0.0F, 4.0F}}),
+		THRUST(new float[][] {
+				{0.1F, 0.75F, 0.0F, 0.0F, 0.5F, 0.0F, 0.15F, -2.0F, -1.2F, 0.3F, 0.0F, -0.5F, 1.5F, -1.5F, -3.0F, 2.0F},
+				{0.4F, -0.45F, 0.0F, 0.0F, -1.55F, 0.05F, 0.0F, -0.05F, 0.4F, 0.0F, 0.4F, -1.0F, 1.8F, 4.0F, -2.0F, 5.0F},
+				{0.45F, -0.55F, 0.05F, 0.05F, -1.35F, 0.2F, 0.0F, -0.3F, 0.45F, 0.0F, 0.45F, -0.9F, 2.0F, 3.6F, -2.0F, 5.0F}}),
+		BACKHAND(new float[][] {
+				{0.15F, -0.7F, 0.0F, 0.0F, -1.3F, 1.1F, 0.0F, -1.3F, -0.3F, 0.0F, 0.3F, -0.6F, 1.0F, -0.5F, 2.0F, -2.0F},
+				{0.25F, 0.35F, 0.0F, 0.0F, -1.5F, -0.35F, 0.1F, -0.2F, -0.6F, 0.3F, 0.1F, -1.2F, 1.2F, 2.0F, 4.0F, -1.0F},
+				{0.2F, 0.75F, 0.0F, 0.0F, -1.2F, -0.9F, 0.3F, -0.3F, -0.8F, 0.5F, 0.0F, -1.2F, 1.0F, 2.0F, 4.0F, 0.0F}}),
+		SMASH(new float[][] {
+				{-0.3F, 0.0F, 0.0F, -0.25F, -2.9F, 0.25F, 0.0F, -0.9F, -2.9F, 0.25F, 0.0F, -0.9F, 0.0F, -1.5F, -2.0F, 1.0F},
+				{0.55F, 0.0F, 0.0F, 0.15F, -1.45F, 0.3F, 0.0F, -0.15F, -1.45F, 0.3F, 0.0F, -0.15F, 2.2F, 3.0F, 0.0F, 4.0F},
+				{0.85F, 0.0F, 0.0F, 0.2F, -0.6F, 0.3F, 0.0F, -0.2F, -0.6F, 0.3F, 0.0F, -0.2F, 3.0F, 3.0F, 0.0F, 4.0F}}),
+		LUNGE(new float[][] {
+				{0.25F, 0.1F, 0.0F, -0.1F, 0.2F, 0.0F, 0.3F, -1.9F, 0.2F, 0.0F, 0.3F, -1.9F, 2.4F, -1.5F, -2.0F, 1.0F},
+				{0.5F, 0.0F, 0.0F, -0.2F, -1.6F, 0.12F, 0.0F, -0.1F, -1.6F, 0.12F, 0.0F, -0.1F, 1.5F, 4.5F, -2.0F, 5.0F},
+				{0.35F, 0.25F, 0.05F, -0.1F, -1.25F, 0.5F, 0.0F, -0.9F, -1.25F, 0.4F, 0.0F, -1.1F, 1.8F, 2.5F, -2.0F, 5.0F}}),
+		UPPERCUT(new float[][] {
+				{0.45F, 0.55F, -0.15F, -0.1F, 0.5F, 0.0F, 0.3F, -0.7F, -0.9F, 0.4F, 0.0F, -1.4F, 3.0F, 0.0F, -3.0F, 2.0F},
+				{0.05F, -0.4F, 0.1F, -0.1F, -1.4F, 0.3F, 0.0F, -1.2F, 0.2F, 0.0F, 0.4F, -1.0F, 0.5F, 2.5F, -1.0F, 3.0F},
+				{-0.15F, -0.6F, 0.1F, -0.25F, -2.5F, 0.4F, 0.0F, -0.8F, 0.4F, 0.0F, 0.5F, -0.9F, 0.0F, 2.5F, 0.0F, 3.0F}}),
+		/** Work, not rage: at a door, a wall, a carving. */
+		HACK(new float[][] {
+				{0.05F, 0.3F, 0.0F, 0.0F, -2.3F, 0.0F, 0.15F, -1.1F, -0.8F, 0.3F, 0.0F, -0.8F, 0.4F, 0.0F, -2.0F, 1.5F},
+				{0.25F, -0.2F, 0.0F, 0.05F, -1.35F, 0.15F, 0.0F, -0.2F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F},
+				{0.28F, -0.25F, 0.0F, 0.08F, -1.05F, 0.25F, 0.0F, -0.35F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F}});
+
+		private final float[][] keys = new float[3][];
+
+		Blow(float[][] keys) {
+			for (int k = 0; k < 3; k++) {
+				float[] in = keys[k];
+				float[] out = new float[SIZE];
+				System.arraycopy(in, 0, out, LEAN, 4);
+				System.arraycopy(in, 4, out, RIGHT_ARM, 8);
+				out[DROP] = in[12];
+				out[PUSH] = in[13];
+				out[RIGHT_FOOT + 2] = in[14];
+				out[LEFT_FOOT + 2] = in[15];
+				out[RIGHT_FOOT] = out[LEFT_FOOT] = 0.6F;
+				out[LOOK] = 1.0F;
+				// Breath in, scream, teeth.
+				out[JAW] = k == 0 ? 0.12F : k == 1 ? SCREAM : 0.22F;
+				out[SHRUG] = k == 0 ? 0.9F : 0.0F;
+				this.keys[k] = out;
+			}
+		}
+	}
+
+	private static final Blow[] ARMED = {Blow.SLASH, Blow.CHOP, Blow.BACKHAND, Blow.THRUST, Blow.SMASH, Blow.UPPERCUT};
+	private static final Blow[] BARE = {Blow.SLASH, Blow.LUNGE, Blow.UPPERCUT, Blow.CHOP, Blow.SMASH, Blow.BACKHAND};
+
+	/** Everything above the hips that has weight. */
+	private static final int[] SPRUNG = {LEAN, TWIST, SWAY, NOD, SHAKE, TILT, RIGHT_ARM, RIGHT_ARM + 1, RIGHT_ARM + 2, RIGHT_ARM + 3,
+			LEFT_ARM, LEFT_ARM + 1, LEFT_ARM + 2, LEFT_ARM + 3};
+
+	// ---------------------------------------------------------------- one body
+
+	/** What an entity does this frame. Filled in from the game, or by a test. */
+	static final class Input {
+		/** Render age, the ground covered since the last frame to the body's front and right in blocks, and its height. */
+		float age;
+		double front, right, height;
+		float turned;
+		boolean attacking, windingUp, swinging, ground, water, climbing, riding, sneaking;
+		int swingTicks;
+		float swim;
+		/** Whether there is still water a whole block below the feet. */
+		boolean deep;
+		float hurt;
+		/** Where the last blow came from, seen from the body; length 0 when unknown. */
+		float fromFront, fromRight;
+		/** Ticks since death, or below 0. */
+		float death = -1.0F;
+		boolean armed, ranged, leftHanded;
+		/** Somebody else animates blows and gaits on top. */
+		boolean brute;
+		float size = 1.0F;
+	}
+
+	static final class State {
+		final long seed;
+		final float a, b, c, d, e, f;
+		final float[] now = new float[SIZE];
+		private final float[] layer = new float[SIZE];
+		private final float[] other = new float[SIZE];
+		private float lastAge = Float.NaN;
+		private double lastX, lastY, lastZ;
+		private float lastYaw;
+		float speed;
+		private float forward = 1.0F, sideways;
+		private float turning;
+		private float accelerating;
+		/** Its feet are on the ground, and must stay above it. */
+		boolean standing;
+		private float rise;
+		private float steadyRise;
+		private float climbed;
+		float phase;
+		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
+		private float airTime;
+		private float level = 9.0F;
+		private boolean leading;
+		private float fallSpeed;
+		private float landed = 99.0F, landing;
+		private float noticed = 99.0F;
+		private boolean wasAttacking;
+		private boolean wasSwinging;
+		private int lastSwingTicks;
+		private float wind;
+		private float struck = 99.0F;
+		private float struckFrom;
+		private Blow blow;
+		private boolean mirrored;
+		private int blows;
+		private float hit = 99.0F, hitFront, hitRight;
+		private float lastHurt;
+		private float aimed = 999.0F;
+		private int fall = -1;
+		private float fallFront, fallRight;
+		private final float[] dying = new float[SIZE];
+		/** What the upper body really does: it is pulled after the pose, comes late and swings past it. */
+		private final float[] flesh = new float[SPRUNG.length];
+		private final float[] pull = new float[SPRUNG.length];
+		/** The eyes are shut in this frame. */
+		boolean blink;
+
+		State(long seed) {
+			this.seed = mixed(seed);
+			this.a = share(1);
+			this.b = share(2);
+			this.c = share(3);
+			this.d = share(4);
+			this.e = share(5);
+			this.f = share(6);
+			this.phase = share(7);
+			this.blows = (int) (share(8) * 5.0F);
+		}
+
+		/** The same number between 0 and 1 for the same body and question. */
+		private float share(long question) { return (mixed(this.seed + question * 0x9E3779B97F4A7C15L) >>> 40) / (float) (1 << 24); }
+
+		void advance(Input in) {
+			float ticks = in.age - this.lastAge;
+			this.lastAge = in.age;
+			boolean fresh = !(ticks >= 0.0F && ticks <= 20.0F);
+			if (fresh) { ticks = 0.0F; }
+			float covered = (float) Math.hypot(in.front, in.right) * 16.0F / in.size;
+			if (ticks > 0.0F) {
+				float now = covered / ticks;
+				// A teleport is not a stride.
+				if (now > 24.0F) { now = this.speed; covered = 0.0F; }
+				float ease = 1.0F - (float) Math.exp(-0.45F * ticks);
+				float before = this.speed;
+				this.speed += (now - this.speed) * ease;
+				this.accelerating = (this.speed - before) / ticks;
+				if (covered > 0.02F * ticks) {
+					float length = (float) Math.hypot(in.front, in.right);
+					this.forward += ((float) in.front / length - this.forward) * ease;
+					this.sideways += ((float) in.right / length - this.sideways) * ease;
+				}
+				this.turning += (Math.abs(in.turned) / ticks - this.turning) * ease;
+				float up = (float) in.height / ticks;
+				this.level = Math.abs(up) < 0.004F ? this.level + ticks : 0.0F;
+				boolean steady = !in.ground && !in.water && up > 0.09F && up < 0.26F && Math.abs(up - this.rise) < 0.035F;
+				this.steadyRise = steady ? this.steadyRise + ticks : Math.max(0.0F, this.steadyRise - 0.6F * ticks);
+				this.rise += (up - this.rise) * (1.0F - (float) Math.exp(-1.2F * ticks));
+			}
+			boolean climbing = in.climbing || this.steadyRise > 3.0F;
+			boolean dead = in.death >= 0.0F;
+			// A body without a mind never reports the ground it stands on; whoever neither rises nor falls is not in the air.
+			boolean aloft = !in.ground && this.level < 4.0F && !in.water && !in.riding && !climbing && in.swim <= 0.0F;
+			if (aloft) {
+				if (this.air <= 0.0F) { this.leading = this.phase < 0.5F; }
+				this.airTime += ticks;
+				this.fallSpeed = Math.max(this.fallSpeed, -this.rise);
+			} else {
+				if (in.ground && this.airTime > 3.0F && this.fallSpeed > 0.15F) {
+					this.landed = 0.0F;
+					this.landing = MathHelper.clamp(this.fallSpeed / 0.7F, 0.25F, 1.3F);
+				}
+				this.airTime = 0.0F;
+				this.fallSpeed = 0.0F;
+			}
+			this.landed += ticks;
+			this.climbed += (float) Math.abs(in.height) * 16.0F / in.size;
+			this.moving = to(this.moving, this.speed > 0.12F ? ramp(this.speed, 0.1F, 0.6F) : 0.0F, 0.4F, ticks, fresh);
+			this.alert = to(this.alert, in.attacking || in.windingUp ? 1.0F : 0.0F, in.attacking ? 0.35F : 0.1F, ticks, fresh);
+			this.air = to(this.air, aloft && this.airTime > 1.5F ? 1.0F : 0.0F, 0.5F, ticks, fresh);
+			this.sunk = to(this.sunk, in.deep ? 1.0F : 0.0F, 0.12F, ticks, fresh);
+			this.tread = to(this.tread, in.water && !in.ground && !in.riding ? 1.0F : 0.0F, 0.2F, ticks, fresh);
+			this.climb = to(this.climb, climbing && !in.ground ? 1.0F : 0.0F, 0.4F, ticks, fresh);
+			this.ride = to(this.ride, in.riding ? 1.0F : 0.0F, 0.4F, ticks, fresh);
+			this.sneak = to(this.sneak, in.sneaking ? 1.0F : 0.0F, 0.3F, ticks, fresh);
+
+			if (in.attacking && !this.wasAttacking && !fresh) { this.noticed = -3.0F * this.d; } else { this.noticed += ticks; }
+			this.wasAttacking = in.attacking;
+			strike(in, ticks, fresh);
+			if (in.hurt > this.lastHurt && !fresh && !dead) {
+				this.hit = 0.0F;
+				float length = (float) Math.hypot(in.fromFront, in.fromRight);
+				float angle = TAU * share(100 + (long) in.age);
+				this.hitFront = length > 0.01F ? in.fromFront / length : MathHelper.cos(angle);
+				this.hitRight = length > 0.01F ? in.fromRight / length : MathHelper.sin(angle);
+			} else {
+				this.hit += ticks;
+			}
+			this.lastHurt = in.hurt;
+
+			float stance = stance();
+			this.phase = MathHelper.fractionalPart(this.phase + covered / (reach() / stance)
+					+ (1.0F - this.moving) * ramp(this.turning, 1.5F, 8.0F) * 0.07F * ticks);
+
+			pose(in);
+			if (!dead) { follow(ticks, fresh); }
+			this.blink = dead ? in.death > 13.0F && this.a > 0.35F : blinks(in.age) || this.hit < 3.5F;
+			this.standing = !dead && this.air < 0.5F && this.climb < 0.5F && this.tread < 0.5F && this.ride < 0.5F && in.swim <= 0.0F;
+			if (dead) { die(in); } else { this.fall = -1; }
+		}
+
+		private void strike(Input in, float ticks, boolean fresh) {
+			boolean begins = !fresh && in.swinging && (!this.wasSwinging || in.swingTicks < this.lastSwingTicks);
+			this.wasSwinging = in.swinging;
+			this.lastSwingTicks = in.swingTicks;
+			this.struck += ticks;
+			this.aimed += ticks;
+			if (in.ranged) {
+				this.blow = null;
+				this.wind = 0.0F;
+				if (begins) { this.aimed = 0.0F; }
+				this.aim = to(this.aim, in.windingUp || this.aimed < 45.0F ? 1.0F : 0.0F, 0.3F, ticks, fresh);
+				return;
+			}
+			this.aim = to(this.aim, 0.0F, 0.3F, ticks, fresh);
+			if (in.brute) {
+				this.blow = null;
+				return;
+			}
+			boolean busy = this.blow != null && this.struck < RECOVERED;
+			if (begins) {
+				if (this.blow == null || this.struck < 99.0F && this.wind <= 0.0F) { choose(in); }
+				this.struckFrom = this.wind;
+				this.struck = 0.0F;
+				this.wind = 0.0F;
+			} else if (in.windingUp && (!busy || this.struck > FOLLOW + 1.5F)) {
+				if (this.wind <= 0.0F) { choose(in); this.struck = 99.0F; }
+				this.wind = Math.min(1.0F, this.wind + ticks / 5.0F);
+			} else if (this.wind > 0.0F) {
+				// Out of reach again.
+				this.wind = Math.max(0.0F, this.wind - ticks / 7.0F);
+			} else if (!busy) {
+				this.blow = null;
+			}
+		}
+
+		/** Never the same blow twice running, and bare hands take turns. */
+		private void choose(Input in) {
+			Blow last = this.blow;
+			this.blows++;
+			if (!in.attacking && !in.windingUp) {
+				this.blow = Blow.HACK;
+				this.mirrored = in.leftHanded;
+				return;
+			}
+			Blow[] all = in.armed ? ARMED : BARE;
+			int pick = (int) (share(200 + this.blows) * all.length) % all.length;
+			this.blow = all[pick] == last ? all[(pick + 1) % all.length] : all[pick];
+			this.mirrored = in.armed ? in.leftHanded : this.blows % 2 == 0;
+		}
+
+		float blowWeight() {
+			if (this.blow == null) { return 0.0F; }
+			if (this.struck >= 99.0F || this.wind > 0.0F) { return smooth(this.wind); }
+			return this.struck < FOLLOW ? Math.max(smooth(this.struckFrom), ramp(this.struck, 0.0F, 0.7F))
+					: 1.0F - smooth(ramp(this.struck, FOLLOW, RECOVERED));
+		}
+
+		/** Weight and slack: a spring on every joint above the hips. The feet stay exact. */
+		private void follow(float ticks, boolean fresh) {
+			// A blow is all muscle.
+			boolean hard = this.blow != null && this.struck < FOLLOW && this.wind <= 0.0F;
+			for (int i = 0; i < SPRUNG.length; i++) {
+				int at = SPRUNG[i];
+				float aim = this.now[at];
+				if (fresh) {
+					this.flesh[i] = aim;
+					this.pull[i] = 0.0F;
+					continue;
+				}
+				boolean head = at >= NOD && at <= TILT;
+				boolean loose = at >= RIGHT_ARM && (at - RIGHT_ARM) % 4 != 0;
+				float rate = hard && !head ? 6.0F : head ? 1.15F + 0.35F * this.d : loose ? 1.35F + 0.3F * this.c : 1.75F + 0.3F * this.e;
+				float damping = hard && !head ? 0.8F : head ? 0.40F : loose ? 0.38F : 0.50F;
+				// Solved exactly, so that a slow frame cannot blow it up.
+				float swing = rate * (float) Math.sqrt(1.0F - damping * damping);
+				float fade = (float) Math.exp(-damping * rate * ticks);
+				float cos = MathHelper.cos(swing * ticks);
+				float sin = MathHelper.sin(swing * ticks);
+				float off = this.flesh[i] - aim;
+				float drift = (this.pull[i] + damping * rate * off) / swing;
+				float next = fade * (off * cos + drift * sin);
+				this.pull[i] = fade * swing * (drift * cos - off * sin) - damping * rate * next;
+				this.flesh[i] = aim + next;
+				this.now[at] = this.flesh[i];
+			}
+		}
+
+		private boolean blinks(float age) {
+			float period = 46.0F + 50.0F * this.c;
+			float at = age / period + this.f;
+			int cell = MathHelper.floor(at);
+			float go = (at - cell) * period - 30.0F * share(600 + cell);
+			// Sometimes twice.
+			return go >= 0.0F && go < 2.2F || share(700 + cell) < 0.3F && go > 5.0F && go < 7.0F;
+		}
+
+		/** 0 for a walk, 1 for a full run. */
+		float running() { return ramp(this.speed, 1.9F, 3.7F); }
+
+		/** Share of a stride each foot spends on the ground. */
+		float stance() { return MathHelper.lerp(running(), 0.62F, 0.36F); }
+
+		/** How far a foot travels under the body while it stands. */
+		float reach() {
+			float personal = 0.92F + 0.16F * this.d;
+			return personal * MathHelper.lerp(running(), 4.0F + 5.0F * ramp(this.speed, 0.0F, 1.8F), 13.0F + 0.6F * Math.min(3.0F, Math.max(0.0F, this.speed - 3.7F)));
+		}
+
+		// -------------------------------------------------------- the pose
+
+		private void pose(Input in) {
+			float t = in.age * (0.86F + 0.28F * this.b) + 900.0F * this.a;
+			float[] v = this.now;
+			idle(v, t);
+			if (this.turning > 1.5F && this.moving < 1.0F) {
+				float shuffle = (1.0F - this.moving) * ramp(this.turning, 1.5F, 8.0F);
+				v[RIGHT_FOOT + 1] += 1.6F * shuffle * Math.max(0.0F, sin(this.phase));
+				v[LEFT_FOOT + 1] += 1.6F * shuffle * Math.max(0.0F, -sin(this.phase));
+			}
+			if (this.alert > 0.0F) { menace(this.layer, t); mix(v, this.layer, this.alert * (1.0F - 0.6F * this.aim)); }
+			if (this.moving > 0.0F) { stride(this.layer, t, in); mix(v, this.layer, this.moving); }
+			if (this.sneak > 0.0F) {
+				v[DROP] += 2.2F * this.sneak;
+				v[LEAN] += 0.35F * this.sneak;
+			}
+			if (this.air > 0.0F) { aloft(this.layer, t); mix(v, this.layer, this.air); }
+			if (this.climb > 0.0F) { climbing(this.layer); mix(v, this.layer, this.climb); }
+			if (this.tread > 0.0F && in.swim < 1.0F) { treading(this.layer, t); mix(v, this.layer, this.tread * (1.0F - in.swim)); }
+			if (in.swim > 0.0F) { swimming(this.layer, t); mix(v, this.layer, in.swim); }
+			if (this.ride > 0.0F) { riding(v, this.ride); }
+			if (this.landed < 9.0F) {
+				float give = this.landing * (this.landed < 1.6F ? this.landed / 1.6F : 1.0F - smooth(ramp(this.landed, 1.6F, 9.0F)));
+				v[DROP] += 4.6F * give;
+				v[LEAN] += 0.42F * give;
+				v[NOD] -= 0.2F * give;
+				for (int arm = RIGHT_ARM; arm <= LEFT_ARM; arm += 4) {
+					v[arm] += 0.35F * give;
+					v[arm + 2] += 0.45F * give;
+				}
+			}
+			notice(v);
+			if (this.aim > 0.0F) { aiming(v, in.leftHanded); }
+			blow(v);
+			flinch(v);
+		}
+
+		private void idle(float[] v, float t) {
+			clear(v);
+			float breath = wave(t, 36.0F + 12.0F * this.c, this.a);
+			// Never quite still: slow drifts that do not repeat together.
+			float sway = 0.6F * wave(t, 71.0F, this.b) + 0.4F * wave(t, 43.0F, this.d);
+			float rock = 0.6F * wave(t, 59.0F, this.e) + 0.4F * wave(t, 31.0F, this.f);
+			// Onto one leg, after a while onto the other.
+			float side = MathHelper.lerp(ramp(glance(t, 74.0F + 50.0F * this.d, 1, 9.0F), -0.25F, 0.25F), -1.0F, 1.0F);
+			float slouch = this.a;
+			v[HIP_X] = 1.3F * side + 0.45F * sway;
+			v[DROP] = 0.55F + 0.6F * this.e - 0.12F * breath;
+			v[PUSH] = 0.35F * rock;
+			v[LEAN] = 0.05F + 0.20F * slouch + 0.030F * breath + 0.045F * rock;
+			v[SWAY] = -0.085F * side + 0.05F * (this.c - 0.5F) + 0.045F * sway;
+			v[TWIST] = 0.18F * (this.f - 0.5F) + 0.20F * glance(t, 88.0F, 9, 8.0F) + 0.04F * sway;
+			v[SHRUG] = 0.25F + 0.32F * breath;
+			// Quick glances, long stares.
+			float dart = 30.0F + 34.0F * this.c;
+			v[SHAKE] = 0.80F * glance(t, dart, 3, 2.2F);
+			v[NOD] = 0.04F + 0.13F * slouch - 0.03F * breath + 0.24F * glance(t, dart, 4, 2.2F);
+			v[TILT] = 0.30F * (this.b - 0.5F) + 0.22F * glance(t, 47.0F, 2, 3.0F);
+			// Muttering through the teeth.
+			float mutter = ramp(glance(t, 64.0F, 7, 4.0F), 0.1F, 0.4F);
+			v[JAW] = 0.03F + 0.02F * breath + 0.11F * mutter * Math.abs(wave(t, 9.0F, 0.0F) * wave(t, 23.0F, 0.0F));
+			float fidget = 0.09F * glance(t, 37.0F, 8, 5.0F);
+			arm(v, RIGHT_ARM, -0.06F + 0.22F * (this.c - 0.5F) - 0.05F * rock + fidget, 0.0F, 0.10F + 0.12F * this.d + 0.03F * breath,
+					-0.30F - 0.55F * this.e + 0.25F * glance(t, 53.0F, 10, 5.0F));
+			arm(v, LEFT_ARM, -0.06F + 0.22F * (this.d - 0.5F) + 0.05F * rock - fidget, 0.0F, 0.10F + 0.12F * this.c + 0.03F * breath,
+					-0.30F - 0.55F * this.f + 0.25F * glance(t, 61.0F, 11, 5.0F));
+			shuffle(v, RIGHT_FOOT, t, 0.0F);
+			shuffle(v, LEFT_FOOT, t, 0.5F);
+			// A jolt runs through the whole body.
+			float jerk = pulse(t, 78.0F + 60.0F * this.d, 5, 0.09F) * wave(t, 3.4F, 0.0F);
+			v[TILT] += 0.38F * jerk;
+			v[SHAKE] += 0.26F * jerk;
+			v[TWIST] += 0.12F * jerk;
+			v[SHRUG] += Math.abs(jerk);
+			v[(this.f > 0.5F ? RIGHT_ARM : LEFT_ARM)] += 0.40F * jerk;
+			v[(this.f > 0.5F ? RIGHT_ARM : LEFT_ARM) + 3] -= 0.55F * Math.abs(jerk);
+			gesture(v, t);
+		}
+
+		/** Now and then a foot is lifted and put down somewhere else, the two by turns. */
+		private void shuffle(float[] v, int at, float t, float turn) {
+			float period = 84.0F + 60.0F * this.a;
+			float now = t / period + this.c + turn;
+			int cell = MathHelper.floor(now);
+			float go = ramp((now - cell) * period, 0.0F, 6.5F);
+			long foot = 5000L + (long) (turn * 2000.0F);
+			float glide = smooth(go);
+			foot(v, at, MathHelper.lerp(glide, share(foot + cell - 1), share(foot + cell)) * 1.7F + 0.3F,
+					1.7F * MathHelper.sin(MathHelper.PI * go),
+					4.6F * (MathHelper.lerp(glide, share(foot + 300 + cell - 1), share(foot + 300 + cell)) - 0.5F));
+			v[at + 3] = 0.4F * MathHelper.sin(MathHelper.PI * go);
+		}
+
+		/** Hardly has one thing passed when the next comes over them. */
+		private void gesture(float[] v, float t) {
+			float period = 104.0F + 60.0F * this.f;
+			float at = t / period + this.e;
+			int cell = MathHelper.floor(at);
+			float go = (at - cell) * period;
+			float w = smooth(ramp(go, 0.0F, 6.0F)) * (1.0F - smooth(ramp(go, 48.0F, 58.0F)));
+			if (w <= 0.0F) { return; }
+			int side = share(400 + cell) > 0.5F ? RIGHT_ARM : LEFT_ARM;
+			float hand = side == RIGHT_ARM ? 1.0F : -1.0F;
+			switch ((int) (share(300 + cell) * 13.0F)) {
+				case 0 -> { // Digs at the rash.
+					limb(v, side, -2.15F + 0.20F * wave(t, 4.4F, 0.0F), 0.62F, 0.1F, -1.55F, w);
+					v[TILT] += (-0.26F * hand + 0.07F * wave(t, 4.4F, 0.2F)) * w;
+					v[NOD] += 0.18F * w;
+					v[JAW] += 0.12F * w;
+				}
+				case 1 -> { // Bends down, sniffs, listens.
+					v[LEAN] += 0.62F * w;
+					v[DROP] += 2.2F * w;
+					v[NOD] += (-0.42F + 0.10F * wave(t, 5.0F, 0.0F)) * w;
+					v[SHAKE] += 0.6F * wave(t, 34.0F, 0.0F) * w;
+					limb(v, side, -0.9F, 0.0F, 0.35F, -0.5F, 0.8F * w);
+				}
+				case 2 -> { // Laughs at nothing.
+					float heave = wave(t, 4.6F, 0.0F);
+					v[LEAN] += (-0.20F + 0.07F * heave) * w;
+					v[NOD] += (-0.50F + 0.10F * heave) * w;
+					v[SHRUG] += (0.6F + 0.7F * heave) * w;
+					v[JAW] += (0.27F + 0.15F * heave) * w;
+					limb(v, side, -0.75F, 0.7F, 0.0F, -1.3F, w);
+				}
+				case 3 -> { // Beats its own head.
+					float knock = Math.max(0.0F, wave(t, 9.0F, 0.0F));
+					limb(v, side, -2.0F - 0.35F * knock, 0.55F - 0.35F * knock, 0.15F, -1.9F + 0.7F * knock, w);
+					v[NOD] += (0.24F + 0.20F * knock) * w;
+					v[TILT] += 0.15F * hand * knock * w;
+					v[JAW] += 0.16F * w;
+				}
+				case 4 -> { // Rolls the shoulders loose.
+					float roll = wave(t, 20.0F, 0.0F);
+					v[TWIST] += 0.36F * roll * w;
+					v[TILT] += 0.42F * wave(t, 20.0F, 0.25F) * w;
+					v[SHRUG] += (0.5F + 0.9F * wave(t, 20.0F, 0.25F)) * w;
+					limb(v, RIGHT_ARM, -0.4F * roll, 0.0F, 0.42F, -0.8F, w);
+					limb(v, LEFT_ARM, 0.4F * roll, 0.0F, 0.42F, -0.8F, w);
+				}
+				case 5 -> { // Head to one side, quite still, grinning.
+					v[TILT] += 0.58F * hand * w;
+					v[SHAKE] *= 1.0F - w;
+					v[LEAN] += 0.16F * w;
+					v[JAW] *= 1.0F - w;
+				}
+				case 6 -> { // Throws back the head and howls.
+					float shake = wave(t, 3.1F, 0.0F);
+					v[LEAN] += -0.24F * w;
+					v[NOD] += (-0.72F + 0.05F * shake) * w;
+					v[SHAKE] *= 1.0F - w;
+					v[JAW] += SCREAM * w;
+					limb(v, RIGHT_ARM, 0.35F, 0.0F, 0.75F + 0.05F * shake, -0.7F, w);
+					limb(v, LEFT_ARM, 0.35F, 0.0F, 0.75F - 0.05F * shake, -0.7F, w);
+				}
+				case 7 -> { // Snatches at something that is not there.
+					float grab = Math.max(0.0F, wave(t, 13.0F, 0.0F));
+					limb(v, side, -1.0F - 0.75F * grab, 0.2F * grab, 0.3F, -1.5F + 1.35F * grab, w);
+					v[TWIST] += -0.42F * hand * grab * w;
+					v[LEAN] += (0.10F + 0.20F * grab) * w;
+					v[JAW] += 0.30F * grab * w;
+				}
+				case 8 -> { // Rocks to and fro with its arms about itself.
+					float rock = wave(t, 17.0F, 0.0F);
+					v[LEAN] += (0.16F + 0.20F * rock) * w;
+					v[NOD] += (0.22F - 0.10F * rock) * w;
+					limb(v, RIGHT_ARM, -0.75F, 0.75F, 0.0F, -1.35F, w);
+					limb(v, LEFT_ARM, -0.65F, 0.75F, 0.0F, -1.45F, w);
+				}
+				case 9 -> { // Beats its chest.
+					float beat = wave(t, 8.0F, 0.0F);
+					v[LEAN] += -0.12F * w;
+					v[NOD] += -0.25F * w;
+					v[JAW] += 0.32F * w;
+					limb(v, RIGHT_ARM, -0.85F, 0.65F, 0.45F * Math.max(0.0F, beat), -1.75F, w);
+					limb(v, LEFT_ARM, -0.85F, 0.65F, 0.45F * Math.max(0.0F, -beat), -1.75F, w);
+					v[TWIST] += 0.12F * beat * w;
+				}
+				case 10 -> { // Bites the air.
+					float snap = Math.max(0.0F, wave(t, 9.0F, 0.0F));
+					v[PUSH] += 1.2F * snap * w;
+					v[LEAN] += (0.12F + 0.16F * snap) * w;
+					v[NOD] += (-0.30F * (1.0F - snap)) * w;
+					v[JAW] += (0.40F * (1.0F - snap)) * w;
+				}
+				case 11 -> { // Wipes its mouth with the back of its arm.
+					float wipe = wave(t, 16.0F, 0.0F);
+					limb(v, side, -1.62F, 0.62F + 0.22F * wipe, 0.35F, -1.75F, w);
+					v[SHAKE] += -0.25F * wipe * w;
+				}
+				default -> { // Looks over the shoulder.
+					v[TWIST] += 0.50F * hand * w;
+					v[SHAKE] += 0.80F * hand * w;
+					v[LEAN] += 0.12F * w;
+				}
+			}
+		}
+
+		/** Something to kill, and close by: low, wide, never still. */
+		private void menace(float[] v, float t) {
+			clear(v);
+			float lead = MathHelper.clamp(3.0F * glance(t, 66.0F + 30.0F * this.a, 12, 6.0F), -1.0F, 1.0F);
+			float pace = 15.0F + 6.0F * this.d;
+			float weave = wave(t, pace, this.b);
+			float pant = wave(t, 8.5F, this.e);
+			v[HIP_X] = 1.7F * weave;
+			v[DROP] = 1.9F + 0.9F * this.a + 0.75F * wave(t, 0.5F * pace, this.b);
+			v[LEAN] = 0.30F + 0.18F * this.b + 0.04F * pant;
+			v[TWIST] = 0.26F * lead + 0.16F * wave(t, 2.0F * pace, this.b);
+			v[SWAY] = -0.12F * weave;
+			v[NOD] = -0.06F - 0.04F * pant;
+			v[TILT] = 0.3F * (this.b - 0.5F) + 0.14F * weave;
+			v[SHRUG] = 0.7F + 0.45F * pant;
+			v[JAW] = 0.13F + 0.07F * pant;
+			arm(v, RIGHT_ARM, -0.65F - 0.35F * this.e + 0.08F * pant + 0.24F * wave(t, 19.0F, this.a), 0.12F, 0.32F + 0.20F * this.c + 0.12F * weave, -1.05F - 0.4F * this.a + 0.25F * wave(t, 13.0F, this.d));
+			arm(v, LEFT_ARM, -0.55F - 0.35F * this.f - 0.08F * pant + 0.24F * wave(t, 23.0F, this.f), 0.12F, 0.32F + 0.20F * this.d - 0.12F * weave, -1.05F - 0.4F * this.c + 0.25F * wave(t, 14.5F, this.e));
+			// Hops from one foot to the other.
+			foot(v, RIGHT_FOOT, 1.4F, 1.1F * Math.max(0.0F, -weave - 0.25F), -2.3F * lead);
+			foot(v, LEFT_FOOT, 1.4F, 1.1F * Math.max(0.0F, weave - 0.25F), 2.3F * lead);
+			taunt(v, t);
+		}
+
+		/** Between two blows: feints, screams, slaps itself awake. */
+		private void taunt(float[] v, float t) {
+			float period = 46.0F + 34.0F * this.e;
+			float at = t / period + this.d;
+			int cell = MathHelper.floor(at);
+			float go = (at - cell) * period;
+			int hand = share(800 + cell) > 0.5F ? RIGHT_ARM : LEFT_ARM;
+			switch ((int) (share(900 + cell) * 5.0F)) {
+				case 0, 1 -> { // As if to jump at you, and back again.
+					float dart = smooth(ramp(go, 0.0F, 3.0F)) * (1.0F - smooth(ramp(go, 5.0F, 13.0F)));
+					v[PUSH] += 3.2F * dart;
+					v[LEAN] += 0.30F * dart;
+					v[NOD] -= 0.25F * dart;
+					v[JAW] += 0.32F * dart;
+					limb(v, hand, -1.75F, 0.1F, 0.25F, -0.35F, 0.9F * dart);
+				}
+				case 2 -> { // Arms wide, screaming.
+					float w = smooth(ramp(go, 0.0F, 4.0F)) * (1.0F - smooth(ramp(go, 20.0F, 28.0F)));
+					float shake = wave(t, 2.9F, 0.0F);
+					v[LEAN] += (-0.12F + 0.02F * shake) * w;
+					v[NOD] += (-0.30F + 0.05F * shake) * w;
+					v[SHAKE] += 0.10F * wave(t, 6.0F, 0.0F) * w;
+					v[JAW] += SCREAM * w;
+					limb(v, RIGHT_ARM, -0.35F, 0.0F, 1.05F + 0.06F * shake, -0.8F, w);
+					limb(v, LEFT_ARM, -0.35F, 0.0F, 1.05F - 0.06F * shake, -0.8F, w);
+				}
+				case 3 -> { // Beckons: come on.
+					float w = smooth(ramp(go, 0.0F, 4.0F)) * (1.0F - smooth(ramp(go, 22.0F, 29.0F)));
+					limb(v, hand, -1.25F, 0.05F, 0.25F, -0.95F + 0.65F * wave(t, 7.0F, 0.0F), w);
+					v[NOD] += (-0.10F + 0.10F * wave(t, 7.0F, 0.0F)) * w;
+				}
+				default -> { }
+			}
+		}
+
+		private void stride(float[] v, float t, Input in) {
+			clear(v);
+			float run = running();
+			float stance = stance();
+			float reach = reach();
+			float limp = 0.30F * this.f * (1.0F - 0.75F * run);
+			boolean bad = this.e > 0.5F;
+			float right = step(v, RIGHT_FOOT, this.phase, stance, reach, run, bad ? limp : 0.0F);
+			float left = step(v, LEFT_FOOT, MathHelper.fractionalPart(this.phase + 0.5F), stance, reach, run, bad ? 0.0F : limp);
+			// Both feet pass below the hips twice in a stride: high over a straight leg when walking, low in a run.
+			float twice = MathHelper.cos(2.0F * TAU * (this.phase - 0.5F * stance));
+			v[DROP] = MathHelper.lerp(run, 0.95F + 0.6F * this.a - 0.60F * twice, 1.75F + 1.1F * twice) + limp * 1.6F * Math.max(0.0F, bad ? right : left);
+			float ahead = MathHelper.clamp(this.forward, -0.6F, 1.0F);
+			v[LEAN] = MathHelper.lerp(run, 0.10F + 0.20F * this.a, 0.50F + 0.20F * this.b) * ahead
+					+ MathHelper.clamp(this.accelerating * 0.35F, -0.16F, 0.36F) + MathHelper.lerp(run, 0.025F, 0.07F) * twice;
+			float swing = 0.5F * (left - right);
+			v[TWIST] = swing * MathHelper.lerp(run, -0.22F, -0.46F);
+			v[SWAY] = MathHelper.lerp(run, 0.09F, 0.08F) * swing * (this.d > 0.5F ? 1.0F : 0.6F) + 0.1F * MathHelper.clamp(this.sideways, -1.0F, 1.0F);
+			v[HIP_X] = -0.85F * (1.0F - 0.85F * run) * swing;
+			v[NOD] = MathHelper.lerp(run, 0.04F + 0.08F * this.a, -0.10F) - MathHelper.lerp(run, 0.05F, 0.11F) * twice;
+			v[TILT] = 0.24F * (this.b - 0.5F) + MathHelper.lerp(run, 0.05F, 0.13F) * swing;
+			v[SHRUG] = MathHelper.lerp(run, 0.2F, 0.8F) - 0.4F * twice;
+			// Panting in step, and now and then a scream.
+			v[JAW] = MathHelper.lerp(run, 0.03F, 0.15F + 0.06F * twice) + SCREAM * run * smooth(ramp(glance(t, 34.0F, 13, 4.0F), 0.25F, 0.6F));
+			v[SHAKE] = 0.50F * (1.0F - run) * (1.0F - this.alert) * glance(t, 38.0F, 6, 3.0F) + 0.10F * run * swing;
+			// The legs carry on while something runs through the rest.
+			float jerk = pulse(t, 64.0F + 40.0F * this.c, 14, 0.10F) * wave(t, 3.6F, 0.0F);
+			v[TILT] += 0.32F * jerk;
+			v[TWIST] += 0.16F * jerk;
+			v[LEAN] += 0.10F * Math.abs(jerk);
+			// Opposite arm to opposite leg, and never both alike.
+			float keenRight = 0.75F + 0.5F * this.c;
+			float keenLeft = 0.75F + 0.5F * this.d;
+			walkArm(v, RIGHT_ARM, right, run, keenRight, this.e);
+			walkArm(v, LEFT_ARM, left, run, keenLeft, this.f);
+			if (run > 0.0F) {
+				float style = share(9);
+				if (style < 0.22F) { // One hand already reaching for you.
+					limb(v, this.c > 0.5F ? RIGHT_ARM : LEFT_ARM, -1.55F + 0.22F * swing, 0.1F, 0.12F, -0.45F + 0.2F * twice, 0.85F * run);
+				} else if (style < 0.40F) { // Arms trailing behind.
+					limb(v, RIGHT_ARM, 0.75F + 0.3F * right, 0.0F, 0.28F, -0.35F, 0.8F * run);
+					limb(v, LEFT_ARM, 0.75F + 0.3F * left, 0.0F, 0.28F, -0.35F, 0.8F * run);
+				} else if (style < 0.60F) { // Clawing their way forward.
+					limb(v, RIGHT_ARM, -1.45F + 0.75F * right, 0.1F, 0.22F, -0.75F + 0.5F * right, 0.85F * run);
+					limb(v, LEFT_ARM, -1.45F + 0.75F * left, 0.1F, 0.22F, -0.75F + 0.5F * left, 0.85F * run);
+				} else if (style < 0.72F) { // One arm flung about overhead.
+					limb(v, this.c > 0.5F ? RIGHT_ARM : LEFT_ARM, -2.45F + 0.35F * wave(t, 9.0F, 0.0F), 0.0F, 0.45F, -0.8F + 0.4F * wave(t, 9.0F, 0.3F), 0.85F * run);
+				}
+			}
+			if (in.armed && run > 0.0F) {
+				int hand = in.leftHanded ? LEFT_ARM : RIGHT_ARM;
+				v[hand + 3] = MathHelper.lerp(0.5F * run, v[hand + 3], -1.0F);
+			}
+		}
+
+		private void walkArm(float[] v, int at, float leg, float run, float keen, float habit) {
+			float back = leg;
+			arm(v, at, MathHelper.lerp(run, 0.58F * keen * back - 0.08F, 1.25F * keen * back - 0.30F), MathHelper.lerp(run, 0.0F, 0.14F),
+					MathHelper.lerp(run, 0.07F + 0.10F * habit, 0.10F + 0.08F * habit),
+					MathHelper.lerp(run, -0.30F - 0.40F * habit + 0.26F * back, -1.35F - 0.25F * habit + 0.55F * back));
+		}
+
+		/** Places one foot, and says how far ahead it is: 1 as it lands, -1 as it leaves the ground. */
+		private float step(float[] v, int at, float phase, float stance, float reach, float run, float limp) {
+			float along;
+			float up = 0.0F;
+			float roll;
+			if (phase < stance) {
+				float s = phase / stance;
+				along = 1.0F - 2.0F * s;
+				// Down on the heel, over the whole foot, off the toes.
+				roll = -0.32F * (1.0F - run) * (1.0F - ramp(s, 0.0F, 0.22F)) + MathHelper.lerp(run, 0.55F, 0.75F) * smooth(ramp(s, 0.55F, 1.0F));
+			} else {
+				float u = (phase - stance) / (1.0F - stance);
+				along = -1.0F + 2.0F * smooth(u);
+				float arc = MathHelper.sin(MathHelper.PI * (float) Math.pow(u, MathHelper.lerp(run, 0.9F, 0.7F)));
+				up = arc * MathHelper.lerp(run, 1.5F + 0.7F * this.b, 5.6F) * (1.0F - 1.6F * limp);
+				roll = MathHelper.lerp(smooth(ramp(u, 0.1F, 0.9F)), MathHelper.lerp(run, 0.55F, 0.75F), -0.32F * (1.0F - run)) + 0.5F * run * arc;
+			}
+			float distance = 0.5F * reach * along;
+			// A run trails: the foot lands nearly below the body and leaves well behind it.
+			float trail = 1.3F * run;
+			float outward = at == RIGHT_FOOT ? 1.0F : -1.0F;
+			foot(v, at, MathHelper.lerp(run, 0.25F + 0.5F * this.e, -0.35F) + outward * distance * this.sideways, up, distance * this.forward - trail);
+			v[at + 3] = roll * MathHelper.clamp(this.forward, 0.0F, 1.0F);
+			return along;
+		}
+
+		private void aloft(float[] v, float t) {
+			clear(v);
+			float up = ramp(this.rise, -0.12F, 0.22F);
+			float far = ramp(this.airTime, 8.0F, 18.0F);
+			boolean lead = this.leading;
+			int first = lead ? RIGHT_FOOT : LEFT_FOOT;
+			int second = lead ? LEFT_FOOT : RIGHT_FOOT;
+			float kick = wave(t, 11.0F, 0.0F) * far;
+			v[LEAN] = MathHelper.lerp(up, 0.12F, 0.34F) - 0.15F * far;
+			v[TWIST] = (lead ? -0.2F : 0.2F) * up + 0.12F * kick;
+			v[NOD] = MathHelper.lerp(up, 0.28F, -0.22F);
+			v[JAW] = 0.26F;
+			v[SHRUG] = 1.0F;
+			foot(v, first, 0.4F, MathHelper.lerp(up, 2.2F, 5.4F) + 1.4F * kick, MathHelper.lerp(up, 2.6F, 4.6F));
+			foot(v, second, 0.6F, MathHelper.lerp(up, 1.2F, 1.4F) - 1.4F * Math.min(0.0F, kick), MathHelper.lerp(up, -1.4F, -5.2F));
+			v[first + 3] = 0.35F;
+			v[second + 3] = 0.8F;
+			float flail = 0.5F * far;
+			arm(v, RIGHT_ARM, MathHelper.lerp(up, -0.55F, lead ? 0.5F : -1.7F) + flail * wave(t, 7.0F, 0.0F), 0.0F, MathHelper.lerp(up, 0.95F, 0.3F) + 0.5F * far, -0.7F);
+			arm(v, LEFT_ARM, MathHelper.lerp(up, -0.55F, lead ? -1.7F : 0.5F) + flail * wave(t, 7.6F, 0.4F), 0.0F, MathHelper.lerp(up, 0.95F, 0.3F) + 0.5F * far, -0.7F);
+			// Everybody comes down in their own way.
+			float down = 1.0F - up;
+			float style = share(31);
+			if (style < 0.35F) { // Pouncing, claws first.
+				v[LEAN] += 0.28F * down;
+				v[NOD] -= 0.35F * down;
+				limb(v, RIGHT_ARM, -2.1F + 0.3F * this.c, 0.1F, 0.25F, -0.75F, 0.9F * down);
+				limb(v, LEFT_ARM, -2.1F + 0.3F * this.d, 0.1F, 0.25F, -0.75F, 0.9F * down);
+			} else if (style < 0.65F) { // One arm up for balance, the other low.
+				limb(v, lead ? RIGHT_ARM : LEFT_ARM, -0.3F, 0.0F, 1.55F, -0.5F, 0.9F * down);
+				limb(v, lead ? LEFT_ARM : RIGHT_ARM, -1.1F, 0.2F, 0.35F, -1.2F, 0.9F * down);
+				v[SWAY] += (lead ? 0.16F : -0.16F) * down;
+			}
+		}
+
+		/** Hand over hand, measured by the height gained. */
+		private void climbing(float[] v) {
+			clear(v);
+			float pull = sin(this.climbed / 20.0F);
+			v[LEAN] = 0.08F;
+			v[TWIST] = 0.16F * pull;
+			v[SWAY] = 0.09F * pull;
+			v[HIP_X] = -0.5F * pull;
+			v[DROP] = -0.2F;
+			v[NOD] = -0.32F;
+			arm(v, RIGHT_ARM, -2.05F - 0.62F * pull, 0.12F, 0.1F, -0.75F + 0.6F * pull);
+			arm(v, LEFT_ARM, -2.05F + 0.62F * pull, 0.12F, 0.1F, -0.75F - 0.6F * pull);
+			foot(v, RIGHT_FOOT, 0.7F, 3.1F - 2.7F * pull, 2.2F);
+			foot(v, LEFT_FOOT, 0.7F, 3.1F + 2.7F * pull, 2.2F);
+		}
+
+		/** Upright in deep water: legs circling, hands pressing down. */
+		private void treading(float[] v, float t) {
+			clear(v);
+			float round = t / 19.0F;
+			v[LEAN] = 0.16F;
+			v[NOD] = -0.3F;
+			v[SWAY] = 0.05F * sin(round);
+			v[DROP] = 0.5F * sin(2.0F * round);
+			// Whoever floats is held up so high that they would seem to run on the water: only drawn lower, chest deep.
+			v[RAISE] = -14.0F * this.sunk;
+			foot(v, RIGHT_FOOT, 1.3F + 0.9F * sin(round), 2.6F + 1.6F * sin(round), 2.8F * sin(round + 0.25F) - 0.6F);
+			foot(v, LEFT_FOOT, 1.3F - 0.9F * sin(round), 2.6F - 1.6F * sin(round), -2.8F * sin(round + 0.25F) - 0.6F);
+			v[RIGHT_FOOT + 3] = v[LEFT_FOOT + 3] = 0.6F;
+			arm(v, RIGHT_ARM, -0.95F + 0.3F * sin(round), 0.25F * sin(round + 0.25F), 0.55F, -0.55F);
+			arm(v, LEFT_ARM, -0.95F - 0.3F * sin(round), -0.25F * sin(round + 0.25F), 0.55F, -0.55F);
+		}
+
+		/** A brutal crawl. The body is already laid level. */
+		private void swimming(float[] v, float t) {
+			clear(v);
+			float stroke = t / 21.0F + this.climbed / 160.0F + this.phase;
+			float roll = sin(stroke);
+			v[TWIST] = 0.34F * roll;
+			v[LEAN] = 0.02F;
+			v[NOD] = -0.85F;
+			v[SHAKE] = -0.15F * roll;
+			v[LOOK] = 0.35F;
+			pull(v, RIGHT_ARM, stroke);
+			pull(v, LEFT_ARM, stroke + 0.5F);
+			float kick = sin(3.0F * stroke);
+			foot(v, RIGHT_FOOT, 0.2F, 0.35F, 2.4F * kick - 0.3F);
+			foot(v, LEFT_FOOT, 0.2F, 0.35F, -2.4F * kick - 0.3F);
+			v[RIGHT_FOOT + 3] = v[LEFT_FOOT + 3] = 1.1F;
+		}
+
+		/** Under the body from overhead to the hip, then out and forward again with a high elbow. */
+		private void pull(float[] v, int at, float stroke) {
+			float s = MathHelper.fractionalPart(stroke);
+			boolean pulling = s < 0.55F;
+			float u = smooth(pulling ? s / 0.55F : (s - 0.55F) / 0.45F);
+			float raise = pulling ? MathHelper.lerp(u, -2.95F, 0.25F) : MathHelper.lerp(u, 0.25F, -2.95F);
+			float lift = pulling ? 0.0F : MathHelper.sin(MathHelper.PI * u);
+			arm(v, at, raise, 0.0F, 0.12F + 1.15F * lift, pulling ? -0.7F * MathHelper.sin(MathHelper.PI * u) - 0.1F : -1.2F * lift - 0.1F);
+		}
+
+		private void riding(float[] v, float w) {
+			foot(this.other, RIGHT_FOOT, 2.2F, 5.4F, 7.4F);
+			foot(this.other, LEFT_FOOT, 2.2F, 5.4F, 7.4F);
+			for (int i = RIGHT_FOOT; i < TIP_X; i++) { v[i] = MathHelper.lerp(w, v[i], this.other[i]); }
+			v[DROP] = MathHelper.lerp(w, v[DROP], 0.0F);
+			v[HIP_X] = MathHelper.lerp(w, v[HIP_X], 0.0F);
+			limb(v, RIGHT_ARM, -0.6F, 0.2F, 0.05F, -0.6F, 0.7F * w);
+			limb(v, LEFT_ARM, -0.6F, 0.2F, 0.05F, -0.6F, 0.7F * w);
+		}
+
+		/** The jolt of having found somebody: up, back, then everything forward. */
+		private void notice(float[] v) {
+			if (this.noticed > 16.0F) { return; }
+			float snap = ramp(this.noticed, 0.0F, 1.8F) * (1.0F - smooth(ramp(this.noticed, 3.5F, 7.0F)));
+			float coil = smooth(ramp(this.noticed, 4.0F, 7.0F)) * (1.0F - smooth(ramp(this.noticed, 8.5F, 15.0F)));
+			float still = 1.0F - 0.6F * this.moving;
+			v[LEAN] += (-0.42F * snap + 0.34F * coil) * still;
+			v[DROP] += -0.5F * snap * still + 2.2F * coil * still;
+			v[NOD] += -0.22F * snap - 0.12F * coil;
+			v[TILT] += (this.b > 0.5F ? 0.42F : -0.42F) * snap;
+			v[SHRUG] += 1.4F * snap;
+			v[JAW] += SCREAM * Math.max(0.4F * snap, smooth(ramp(this.noticed, 4.0F, 7.0F)) * (1.0F - smooth(ramp(this.noticed, 11.0F, 16.0F))));
+			v[SHAKE] *= 1.0F - snap;
+			float kind = share(21);
+			int hand = this.e > 0.5F ? RIGHT_ARM : LEFT_ARM;
+			if (kind < 0.33F) { // There! Points it out to the others.
+				float w = smooth(ramp(this.noticed, 0.5F, 3.0F)) * (1.0F - smooth(ramp(this.noticed, 8.0F, 14.0F)));
+				limb(v, hand, -1.55F, 0.05F, 0.05F, -0.08F, w);
+				return;
+			}
+			if (kind < 0.60F) { // Ducks, claws up.
+				v[DROP] += 1.6F * snap * still;
+				v[LEAN] += 0.60F * snap * still;
+				limb(v, RIGHT_ARM, -1.0F, 0.0F, 0.45F, -1.5F, snap);
+				limb(v, LEFT_ARM, -1.0F, 0.0F, 0.45F, -1.5F, snap);
+				return;
+			}
+			float wide = 0.45F + 0.35F * this.c;
+			for (int arm = RIGHT_ARM; arm <= LEFT_ARM; arm += 4) {
+				v[arm] += (0.25F * snap + 0.35F * coil) * still;
+				v[arm + 2] += wide * snap * still;
+				v[arm + 3] += -0.5F * snap * still;
+			}
+		}
+
+		private void aiming(float[] v, boolean left) {
+			float w = this.aim;
+			float kick = this.aimed < 6.0F ? 1.0F - smooth(this.aimed / 6.0F) : 0.0F;
+			int main = left ? LEFT_ARM : RIGHT_ARM;
+			int off = left ? RIGHT_ARM : LEFT_ARM;
+			v[TWIST] = MathHelper.lerp(w, v[TWIST], left ? -0.35F : 0.35F);
+			v[LEAN] = MathHelper.lerp(w, v[LEAN], 0.1F - 0.1F * kick);
+			v[SWAY] = MathHelper.lerp(w, v[SWAY], 0.0F);
+			// The arms belong to the torso, so they give back what it is turned.
+			limb(v, main, -1.5F - 0.2F * kick, 0.35F, 0.0F, -0.08F, w);
+			limb(v, off, -1.42F, 0.62F, 0.0F, -0.55F - 0.3F * kick, w);
+		}
+
+		private void blow(float[] v) {
+			float w = blowWeight();
+			if (w <= 0.0F) { return; }
+			float[][] keys = this.blow.keys;
+			float[] from = keys[0];
+			float[] to = keys[1];
+			float go = 0.0F;
+			if (this.wind <= 0.0F && this.struck < 99.0F) {
+				if (this.struck < CONTACT) {
+					go = this.struck / CONTACT;
+				} else {
+					from = keys[1];
+					to = keys[2];
+					float u = ramp(this.struck, CONTACT, FOLLOW);
+					go = 1.0F - (1.0F - u) * (1.0F - u);
+				}
+			}
+			for (int i = 0; i < SIZE; i++) { this.other[i] = MathHelper.lerp(go, from[i], to[i]); }
+			if (this.mirrored) { mirror(this.other); }
+			this.other[SHAKE] = v[SHAKE] * 0.2F;
+			this.other[TILT] = v[TILT];
+			// The feet step into the blow only when they are not running; in the air, water or a saddle never.
+			float ground = (1.0F - this.moving) * (1.0F - this.air) * (1.0F - this.tread) * (1.0F - this.climb) * (1.0F - this.ride);
+			float lean = MathHelper.lerp(0.45F * this.moving, this.other[LEAN], v[LEAN]);
+			this.other[LEAN] = lean;
+			for (int i = 0; i < SIZE; i++) {
+				boolean below = i <= PUSH || i >= RIGHT_FOOT && i <= RAISE;
+				v[i] = MathHelper.lerp(below ? w * ground : w, v[i], this.other[i]);
+			}
+		}
+
+		private void flinch(float[] v) {
+			if (this.hit > 13.0F) { return; }
+			float jolt = this.hit < 1.4F ? this.hit / 1.4F : 1.0F - smooth(ramp(this.hit, 1.4F, 6.5F));
+			// Overshoots on the way back.
+			float back = this.hit > 5.0F ? MathHelper.sin(MathHelper.PI * ramp(this.hit, 5.0F, 13.0F)) : 0.0F;
+			float push = jolt - 0.22F * back;
+			float still = 1.0F - 0.5F * this.moving;
+			v[LEAN] += -0.56F * this.hitFront * push * still;
+			v[SWAY] += 0.36F * this.hitRight * push;
+			v[TWIST] += (0.42F * this.hitRight + (this.a > 0.5F ? 0.22F : -0.22F)) * push;
+			v[NOD] += 0.55F * this.hitFront * push;
+			v[TILT] += -0.4F * this.hitRight * push;
+			v[DROP] += 1.9F * jolt * still;
+			v[JAW] += 0.38F * jolt;
+			v[SHRUG] += 1.2F * jolt;
+			v[PUSH] += -2.0F * this.hitFront * push * still;
+			v[HIP_X] += 1.6F * this.hitRight * push * still;
+			int near = this.hitRight > 0.0F ? RIGHT_ARM : LEFT_ARM;
+			int far = near == RIGHT_ARM ? LEFT_ARM : RIGHT_ARM;
+			limb(v, near, -0.7F, 0.65F, 0.0F, -1.6F, 0.7F * jolt);
+			v[far] += -0.35F * push;
+			v[far + 2] += 0.75F * jolt;
+			// A foot is thrown back to catch the weight.
+			int catching = this.hitRight > 0.0F ? LEFT_FOOT : RIGHT_FOOT;
+			float step = smooth(ramp(this.hit, 0.6F, 3.0F)) * (1.0F - smooth(ramp(this.hit, 7.0F, 12.0F))) * (1.0F - this.moving);
+			v[catching + 2] += -3.4F * this.hitFront * step;
+			v[catching] += 1.4F * Math.abs(this.hitRight) * step;
+		}
+
+		// -------------------------------------------------------- death
+
+		private void die(Input in) {
+			if (this.fall < 0) {
+				System.arraycopy(this.now, 0, this.dying, 0, SIZE);
+				float pace = this.speed * Math.max(0.0F, this.forward);
+				float roll = share(500);
+				if (this.hit < 25.0F && this.hitFront > 0.4F && pace < 2.4F) { this.fall = roll < 0.6F ? 1 : 3; }
+				else if (pace > 1.6F || this.hit < 25.0F && this.hitFront < -0.4F) { this.fall = roll < 0.7F ? 0 : 2; }
+				else { this.fall = (int) (roll * 4.0F) % 4; }
+				this.fallRight = this.hit < 25.0F && Math.abs(this.hitRight) > 0.3F ? -Math.signum(this.hitRight) : this.c > 0.5F ? 1.0F : -1.0F;
+				this.fallFront = pace;
+			}
+			float t = Math.min(in.death, DEATH);
+			float[] v = this.now;
+			float[] p = this.layer;
+			clear(p);
+			p[LOOK] = 0.0F;
+			p[JAW] = 0.36F - 0.18F * ramp(t, 8.0F, 16.0F);
+			float side = this.fallRight;
+			int near = side > 0.0F ? RIGHT_ARM : LEFT_ARM;
+			int far = side > 0.0F ? LEFT_ARM : RIGHT_ARM;
+			float go;
+			float angle;
+			switch (this.fall) {
+				case 0 -> { // Pitches onto its face, arms too late.
+					go = topple(t, 1.0F, 13.0F);
+					angle = go * MathHelper.HALF_PI;
+					tip(p, 0.35F * side * angle * (1.0F - 0.6F * go), -angle);
+					float knees = MathHelper.sin(MathHelper.PI * ramp(t, 0.0F, 12.0F));
+					p[DROP] = 2.6F * knees;
+					p[LEAN] = 0.35F * knees;
+					p[NOD] = MathHelper.lerp(go, 0.25F, -0.3F);
+					p[SHAKE] = 0.7F * side * go;
+					arm(p, near, MathHelper.lerp(go, -1.1F, -2.6F), 0.0F, 0.4F, -0.9F + 0.5F * go);
+					arm(p, far, MathHelper.lerp(go, -1.2F, 0.05F), 0.0F, 0.35F, -0.3F);
+					foot(p, RIGHT_FOOT, 0.7F, 1.6F * knees, -1.5F - 1.2F * knees);
+					foot(p, LEFT_FOOT, 1.0F, 0.0F, -0.4F);
+				}
+				case 1 -> { // Thrown on its back.
+					go = topple(t, 0.0F, 12.0F);
+					angle = go * MathHelper.HALF_PI;
+					tip(p, 0.0F, angle);
+					float fold = 1.0F - go;
+					p[LEAN] = -0.35F * MathHelper.sin(MathHelper.PI * ramp(t, 0.0F, 10.0F));
+					p[NOD] = -0.55F * fold + 0.12F;
+					p[TILT] = 0.35F * side * go;
+					p[TWIST] = 0.2F * side * fold;
+					arm(p, near, MathHelper.lerp(go, -1.9F, -0.15F), 0.0F, MathHelper.lerp(go, 0.7F, 1.35F), -0.5F);
+					arm(p, far, MathHelper.lerp(go, -1.4F, -0.2F), 0.0F, MathHelper.lerp(go, 0.9F, 0.6F), -0.7F);
+					foot(p, RIGHT_FOOT, 1.4F, 0.3F + 2.2F * go, 1.4F + 1.8F * go);
+					foot(p, LEFT_FOOT, 0.8F, 0.2F, 0.4F);
+				}
+				case 2 -> { // To its knees, then over.
+					float kneel = smooth(ramp(t, 0.0F, 7.0F));
+					go = topple(t, 7.0F, 17.0F);
+					angle = go * MathHelper.HALF_PI;
+					tip(p, side * angle * 0.25F, -angle);
+					// Flat again at the end: the legs stretch out behind.
+					float bent = kneel * (1.0F - 0.75F * go);
+					p[DROP] = 6.0F * bent;
+					p[LEAN] = 0.35F * kneel * (1.0F - go);
+					p[NOD] = 0.5F * kneel * (1.0F - 1.4F * go);
+					p[SHAKE] = -0.6F * side * go;
+					p[SWAY] = 0.12F * side * kneel * (1.0F - go);
+					float heels = 1.2F * bent;
+					arm(p, RIGHT_ARM, MathHelper.lerp(go, 0.05F, -0.6F), 0.0F, 0.15F + 0.5F * go, -0.2F);
+					arm(p, LEFT_ARM, MathHelper.lerp(go, 0.1F, -2.2F), 0.0F, 0.15F + 0.4F * go, -0.25F);
+					foot(p, RIGHT_FOOT, 0.7F, 0.0F, -6.0F * bent);
+					foot(p, LEFT_FOOT, 0.9F, 0.0F, -6.0F * bent);
+					p[RIGHT_FOOT + 3] = p[LEFT_FOOT + 3] = heels;
+				}
+				default -> { // Spins off its feet and lands on its side.
+					go = topple(t, 1.0F, 14.0F);
+					angle = go * MathHelper.HALF_PI;
+					tip(p, side * angle, 0.3F * angle * (1.0F - go));
+					p[TWIST] = 0.75F * side * MathHelper.sin(MathHelper.PI * ramp(t, 0.0F, 15.0F)) + 0.2F * side * go;
+					p[SWAY] = -0.14F * side * go;
+					p[DROP] = 2.0F * MathHelper.sin(MathHelper.PI * ramp(t, 0.0F, 13.0F));
+					p[NOD] = 0.3F * go;
+					p[TILT] = -0.5F * side * (1.0F - go) - 0.3F * side * go;
+					arm(p, near, MathHelper.lerp(go, -0.8F, -1.9F), 0.0F, 0.2F, -0.5F);
+					arm(p, far, MathHelper.lerp(go, -1.6F, -0.9F), 0.5F * go, 0.4F * (1.0F - go), -0.7F);
+					foot(p, side > 0.0F ? RIGHT_FOOT : LEFT_FOOT, 0.3F, 0.5F, 1.6F * go);
+					foot(p, side > 0.0F ? LEFT_FOOT : RIGHT_FOOT, 0.3F, 2.2F * go, 3.4F * go);
+				}
+			}
+			// The run carries on for a moment.
+			float carry = Math.min(4.0F, this.fallFront) * (1.0F - smooth(ramp(t, 0.0F, 9.0F)));
+			System.arraycopy(this.dying, 0, v, 0, SIZE);
+			mix(v, p, smooth(ramp(t, 0.0F, 4.5F)));
+			v[TIP_X] = p[TIP_X];
+			v[TIP_Z] = p[TIP_Z];
+			v[RAISE] = p[RAISE];
+			v[LEAN] += 0.06F * carry;
+			// Dead weight gives once more when it hits the ground.
+			float thud = ramp(t, 13.0F, 14.5F) * (1.0F - ramp(t, 15.0F, 19.0F));
+			v[NOD] += 0.12F * thud;
+			v[near] -= 0.1F * thud;
+			v[far] -= 0.14F * thud;
+		}
+
+		/** Slow at first, then all at once, and one small bounce. */
+		private static float topple(float t, float from, float to) {
+			float u = ramp(t, from, to);
+			float bounce = 0.05F * MathHelper.sin(MathHelper.PI * ramp(t, to, to + 3.0F));
+			return u * u * (0.55F + 0.45F * u) - bounce;
+		}
+
+		private static void tip(float[] v, float right, float back) {
+			v[TIP_X] = right;
+			v[TIP_Z] = back;
+			// The body is thicker than the line it turns about, and wider still on its side.
+			v[RAISE] = 2.0F * Math.abs(MathHelper.sin(back)) + 5.5F * Math.abs(MathHelper.sin(right));
+			if (Math.abs(right) > 0.01F && Math.abs(back) > 0.01F) { v[RAISE] = Math.max(2.0F * Math.abs(MathHelper.sin(back)), 5.5F * Math.abs(MathHelper.sin(right))); }
+		}
+
+		private float glance(float t, float period, int question, float quick) {
+			float at = t / period + share(20 + question);
+			int cell = MathHelper.floor(at);
+			float now = 2.0F * share(1000L * question + cell) - 1.0F;
+			float last = 2.0F * share(1000L * question + cell - 1) - 1.0F;
+			return MathHelper.lerp(smooth(ramp((at - cell) * period, 0.0F, quick)), last, now);
+		}
+
+		private float pulse(float t, float period, int question, float share) {
+			float at = MathHelper.fractionalPart(t / period + share(20 + question));
+			return at < share ? MathHelper.sin(MathHelper.PI * at / share) : 0.0F;
+		}
+	}
+
+	// ---------------------------------------------------------------- small tools
+
+	private static long mixed(long bits) {
+		bits = (bits ^ bits >>> 33) * 0xff51afd7ed558ccdL;
+		bits = (bits ^ bits >>> 33) * 0xc4ceb9fe1a85ec53L;
+		return bits ^ bits >>> 33;
+	}
+
+	private static float sin(float turns) { return MathHelper.sin(TAU * turns); }
+	private static float wave(float t, float period, float phase) { return MathHelper.sin(TAU * (t / period + phase)); }
+	private static float ramp(float value, float from, float to) { return MathHelper.clamp((value - from) / (to - from), 0.0F, 1.0F); }
+	private static float smooth(float t) { return t * t * (3.0F - 2.0F * t); }
+
+	private static float to(float value, float target, float rate, float ticks, boolean fresh) {
+		if (fresh) { return target; }
+		float next = value + (target - value) * (1.0F - (float) Math.exp(-rate * ticks));
+		return Math.abs(target - next) < 0.004F ? target : next;
+	}
+
+	private static void clear(float[] v) {
+		java.util.Arrays.fill(v, 0.0F);
+		v[LOOK] = 1.0F;
+	}
+
+	private static void mix(float[] v, float[] other, float w) {
+		for (int i = 0; i < SIZE; i++) { v[i] = MathHelper.lerp(w, v[i], other[i]); }
+	}
+
+	private static void arm(float[] v, int at, float raise, float in, float out, float elbow) {
+		v[at] = raise;
+		v[at + 1] = in;
+		v[at + 2] = out;
+		v[at + 3] = elbow;
+	}
+
+	private static void limb(float[] v, int at, float raise, float in, float out, float elbow, float w) {
+		v[at] = MathHelper.lerp(w, v[at], raise);
+		v[at + 1] = MathHelper.lerp(w, v[at + 1], in);
+		v[at + 2] = MathHelper.lerp(w, v[at + 2], out);
+		v[at + 3] = MathHelper.lerp(w, v[at + 3], elbow);
+	}
+
+	private static void foot(float[] v, int at, float out, float up, float ahead) {
+		v[at] = out;
+		v[at + 1] = up;
+		v[at + 2] = ahead;
+		v[at + 3] = 0.0F;
+	}
+
+	private static void mirror(float[] v) {
+		for (int i = 0; i < 4; i++) {
+			swap(v, RIGHT_ARM + i, LEFT_ARM + i);
+			swap(v, RIGHT_FOOT + i, LEFT_FOOT + i);
+		}
+		for (int i : new int[] {HIP_X, TWIST, SWAY, SHAKE, TILT}) { v[i] = -v[i]; }
+	}
+
+	private static void swap(float[] v, int one, int two) {
+		float kept = v[one];
+		v[one] = v[two];
+		v[two] = kept;
+	}
+
+	// ---------------------------------------------------------------- the game side
+
+	/** Called once before a body is placed and drawn; looking again in the same frame changes nothing. */
+	static State advance(Crossed body, float age, float tickDelta, float bodyYaw, float size) {
+		State state = STATES.get(body);
+		if (state == null) {
+			UUID id = body.getUuid();
+			state = new State(id.getMostSignificantBits() ^ id.getLeastSignificantBits());
+			STATES.put(body, state);
+		}
+		if (age == state.lastAge) { return state; }
+		Input in = new Input();
+		in.age = age;
+		double x = MathHelper.lerp(tickDelta, body.lastRenderX, body.getX());
+		double y = MathHelper.lerp(tickDelta, body.lastRenderY, body.getY());
+		double z = MathHelper.lerp(tickDelta, body.lastRenderZ, body.getZ());
+		float yaw = bodyYaw * MathHelper.RADIANS_PER_DEGREE;
+		float sin = MathHelper.sin(yaw);
+		float cos = MathHelper.cos(yaw);
+		double dx = x - state.lastX;
+		double dz = z - state.lastZ;
+		in.front = -sin * dx + cos * dz;
+		in.right = -cos * dx - sin * dz;
+		in.height = y - state.lastY;
+		in.turned = MathHelper.wrapDegrees(bodyYaw - state.lastYaw);
+		state.lastX = x;
+		state.lastY = y;
+		state.lastZ = z;
+		state.lastYaw = bodyYaw;
+		in.attacking = body.isAttacking();
+		in.windingUp = body.isWindingUp();
+		in.swinging = body.handSwinging;
+		in.swingTicks = body.handSwingTicks;
+		in.ground = body.isOnGround();
+		in.water = body.isTouchingWater();
+		in.deep = in.water && body.getWorld().getFluidState(body.getBlockPos().down()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+		in.climbing = body.isClimbing();
+		in.riding = body.hasVehicle();
+		in.sneaking = body.isInSneakingPose();
+		in.swim = body.getLeaningPitch(tickDelta);
+		in.hurt = body.hurtTime;
+		if (in.hurt > state.lastHurt) {
+			DamageSource source = body.getRecentDamageSource();
+			Vec3d from = source == null ? null : source.getPosition();
+			if (from != null) {
+				double sx = from.x - x;
+				double sz = from.z - z;
+				in.fromFront = (float) (-sin * sx + cos * sz);
+				in.fromRight = (float) (-cos * sx - sin * sz);
+			}
+		}
+		in.death = body.isDead() || body.deathTime > 0 ? Math.max(0.0F, body.deathTime + (body.deathTime > 0 ? tickDelta : 0.0F) - 1.0F) : -1.0F;
+		in.ranged = body.getMainHandStack().getItem() instanceof RangedWeaponItem;
+		in.armed = !body.getMainHandStack().isEmpty() && !in.ranged;
+		in.leftHanded = body.getMainArm() == Arm.LEFT;
+		in.brute = body instanceof com.branrod.crossednomad.entity.NamedCrewCrossedEntity named && named.isBrute();
+		in.size = size;
+		state.advance(in);
+		return state;
+	}
+
+	/** Tips the whole body over. Expects matrices that stand on the ground and face the way the body does. */
+	static void place(State state, MatrixStack matrices, float size) {
+		float right = state.now[TIP_X];
+		float back = state.now[TIP_Z];
+		float angle = (float) Math.hypot(right, back);
+		matrices.translate(0.0F, state.now[RAISE] * size / 16.0F, 0.0F);
+		if (angle < 0.001F) { return; }
+		matrices.multiply(new Quaternionf().rotationAxis(angle, back / angle, 0.0F, -right / angle));
+	}
+
+	/** The joints of a body with elbows and knees. Middles, which close the gap in a bent limb, may be missing. */
+	static final class Rig {
+		final ModelPart head, body;
+		/** Missing on armor. */
+		private final ModelPart jaw, lids;
+		final ModelPart[] arms, elbows, legs, knees, ankles, elbowMiddles, kneeMiddles;
+		private final float thigh, shin, ankle;
+		private final Quaternionf torso = new Quaternionf();
+		private final Quaternionf turn = new Quaternionf();
+		private final Vector3f at = new Vector3f();
+
+		Rig(ModelPart root) {
+			this.head = root.getChild("head");
+			this.body = root.getChild("body");
+			this.jaw = this.head.hasChild("jaw") ? this.head.getChild("jaw") : null;
+			this.lids = this.head.hasChild("lids") ? this.head.getChild("lids") : null;
+			this.arms = new ModelPart[] {root.getChild("right_arm"), root.getChild("left_arm")};
+			this.legs = new ModelPart[] {root.getChild("right_leg"), root.getChild("left_leg")};
+			this.elbows = pair(this.arms, "forearm");
+			this.knees = pair(this.legs, "shin");
+			this.ankles = pair(this.knees, "foot");
+			this.thigh = this.knees[0].pivotY;
+			this.shin = this.ankles[0].pivotY;
+			this.ankle = HIP - this.thigh - this.shin;
+			this.elbowMiddles = pair(this.arms, "elbow");
+			this.kneeMiddles = pair(this.legs, "knee");
+		}
+
+		private static ModelPart[] pair(ModelPart[] limbs, String name) {
+			return limbs[0].hasChild("right_" + name) ? new ModelPart[] {limbs[0].getChild("right_" + name), limbs[1].getChild("left_" + name)} : null;
+		}
+
+		void apply(float[] v, float headYaw, float headPitch, boolean ground) {
+			float hipX = v[HIP_X];
+			float hipY = HIP + v[DROP];
+			float hipZ = -v[PUSH];
+			this.torso.rotationZYX(v[SWAY], v[TWIST], v[LEAN]);
+			this.at.set(0.0F, -HIP, 0.0F).rotate(this.torso);
+			float neckX = hipX + this.at.x;
+			float neckY = hipY + this.at.y;
+			float neckZ = hipZ + this.at.z;
+			this.body.setAngles(v[LEAN], v[TWIST], v[SWAY]);
+			this.body.setPivot(neckX, neckY, neckZ);
+			float look = v[LOOK];
+			float jaw = MathHelper.clamp(v[JAW], 0.0F, SCREAM);
+			this.head.setAngles(MathHelper.clamp(headPitch * look * MathHelper.RADIANS_PER_DEGREE + v[NOD] - 0.45F * jaw, -1.35F, 1.25F),
+					MathHelper.clamp(MathHelper.wrapDegrees(headYaw) * look * MathHelper.RADIANS_PER_DEGREE + v[SHAKE], -1.6F, 1.6F), v[TILT]);
+			// The skull goes up and forward as the jaw drops, or the mouth would open into the collar.
+			this.at.set(0.0F, -3.2F * jaw, -2.6F * jaw).rotate(this.torso);
+			this.head.setPivot(neckX + this.at.x, neckY + this.at.y, neckZ + this.at.z);
+			if (this.jaw != null) { this.jaw.pitch = jaw; }
+			for (int i = 0; i < 2; i++) {
+				float side = i == 0 ? 1.0F : -1.0F;
+				int arm = i == 0 ? RIGHT_ARM : LEFT_ARM;
+				ModelPart part = this.arms[i];
+				this.turn.set(this.torso).mul(new Quaternionf().rotationZYX(side * v[arm + 2], -side * v[arm + 1], v[arm]));
+				turn(part, this.turn);
+				this.at.set(part.getDefaultTransform().pivotX, part.getDefaultTransform().pivotY - MathHelper.clamp(v[SHRUG], -0.6F, 1.5F),
+						part.getDefaultTransform().pivotZ).rotate(this.torso);
+				part.setPivot(neckX + this.at.x, neckY + this.at.y, neckZ + this.at.z);
+				this.elbows[i].setAngles(v[arm + 3], 0.0F, 0.0F);
+				leg(i, side, v, hipX, hipY, hipZ, ground);
+			}
+			bendMiddles();
+		}
+
+		private void leg(int i, float side, float[] v, float hipX, float hipY, float hipZ, boolean ground) {
+			int foot = i == 0 ? RIGHT_FOOT : LEFT_FOOT;
+			ModelPart part = this.legs[i];
+			float x = part.getDefaultTransform().pivotX;
+			part.setPivot(x + hipX, hipY, hipZ);
+			float dx = -side * v[foot] - hipX;
+			float roll = v[foot + 3];
+			float longest = this.thigh + this.shin - 0.01F;
+			float dy = 0.0F;
+			float dz = 0.0F;
+			for (int round = 0; ; round++) {
+				float cos = MathHelper.cos(roll);
+				float sin = MathHelper.sin(roll);
+				// The foot rolls over its toes or over its heel, and that is the point which stays put.
+				float edge = roll > 0.0F ? TOE : HEEL;
+				dy = HIP + HIP - v[foot + 1] - (this.ankle * cos - edge * sin) - hipY;
+				dz = -v[foot + 2] + edge - (this.ankle * sin + edge * cos) - hipZ;
+				if (!ground || round == 5 || dy * dy + dz * dz + dx * dx <= longest * longest) { break; }
+				// Too far for a flat foot: the heel comes up behind, the toes in front.
+				roll += dz > 0.0F ? 0.14F : -0.07F;
+			}
+			float length = MathHelper.clamp((float) Math.sqrt(dx * dx + dy * dy + dz * dz), 2.5F, longest);
+			float bend = (length * length - this.thigh * this.thigh - this.shin * this.shin) / (2.0F * this.thigh * this.shin);
+			float knee = (float) Math.acos(MathHelper.clamp(bend, -1.0F, 1.0F));
+			float pitch = (float) Math.atan2(dz, dy)
+					- (float) Math.atan2(this.shin * MathHelper.sin(knee), this.thigh + this.shin * MathHelper.cos(knee));
+			part.setAngles(pitch, 0.0F, -(float) Math.atan2(dx, Math.max(4.0F, Math.sqrt(dy * dy + dz * dz))));
+			this.knees[i].setAngles(knee, 0.0F, 0.0F);
+			this.ankles[i].setAngles(MathHelper.clamp(roll - pitch - knee, -1.1F, 1.35F), 0.0F, 0.0F);
+		}
+
+		void blink(boolean shut) {
+			if (this.lids != null) { this.lids.visible = shut; }
+		}
+
+		void bendMiddles() {
+			for (int i = 0; i < 2; i++) {
+				if (this.elbowMiddles != null) { this.elbowMiddles[i].setAngles(0.5F * this.elbows[i].pitch, 0.5F * this.elbows[i].yaw, 0.5F * this.elbows[i].roll); }
+				if (this.kneeMiddles != null) { this.kneeMiddles[i].setAngles(0.5F * this.knees[i].pitch, 0.0F, 0.0F); }
+			}
+		}
+	}
+
+	/** Model parts turn by roll, yaw, then pitch. JOML 1.10.5's getEulerAnglesZYX is wrong once two axes combine. */
+	static void turn(ModelPart part, Quaternionf q) {
+		part.setAngles((float) Math.atan2(2.0F * (q.w * q.x + q.y * q.z), 1.0F - 2.0F * (q.x * q.x + q.y * q.y)),
+				(float) Math.asin(MathHelper.clamp(2.0F * (q.w * q.y - q.x * q.z), -1.0F, 1.0F)),
+				(float) Math.atan2(2.0F * (q.w * q.z + q.x * q.y), 1.0F - 2.0F * (q.y * q.y + q.z * q.z)));
+	}
+}

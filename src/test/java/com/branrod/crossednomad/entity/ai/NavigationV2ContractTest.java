@@ -116,6 +116,40 @@ final class NavigationV2ContractTest {
 	}
 
 	@Test
+	void dryBankRadiusMustNotCompleteOverTheWaterSource() {
+		// Actual stalled slot 0: vertically level, inside the arrival radius,
+		// but the actor's center still floors to the last water column.
+		BlockPos shore = new BlockPos(14, 6, 8);
+		BlockPos feet = BlockPos.ofFloored(13.994443498873693D, 6.0D, 8.536386364600475D);
+		double dx = 13.994443498873693D - 14.5D;
+		double dz = 8.536386364600475D - 8.5D;
+		double distanceSquared = dx * dx + dz * dz;
+		assertTrue(CrossedTerrainActionExecutor.waterShoreVerticallyReached(6, 6.0D, 6, 6.0D));
+		assertTrue(distanceSquared <= 0.36D);
+		assertFalse(CrossedTerrainActionExecutor.isDryShoreArrival(distanceSquared, feet, shore, true));
+		assertFalse(CrossedTerrainActionExecutor.isDryShoreArrival(0.26D, shore.north(), shore, true));
+	}
+
+	@Test
+	void certifiedWaterloggedSupportInTheShoreColumnKeepsArrival() {
+		// A stable waterlogged top or bottom slab still reports water at the feet.
+		// The caller has independently certified the stand and its vertical height.
+		BlockPos shore = new BlockPos(14, 6, 8);
+		assertTrue(CrossedTerrainActionExecutor.waterShoreVerticallyReached(6, 6.0D, 6, 6.0D));
+		assertTrue(CrossedTerrainActionExecutor.isDryShoreArrival(0.0D, shore, shore, true));
+		assertTrue(CrossedTerrainActionExecutor.waterShoreVerticallyReached(6, 5.5D, 5, 5.5D));
+		assertTrue(CrossedTerrainActionExecutor.isDryShoreArrival(0.0D, shore.down(), shore, true));
+	}
+
+	@Test
+	void settledDryBankKeepsItsOriginalArrivalRadius() {
+		BlockPos shore = new BlockPos(14, 6, 8);
+		assertTrue(CrossedTerrainActionExecutor.isDryShoreArrival(0.0D, shore, shore, false));
+		assertTrue(CrossedTerrainActionExecutor.isDryShoreArrival(0.36D, shore.west(), shore, false));
+		assertFalse(CrossedTerrainActionExecutor.isDryShoreArrival(Math.nextUp(0.36D), shore.west(), shore, false));
+	}
+
+	@Test
 	void initializedActionDeadlinePausesWithoutExtendingPastContention() {
 		assertEquals(106L, CrossedTerrainActionExecutor.actionExpiryAfterObstaclePause(105L, 105L, 145L));
 		assertEquals(111L, CrossedTerrainActionExecutor.actionExpiryAfterObstaclePause(100L, 110L, 145L));

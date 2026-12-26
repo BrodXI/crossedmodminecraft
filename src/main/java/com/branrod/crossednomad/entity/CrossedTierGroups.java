@@ -56,6 +56,36 @@ public final class CrossedTierGroups {
 		}
 	}
 
+	/**
+	 * Gives a population member its place in its squad. Somebody seen for the first time gets the full role loadout;
+	 * somebody returning keeps what it already carries and only has its membership restored.
+	 */
+	public static void joinSquad(Crossed crossed, UUID squadId, UUID leaderUuid, int memberIndex, boolean firstAppearance) {
+		if (!PressureSettings.areCrewRolesEnabled()) {
+			return;
+		}
+		boolean leads = crossed.getUuid().equals(leaderUuid);
+		if (firstAppearance && crossed.getCrewId() == null) {
+			if (crossed instanceof NamedCrewCrossedEntity named) {
+				named.enterCrew(squadId, leaderUuid, memberIndex);
+			} else {
+				assign(crossed, squadId, leads ? null : leaderUuid, memberIndex);
+			}
+			return;
+		}
+		if (squadId.equals(crossed.getCrewId()) && leaderUuid.equals(crossed.getCrewLeaderUuid())
+				&& leads == crossed.isCrewLeader()) {
+			return;
+		}
+		if (leads && crossed instanceof NamedCrewCrossedEntity named) {
+			named.succeedAsLeader(squadId);
+			return;
+		}
+		CrewRole role = leads ? CrewRole.LEADER : crossed.getCrewRole() == CrewRole.LEADER || crossed.getCrewRole() == CrewRole.NORMAL
+				? CrewRole.GUARD : crossed.getCrewRole();
+		crossed.restoreCrewMembership(squadId, leaderUuid, role);
+	}
+
 	private static void assign(Crossed crossed, UUID groupId, UUID leaderUuid, int memberIndex) {
 		if (leaderUuid == null) {
 			crossed.assignCrewRole(groupId, crossed.getUuid(), CrewRole.LEADER);

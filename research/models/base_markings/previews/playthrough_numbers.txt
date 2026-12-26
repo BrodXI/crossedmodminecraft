@@ -1,0 +1,6 @@
+2000 players x 30 Minecraft days (10 real hours each); counts are per player
+today          raids  7.9 | no warning  7.9 | warned+seen  0.0 | warned, missed it  0.0 | raided an empty house 0.0 | warning median 0 min, shortest tenth 0 | first raid day 4.8 | HUNTER 23% PACK 58% SCATTERED 19%
+ignore         raids  4.9 | no warning  1.4 | warned+seen  3.4 | warned, missed it  0.1 | raided an empty house 0.0 | warning median 41 min, shortest tenth 21 | first raid day 6.0 | HUNTER 22% PACK 56% SCATTERED 22%
+ignore_grudge  raids  4.3 | no warning  0.8 | warned+seen  3.4 | warned, missed it  0.1 | raided an empty house 0.0 | warning median 58 min, shortest tenth 34 | first raid day 6.0 | HUNTER 44% NAMED 18% PACK 23% SCATTERED 15%
+leave_last     raids  1.8 | no warning  1.4 | warned+seen  0.3 | warned, missed it  0.1 | raided an empty house 2.7 | warning median 43 min, shortest tenth 37 | first raid day 9.8 | HUNTER 11% NAMED 1% PACK 38% SCATTERED 50%
+leave_first    raids  1.6 | no warning  1.5 | warned+seen  0.0 | warned, missed it  0.2 | raided an empty house 3.1 | warning median 0 min, shortest tenth 0 | first raid day 9.9 | HUNTER 7% NAMED 0% PACK 38% SCATTERED 55%

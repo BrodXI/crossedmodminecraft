@@ -9,16 +9,13 @@ import java.util.Map;
 
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
-import com.branrod.crossednomad.pressure.ChunkDisturbanceData;
-import com.branrod.crossednomad.pressure.ChunkHeatData;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.pressure.VillagerConversionManager;
 import com.branrod.crossednomad.village.VillagePressureManager;
 
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.PersistentState;
 
 /** GameTest-only snapshot for the global evidence touched by villager bell warnings. */
@@ -33,13 +30,19 @@ public final class VillageWarningEvidenceIsolation {
 				copyStaticList(VillagePressureManager.class, "RECENT_WARNINGS"),
 				SharedTickBudgetSnapshot.capture("VILLAGER_FEAR_WORK_BUDGET"),
 				SharedTickBudgetSnapshot.capture("VILLAGER_PATH_PROBE_BUDGET"),
-				PressureChunkSnapshot.capture(HeatManager.class, ChunkHeatData.class, world.getServer()),
-				PressureChunkSnapshot.capture(DisturbanceManager.class, ChunkDisturbanceData.class, world.getServer()),
 				copyActivitySigns(world.getServer()));
 	}
 
 	public static ConversionSnapshot captureVillagerConversions(ServerWorld world) {
 		return ConversionSnapshot.capture(world.getServer());
+	}
+
+	/** How loud the bell alarms remembered around this spot are, all together. */
+	public static double alarmStrengthAt(ServerWorld world, BlockPos pos) {
+		return ActivitySignManager.getNearbySigns(world, pos, 0, 16).stream()
+				.filter(sign -> sign.getType() == ActivitySign.Type.ALARM)
+				.mapToDouble(ActivitySign::getStrength)
+				.sum();
 	}
 
 	public static int currentVillagerFearWorkBudgetUsed(ServerWorld world) {
@@ -56,8 +59,6 @@ public final class VillageWarningEvidenceIsolation {
 		private final List<Object> recentWarnings;
 		private final SharedTickBudgetSnapshot fearWorkBudget;
 		private final SharedTickBudgetSnapshot pathProbeBudget;
-		private final PressureChunkSnapshot heat;
-		private final PressureChunkSnapshot disturbance;
 		private final List<ActivitySign> activitySigns;
 
 		private Snapshot(
@@ -66,16 +67,12 @@ public final class VillageWarningEvidenceIsolation {
 				List<Object> recentWarnings,
 				SharedTickBudgetSnapshot fearWorkBudget,
 				SharedTickBudgetSnapshot pathProbeBudget,
-				PressureChunkSnapshot heat,
-				PressureChunkSnapshot disturbance,
 				List<ActivitySign> activitySigns) {
 			this.bellCooldowns = bellCooldowns;
 			this.villagerWarningSearchCooldowns = villagerWarningSearchCooldowns;
 			this.recentWarnings = recentWarnings;
 			this.fearWorkBudget = fearWorkBudget;
 			this.pathProbeBudget = pathProbeBudget;
-			this.heat = heat;
-			this.disturbance = disturbance;
 			this.activitySigns = activitySigns;
 		}
 
@@ -88,8 +85,6 @@ public final class VillageWarningEvidenceIsolation {
 			restoreStaticList(VillagePressureManager.class, "RECENT_WARNINGS", this.recentWarnings);
 			this.fearWorkBudget.restore();
 			this.pathProbeBudget.restore();
-			this.heat.restore(world.getServer());
-			this.disturbance.restore(world.getServer());
 			restoreActivitySigns(world.getServer(), this.activitySigns);
 		}
 	}
@@ -293,70 +288,6 @@ public final class VillageWarningEvidenceIsolation {
 			Object budget = staticField(VillagePressureManager.class, this.fieldName);
 			setLongField(budget, "serverTick", this.serverTick);
 			setIntField(budget, "used", this.used);
-		}
-	}
-
-	private static final class PressureChunkSnapshot {
-		private final Class<?> managerClass;
-		private final Class<?> dataClass;
-		private final Map<Object, NbtCompound> chunks;
-
-		private PressureChunkSnapshot(Class<?> managerClass, Class<?> dataClass, Map<Object, NbtCompound> chunks) {
-			this.managerClass = managerClass;
-			this.dataClass = dataClass;
-			this.chunks = chunks;
-		}
-
-		private static PressureChunkSnapshot capture(Class<?> managerClass, Class<?> dataClass, MinecraftServer server) {
-			Object state = managerState(managerClass, server);
-			Map<?, ?> current = instanceMap(state, "chunks");
-			Map<Object, NbtCompound> snapshot = new HashMap<>(current.size());
-			for (Map.Entry<?, ?> entry : current.entrySet()) {
-				snapshot.put(entry.getKey(), writeData(entry.getValue()));
-			}
-			return new PressureChunkSnapshot(managerClass, dataClass, snapshot);
-		}
-
-		@SuppressWarnings({"rawtypes", "unchecked"})
-		private void restore(MinecraftServer server) {
-			Object state = managerState(this.managerClass, server);
-			Map current = instanceMap(state, "chunks");
-			current.keySet().removeIf(key -> !this.chunks.containsKey(key));
-			for (Map.Entry<Object, NbtCompound> entry : this.chunks.entrySet()) {
-				current.put(entry.getKey(), readData(this.dataClass, entry.getValue()));
-			}
-			((PersistentState) state).markDirty();
-		}
-
-		@SuppressWarnings("unchecked")
-		private static Map<?, ?> instanceMap(Object owner, String fieldName) {
-			try {
-				Field field = owner.getClass().getDeclaredField(fieldName);
-				field.setAccessible(true);
-				return (Map<?, ?>) field.get(owner);
-			} catch (ReflectiveOperationException exception) {
-				throw new IllegalStateException("Unable to access GameTest map " + owner.getClass().getSimpleName() + '.' + fieldName, exception);
-			}
-		}
-
-		private static NbtCompound writeData(Object value) {
-			try {
-				Method method = value.getClass().getDeclaredMethod("writeNbt");
-				method.setAccessible(true);
-				return (NbtCompound) method.invoke(value);
-			} catch (ReflectiveOperationException exception) {
-				throw new IllegalStateException("Unable to serialize GameTest pressure chunk " + value.getClass().getSimpleName(), exception);
-			}
-		}
-
-		private static Object readData(Class<?> dataClass, NbtCompound nbt) {
-			try {
-				Method method = dataClass.getDeclaredMethod("fromNbt", NbtCompound.class);
-				method.setAccessible(true);
-				return method.invoke(null, nbt);
-			} catch (ReflectiveOperationException exception) {
-				throw new IllegalStateException("Unable to restore GameTest pressure chunk " + dataClass.getSimpleName(), exception);
-			}
 		}
 	}
 }

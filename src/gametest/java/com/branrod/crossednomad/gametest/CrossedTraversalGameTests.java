@@ -845,7 +845,9 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 			context.assertTrue(traversal.getConstructionStarts() == 0 && traversal.getBreachStarts() == 0
 					&& named.getBuildBlocksAvailable() == budget,
 					"complete supported pursuit must not use blocks or breaking");
-			if (traversal.getV3InterceptRouteStarts() > 0 && position.x > 4.0D && tick <= 130) {
+			// Either planner may lead the runner: a V3 grid route or a certified straight intercept.
+			if (traversal.getV3InterceptRouteStarts() + traversal.getDirectInterceptStarts() > 0
+					&& position.x > 4.0D && tick <= 130) {
 				named.discard(); player.discard(); context.complete();
 				return;
 			}
@@ -2686,6 +2688,28 @@ public final class CrossedTraversalGameTests implements FabricGameTest {
 		context.assertEquals(providerDriven.getFreshProbeCount(), probes, "unloaded objective must never reach the pathfinder");
 		context.assertTrue(!context.getWorld().isChunkLoaded(new ChunkPos(unloaded).toLong()), "traversal must not load destination chunks");
 		hunter.discard(); target.discard(); context.complete();
+	}
+
+	/** A chunk's saved entities finish loading ticks after its blocks; that must not end a chase into it. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_fresh_chunk_target")
+	public void keepsAPlayerWhoseChunkIsStillLoadingItsEntities(TestContext context) {
+		arena(context);
+		var world = context.getWorld();
+		NamedCrewCrossedEntity named = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(2, 2, 3));
+		named.setAiDisabled(true);
+		var player = context.createMockPlayer(GameMode.SURVIVAL);
+		BlockPos fresh = context.getAbsolutePos(new BlockPos(800, 2, 800));
+		player.refreshPositionAndAngles(Vec3d.ofBottomCenter(fresh), 0, 0);
+		ChunkPos chunk = new ChunkPos(fresh);
+		named.setTarget(player);
+		context.assertTrue(world.getChunkManager().getWorldChunk(chunk.x, chunk.z) == null, "fixture chunk must start absent");
+		context.assertTrue(!named.getTraversalGoal().canStart(), "a player over absent terrain is no destination");
+		context.assertTrue(world.getChunkManager().getWorldChunk(chunk.x, chunk.z) == null, "asking must not load the chunk");
+		world.getChunk(chunk.x, chunk.z);
+		context.assertTrue(world.getChunkManager().getWorldChunk(chunk.x, chunk.z) != null
+				&& !world.isChunkLoaded(chunk.toLong()), "fixture needs blocks present and entities still loading");
+		context.assertTrue(named.getTraversalGoal().canStart(), "the blocks are there, so the chase must continue");
+		named.discard(); player.discard(); context.complete();
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "v2_swimming", tickLimit = 180)

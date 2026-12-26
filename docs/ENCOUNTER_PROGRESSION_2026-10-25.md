@@ -1,5 +1,7 @@
 # Crossed wilderness encounters and progression
 
+> **Superseded 2026-12-24.** Natural spawning, hunting parties, scheduled raids and progression stages described here were replaced by `LIVING_POPULATION_2026-12-24.md`. Equipment and leader descriptions still apply.
+
 ## Player experience
 
 - Crossed join ordinary Overworld monster spawns, with vanilla dark-spawn checks. At the default total wilderness weight of 19, Scattered have weight 18, Pack weight 1, and Hunter/Named weight 0. With default group-size averages (1.5 Scattered and 3 Pack), approximately **90% of naturally spawned individual Crossed** are Scattered; the ratio of spawn events is different and Minecraft's global mob-cap and biome choices still apply. Hunting parties, raids, conversions, commands, and spawn eggs use their own encounter paths.

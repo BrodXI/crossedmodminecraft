@@ -120,6 +120,26 @@ public final class CrossedNavigationHelper {
 		return isValidGroundPos(world, feetPos, mobWidth, false);
 	}
 
+	/** Nothing in it, or only a piece of a camp that stands so far to the side that a body in the middle never touches it. */
+	private static boolean leavesRoom(World world, BlockPos pos, BlockState state) {
+		return state.getCollisionShape(world, pos).isEmpty()
+				|| state.getBlock() instanceof com.branrod.crossednomad.camp.CampPieceBlock piece && piece.leavesRoom(state);
+	}
+
+	/**
+	 * The top of a log or a stone of a camp that is no higher than a step and lies on solid ground. Whoever misses the
+	 * middle of it only comes down on that ground, so it needs no full tread.
+	 */
+	private static double stepOver(World world, BlockPos feetPos) {
+		BlockPos low = feetPos.down();
+		if (!isLoadedStandColumn(world, feetPos) || !(world.getBlockState(low).getBlock() instanceof com.branrod.crossednomad.camp.CampPieceBlock)
+				|| CrossedTerrainGeometry.isHazardous(world.getBlockState(low))) { return Double.NaN; }
+		var shape = world.getBlockState(low).getCollisionShape(world, low);
+		boolean step = !shape.isEmpty() && shape.getMax(net.minecraft.util.math.Direction.Axis.Y) <= 0.6D;
+		return step && leavesRoom(world, feetPos, world.getBlockState(feetPos)) && leavesRoom(world, feetPos.up(), world.getBlockState(feetPos.up()))
+				&& CrossedTerrainGeometry.hasUsableSupport(world, low.down(), 0.6D) ? low.getY() + shape.getMax(net.minecraft.util.math.Direction.Axis.Y) : Double.NaN;
+	}
+
 	private static boolean isValidGroundPos(World world, BlockPos feetPos, double mobWidth, boolean allowPowderSnow) {
 		if (world == null
 				|| feetPos == null
@@ -139,8 +159,8 @@ public final class CrossedNavigationHelper {
 		BlockState feetState = world.getBlockState(feetPos);
 		BlockState headState = world.getBlockState(headPos);
 		BlockState floorState = world.getBlockState(floorPos);
-		return feetState.getCollisionShape(world, feetPos).isEmpty()
-				&& headState.getCollisionShape(world, headPos).isEmpty()
+		return leavesRoom(world, feetPos, feetState)
+				&& leavesRoom(world, headPos, headState)
 				&& feetState.getFluidState().isEmpty()
 				&& headState.getFluidState().isEmpty()
 				&& isSafeSupportFluid(floorState)
@@ -376,6 +396,21 @@ public final class CrossedNavigationHelper {
 		return isTerrainSafePath(mob, path, maximumSafeDrop, DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES);
 	}
 
+	/**
+	 * Same checks for an actor steering in a straight, separately certified corridor to the path's
+	 * current node: the chain is verified from that node instead of from the actor's distant cell.
+	 */
+	public static boolean isTerrainSafePathFromCertifiedNode(
+			MobEntity mob, Path path, int maximumSafeDrop, boolean entirePath, boolean verifyBlocked) {
+		if (mob == null || path == null || path.isFinished()) {
+			return false;
+		}
+		double standY = getSafePathNodeStandY(mob, path.getNode(path.getCurrentNodeIndex()), false, verifyBlocked);
+		return Double.isFinite(standY) && isTerrainSafePath(mob, path, maximumSafeDrop,
+				entirePath ? path.getLength() : DYNAMIC_PATH_SAFETY_LOOKAHEAD_NODES,
+				verifyBlocked, path.getCurrentNodePos(), standY);
+	}
+
 	private static boolean isTerrainSafePath(
 			MobEntity mob,
 			Path path,
@@ -386,17 +421,29 @@ public final class CrossedNavigationHelper {
 
 	private static boolean isTerrainSafePath(MobEntity mob, Path path,
 			int maximumSafeDrop, int lookaheadNodes, boolean verifyBlocked) {
+		return mob != null && isTerrainSafePath(mob, path, maximumSafeDrop, lookaheadNodes,
+				verifyBlocked, mob.getBlockPos(), mob.getY());
+	}
+
+	private static boolean isTerrainSafePath(
+			MobEntity mob,
+			Path path,
+			int maximumSafeDrop,
+			int lookaheadNodes,
+			boolean verifyBlocked,
+			BlockPos origin,
+			double originY) {
 		if (mob == null || path == null || path.getLength() <= 0) {
 			return false;
 		}
 
 		int firstNode = Math.max(0, Math.min(path.getCurrentNodeIndex(), path.getLength() - 1));
 		int lastNodeExclusive = Math.min(path.getLength(), firstNode + Math.max(1, lookaheadNodes));
-		double previousStandY = mob.getY();
+		double previousStandY = originY;
 		// The current index can already point at a jump landing. Seed the transition
 		// check from the actor's authoritative cell so the first remaining node cannot
 		// hide an unsupported cell that vanilla omitted or already advanced past.
-		BlockPos previousNodePos = mob.getBlockPos();
+		BlockPos previousNodePos = origin;
 		World world = mob.getWorld();
 		boolean escapingPowderSnow = isPowderSnowStand(world, previousNodePos);
 		if (escapingPowderSnow && !isValidGroundPos(world, previousNodePos, mob.getWidth(), true)) {
@@ -413,6 +460,8 @@ public final class CrossedNavigationHelper {
 			}
 			PathNode node = path.getNode(index);
 			BlockPos nodePos = node == null ? null : node.getBlockPos();
+			// On top of a fence vanilla begins the path in the cell above the one they stand in.
+			if (index == 0 && node != null && standsJustBelow(mob, origin, originY, node)) { continue; }
 			boolean powderSnowNode = isPowderSnowStand(world, nodePos);
 			if (powderSnowNode && !escapingPowderSnow) {
 				return false;
@@ -437,6 +486,12 @@ public final class CrossedNavigationHelper {
 		}
 
 		return !escapingPowderSnow;
+	}
+
+	/** Whether this first node is only where they are already, rounded up because what holds them is taller than a block. */
+	private static boolean standsJustBelow(MobEntity mob, BlockPos origin, double originY, PathNode node) {
+		return node.type == PathNodeType.OPEN && mob.isOnGround() && originY == mob.getY() && originY - origin.getY() >= 0.5D
+				&& node.getBlockPos().equals(origin.up()) && !Double.isFinite(CrossedTerrainGeometry.findStandY(mob.getWorld(), origin, mob.getWidth()));
 	}
 
 	private static boolean isPowderSnowStand(World world, BlockPos feetPos) {
@@ -490,6 +545,8 @@ public final class CrossedNavigationHelper {
 		if (isValidGroundPos(world, pos, mob.getWidth(), allowPowderSnow)) {
 			return CrossedTerrainGeometry.findStandY(world, pos, mob.getWidth());
 		}
+		double over = stepOver(world, pos);
+		if (Double.isFinite(over)) { return over; }
 		// The escape prefix must end on dry supported ground, never on a swimming
 		// or door fallback. Powder is allowed only in the body, never in its floor.
 		if (allowPowderSnow) {
@@ -572,7 +629,8 @@ public final class CrossedNavigationHelper {
 				|| type == PathNodeType.DOOR_WOOD_CLOSED;
 	}
 
-	private static boolean isSafeSwimmableNode(MobEntity mob, BlockPos feetPos) {
+	/** Water a swimming Crossed may occupy: loaded, unobstructed and free of hazards. */
+	public static boolean isSafeSwimmableNode(MobEntity mob, BlockPos feetPos) {
 		if (!(mob.getNavigation() instanceof MobNavigation navigation)
 				|| !navigation.canSwim()
 				|| !isLoadedStandColumn(mob.getWorld(), feetPos)) {
@@ -992,6 +1050,14 @@ public final class CrossedNavigationHelper {
 
 	private static boolean isOpenForMob(World world, BlockPos pos) {
 		return world.getBlockState(pos).getCollisionShape(world, pos).isEmpty();
+	}
+
+	/**
+	 * Whether a chunk's blocks can be read now, without loading anything. {@code ServerWorld.isChunkLoaded(long)}
+	 * asks instead whether its saved entities have been read from disk, which comes ticks after the blocks.
+	 */
+	public static boolean isTerrainLoaded(ServerWorld world, int chunkX, int chunkZ) {
+		return world.getChunkManager().getWorldChunk(chunkX, chunkZ) != null;
 	}
 
 	private static boolean isChunkLoaded(World world, BlockPos pos) {

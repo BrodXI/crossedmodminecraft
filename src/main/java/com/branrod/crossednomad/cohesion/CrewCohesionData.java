@@ -26,6 +26,9 @@ public final class CrewCohesionData {
 	private int farFromLeaderCount;
 	private int badlyHurtMemberCount;
 	private boolean leaderAlive;
+	/** Named crew leader whose death was witnessed and not yet answered by a successor. */
+	private UUID fallenCrewLeader;
+	private long fallenCrewLeaderTick;
 	private boolean visibleTarget;
 	private boolean activeObjective;
 	private boolean objectiveReached;
@@ -44,6 +47,20 @@ public final class CrewCohesionData {
 
 	public UUID getGroupId() {
 		return this.groupId;
+	}
+
+	void markCrewLeaderFallen(UUID leader, long now) {
+		this.fallenCrewLeader = leader;
+		this.fallenCrewLeaderTick = now;
+	}
+
+	/** The fallen leader once the crew has had {@code delay} ticks without command, otherwise null. */
+	UUID fallenCrewLeaderDue(long now, int delay) {
+		return this.fallenCrewLeader != null && now - this.fallenCrewLeaderTick >= delay ? this.fallenCrewLeader : null;
+	}
+
+	void clearFallenCrewLeader() {
+		this.fallenCrewLeader = null;
 	}
 
 	public UUID getLeaderUuid() {

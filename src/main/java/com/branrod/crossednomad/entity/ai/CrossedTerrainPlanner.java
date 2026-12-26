@@ -1002,7 +1002,7 @@ final class CrossedTerrainPlanner {
 	private static Optional<TerrainPlan> findReusableFrontWallStaircase(
 			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
 			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget work,
-			Direction requiredFace, Direction requiredSide, boolean recertifyRaisedSource) {
+			Direction requiredFace, Direction requiredSide, boolean recertifyRaisedSource, java.util.UUID objectiveToken) {
 		int rise = objective.getY() - start.getY();
 		int steps = rise - 1;
 		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
@@ -1023,6 +1023,7 @@ final class CrossedTerrainPlanner {
 				&& terrain.cell(start.down()).loaded()
 				&& paidView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
 		Boolean reusableCrowdDemand = null;
+		TerrainPlan firstProof = null;
 		for (Direction face : HORIZONTAL_DIRECTIONS) {
 			if (requiredFace != null && face != requiredFace
 					|| (long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
@@ -1130,13 +1131,15 @@ final class CrossedTerrainPlanner {
 						|| landing.incomingActions().getFirst().type() != ActionType.MOVE) { continue; }
 				long tx = (long) objective.getX() - entry.getX(), tz = (long) objective.getZ() - entry.getZ();
 				if (exceedsManhattanHorizon(tx, tz, horizon)) { continue; }
-				for (boolean xFirst : new boolean[] {true, false}) {
+				boolean crownReached = false;
+				crown: for (boolean xFirst : new boolean[] {true, false}) {
 					BlockPos cursor = entry;
 					if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
-						return Optional.of(reconstruct(landing, start, objective, work.totalUsed(), false));
+						crownReached = true;
+						break crown;
 					}
 					for (Direction direction : axisOrderedRoute(tx, tz, xFirst, horizon)) {
-						if (!work.tryConsume()) { return Optional.empty(); }
+						if (!work.tryConsume()) { return completedStairFallback(firstProof, work); }
 						BlockPos next = cursor.offset(direction);
 						Cell feet = terrain.cell(next), head = terrain.cell(next.up());
 						if (!solidWallCell(terrain.cell(next.down())) || !isClearLoadedCell(feet)
@@ -1146,13 +1149,46 @@ final class CrossedTerrainPlanner {
 								|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
 						cursor = next;
 						if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
-							return Optional.of(reconstruct(landing, start, objective, work.totalUsed(), false));
+							crownReached = true;
+							break crown;
 						}
+					}
+				}
+				if (!crownReached) { continue; }
+				TerrainPlan candidate = reconstruct(landing, start, objective, work.totalUsed(), false);
+				// Keep ordinary first-proof ranking and pinned continuation unchanged.
+				// Only a fresh direct staircase at a live shared-route wait may spend
+				// the remaining original stair slice on a different complete shape.
+				if (firstProof == null) {
+					if (objectiveToken == null || !(terrain instanceof WorldTerrainView view)
+							|| !isDirectFrontWallStep(candidate)
+							|| !CrossedTerrainCoordinator.shouldYieldToSharedRoute(view.mob, objective, objectiveToken)) {
+						return Optional.of(candidate);
+					}
+					firstProof = candidate;
+				}
+				if (terrain instanceof WorldTerrainView view && isDirectFrontWallStep(candidate)) {
+					TerrainAction action = candidate.actions().getFirst();
+					if (CrossedTerrainCoordinator.independentCertifiedStairStep(view.mob,
+							action.sourcePos(), action.blockPos(), action.standPos(), objective, objectiveToken)) {
+						return Optional.of(candidate);
 					}
 				}
 			}
 		}
-		return Optional.empty();
+		return completedStairFallback(firstProof, work);
+	}
+
+	private static boolean isDirectFrontWallStep(TerrainPlan plan) {
+		return !plan.actions().isEmpty() && plan.actions().getFirst().type() == ActionType.PLACE_STEP
+				&& plan.start().equals(plan.actions().getFirst().sourcePos());
+	}
+
+	/** Failed alternate work does not change the original proof or grant authority. */
+	private static Optional<TerrainPlan> completedStairFallback(TerrainPlan plan, PlannerWorkBudget work) {
+		return plan == null ? Optional.empty() : Optional.of(new TerrainPlan(plan.start(), plan.objective(),
+				plan.endpoint(), plan.actions(), plan.cost(), work.totalUsed(), plan.placements(),
+				plan.breaks(), plan.reachesGoal()));
 	}
 
 	/** Only a newly paid rise or a MOVE over real existing cobble can certify a stair step. */
@@ -1389,6 +1425,14 @@ final class CrossedTerrainPlanner {
 			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden,
 			double goalRangeSquared, Direction requiredFace, Direction requiredSide,
 			boolean recertifyRaisedSource) {
+		return certifyFrontWallTopOut(mob, objective, detourEnd, forbidden, goalRangeSquared,
+				requiredFace, requiredSide, recertifyRaisedSource, null);
+	}
+
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden,
+			double goalRangeSquared, Direction requiredFace, Direction requiredSide,
+			boolean recertifyRaisedSource, java.util.UUID objectiveToken) {
 		if (mob == null || objective == null || detourEnd == null || detourEnd.getY() >= objective.getY()
 				|| !mob.isOnGround() || mob.isInFluid()
 				|| mob.hasVehicle() || mob.getWorld().isClient()
@@ -1413,7 +1457,8 @@ final class CrossedTerrainPlanner {
 		PlannerWorkBudget stairWork = work.slice(Math.min(pillarAllowance,
 				Math.max(0, work.remaining() - pillarAllowance)));
 		Optional<TerrainPlan> staircase = findReusableFrontWallStaircase(terrain, start, objective,
-				detourEnd, caps, blocked, stairWork, requiredFace, requiredSide, recertifyRaisedSource);
+				detourEnd, caps, blocked, stairWork, requiredFace, requiredSide, recertifyRaisedSource,
+				requiredFace == null && requiredSide == null && !recertifyRaisedSource ? objectiveToken : null);
 		if (staircase.isPresent()) { return staircase; }
 		if (requiredFace != null || requiredSide != null) { return Optional.empty(); }
 		staircase = findAdjacentFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
@@ -1468,7 +1513,7 @@ final class CrossedTerrainPlanner {
 					|| !terrain.landTransitionClear(start, source, Set.of(), Set.of(), Set.of())
 					|| isForbiddenAction(forbidden, ActionType.MOVE, source, start, source)) { continue; }
 			Optional<TerrainPlan> candidate = findReusableFrontWallStaircase(terrain, source, objective,
-					detourEnd, caps, forbidden, work, face, null, false);
+					detourEnd, caps, forbidden, work, face, null, false, null);
 			if (candidate.isEmpty()) { continue; }
 			TerrainPlan stair = candidate.get();
 			if (stair.actions().size() + 1 > caps.maxActions()
@@ -1513,7 +1558,7 @@ final class CrossedTerrainPlanner {
 						|| isForbiddenAction(forbidden, ActionType.MOVE, source, start, source)
 						|| !canApproachAdjacentStairSource(terrain.mob, source)) { continue; }
 				Optional<TerrainPlan> candidate = findReusableFrontWallStaircase(terrain, source, objective,
-						detourEnd, caps, forbidden, work, face, side, false);
+						detourEnd, caps, forbidden, work, face, side, false, null);
 				if (candidate.isEmpty()) { continue; }
 				TerrainPlan stair = candidate.get();
 				List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
@@ -3316,9 +3361,8 @@ final class CrossedTerrainPlanner {
 			return false;
 		}
 
-		// Axis-ordered routes are intentionally sufficient here. Construction has
-		// broader detour proofs; excavation should not open one facade and then
-		// justify it with an unrelated distant route around the structure.
+		// Axis-ordered proofs retain priority. A bounded same-level monotonic turn
+		// may then prove a necessary tunnel, never an unrelated longer detour.
 		long dx = (long) objective.getX() - node.feet().getX();
 		long dz = (long) objective.getZ() - node.feet().getZ();
 		if (exceedsManhattanHorizon(dx, dz, horizon)) {
@@ -3428,6 +3472,34 @@ final class CrossedTerrainPlanner {
 				return true;
 			}
 		}
+
+        // The local stage need not reach a bend beyond its search radius. Prove
+        // the entire remaining same-level monotonic route before any excavation.
+        // Each split uses precisely the original Manhattan length; each cell is
+        // charged by the existing verifier to the same shared work allowance.
+        // No turn proof grants a new mutation, reach, drop or construction.
+        if (requiredRise == 0 && requiredDrop == 0
+                && node.feet().getY() == objective.getY()
+                && dx != 0L && dz != 0L && verificationBudget.hasRemaining()) {
+            for (boolean splitX : new boolean[]{true, false}) {
+                long length = Math.abs(splitX ? dx : dz);
+                long other = Math.abs(splitX ? dz : dx);
+                Direction axis = splitX ? (dx > 0 ? Direction.EAST : Direction.WEST)
+                        : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+                Direction cross = splitX ? (dz > 0 ? Direction.SOUTH : Direction.NORTH)
+                        : (dx > 0 ? Direction.EAST : Direction.WEST);
+                for (long split = length - 1; split > 0 && verificationBudget.hasRemaining(); split--) {
+                    List<Direction> route = new ArrayList<>((int) (length + other));
+                    appendSteps(route, axis, split, horizon);
+                    appendSteps(route, cross, other, horizon);
+                    appendSteps(route, axis, length - split, horizon);
+                    if (probeExcavationContinuation(terrain, node, objective, capabilities, route,
+                            0, false, forbiddenActions, verificationBudget)) {
+                        return true;
+                    }
+                }
+            }
+        }
 
 		return false;
 	}

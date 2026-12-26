@@ -9,7 +9,7 @@ The mod focuses on relentless human-like infected, player-tracking pressure, ada
 ## Features
 
 - Multiple Crossed archetypes with different intelligence and roles
-- Player trace, heat, disturbance, hunts, and raid pressure
+- A persistent population that roams, migrates, talks, occupies villages, and raids only what its leaders have learned of
 - Vanilla-first pursuit that prefers ordinary Minecraft navigation whenever a safe route exists
 - Bounded construction and exact breaching for gaps, vertical access, and sealed obstructions
 - Group coordination and shared route ownership

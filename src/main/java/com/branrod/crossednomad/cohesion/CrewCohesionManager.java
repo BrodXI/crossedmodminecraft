@@ -12,6 +12,7 @@ import java.util.UUID;
 
 import com.branrod.crossednomad.debug.CrossedDebugManager;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -29,6 +30,8 @@ import net.minecraft.world.World;
 public final class CrewCohesionManager {
 	private static final int UPDATE_INTERVAL_TICKS = 100;
 	private static final int STALE_GROUP_TICKS = 600;
+	/** Leaderless confusion a Named crew always suffers before anyone takes over. */
+	private static final int SUCCESSION_DELAY_TICKS = 120;
 	private static final int LEADER_NEAR_DISTANCE_SQUARED = 18 * 18;
 	private static final int FAR_FROM_LEADER_DISTANCE_SQUARED = 32 * 32;
 	private static final int ISOLATED_DISTANCE_SQUARED = 48 * 48;
@@ -208,8 +211,11 @@ public final class CrewCohesionManager {
 		}
 
 		Crossed first = members.get(0);
-		UUID leaderUuid = resolveLeaderUuid(members);
 		CrewCohesionData data = GROUPS.get(key);
+		if (data != null) {
+			resolveSuccession(data, members, now);
+		}
+		UUID leaderUuid = resolveLeaderUuid(members);
 
 		if (data == null) {
 			data = new CrewCohesionData(key.groupId(), leaderUuid, key.dimension(), now);
@@ -252,6 +258,19 @@ public final class CrewCohesionManager {
 			}
 
 			data.adjust(-1, "group broken; organization cleared");
+		}
+	}
+
+	private static void resolveSuccession(CrewCohesionData data, List<Crossed> members, long now) {
+		UUID fallen = data.fallenCrewLeaderDue(now, SUCCESSION_DELAY_TICKS);
+		if (fallen == null || data.getState().isBroken()) {
+			return;
+		}
+		data.clearFallenCrewLeader();
+		NamedCrewCrossedEntity successor = NamedCrewCrossedEntity.promoteSuccessor(fallen, members);
+		if (successor != null && successor.getWorld() instanceof ServerWorld world) {
+			CrossedDebugManager.announce(world, "Crew " + successor.getNamedCrewName() + ": "
+					+ shortUuid(successor.getUuid()) + " takes command");
 		}
 	}
 
@@ -515,8 +534,10 @@ public final class CrewCohesionManager {
 		boolean leaderDied = crossed.isCrewLeader() || crossed.isHuntLeader() || crossed.getUuid().equals(data.getLeaderUuid());
 
 		if (leaderDied) {
-			// TODO: Milestone after cohesion can add special leader replacement instead of pure collapse pressure.
 			data.setLeaderMissingPenaltyApplied(true);
+			if (crossed instanceof NamedCrewCrossedEntity && crossed.isCrewLeader()) {
+				data.markCrewLeaderFallen(crossed.getUuid(), crossed.getWorld().getTime());
+			}
 			data.adjust(-55, "leader died");
 		} else {
 			data.adjust(-8, "member died");
