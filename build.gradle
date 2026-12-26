@@ -56,7 +56,7 @@ tasks.named("processGametestResources").configure {
 	}
 }
 
-//   runPopulationSoak -Psoak=<walk|villages|raid|approach|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
+//   runPopulationSoak -Psoak=<walk|villages|raid|approach|construction|construction-live|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
 //   approach: raids on natural land, one place after another; -Psoak.from=N does only the place after the Nth
 //   -Psoak.at=x,z,bearing (with soak.from) does only this place, with the band coming from that side (degrees, 0 is east)
 def soak = providers.gradleProperty("soak").orNull

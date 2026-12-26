@@ -101,6 +101,9 @@ final class CampLife {
 	private final Map<UUID, CampPlan.Step> loads = new HashMap<>();
 	/** Until when nobody tries a step again that could not be got at. */
 	private final Map<UUID, Map<Integer, Long>> later = new HashMap<>();
+	/** Places to work from that somebody has set out for in vain, and until when nobody tries them again. */
+	private final Map<BlockPos, Long> vain = new HashMap<>();
+	private static final long VAIN = 6000L;
 	private long nextNoise;
 
 	CampLife(ServerWorld world, PopulationState state, PopulationEngine engine, Supplier<CrossedNomadConfig> config) {
@@ -317,6 +320,8 @@ final class CampLife {
 			tried++;
 			Errand errand = site(ground, body, step);
 			if (errand == null) {
+				// Whoever sits in a corner says nothing about the way for the others.
+				if (!free(body)) { return null; }
 				put(camp, body, step);
 				continue;
 			}
@@ -336,6 +341,12 @@ final class CampLife {
 		waiting.put(step.id(), this.world.getTime() + 200L);
 	}
 
+	/** The way there looked open and was not. From somewhere else, then. */
+	private void inVain(PopulationCamp camp, Crossed body, Errand errand) {
+		if (building(errand.activity)) { this.vain.put(errand.stand, this.world.getTime() + VAIN); }
+		put(camp, body, errand.step);
+	}
+
 	private boolean claimed(CampPlan.Step step, Crossed except) {
 		for (Map.Entry<UUID, Errand> entry : this.errands.entrySet()) {
 			if (!entry.getKey().equals(except.getUuid()) && entry.getValue().step == step) { return true; }
@@ -350,15 +361,19 @@ final class CampLife {
 	private Errand site(Ground ground, Crossed body, CampPlan.Step step) {
 		Vec3d middle = CampLayout.turn(step.middleX(), step.middleY(), step.middleZ(), ground.facing()).add(ground.middle());
 		java.util.Set<Long> own = new java.util.HashSet<>();
-		for (CampLayout.Piece piece : step.pieces()) {
-			BlockPos at = BlockPos.ofFloored(ground.middle()).add(CampLayout.turn(piece.at(), ground.facing()));
-			own.add(ChunkPos.toLong(at.getX(), at.getZ()));
+		// All of the shelter, not only this bit of it: whoever works from inside is walled in in the end.
+		for (CampPlan.Step beside : step.pieces().isEmpty() ? List.of(step) : CampPlan.of(step.part())) {
+			for (CampLayout.Piece piece : beside.pieces()) {
+				BlockPos at = BlockPos.ofFloored(ground.middle()).add(CampLayout.turn(piece.at(), ground.facing()));
+				own.add(ChunkPos.toLong(at.getX(), at.getZ()));
+			}
 		}
 		for (CampPlan.Column column : step.columns()) {
 			BlockPos at = BlockPos.ofFloored(ground.middle()).add(CampLayout.turn(new BlockPos(column.x(), 0, column.z()), ground.facing()));
 			own.add(ChunkPos.toLong(at.getX(), at.getZ()));
 		}
 		List<BlockPos> stands = new ArrayList<>();
+		this.vain.values().removeIf(until -> until <= this.world.getTime());
 		int bx = MathHelper.floor(middle.x);
 		int bz = MathHelper.floor(middle.z);
 		for (int dx = -5; dx <= 5; dx++) {
@@ -367,7 +382,7 @@ final class CampLife {
 				if (out < 1.0D || out > 5.0D || own.contains(ChunkPos.toLong(bx + dx, bz + dz))) { continue; }
 				BlockPos at = anyGround(ground, bx + dx, bz + dz);
 				// Not on a seat or a crate: nobody gets a firm footing there.
-				if (at != null && !(this.world.getBlockState(at.down()).getBlock() instanceof CampPieceBlock) && !(this.world.getBlockState(at).getBlock() instanceof CampPieceBlock) && !taken(body, Vec3d.ofBottomCenter(at)) && !burns(Vec3d.ofBottomCenter(at))) { stands.add(at); }
+				if (at != null && !this.vain.containsKey(at) && !(this.world.getBlockState(at.down()).getBlock() instanceof CampPieceBlock) && !(this.world.getBlockState(at).getBlock() instanceof CampPieceBlock) && !taken(body, Vec3d.ofBottomCenter(at)) && !burns(Vec3d.ofBottomCenter(at))) { stands.add(at); }
 			}
 		}
 		Vec3d here = body.getPos();
@@ -401,7 +416,8 @@ final class CampLife {
 
 	/** Where their things lie: in the crates once there are any, and before that in a heap beside the site. */
 	private Errand pile(Ground ground, Crossed body) {
-		if (ground.camp().has(CampPlan.Part.STORES)) {
+		// The crates stand under the roof, and nobody has any business in there while it is going up.
+		if (ground.camp().has(CampPlan.Part.STORES) && ground.camp().has(CampPlan.Part.SHELTER)) {
 			Errand errand = errand(ground, body, CampActivity.STASH);
 			if (errand != null) {
 				errand.activity = CampActivity.FETCH;
@@ -1122,7 +1138,7 @@ final class CampLife {
 				body.getNavigation().stop();
 				start(body, errand);
 			} else if (time - errand.since > WALK_LIMIT) {
-				if (errand.step != null && ground.camp() != null) { put(ground.camp(), body, errand.step); }
+				if (errand.step != null && ground.camp() != null) { inVain(ground.camp(), body, errand); }
 				leaveOff(body);
 			} else if (!errand.stand.equals(body.getRoamDestination())) {
 				body.setRoamDestination(errand.stand, 0.62D + this.random().nextDouble() * 0.25D, CLOSE);
@@ -1131,7 +1147,7 @@ final class CampLife {
 		}
 		body.setRoamDestination(null, 1.0D);
 		if (role.failed() || role.place() == null) {
-			if (errand.step != null && ground.camp() != null) { put(ground.camp(), body, errand.step); }
+			if (errand.step != null && ground.camp() != null) { inVain(ground.camp(), body, errand); }
 			leaveOff(body);
 			return;
 		}

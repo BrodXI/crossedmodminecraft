@@ -81,6 +81,9 @@ public final class CampConstructionGameTests implements FabricGameTest {
 		context.assertEquals(pieces(site).size(), 0, "blocks before anybody has done anything");
 		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 8, 21)), GameMode.CREATIVE);
 		Set<BlockPos> before = new HashSet<>();
+		// By night most of them leave it alone.
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
 		Map<UUID, Vec3d> last = new HashMap<>();
 		// Whoever puts up the last block of a stretch leaves off in the same moment.
 		Set<UUID> atWork = new HashSet<>();
@@ -88,6 +91,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 		List<String> faults = new ArrayList<>();
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
+			if (tick % 3000 == 2999) { site.hold(); }
 			for (Crossed body : site.bodies) {
 				if (body.isRemoved()) { continue; }
 				seen.add(body.getCampActivity());
@@ -114,6 +118,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 			CrossedNomad.LOGGER.info("[Construction] by hand: done {} after {} ticks, {} steps, {} pieces, stage {}, supplies {}, seen {}, faults {}", done, tick, site.camp.placed.cardinality(), now.size(), site.camp.stage(), site.camp.supplies, seen, faults);
 			watcher.leave();
 			site.clear();
+			site.world.setTimeOfDay(clock + tick);
 			context.assertTrue(faults.isEmpty(), "" + faults);
 			context.assertTrue(done, "the camp stands in the end");
 			context.assertTrue(chestThere, "somebody's chest is still where it was");
@@ -137,6 +142,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 8, 21)), GameMode.CREATIVE);
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
+			if (tick % 3000 == 2999) { site.hold(); }
 			if (tick == 900) {
 				int still = pieces(site).size();
 				boolean saved = PopulationCamp.fromNbt(site.camp.writeNbt()).placed.equals(site.camp.placed);

@@ -74,18 +74,23 @@ public final class CampLifeGameTests implements FabricGameTest {
 			this.world = context.getWorld();
 			this.middle = context.getAbsolutePos(new BlockPos(4, 60, 4));
 			this.road = road;
-			for (int dx = -48; dx <= 48 + road; dx += 16) {
+			hold();
+			// Whatever a failed test next door has left behind.
+			for (BlockPos pos : BlockPos.iterate(this.middle.add(-HALF, 0, -HALF), this.middle.add(HALF + road, 13, HALF))) {
+				if (!this.world.getBlockState(pos).isAir()) { this.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+			}
+			ground((pos) -> this.world.setBlockState(pos, Blocks.GRASS_BLOCK.getDefaultState(), 18));
+		}
+
+		/** Keeps the land there for the next 6000 ticks. A longer test has to do this again before they are over. */
+		void hold() {
+			for (int dx = -48; dx <= 48 + this.road; dx += 16) {
 				for (int dz = -48; dz <= 48; dz += 16) {
 					ChunkPos chunk = new ChunkPos(this.middle.add(dx, 0, dz));
 					this.world.getChunkManager().addTicket(TICKET, chunk, 2, chunk);
 					this.world.getChunk(chunk.x, chunk.z);
 				}
 			}
-			// Whatever a failed test next door has left behind.
-			for (BlockPos pos : BlockPos.iterate(this.middle.add(-HALF, 0, -HALF), this.middle.add(HALF + road, 13, HALF))) {
-				if (!this.world.getBlockState(pos).isAir()) { this.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
-			}
-			ground((pos) -> this.world.setBlockState(pos, Blocks.GRASS_BLOCK.getDefaultState(), 18));
 		}
 
 		void ground(java.util.function.Consumer<BlockPos> each) {

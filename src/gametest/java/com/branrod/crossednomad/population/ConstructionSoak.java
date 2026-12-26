@@ -1,0 +1,194 @@
+package com.branrod.crossednomad.population;
+
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.SplittableRandom;
+
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.camp.CampPieceBlock;
+import com.branrod.crossednomad.camp.CampPlan;
+import com.branrod.crossednomad.camp.CampSite;
+import com.branrod.crossednomad.config.ConfigManager;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.population.PopulationState.Flow;
+
+import net.minecraft.block.BlockState;
+import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.Direction;
+
+/** Sites on natural land, one place after another, and then a band that builds on fresh ground: {@code -Psoak=construction}. */
+final class ConstructionSoak {
+	private static final int PLACES = 12;
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("construction_soak", java.util.Comparator.comparingLong(ChunkPos::toLong));
+	private static final int REACH = 40;
+
+	private final SplittableRandom random = new SplittableRandom(17L);
+	private BlockPos next;
+	/** {@code -Psoak=construction-live} goes straight to the band that builds. */
+	private int seen = System.getProperty("crossed.soak", "").contains("live") ? PLACES : 0;
+	private int level;
+	private int slopes;
+	private double longest;
+	private PopulationGroup crew;
+	private PopulationCamp camp;
+	private int since;
+	private int steps;
+	private int jumps;
+	private long time;
+	private final Map<java.util.UUID, net.minecraft.util.math.Vec3d> last = new HashMap<>();
+
+	void tick(ServerWorld world, PopulationDirector director, ServerPlayerEntity player, int tick) {
+		if (this.camp != null) {
+			this.time = world.getTimeOfDay() % 24000L;
+			watch(director, tick);
+			return;
+		}
+		if (tick < 200) { return; }
+		if (this.next == null) {
+			this.next = world.getSpawnPos().add(this.random.nextInt(-3000, 3000), 0, this.random.nextInt(-3000, 3000));
+			ChunkPos chunk = new ChunkPos(this.next);
+			world.getChunkManager().addTicket(TICKET, chunk, 5, chunk);
+		}
+		int x = this.next.getX();
+		int z = this.next.getZ();
+		if (!load(world, x, z)) { return; }
+		this.next = null;
+		if (this.seen >= PLACES) {
+			settle(world, director, player, x, z, tick);
+			return;
+		}
+		this.seen++;
+		long start = System.nanoTime();
+		CampSite.Place slope = CampSite.findHillside(world, x, z, REACH);
+		double slopeTook = (System.nanoTime() - start) / 1.0E6D;
+		start = System.nanoTime();
+		BlockPos flat = CampSite.find(world, x, z, REACH);
+		double flatTook = (System.nanoTime() - start) / 1.0E6D;
+		this.longest = Math.max(this.longest, slopeTook);
+		CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] PLACE %d at %d, %d: slope %s in %.1f ms, level %s in %.1f ms", this.seen, x, z,
+				slope == null ? "none" : slope.middle().toShortString(), slopeTook, flat == null ? "none" : flat.toShortString(), flatTook));
+		if (slope != null) {
+			this.slopes++;
+			stand(world, director, slope, CampPlan.Shape.HILLSIDE);
+		} else if (flat != null) {
+			this.level++;
+			stand(world, director, new CampSite.Place(flat, Direction.fromHorizontal(this.random.nextInt(4))), CampPlan.Shape.OPEN);
+		}
+		if (this.seen == PLACES) {
+			CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] SITES %d places, %d slopes, %d level only, longest search for a slope %.1f ms", this.seen, this.slopes, this.level, this.longest));
+		}
+	}
+
+	/** Whether all of it is there, with whoever lives on it. */
+	private static boolean load(ServerWorld world, int x, int z) {
+		boolean all = true;
+		for (int dx = -4; dx <= 4; dx++) {
+			for (int dz = -4; dz <= 4; dz++) {
+				ChunkPos chunk = new ChunkPos((x >> 4) + dx, (z >> 4) + dz);
+				world.getChunk(chunk.x, chunk.z);
+				all &= world.isChunkLoaded(chunk.toLong());
+			}
+		}
+		return all;
+	}
+
+	private static PopulationCamp plan(PopulationGroup group, BlockPos middle, double work) {
+		PopulationCamp camp = new PopulationCamp(group.id(), false, middle.getX(), middle.getZ());
+		camp.plan = CampPlan.home(middle.getX() * 31 + middle.getZ(), 12);
+		camp.work = work;
+		camp.nextPartyAt = Long.MAX_VALUE;
+		return camp;
+	}
+
+	private PopulationGroup band(BlockPos at, int size) {
+		PopulationGroup group = new PopulationGroup(PopulationSeeder.uuid(this.random), at.getX(), at.getZ(), 0L);
+		for (int i = 0; i < size; i++) { PopulationSeeder.add(group, i < 2 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK, this.random); }
+		group.leader();
+		return group;
+	}
+
+	/** Puts one up at once and compares the land before and after. */
+	private void stand(ServerWorld world, PopulationDirector director, CampSite.Place place, CampPlan.Shape shape) {
+		Map<BlockPos, BlockState> before = new HashMap<>();
+		for (BlockPos pos : BlockPos.iterate(place.middle().add(-18, -8, -18), place.middle().add(18, 14, 18))) { before.put(pos.toImmutable(), world.getBlockState(pos)); }
+		PopulationGroup owner = band(place.middle(), 1);
+		PopulationCamp camp = plan(owner, place.middle(), 1.0D);
+		long start = System.nanoTime();
+		director.camps.found(camp, owner, place, shape);
+		double took = (System.nanoTime() - start) / 1.0E6D;
+		int dug = 0;
+		int filled = 0;
+		int pieces = 0;
+		int outside = 0;
+		int wanted = 0;
+		for (Map.Entry<BlockPos, BlockState> entry : before.entrySet()) {
+			BlockPos pos = entry.getKey();
+			BlockState old = entry.getValue();
+			BlockState now = world.getBlockState(pos);
+			if (now == old) { continue; }
+			boolean was = !old.getCollisionShape(world, pos).isEmpty() && !old.isIn(BlockTags.LEAVES) && !old.isIn(BlockTags.LOGS);
+			if (now.getBlock() instanceof CampPieceBlock) { pieces++; } else if (was && now.isAir()) { dug++; } else if (!was && now.isFullCube(world, pos)) { filled++; }
+			if (Math.hypot(pos.getX() - place.middle().getX(), pos.getZ() - place.middle().getZ()) > 16.0D) { outside++; }
+		}
+		for (CampPlan.Step step : camp.plan.steps()) { wanted += step.pieces().size(); }
+		CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] STOOD %s at %s %s on %s: %d dug, %d filled, %d of %d pieces, %d steps left, %d changed outside, %.1f ms",
+				shape, place.middle().toShortString(), place.facing(), world.getBiome(place.middle()).getIdAsString(), dug, filled, pieces, wanted,
+				camp.plan.steps().size() - camp.placed.cardinality(), outside, took));
+	}
+
+	/** A band with everything it needs, on fresh ground, with the player looking on from 24 blocks away. */
+	private void settle(ServerWorld world, PopulationDirector director, ServerPlayerEntity player, int x, int z, int tick) {
+		BlockPos found = CampSite.find(world, x, z, REACH);
+		if (found == null) { return; }
+		ConfigManager.get().camps.scavengingEnabled = false;
+		ConfigManager.get().camps.constructionDays = 0.1D;
+		player.changeGameMode(net.minecraft.world.GameMode.CREATIVE);
+		int px = found.getX() + 24;
+		player.refreshPositionAndAngles(px + 0.5D, world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING, px, found.getZ()) + 4.0D, found.getZ() + 0.5D, 90.0F, 10.0F);
+		player.setNoGravity(true);
+		world.getChunkManager().updatePosition(player);
+		this.crew = band(found, 9);
+		this.camp = plan(this.crew, found, 0.0D);
+		director.state().add(this.crew);
+		director.state().camps.add(this.camp);
+		this.crew.assign(GroupObjective.REST, found.getX(), found.getZ(), Long.MAX_VALUE);
+		director.engine().economy().receive(this.crew, 60.0D, 40.0D, Flow.BROUGHT);
+		director.camps.found(this.camp, this.crew, new CampSite.Place(found, Direction.SOUTH), CampPlan.Shape.OPEN);
+		this.since = tick;
+		CrossedNomad.LOGGER.info("[Soak] a band of 9 begins at {}", found.toShortString());
+	}
+
+	private void watch(PopulationDirector director, int tick) {
+		int bodies = 0;
+		for (PopulationMember member : this.crew.members()) {
+			Crossed body = director.body(member.id());
+			if (body == null || body.isRemoved()) { continue; }
+			bodies++;
+			var was = this.last.put(body.getUuid(), body.getPos());
+			if (was != null && was.squaredDistanceTo(body.getPos()) > 2.25D) { this.jumps++; }
+		}
+		int standing = this.camp.placed.cardinality();
+		if (tick % 1000 == 0 || this.camp.stage() == null && this.steps != standing) {
+			CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] BUILDING after %d ticks: %d of %d steps, at %s, %d bodies of %d, supplies %.1f, labour %.3f, jumps %d",
+					tick - this.since, standing, this.camp.plan.steps().size(), this.camp.stage(), bodies, this.crew.size(), this.camp.supplies, this.camp.labour, this.jumps));
+		}
+		if (tick % 500 == 0) {
+			StringBuilder all = new StringBuilder();
+			for (PopulationMember member : this.crew.members()) {
+				Crossed body = director.body(member.id());
+				if (body == null) { continue; }
+				all.append(String.format(Locale.ROOT, " %s%s%s%s@%.0f,%.0f,%.0f", body.getCampActivity(), body.getCampRole().disturbed() ? "/wary" : "", body.getCampRole().alarmed() ? "/alarmed" : "", body.getTarget() != null ? "/hunting" : "",
+						body.getX() - this.camp.x, body.getY() - this.camp.y, body.getZ() - this.camp.z));
+			}
+			CrossedNomad.LOGGER.info("[Soak] PEOPLE {} time {} {}{}", tick - this.since, this.time, this.crew.objective(), all);
+		}
+		this.steps = standing;
+	}
+}
