@@ -12,8 +12,6 @@ import java.util.UUID;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
-import com.branrod.crossednomad.pressure.HeatManager;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
@@ -336,11 +334,7 @@ public final class VillagePressureManager {
 			long worldTime = world.getTime();
 				BELL_COOLDOWNS.put(WorldPos.from(world, bell.pos()), worldTime + BELL_WARNING_COOLDOWN_TICKS);
 				RECENT_WARNINGS.add(new VillageWarning(world.getRegistryKey().getValue().toString(), bell.pos(), worldTime + RECENT_WARNING_LIFETIME_TICKS));
-				HeatManager.recordVillageBellWarning(world, bell.pos());
-				DisturbanceManager.recordVillageBellWarning(world, bell.pos());
-				// One warning event produces one activity sign. Heat/disturbance helpers only
-				// update their own pressure dimensions so reinforcement is not applied three times.
-				ActivitySignManager.recordSign(world, bell.pos(), ActivitySign.Type.DISTURBANCE, 11.0D);
+				ActivitySignManager.recordSign(world, bell.pos(), ActivitySign.Type.ALARM, 11.0D);
 			}
 	}
 

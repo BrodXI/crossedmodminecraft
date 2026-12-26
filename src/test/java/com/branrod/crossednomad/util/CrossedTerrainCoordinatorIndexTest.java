@@ -20,6 +20,43 @@ import net.minecraft.world.World;
 
 final class CrossedTerrainCoordinatorIndexTest {
 	@Test
+	void clearanceDestinationIsExclusiveRenewableAndReleasedOnlyByOwner() {
+		var reservations = new CrossedTerrainCoordinator.ClearanceReservations();
+		UUID first = UUID.randomUUID(), second = UUID.randomUUID();
+		long exit = new BlockPos(2, 77, 1).asLong();
+		long alternate = new BlockPos(3, 77, 1).asLong();
+		assertTrue(reservations.reserve(first, exit, 100));
+		assertTrue(reservations.reservedByOther(second, exit, 101));
+		assertFalse(reservations.reserve(second, exit, 101), "an empty stand cannot be assigned twice");
+		assertTrue(reservations.reserve(first, exit, 110), "the owner can renew before arriving");
+		assertFalse(reservations.reserve(second, exit, 130), "expiry boundary is inclusive");
+		assertTrue(reservations.reserve(second, exit, 131), "expired lease can be reassigned");
+		reservations.release(first);
+		assertTrue(reservations.reservedByOther(first, exit, 131), "old owner cannot release the new lease");
+		assertTrue(reservations.reserve(second, alternate, 132), "one follower may switch endpoints");
+		assertFalse(reservations.reservedByOther(first, exit, 132), "old endpoint is immediately available");
+		assertTrue(reservations.reservedByOther(first, alternate, 132));
+		reservations.release(second);
+		assertTrue(reservations.reserve(first, alternate, 132));
+	}
+
+	@Test
+	void clearanceCapacityAllowsRenewalAndRetargetingWithoutGrowingTheIndex() {
+		var reservations = new CrossedTerrainCoordinator.ClearanceReservations();
+		for (int i = 0; i < 256; i++) {
+			assertTrue(reservations.reserve(new UUID(0L, i + 1L), i, 100));
+		}
+		UUID first = new UUID(0L, 1L), extra = new UUID(0L, 257L);
+		assertFalse(reservations.reserve(extra, 1000L, 110));
+		assertTrue(reservations.reserve(first, 0L, 110), "renewal must not consume a new slot");
+		assertTrue(reservations.reserve(first, 999L, 110), "switching does not consume a new slot");
+		assertFalse(reservations.reservedByOther(extra, 0L, 110));
+		assertFalse(reservations.reserve(extra, 1000L, 110));
+		assertTrue(reservations.reserve(extra, 1000L, 121), "expired entries release capacity");
+		assertTrue(reservations.reservedByOther(extra, 999L, 121), "unexpired lease survives pruning");
+	}
+
+	@Test
 	void onlyActualWorldMutationsElectAGroupRouteOwner() {
 		for (String action : List.of(
 				"OPEN",
@@ -834,6 +871,109 @@ final class CrossedTerrainCoordinatorIndexTest {
 				new BlockPos(80, 64, 0),
 				target),
 				"a different party pursuing the same target must not enter the owned corridor");
+	}
+
+	@Test
+	void completedSingleSupportDoesNotStarveRemoteIndependentBuilderForSameMovingPlayer() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos objective = new BlockPos(55, 84, 0);
+		BlockPos support = new BlockPos(17, 77, -6);
+		BlockPos adjacent = support.add(4, 0, 0);
+		BlockPos remote = support.add(16, 0, 0);
+		// The old active corridor radius may be retained in a completed lease;
+		// one real committed support cannot own an unrelated wall 18 blocks away.
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, objective, target, support, support.up(),
+				"COMPLETED", 22.0D, List.of(support), List.of(support),
+				100L, state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, adjacent, objective, target),
+				"the paid support footprint still protects nearby followers");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, support.add(6, 0, 0), objective, target),
+				"the last cell within a completed route's six-block footprint stays protected");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, support.add(7, 0, 0), objective, target),
+				"a cell beyond the completed six-block footprint may plan independently");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, remote, objective, target),
+				"a finished isolated support must not starve a separate cliff flank");
+		assertFalse(CrossedTerrainCoordinator.acquireRouteLease(
+				state, World.OVERWORLD, group, follower, adjacent, adjacent.up(),
+				objective, target, "PILLAR_UP", 22.0D, 36.0D, false, 20L),
+				"nearby new modification must still respect the existing paid footprint");
+		assertTrue(CrossedTerrainCoordinator.acquireRouteLease(
+				state, World.OVERWORLD, group, follower, remote, remote.up(),
+				objective, target, "PILLAR_UP", 22.0D, 36.0D, false, 20L),
+				"remote independent construction should be admitted after its own fresh failed probe");
+		assertEquals(support, state.route(owner).actionBlock());
+		assertEquals(remote, state.route(follower).actionBlock());
+	}
+
+	@Test
+	void activeBuilderCorridorStillProtectsRemoteApproachFromParallelModification() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID owner = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos objective = new BlockPos(55, 84, 0);
+		BlockPos support = new BlockPos(17, 77, -6);
+		BlockPos remote = support.add(16, 0, 0);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, owner, objective, target, support, support.up(),
+				"PILLAR_UP", 22.0D, 100L, state.nextRouteSequence()));
+
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, remote, objective, target),
+				"unfinished construction still needs its full approach corridor");
+		assertFalse(CrossedTerrainCoordinator.acquireRouteLease(
+				state, World.OVERWORLD, group, follower, remote, remote.up(),
+				objective, target, "PILLAR_UP", 22.0D, 36.0D, false, 20L));
+	}
+
+	@Test
+	void activeStairLeaseDoesNotBlockCertifiedIndependentSideRoute() {
+		CrossedTerrainCoordinator.DimensionState state = new CrossedTerrainCoordinator.DimensionState();
+		UUID builder = UUID.randomUUID(), follower = UUID.randomUUID(), target = UUID.randomUUID();
+		var group = new CrossedTerrainCoordinator.GroupIdentity(
+				CrossedTerrainCoordinator.GroupKind.HUNTING_PARTY, UUID.randomUUID());
+		BlockPos action = new BlockPos(17, 77, -1);
+		state.putRoute(new CrossedTerrainCoordinator.RouteLease(
+				World.OVERWORLD, group, builder, new BlockPos(55, 84, 0),
+				target, action, action.up(), "PILLAR_UP", 16.0D,
+				100L, state.nextRouteSequence()));
+		List<BlockPos> side = List.of(
+				new BlockPos(17, 77, -9), new BlockPos(17, 77, -10),
+				new BlockPos(20, 77, -13), new BlockPos(33, 77, -16));
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target));
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target, side),
+				"safe detour does not enter the active stair corridor");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target,
+				List.of(new BlockPos(17, 77, -9), new BlockPos(17, 77, -2))),
+				"path entering builder footprint must yield");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target,
+				List.of(new BlockPos(17, 77, -9), new BlockPos(17, 77, -7),
+						new BlockPos(17, 77, -5))),
+				"active builder approach lane remains protected even before the first mutation");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target,
+				List.of(new BlockPos(17, 77, -9), new BlockPos(19, 77, -11),
+						new BlockPos(22, 77, -13))),
+				"moving away on a side route is independent of the reserved approach lane");
+		assertTrue(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, follower, side.get(0), new BlockPos(55, 84, 0), target, List.of()),
+				"empty route evidence fails closed");
+		assertFalse(CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+				state, builder, action, new BlockPos(55, 84, 0), target, List.of(action)),
+				"an owner cannot conflict with its own lease");
 	}
 
 	@Test

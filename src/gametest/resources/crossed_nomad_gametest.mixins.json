@@ -5,7 +5,9 @@
   "mixins": [
 	"NavigationProbeCounterMixin",
     "CrossedGameTestMixin",
-    "GameTestStateFailureCleanupMixin"
+    "GameTestStateFailureCleanupMixin",
+    "EquippedStairLedgerMixin",
+    "LateStepPlacementReceiptMixin"
   ],
   "injectors": {
     "defaultRequire": 1

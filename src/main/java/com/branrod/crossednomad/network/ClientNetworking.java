@@ -1,6 +1,5 @@
 package com.branrod.crossednomad.network;
 
-import com.branrod.crossednomad.client.ClientPressureData;
 import com.branrod.crossednomad.client.ClientDebugData;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -19,10 +18,8 @@ public final class ClientNetworking {
 
 		registered = true;
 		ClientPlayNetworking.registerGlobalReceiver(DebugOverlayPayload.ID, (payload, context) -> context.client().execute(() -> ClientDebugData.update(payload)));
-		ClientPlayNetworking.registerGlobalReceiver(PressureSyncPayload.ID, (payload, context) -> context.client().execute(() -> ClientPressureData.update(payload)));
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
 			ClientDebugData.clear();
-			ClientPressureData.clear();
 		});
 	}
 }

@@ -9,14 +9,16 @@ import java.util.Set;
 import java.util.UUID;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
+import com.branrod.crossednomad.util.CrossedNavigationRequest;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
@@ -31,6 +33,7 @@ import net.minecraft.block.enums.DoubleBlockHalf;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.pathing.NavigationType;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.registry.tag.FluidTags;
@@ -41,6 +44,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.shape.VoxelShapes;
 import net.minecraft.world.World;
 
 /**
@@ -94,6 +98,10 @@ final class CrossedTerrainActionExecutor {
 	private long lastMoveProgressAt;
 	private long lastLocalMoveAssistAt = Long.MIN_VALUE;
 	private long dynamicObstacleWaitExpiresAt;
+	/** Bounded wait for idle same-target bodies to vacate a claimed PLACE_STEP cell. */
+	private long placementClearanceExpiresAt;
+	/** Identities observed eligible in the preceding initialized clearance check. */
+	private Set<UUID> initializedClearanceBodies = Set.of();
 	private long buildBudgetWaitExpiresAt;
 	private int actionTicks;
 	private int requiredActionTicks;
@@ -117,6 +125,7 @@ final class CrossedTerrainActionExecutor {
 	private long nextClaimRefreshAt;
 	private long nextRetainedRouteRefreshAt;
 	private PillarPhase pillarPhase = PillarPhase.CENTERING;
+	private long pillarObstructionDeadline;
 	private OpenDropPhase openDropPhase = OpenDropPhase.CENTERING;
 	private boolean openDropDescentObserved;
 	private RegistryKey<World> committedFallDimension;
@@ -193,6 +202,23 @@ final class CrossedTerrainActionExecutor {
 		return true;
 	}
 
+	/** An urgent break is never put off; otherwise a member still {@code waiting} after a refusal is not asked again. */
+	boolean decidesToBreak(TraversalObjective work, boolean waiting) {
+		return isUrgentTerrainBreak(work) || !waiting && !declinesToBreak();
+	}
+
+	/** Begins a break its owner already decided on, so {@link #tickBreak} does not ask a second time. */
+	boolean beginDecidedBreak(TraversalObjective objective, TerrainAction action,
+			java.util.function.BooleanSupplier permit) {
+		boolean begun = beginTask(objective, action, permit);
+		this.breakAttemptChecked = begun;
+		return begun;
+	}
+
+	private boolean declinesToBreak() {
+		return this.mob.getRandom().nextFloat() > this.mob.getEffectiveBlockBreakAttemptChance();
+	}
+
 	boolean beginWaterExitRoute(TraversalObjective objective, TerrainPlan route) {
 		if (this.mode != Mode.WATER_EXIT || objective == null || route == null
 				|| route.actions().isEmpty()
@@ -230,12 +256,119 @@ final class CrossedTerrainActionExecutor {
 	}
 
 	boolean isConstructionCommittedJumping() {
-		return this.plan != null && this.pillarPhase == PillarPhase.COMMITTED_JUMPING;
+		return this.plan != null && (this.pillarPhase == PillarPhase.COMMITTED_JUMPING
+				|| this.pillarPhase == PillarPhase.ABORT_LANDING);
 	}
 
 	/** Drift may retain a pillar only after its exact executor has begun the action. */
 	boolean isActiveExactPillar() {
 		return isActiveInitializedConstructionAction(ActionType.PILLAR_UP);
+	}
+
+	/**
+	 * A claimed rising step whose cell is blocked only by another body waits a
+	 * bounded window (holding position) so that idle followers can physically
+	 * vacate it. The ordinary full placement check still runs afterwards.
+	 */
+	private boolean waitForStepPlacementClearance(TerrainAction action, BlockState placement, long now) {
+		if (action.type() != ActionType.PLACE_STEP || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| this.claimedActionIndex != this.actionIndex
+				|| !CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+						this.mob.getWorld(), action.blockPos(), placement, this.mob)
+				|| !onlyClearableCrewOccupy(new Box(action.blockPos()))) {
+			this.placementClearanceExpiresAt = 0L;
+			this.initializedClearanceBodies = Set.of();
+			return false;
+		}
+		if (this.mob.getBoundingBox().intersects(new Box(action.blockPos()))) {
+			return false;
+		}
+		if (this.placementClearanceExpiresAt <= 0L) {
+			this.placementClearanceExpiresAt = now + ACTION_CLAIM_WAIT_TICKS;
+			this.planExpiresAt = planExpiryForClaimWait(this.planExpiresAt, this.placementClearanceExpiresAt);
+		} else if (now > this.placementClearanceExpiresAt) {
+			yieldPlanForContention(now);
+			return true;
+		}
+		if (this.initializedActionIndex == this.actionIndex) {
+			// Preserve the completed windup during the existing bounded body wait.
+			this.actionExpiresAt = actionExpiryAfterObstaclePause(
+					this.actionExpiresAt, now, this.placementClearanceExpiresAt);
+			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
+		}
+		holdPositionForTerrainWait();
+		return true;
+	}
+
+	/**
+	 * True only when some body intersects the cell and every such body is an
+	 * idle, grounded, same-target Named that the clearance lease can move. Any
+	 * other entity keeps the ordinary placement-policy outcome.
+	 */
+	private boolean onlyClearableCrewOccupy(Box cell) {
+		var bodies = this.mob.getWorld().getOtherEntities(this.mob, cell,
+				entity -> !entity.isRemoved() && entity.intersectionChecked);
+		if (bodies.isEmpty() || this.mob.getTarget() == null) {
+			return false;
+		}
+		boolean initialized = this.initializedActionIndex == this.actionIndex;
+		for (var body : bodies) {
+			if (!(body instanceof Crossed other) || other.getArchetype() != CrossedArchetype.NAMED_CREW
+					|| !other.isAlive() || other.isAiDisabled() || other.getTarget() != this.mob.getTarget()
+					|| other.hasVehicle() || other.isInFluid()
+					|| other.getTraversalGoal().hasPendingConstruction()) {
+				return false;
+			}
+			// A real horizontal clearance step can transiently clear the vanilla
+			// grounded flag before the next gravity tick. Only retain an existing
+			// initialized wait for the same previously eligible body, and only
+			// with exact, loaded, solid support beneath its whole current footprint.
+			// This never sets onGround or grants movement/mutation authority.
+			if (!other.isOnGround() && !(initialized && this.placementClearanceExpiresAt > 0L
+					&& this.initializedClearanceBodies.contains(other.getUuid())
+					&& hasExactClearanceFloor(other))) {
+				return false;
+			}
+		}
+		if (initialized) {
+			Set<UUID> eligible = new LinkedHashSet<>();
+			for (var body : bodies) { eligible.add(body.getUuid()); }
+			this.initializedClearanceBodies = Set.copyOf(eligible);
+		}
+		return true;
+	}
+
+	private static boolean hasExactClearanceFloor(Crossed actor) {
+		Box body = actor.getBoundingBox();
+		int feetY = (int)Math.floor(body.minY);
+		if (body.minY != feetY) { return false; }
+		World world = actor.getWorld();
+		int minX = (int)Math.floor(body.minX + 0.000001D);
+		int maxX = (int)Math.floor(body.maxX - 0.000001D);
+		int minZ = (int)Math.floor(body.minZ + 0.000001D);
+		int maxZ = (int)Math.floor(body.maxZ - 0.000001D);
+		if (minX > maxX || minZ > maxZ) { return false; }
+		for (int x = minX; x <= maxX; x++) {
+			for (int z = minZ; z <= maxZ; z++) {
+				BlockPos floor = new BlockPos(x, feetY - 1, z);
+				if (!isLoaded(world, floor)) { return false; }
+				BlockState state = world.getBlockState(floor);
+				if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()
+						|| state.getCollisionShape(world, floor) != VoxelShapes.fullCube()) { return false; }
+			}
+		}
+		return true;
+	}
+
+	/** Exact claimed PLACE_STEP source waiting for its support cell to be vacated. */
+	boolean isClaimedStepAwaitingClearance(long now) {
+		if (this.mode != Mode.CONSTRUCTION || this.plan == null
+				|| this.actionIndex < 0 || this.actionIndex >= this.plan.actions().size()
+				|| this.claimedActionIndex != this.actionIndex
+				|| this.placementClearanceExpiresAt <= 0L || now > this.placementClearanceExpiresAt) {
+			return false;
+		}
+		return this.plan.actions().get(this.actionIndex).type() == ActionType.PLACE_STEP;
 	}
 
 	/** A started lateral step has the same exact claim and commit checks as a pillar. */
@@ -280,6 +413,8 @@ final class CrossedTerrainActionExecutor {
 		return this.mob.getWorld().getRegistryKey().equals(this.planDimension)
 				&& now <= this.planExpiresAt
 				&& (this.initializedActionIndex < 0 || now <= this.actionExpiresAt)
+				&& (this.pillarPhase != PillarPhase.CENTERING
+						|| this.pillarObstructionDeadline == 0L || now <= this.pillarObstructionDeadline)
 				&& isLoaded(action.sourcePos()) && isLoaded(action.standPos())
 				&& isLoaded(action.blockPos())
 				&& (isBreachSettling() || isConstructionLanding() || isOpeningCommittedFall()
@@ -517,11 +652,36 @@ final class CrossedTerrainActionExecutor {
 				steeringZ,
 				30.0F,
 				30.0F);
-		this.mob.getMoveControl().moveTo(
-				steeringX,
-				steeringY,
-				steeringZ,
-				WATER_EXIT_SPEED);
+		if (dryShore && steeringPhase == WaterExitSteeringPhase.CROSS_AFTER_ASCENT
+				&& this.actionIndex == this.plan.actions().size() - 1
+				&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl dryExitControl) {
+			// The final dry landing, live sweep and exact claim have already been
+			// certified above. Let vanilla consume the changed horizontal bearing
+			// even if the preceding wet ascent left its controller in JUMPING.
+			dryExitControl.steerOwnedDryExitCrossing(steeringX, steeringY, steeringZ, WATER_EXIT_SPEED);
+		} else {
+			this.mob.getMoveControl().moveTo(
+					steeringX,
+					steeringY,
+					steeringZ,
+					WATER_EXIT_SPEED);
+		}
+		// Only the already-owned, same-height wet segment may reuse the
+		// Named's normal swim thrust. The dry landing and all vertical phases
+		// retain the exact original movement and claim/arrival contracts.
+		if (!dryShore && steeringPhase == WaterExitSteeringPhase.DIRECT
+				&& action.sourcePos().getY() == destination.getY()
+				&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request) {
+			Vec3d aim = new Vec3d(steeringX, steeringY, steeringZ);
+			WetExitSwimCommand command = new WetExitSwimCommand(this, this.plan, action,
+					this.actionStateGeneration, now, this.mob.getTraversalTargetRevision(),
+					this.mob.getTraversalEvidenceRevision(), request.crossedNomad$getRequestRevision(),
+					aim, WATER_EXIT_SPEED);
+			if (isWetExitSwimCommandValid(command)) {
+				control.steerOwnedWetExit(command);
+			}
+		}
 		if (steeringPhase == WaterExitSteeringPhase.ASCEND_AT_SOURCE) {
 			Vec3d velocity = this.mob.getVelocity();
 			double correctionX = Math.max(-0.08D, Math.min(0.08D, steeringX - this.mob.getX()));
@@ -536,11 +696,112 @@ final class CrossedTerrainActionExecutor {
 			// disappears before its body has crossed the ledge. Hold a small bounded
 			// upward component for this single horizontal segment so gravity cannot pull
 			// it back into the pool at the block boundary.
+			boolean settle = dryShore && this.actionIndex == this.plan.actions().size() - 1
+					&& canSettleOverDryWaterExit(destination, destinationY, velocity);
 			this.mob.setVelocity(
 					velocity.x,
-					waterExitVerticalVelocity(steeringPhase, velocity.y),
+					settle ? Math.min(0.08D, velocity.y)
+							: waterExitVerticalVelocity(steeringPhase, velocity.y),
 					velocity.z);
 		}
+	}
+
+	/**
+	 * Only the already claimed final upward dry exit may stop renewing lift.
+	 * A dry feet cell alone is insufficient: the complete actual footprint,
+	 * its current horizontal momentum and the remaining certified bearing must
+	 * all have live, flat, non-bouncing dry support. Partial supports and a
+	 * footprint still over water keep the original ascent assistance.
+	 */
+	private boolean canSettleOverDryWaterExit(BlockPos destination, double standY, Vec3d velocity) {
+		if (this.mob.isTouchingWater() || this.mob.isOnGround() || this.mob.hasVehicle()
+				|| standY != destination.getY() || this.mob.getY() < standY
+				|| squaredHorizontalDistanceToCenter(destination) > 0.36D
+				|| !Double.isFinite(velocity.x) || !Double.isFinite(velocity.z)
+				|| Math.abs(velocity.x) > 1.0D || Math.abs(velocity.z) > 1.0D) {
+			return false;
+		}
+		World world = this.mob.getWorld();
+		Box body = this.mob.getBoundingBox();
+		double halfX = (body.maxX - body.minX) * 0.5D;
+		double halfZ = (body.maxZ - body.minZ) * 0.5D;
+		double centerX = destination.getX() + 0.5D;
+		double centerZ = destination.getZ() + 0.5D;
+		double minX = Math.min(Math.min(body.minX, body.minX + velocity.x), centerX - halfX);
+		double maxX = Math.max(Math.max(body.maxX, body.maxX + velocity.x), centerX + halfX);
+		double minZ = Math.min(Math.min(body.minZ, body.minZ + velocity.z), centerZ - halfZ);
+		double maxZ = Math.max(Math.max(body.maxZ, body.maxZ + velocity.z), centerZ + halfZ);
+		BlockPos floorMin = BlockPos.ofFloored(minX, standY - 0.001D, minZ);
+		BlockPos floorMax = BlockPos.ofFloored(Math.nextDown(maxX), standY - 0.001D, Math.nextDown(maxZ));
+		for (BlockPos floor : BlockPos.iterate(floorMin, floorMax)) {
+			if (!isLoaded(floor) || !isLiveStandStaticallySafe(floor.up())) {
+				return false;
+			}
+			BlockState support = world.getBlockState(floor);
+			if (!support.isFullCube(world, floor) || !support.getFluidState().isEmpty()
+					|| CrossedTerrainGeometry.bouncesOnLanding(support)) {
+				return false;
+			}
+		}
+		Box descent = new Box(minX, standY + 0.001D, minZ, maxX, body.maxY, maxZ);
+		if (!isLiveWaterSweepSafe(descent)) {
+			return false;
+		}
+		// Unlike the ordinary water sweep, this settlement proof is entirely dry.
+		BlockPos minimum = BlockPos.ofFloored(descent.minX, descent.minY, descent.minZ);
+		BlockPos maximum = BlockPos.ofFloored(Math.nextDown(descent.maxX),
+				Math.nextDown(descent.maxY), Math.nextDown(descent.maxZ));
+		for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
+			if (!isLoaded(pos) || !world.getFluidState(pos).isEmpty()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** One-tick movement grant, not a route or a new movement owner. */
+	record WetExitSwimCommand(CrossedTerrainActionExecutor owner, TerrainPlan plan,
+			TerrainAction action, int generation, long tick, long targetRevision,
+			long evidenceRevision, long navigationRevision, Vec3d aim, double speed) {}
+
+	boolean isWetExitSwimCommandValid(WetExitSwimCommand command) {
+		long now = this.mob.getWorld().getTime();
+		if (command.owner() != this || this.mode != Mode.WATER_EXIT
+				|| command.tick() != now || this.lastTerrainTickAt != now
+				|| this.plan != command.plan() || this.actionStateGeneration != command.generation()
+				|| !isValid(now) || this.initializedActionIndex != this.actionIndex
+				|| this.plan.actions().get(this.actionIndex) != command.action()
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| this.mob.getTraversalTargetRevision() != command.targetRevision()
+				|| this.mob.getTraversalEvidenceRevision() != command.evidenceRevision()
+				|| !this.mob.getNavigation().isIdle()
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != command.navigationRevision()
+				|| this.mob.getTraversalGoal() == null || !this.mob.getTraversalGoal().isWaterExitActive()
+				|| this.objective == null || this.objective.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(this.objective.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !CrossedSwimPursuit.isDryTarget(this.mob, player)) {
+			return false;
+		}
+		TraversalObjective live = this.mob.getTraversalGoal().getObjective();
+		if (live == null || live.kind() != this.objective.kind() || live.target() != player
+				|| !Objects.equals(live.token(), this.objective.token())
+				|| !live.dimension().equals(this.objective.dimension())
+				|| !Objects.equals(live.advisoryActionPos(), this.objective.advisoryActionPos())
+				|| live.destructiveEntryAllowed() != this.objective.destructiveEntryAllowed()) {
+			return false;
+		}
+		TerrainAction action = command.action();
+		BlockPos source = action.sourcePos(), destination = action.standPos();
+		Vec3d aim = command.aim();
+		return action.type() == ActionType.WATER_EXIT && source.getY() == destination.getY()
+				&& aim.equals(new Vec3d(destination.getX() + .5D, destination.getY() + .25D, destination.getZ() + .5D))
+				&& isLiveWaterWaypointSafe(destination) && isLiveWaterTransitionSafe(source, destination, false)
+				&& isWithinWaterExitCorridor(source, destination, WaterExitSteeringPhase.DIRECT, aim.y,
+						this.mob.getX(), this.mob.getY(), this.mob.getZ())
+				&& isLiveActualWaterSteeringSweepSafe(aim.x, aim.y, aim.z)
+				&& !hasWaterExitObstacle(destination)
+				&& CrossedSwimPursuit.isCertifiedWetExitSegment(this.mob, aim);
 	}
 
 	static double waterExitVerticalVelocity(WaterExitSteeringPhase phase, double currentY) {
@@ -646,8 +907,10 @@ final class CrossedTerrainActionExecutor {
 		return dx * dx + dz * dz;
 	}
 
-	private boolean isUrgentTerrainBreak() {
-		LivingEntity target = this.objective == null ? null : this.objective.target();
+	private boolean isUrgentTerrainBreak() { return isUrgentTerrainBreak(this.objective); }
+
+	private boolean isUrgentTerrainBreak(TraversalObjective work) {
+		LivingEntity target = work == null ? null : work.target();
 		return target != null
 				&& (this.mob.squaredDistanceTo(target) <= 25.0D
 						|| this.mob.getVisibilityCache().canSee(target));
@@ -1092,9 +1355,7 @@ final class CrossedTerrainActionExecutor {
 				return;
 			}
 
-			if (!urgent
-					&& !this.breakAttemptChecked
-					&& this.mob.getRandom().nextFloat() > this.mob.getEffectiveBlockBreakAttemptChance()) {
+			if (!urgent && !this.breakAttemptChecked && declinesToBreak()) {
 				this.breakAttemptChecked = true;
 				this.nextPlanAt = Math.max(
 					this.nextPlanAt,
@@ -1148,7 +1409,7 @@ final class CrossedTerrainActionExecutor {
 				action.blockPos(),
 				this.mob.getMaxBreakTier(),
 				this.mob);
-		if (commitTier == BreakTier.NONE) {
+		if (commitTier == BreakTier.NONE || !com.branrod.crossednomad.raid.RaidDestruction.mayBreach(this.mob, action.blockPos())) {
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
@@ -1179,10 +1440,11 @@ final class CrossedTerrainActionExecutor {
 
 		if (world instanceof ServerWorld serverWorld) {
 			serverWorld.syncWorldEvent(null, BLOCK_BREAK_WORLD_EVENT, action.blockPos(), Block.getRawIdFromState(state));
-			DisturbanceManager.recordCrossedBlockBreak(serverWorld, action.blockPos(), state);
+			ActivitySignManager.recordCrossedBlockBreak(serverWorld, action.blockPos(), state);
 		}
 
 		this.mob.recordTerrainBreak();
+		com.branrod.crossednomad.raid.RaidDestruction.breached(this.mob, action.blockPos(), state);
 		recordCommittedTerrainCell(action.blockPos());
 
 		if (this.mob.isTerrainBreakRecoveryActive()) {
@@ -1550,7 +1812,14 @@ final class CrossedTerrainActionExecutor {
 		double placementCenteringDistanceSquared = squaredHorizontalDistanceToCenter(action.sourcePos());
 		this.lastPlacementCenteringEvaluationAt = now;
 		this.lastPlacementCenteringDistanceSquared = placementCenteringDistanceSquared;
-		if (shouldContinuePlacementCentering(
+		// The normal center radius can still leave the builder's body inside an
+		// adjacent step. Before windup, physically clear that exact support if
+		// the same live source/policy/other-body proof still holds.
+		boolean clearOwnStepOverlap = action.type() == ActionType.PLACE_STEP
+				&& this.initializedActionIndex != this.actionIndex
+				&& this.mob.getBoundingBox().intersects(new Box(action.blockPos()))
+				&& CrossedTerrainPlanner.canCenterForAdjacentStepSupport(this.mob, action.sourcePos(), action.blockPos());
+		if (clearOwnStepOverlap || shouldContinuePlacementCentering(
 				this.placementSourceCentered,
 				Math.abs(this.mob.getY() - getStandY(action.sourcePos())),
 				placementCenteringDistanceSquared)) {
@@ -1591,6 +1860,9 @@ final class CrossedTerrainActionExecutor {
 				invalidatePlan(ActionInvalidation.TEMPORARY_STAND_INVALID, now);
 				return;
 			}
+			if (waitForStepPlacementClearance(action, placement, now)) {
+				return;
+			}
 			if (!CrossedWorldModificationPolicy.canPlace(world, action.blockPos(), placement, this.mob)) {
 				invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 				return;
@@ -1611,7 +1883,10 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		prepareWorldAction(action.blockPos());
-		this.actionTicks++;
+		// Once the exact step is ready, clearance is a wait, not extra windup.
+		if (this.placementClearanceExpiresAt <= 0L || this.actionTicks < this.requiredActionTicks) {
+			this.actionTicks++;
+		}
 
 		if (this.actionTicks == 1 || this.actionTicks % 5 == 0) {
 			this.mob.swingHand(Hand.MAIN_HAND);
@@ -1630,6 +1905,13 @@ final class CrossedTerrainActionExecutor {
 			return;
 		}
 		if (!CrossedWorldModificationPolicy.canPlace(world, action.blockPos(), placement, this.mob)) {
+			// The exact final policy denied placement. Only a still-legal cell
+			// occupied exclusively by eligible crew can use the same bounded wait
+			// as preinitialization. A later tick must acquire a fresh permit and
+			// pass the full final placement policy before material or world changes.
+			if (waitForStepPlacementClearance(action, placement, now)) {
+				return;
+			}
 			invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 			return;
 		}
@@ -1647,6 +1929,7 @@ final class CrossedTerrainActionExecutor {
 			invalidatePlan(ActionInvalidation.EXECUTION_FAILURE, now);
 			return;
 		}
+		materialOwner.commitConstructionMaterial();
 		this.mob.swingHand(Hand.MAIN_HAND);
 		this.mob.playSound(
 				SoundEvents.BLOCK_STONE_PLACE,
@@ -1712,11 +1995,11 @@ final class CrossedTerrainActionExecutor {
 		if (!ensureActionClaim(action, stand, now)) {
 			return;
 		}
-		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && isMutationPermitDenied()) {
+		if (!isConstructionCommittedJumping() && isMutationPermitDenied()) {
 			return;
 		}
 
-		if (this.pillarPhase != PillarPhase.COMMITTED_JUMPING && waitForDynamicObstacle(stand, now)) {
+		if (!isConstructionCommittedJumping() && waitForDynamicObstacle(stand, now)) {
 			return;
 		}
 
@@ -1766,6 +2049,14 @@ final class CrossedTerrainActionExecutor {
 					return;
 				}
 
+				if (this.pillarObstructionDeadline > 0L && now > this.pillarObstructionDeadline) {
+					yieldPlanForContention(now);
+					return;
+				}
+				if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
+					beginPillarObstruction(now);
+					return;
+				}
 				// Takeoff is the atomic commitment boundary for a pillar. Reaching this
 				// transition means this exact tick already passed the traversal permit,
 				// live claim, expected-state, policy, budget, base-geometry, occupancy and
@@ -1773,6 +2064,12 @@ final class CrossedTerrainActionExecutor {
 				// fresh probe, so this one bounded jump/support/landing sequence must finish
 				// without turning UNKNOWN airborne state into a new mutation authorization.
 				this.pillarPhase = PillarPhase.COMMITTED_JUMPING;
+				if (this.pillarObstructionDeadline > 0L) {
+					// A retry admitted before the fixed deadline still owns one
+					// physical jump, even if its apex/landing crosses that deadline.
+					this.actionExpiresAt = Math.max(this.actionExpiresAt, now + PILLAR_LAND_TIMEOUT_TICKS);
+					this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
+				}
 				this.mob.getJumpControl().setActive();
 			}
 			case COMMITTED_JUMPING -> {
@@ -1797,7 +2094,11 @@ final class CrossedTerrainActionExecutor {
 								this.mob,
 								new Box(base).contract(0.001D),
 								CrossedTerrainGeometry::isHardTransientTerrainObstacle).isEmpty()) {
-					yieldPlanForContention(now);
+					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW && pillarPlacementOccupied(base)) {
+						beginPillarAbort(now);
+					} else {
+						yieldPlanForContention(now);
+					}
 					return;
 				}
 				if (pillarVerticalSourceDisplaced(false, this.mob.getY(), base.getY())
@@ -1807,6 +2108,12 @@ final class CrossedTerrainActionExecutor {
 				}
 
 				if (!CrossedWorldModificationPolicy.canPlace(world, base, placement, this.mob)) {
+					if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+							&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(world, base, placement, this.mob)
+							&& pillarPlacementOccupied(base)) {
+						beginPillarAbort(now);
+						return;
+					}
 					invalidatePlan(ActionInvalidation.POLICY_CHANGED, now);
 					return;
 				}
@@ -1821,6 +2128,7 @@ final class CrossedTerrainActionExecutor {
 					return;
 				}
 
+				materialOwner.commitConstructionMaterial();
 				this.mob.swingHand(Hand.MAIN_HAND);
 				this.mob.playSound(
 						SoundEvents.BLOCK_STONE_PLACE,
@@ -1830,6 +2138,19 @@ final class CrossedTerrainActionExecutor {
 				this.pillarPhase = PillarPhase.LANDING;
 				this.actionExpiresAt = now + PILLAR_LAND_TIMEOUT_TICKS;
 				this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
+			}
+			case ABORT_LANDING -> {
+				// No new jump or placement: gravity returns the actor to its original
+				// support. The usual claim, geometry and expected-state checks stay live.
+				steerToPillarCenter(base);
+				if (!this.mob.isOnGround()) { return; }
+				if (now > this.pillarObstructionDeadline || this.objective == null
+						|| this.objective.target() != this.mob.getTarget()
+						|| !this.mob.isValidLiveTarget(this.mob.getTarget())) {
+					yieldPlanForContention(now);
+					return;
+				}
+				this.pillarPhase = PillarPhase.CENTERING;
 			}
 			case LANDING -> {
 				steerToPillarCenter(base);
@@ -1844,6 +2165,28 @@ final class CrossedTerrainActionExecutor {
 				}
 			}
 		}
+	}
+
+	/** Vanilla's full cobblestone placement shape, excluding only the builder. */
+	private boolean pillarPlacementOccupied(BlockPos base) {
+		return !this.mob.getWorld().doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(new Box(base)));
+	}
+
+	private void beginPillarObstruction(long now) {
+		if (this.pillarObstructionDeadline == 0L) {
+			this.pillarObstructionDeadline = now + ACTION_CLAIM_WAIT_TICKS;
+			this.actionExpiresAt = Math.max(this.actionExpiresAt, this.pillarObstructionDeadline);
+			this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
+		}
+	}
+
+	private void beginPillarAbort(long now) {
+		beginPillarObstruction(now);
+		this.pillarPhase = PillarPhase.ABORT_LANDING;
+		// The clearance deadline never renews. A jump already in progress
+		// may finish its natural fall, but cannot start another retry after it.
+		this.actionExpiresAt = Math.max(this.actionExpiresAt, now + PILLAR_LAND_TIMEOUT_TICKS);
+		this.planExpiresAt = Math.max(this.planExpiresAt, this.actionExpiresAt);
 	}
 
 	static boolean pillarSourceDisplaced(boolean landingPhase, double horizontalDistanceSquared) {
@@ -2538,13 +2881,22 @@ final class CrossedTerrainActionExecutor {
 					standY,
 					this.mob.getBlockPos().getY(),
 					this.mob.getY())
-					&& squaredHorizontalDistanceToCenter(waypoint) <= 0.36D;
+					&& isDryShoreArrival(squaredHorizontalDistanceToCenter(waypoint),
+							this.mob.getBlockPos(), waypoint, isWaterAtCurrentFeet());
 		}
 		return isWaterWaypointReached(
 				waypoint.getY(),
 				this.mob.getBlockPos().getY(),
 				this.mob.getY(),
 				squaredHorizontalDistanceToCenter(waypoint));
+	}
+
+	// A 0.60 radius overlaps the adjacent water column. Keep steering there,
+	// but preserve a certified shore column even on a waterlogged support.
+	static boolean isDryShoreArrival(
+			double horizontalDistanceSquared, BlockPos actorFeet, BlockPos shore, boolean atWaterSource) {
+		return horizontalDistanceSquared <= 0.36D
+				&& (!atWaterSource || (actorFeet.getX() == shore.getX() && actorFeet.getZ() == shore.getZ()));
 	}
 
 	static boolean isWaterWaypointReached(
@@ -2674,6 +3026,9 @@ final class CrossedTerrainActionExecutor {
 		this.claimWaitExpiresAt = 0L;
 		this.nextClaimRefreshAt = 0L;
 		this.pillarPhase = PillarPhase.CENTERING;
+		this.pillarObstructionDeadline = 0L;
+		this.placementClearanceExpiresAt = 0L;
+		this.initializedClearanceBodies = Set.of();
 		this.openDropPhase = OpenDropPhase.CENTERING;
 		this.openDropDescentObserved = false;
 		this.committedFallDimension = null;
@@ -3044,6 +3399,7 @@ final class CrossedTerrainActionExecutor {
 	private enum PillarPhase {
 		CENTERING,
 		COMMITTED_JUMPING,
+		ABORT_LANDING,
 		LANDING
 	}
 

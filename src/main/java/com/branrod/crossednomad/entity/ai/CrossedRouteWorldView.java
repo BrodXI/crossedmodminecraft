@@ -34,7 +34,6 @@ final class CrossedRouteWorldView implements CrossedRoutePlanner.View {
 	private boolean deferred;
 	// A world search runs synchronously on one server tick. Cache only within that
 	// search; execution creates a fresh View and revalidates changed geometry.
-	private final Map<BlockPos, Boolean> standChecks = new HashMap<>();
 	private final Map<BlockPos, Double> standHeights = new HashMap<>();
 	private final Map<BlockPos, Boolean> straightSprintChecks = new HashMap<>();
 	private record StandPair(BlockPos from, BlockPos to) { }
@@ -72,10 +71,7 @@ final class CrossedRouteWorldView implements CrossedRoutePlanner.View {
 
 	@Override
 	public boolean safeStand(BlockPos pos) {
-		if (pos == null) { return false; }
-		return this.standChecks.computeIfAbsent(pos.toImmutable(), cell ->
-				loaded(cell) && loaded(cell.up()) && loaded(cell.down())
-						&& CrossedMotionModel.isSafeParkourStand(this.world, cell, this.mob.getWidth()));
+		return Double.isFinite(standY(pos));
 	}
 
 	private boolean loaded(BlockPos pos) {
@@ -87,8 +83,8 @@ final class CrossedRouteWorldView implements CrossedRoutePlanner.View {
 	private double standY(BlockPos pos) {
 		if (pos == null) { return Double.NaN; }
 		return this.standHeights.computeIfAbsent(pos.toImmutable(), cell ->
-				safeStand(cell)
-						? CrossedTerrainGeometry.findStandY(this.world, cell, this.mob.getWidth())
+				loaded(cell) && loaded(cell.up()) && loaded(cell.down())
+						? CrossedMotionModel.safeParkourStandY(this.world, cell, this.mob.getWidth())
 						: Double.NaN);
 	}
 

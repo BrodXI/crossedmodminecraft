@@ -7,30 +7,35 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.branrod.crossednomad.village.VillagePressureManager;
+
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.passive.IronGolemEntity;
+import net.minecraft.entity.passive.VillagerEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.Hand;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.registry.RegistryWrapper;
-import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.Heightmap;
 import net.minecraft.world.PersistentState;
 
 public final class ActivitySignManager {
 	private static final String STATE_KEY = "crossed_nomad_activity_signs";
 	private static final int CLEANUP_INTERVAL_TICKS = 200;
-	private static final int HIGH_TRACE_INTERVAL_TICKS = 100;
 	private static final int MAX_STORED_SIGNS = 512;
 	private static final int MERGE_DISTANCE_SQUARED = 64;
-	private static final int PRESSURE_SCAN_CHUNK_RADIUS = 5;
 	private static boolean registered;
 
 	private ActivitySignManager() {
@@ -43,19 +48,38 @@ public final class ActivitySignManager {
 
 		registered = true;
 		ServerTickEvents.END_SERVER_TICK.register(ActivitySignManager::tick);
+		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+			if (world instanceof ServerWorld serverWorld && hand == Hand.MAIN_HAND && !player.isSpectator()) {
+				BlockPos pos = hitResult.getBlockPos();
+				BlockState state = world.getBlockState(pos);
+				ItemStack stack = player.getStackInHand(hand);
+				if (state.isOf(Blocks.BELL)) {
+					recordSign(serverWorld, pos, ActivitySign.Type.ALARM, 8.0D);
+				} else if (state.isOf(Blocks.TNT) && (stack.isOf(Items.FLINT_AND_STEEL) || stack.isOf(Items.FIRE_CHARGE))) {
+					recordSign(serverWorld, pos, ActivitySign.Type.EXPLOSION, 18.0D);
+				}
+			}
+			return ActionResult.PASS;
+		});
+		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamageTaken, damageTaken, blocked) -> {
+			Entity attacker = source.getAttacker();
+			if (damageTaken > 0.0F && attacker != null && attacker != entity && entity.getWorld() instanceof ServerWorld world) {
+				double noise = Math.min(10.0D, 1.0D + damageTaken * 0.4D)
+						+ (entity instanceof IronGolemEntity || attacker instanceof IronGolemEntity ? 5.0D : 0.0D);
+				recordSign(world, entity.getBlockPos(), ActivitySign.Type.COMBAT, Math.max(3.0D, noise * 0.75D));
+			}
+		});
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+			if (entity.getWorld() instanceof ServerWorld world && source.getAttacker() != null) {
+				recordSign(world, entity.getBlockPos(), ActivitySign.Type.MOB_KILL, entity instanceof IronGolemEntity ? 12.0D
+						: entity instanceof VillagerEntity ? 10.0D : entity instanceof ServerPlayerEntity ? 8.0D : 4.0D);
+			}
+		});
 	}
 
-	public static void recordPlayerActivity(ServerPlayerEntity player, ActivitySign.Type type, double strength) {
-		recordPlayerActivity(player, player.getBlockPos(), type, strength);
-	}
-
-	public static void recordPlayerActivity(ServerPlayerEntity player, BlockPos pos, ActivitySign.Type type, double strength) {
-		if (!PressureSettings.isActivitySignsEnabled() || player.isSpectator()) {
-			return;
-		}
-
-		double adjustedStrength = applyWeatherAndWaterPenalty(player.getServerWorld(), pos, player, strength);
-		recordSign(player.getServerWorld(), pos, type, adjustedStrength, player.getUuid());
+	/** Crossed smashing things is as audible as anything a survivor does. */
+	public static void recordCrossedBlockBreak(ServerWorld world, BlockPos pos, BlockState state) {
+		recordSign(world, pos, ActivitySign.Type.CROSSED_BREAK, VillagePressureManager.isVillageSignBlock(state) ? 11.0D : 7.0D);
 	}
 
 	public static void recordSign(ServerWorld world, BlockPos pos, ActivitySign.Type type, double strength) {
@@ -105,14 +129,6 @@ public final class ActivitySignManager {
 			}
 		}
 
-		for (ActivitySign virtualSign : getPressureSigns(world, origin, maxDistanceBlocks, worldTime)) {
-			ScoredSign scored = scoreSign(world, origin, virtualSign, worldTime, maxDistanceSquared);
-
-			if (scored != null && (best == null || scored.score() > best.score())) {
-				best = scored;
-			}
-		}
-
 		return best == null ? Optional.empty() : Optional.of(best.sign());
 	}
 
@@ -150,10 +166,6 @@ public final class ActivitySignManager {
 	private static void tick(MinecraftServer server) {
 		long worldTime = server.getOverworld().getTime();
 
-		if (PressureSettings.isActivitySignsEnabled() && server.getTicks() % HIGH_TRACE_INTERVAL_TICKS == 0) {
-			recordHighTraceSigns(server);
-		}
-
 		if (server.getTicks() % CLEANUP_INTERVAL_TICKS != 0) {
 			return;
 		}
@@ -163,56 +175,6 @@ public final class ActivitySignManager {
 		if (state.cleanup(worldTime)) {
 			state.markDirty();
 		}
-	}
-
-	private static void recordHighTraceSigns(MinecraftServer server) {
-		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-			double trace = TraceManager.getTrace(player);
-
-			if (player.isSpectator() || trace < 40.0D) {
-				continue;
-			}
-
-			Random random = player.getRandom();
-			int offsetRadius = trace >= 75.0D ? 14 : 8;
-			BlockPos vaguePos = player.getBlockPos().add(
-					random.nextBetween(-offsetRadius, offsetRadius),
-					0,
-					random.nextBetween(-offsetRadius, offsetRadius));
-			double strength = Math.min(9.0D, 1.5D + (trace - 40.0D) * 0.12D);
-			recordPlayerActivity(player, vaguePos, ActivitySign.Type.TRACE, strength);
-		}
-	}
-
-	private static List<ActivitySign> getPressureSigns(ServerWorld world, BlockPos origin, int maxDistanceBlocks, long worldTime) {
-		List<ActivitySign> signs = new ArrayList<>();
-		ChunkPos center = new ChunkPos(origin);
-		int radius = Math.min(PRESSURE_SCAN_CHUNK_RADIUS, Math.max(1, (maxDistanceBlocks + 15) / 16));
-		String dimension = world.getRegistryKey().getValue().toString();
-
-		for (int dx = -radius; dx <= radius; dx++) {
-			for (int dz = -radius; dz <= radius; dz++) {
-				ChunkPos chunk = new ChunkPos(center.x + dx, center.z + dz);
-				BlockPos pos = getChunkSurfacePos(world, chunk, origin.getY());
-				double heat = HeatManager.getHeat(world, chunk);
-				double disturbance = DisturbanceManager.getDisturbance(world, chunk);
-				double traceResidue = TraceResidueManager.getResidue(world, chunk);
-
-				if (heat >= 150.0D) {
-					signs.add(new ActivitySign(dimension, pos, ActivitySign.Type.HEAT, Math.min(24.0D, heat / 35.0D), worldTime, worldTime + 600L, null));
-				}
-
-				if (disturbance >= 80.0D) {
-					signs.add(new ActivitySign(dimension, pos, ActivitySign.Type.DISTURBANCE, Math.min(30.0D, disturbance / 28.0D), worldTime, worldTime + 400L, null));
-				}
-
-				if (traceResidue >= 2.0D) {
-					signs.add(new ActivitySign(dimension, pos, ActivitySign.Type.TRACE_RESIDUE, Math.min(16.0D, traceResidue * 1.6D), worldTime, worldTime + 300L, null));
-				}
-			}
-		}
-
-		return signs;
 	}
 
 	private static ScoredSign scoreSign(ServerWorld world, BlockPos origin, ActivitySign sign, long worldTime, double maxDistanceSquared) {
@@ -235,7 +197,7 @@ public final class ActivitySignManager {
 		}
 
 		if (!world.getFluidState(sign.getPos()).isEmpty() || !world.getFluidState(sign.getPos().down()).isEmpty()) {
-			score *= sign.getType() == ActivitySign.Type.TRACE || sign.getType() == ActivitySign.Type.TRACE_RESIDUE ? 0.30D : 0.70D;
+			score *= 0.70D;
 		}
 
 		score -= Math.sqrt(distanceSquared) / 9.0D;
@@ -247,61 +209,18 @@ public final class ActivitySignManager {
 		return switch (type) {
 			case EXPLOSION -> 1.65D;
 			case MOB_KILL, COMBAT -> 1.40D;
-			case DISTURBANCE -> 1.30D;
-			case BED, STORAGE, FURNACE, LIGHT, FARM -> 1.22D;
-			case BLOCK_BREAK, CROSSED_BREAK -> 1.15D;
-			case HEAT, HUNT_GOAL -> 1.10D;
-			case TRACE, TRACE_RESIDUE, BLOCK_PLACE -> 1.0D;
+			case ALARM -> 1.30D;
+			case CROSSED_BREAK -> 1.15D;
 		};
-	}
-
-	private static double applyWeatherAndWaterPenalty(ServerWorld world, BlockPos pos, ServerPlayerEntity player, double strength) {
-		double adjustedStrength = strength;
-
-		if (world.isRaining() && world.hasRain(pos)) {
-			adjustedStrength *= 0.60D;
-		}
-
-		if (player.isTouchingWater() || player.isSubmergedInWater() || player.isSwimming()) {
-			adjustedStrength *= 0.35D;
-		}
-
-		return adjustedStrength;
 	}
 
 	private static long getLifetimeTicks(ActivitySign.Type type) {
 		long lifetime = switch (type) {
-			case TRACE, TRACE_RESIDUE -> 2400L;
-			case BLOCK_PLACE, BLOCK_BREAK -> 6000L;
 			case COMBAT, MOB_KILL, CROSSED_BREAK -> 8000L;
 			case EXPLOSION -> 12000L;
-			case BED, STORAGE, FURNACE, LIGHT, FARM, HUNT_GOAL -> 14000L;
-			case HEAT, DISTURBANCE -> 1000L;
+			case ALARM -> 1000L;
 		};
 		return Math.min(lifetime, PressureSettings.getActivitySignMaxAgeTicks());
-	}
-
-	private static BlockPos getChunkSurfacePos(ServerWorld world, ChunkPos chunk, int fallbackY) {
-		int x = chunk.getStartX() + 8;
-		int z = chunk.getStartZ() + 8;
-		int y = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
-		return y > world.getBottomY() ? new BlockPos(x, y, z) : new BlockPos(x, fallbackY, z);
-	}
-
-	static ActivitySign.Type getBaseActivityType(BlockState state) {
-		if (state.isIn(BlockTags.BEDS)) {
-			return ActivitySign.Type.BED;
-		}
-
-		if (state.isIn(BlockTags.CAMPFIRES) || state.getLuminance() >= 8) {
-			return ActivitySign.Type.LIGHT;
-		}
-
-		if (state.isIn(BlockTags.CROPS)) {
-			return ActivitySign.Type.FARM;
-		}
-
-		return ActivitySign.Type.BLOCK_PLACE;
 	}
 
 	private static ActivitySignState getState(MinecraftServer server) {
@@ -380,7 +299,10 @@ public final class ActivitySignManager {
 			NbtList signList = nbt.getList("Signs", NbtElement.COMPOUND_TYPE);
 
 			for (int i = 0; i < signList.size(); i++) {
-				state.signs.add(ActivitySign.fromNbt(signList.getCompound(i)));
+				ActivitySign sign = ActivitySign.fromNbt(signList.getCompound(i));
+				if (sign != null) {
+					state.signs.add(sign);
+				}
 			}
 
 			state.pruneOverflow();

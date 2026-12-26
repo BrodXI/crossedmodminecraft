@@ -1,0 +1,58 @@
+{
+ "variants": {
+  "facing=south,half=lower,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_fresh"
+  },
+  "facing=west,half=lower,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_fresh",
+   "y": 90
+  },
+  "facing=north,half=lower,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_fresh",
+   "y": 180
+  },
+  "facing=east,half=lower,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_fresh",
+   "y": 270
+  },
+  "facing=south,half=lower,style=old": {
+   "model": "crossed_nomad:block/head_stake_old"
+  },
+  "facing=west,half=lower,style=old": {
+   "model": "crossed_nomad:block/head_stake_old",
+   "y": 90
+  },
+  "facing=north,half=lower,style=old": {
+   "model": "crossed_nomad:block/head_stake_old",
+   "y": 180
+  },
+  "facing=east,half=lower,style=old": {
+   "model": "crossed_nomad:block/head_stake_old",
+   "y": 270
+  },
+  "facing=south,half=upper,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=west,half=upper,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=north,half=upper,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=east,half=upper,style=fresh": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=south,half=upper,style=old": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=west,half=upper,style=old": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=north,half=upper,style=old": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  },
+  "facing=east,half=upper,style=old": {
+   "model": "crossed_nomad:block/head_stake_upper"
+  }
+ }
+}

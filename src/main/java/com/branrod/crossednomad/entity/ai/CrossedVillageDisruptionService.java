@@ -6,8 +6,10 @@ import java.util.Optional;
 import java.util.WeakHashMap;
 
 import com.branrod.crossednomad.entity.Crossed;
-import com.branrod.crossednomad.pressure.DisturbanceManager;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
+import com.branrod.crossednomad.raid.RaidDestruction;
+import com.branrod.crossednomad.raid.RaidOperation;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.village.VillagePressureManager;
@@ -18,9 +20,12 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.particle.ParticleTypes;
+import net.minecraft.sound.SoundCategory;
 import net.minecraft.util.Hand;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.GameRules;
+import net.minecraft.world.WorldEvents;
 
 /** Bounded non-navigation executor for V2 village-disruption advisory work. */
 final class CrossedVillageDisruptionService {
@@ -49,13 +54,14 @@ final class CrossedVillageDisruptionService {
 		}
 		BlockPos pos = objective.advisoryActionPos();
 		BlockState state = world.getBlockState(pos);
-		BreakTier tier = getVillageBreakTier(this.mob, world, pos, state);
+		BreakTier tier = tier(world, pos, state);
+		this.target = pos.toImmutable();
 		int ticks = tier == BreakTier.NONE ? Integer.MAX_VALUE : PressureSettings.applyBreakMultiplier(
 				tier, BASE_BREAK_TICKS + (tier == BreakTier.MEDIUM ? MEDIUM_BREAK_EXTRA_TICKS : 0));
 		if (!contextValid(world, pos) || ticks == Integer.MAX_VALUE) {
+			this.target = null;
 			return false;
 		}
-		this.target = pos.toImmutable();
 		this.breakTicks = 0;
 		this.requiredTicks = ticks;
 		this.lastProgress = -1;
@@ -74,7 +80,8 @@ final class CrossedVillageDisruptionService {
 			return;
 		}
 		BlockState state = world.getBlockState(this.target);
-		if (getVillageBreakTier(this.mob, world, this.target, state) == BreakTier.NONE) {
+		RaidDestruction.Errand errand = errand(this.target);
+		if (tier(world, this.target, state) == BreakTier.NONE) {
 			cancel();
 			return;
 		}
@@ -84,18 +91,39 @@ final class CrossedVillageDisruptionService {
 		this.breakTicks++;
 		if (this.breakTicks % 18 == 0) {
 			this.mob.swingHand(Hand.MAIN_HAND);
+			if (errand != null && !errand.torch()) {
+				if (CrossedBlockBreakHelper.isDoorLike(state)) {
+					world.syncWorldEvent(WorldEvents.ZOMBIE_ATTACKS_WOODEN_DOOR, this.target, 0);
+				} else {
+					var sounds = state.getSoundGroup();
+					world.playSound(null, this.target, sounds.getHitSound(), SoundCategory.HOSTILE, 0.9F * sounds.getVolume(), 0.8F * sounds.getPitch());
+				}
+			}
+		}
+		if (errand != null && errand.torch()) {
+			// Held to it for a moment, and then it burns or it does not.
+			if (this.breakTicks % 6 == 0) {
+				world.spawnParticles(ParticleTypes.FLAME, this.target.getX() + 0.5D, this.target.getY() + 0.6D, this.target.getZ() + 0.5D, 2, 0.3D, 0.2D, 0.3D, 0.01D);
+			}
+			if (this.breakTicks >= 45) {
+				RaidDestruction.ignite(this.mob);
+				cancel();
+			}
+			return;
 		}
 		setBlockProgress(Math.min(9, (int) ((this.breakTicks / (float) this.requiredTicks) * 10.0F)));
 		if (this.breakTicks < this.requiredTicks) {
 			return;
 		}
 
+		// What a raid leaves lying about can be put back up.
 		boolean broken = CrossedWorldModificationPolicy.canBreak(world, this.target, state, this.mob)
-				&& world.breakBlock(this.target, false, this.mob, 512);
+				&& (errand == null ? !RaidDestruction.limited(this.mob) : RaidDestruction.mayBreak(this.mob, this.target))
+				&& world.breakBlock(this.target, errand != null && errand.want() != RaidOperation.Want.CROPS, this.mob, 512);
 		if (broken) {
 			world.syncWorldEvent(null, BLOCK_BREAK_WORLD_EVENT, this.target, Block.getRawIdFromState(state));
-			DisturbanceManager.recordCrossedBlockBreak(world, this.target, state);
-			recordSuccessfulCompletion(this.mob, this.target, world.getTime());
+			ActivitySignManager.recordCrossedBlockBreak(world, this.target, state);
+			if (errand != null) { RaidDestruction.wrecked(this.mob, this.target, state); } else { recordSuccessfulCompletion(this.mob, this.target, world.getTime()); }
 		}
 		cancel();
 	}
@@ -120,6 +148,16 @@ final class CrossedVillageDisruptionService {
 		this.lastProgress = -1;
 	}
 
+	/** What an ongoing raid sent them for, if this is it. */
+	private RaidDestruction.Errand errand(BlockPos pos) {
+		RaidDestruction.Errand errand = RaidDestruction.current(this.mob);
+		return errand != null && errand.target().equals(pos) ? errand : null;
+	}
+
+	private BreakTier tier(ServerWorld world, BlockPos pos, BlockState state) {
+		return errand(pos) != null ? RaidDestruction.effort(this.mob, world, pos, state) : getVillageBreakTier(this.mob, world, pos, state);
+	}
+
 	private boolean contextValid(ServerWorld world, BlockPos pos) {
 		return this.mob.isAlive() && this.mob.getTarget() == null
 				&& PressureSettings.isBlockBreakingEnabled() && PressureSettings.isRaidBlockDamageEnabled()
@@ -131,7 +169,7 @@ final class CrossedVillageDisruptionService {
 	}
 
 	private boolean hasActiveContext() {
-		return this.mob.hasActiveVillageWarningInvestigation()
+		return this.target != null && errand(this.target) != null || this.mob.hasActiveVillageWarningInvestigation()
 				|| this.mob.hasActiveLastKnownTargetSearch()
 				|| this.mob.hasActiveHuntingPartyInvestigation() && this.mob.hasReachedHuntingPartyInvestigation();
 	}

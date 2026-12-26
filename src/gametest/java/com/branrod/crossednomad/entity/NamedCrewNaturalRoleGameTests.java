@@ -67,10 +67,13 @@ public final class NamedCrewNaturalRoleGameTests implements FabricGameTest {
 		var settings = ConfigManager.get().namedCrews;
 		boolean oldLeaderEnabled = settings.crewLeaderEnabled;
 		boolean oldRolesEnabled = settings.crewRolesEnabled;
+		double oldBruteChance = settings.bruteLeaderChance;
 		List<NamedCrewCrossedEntity> spawned = new ArrayList<>();
 		try {
 			settings.crewRolesEnabled = true;
 			settings.crewLeaderEnabled = true;
+			// An ordinary leader. The Brute has his own name, no banner and his own test.
+			settings.bruteLeaderChance = 0.0D;
 			NaturalSpawn first = createNatural(context, new BlockPos(2, 2, 2), null, spawned);
 			NaturalSpawn second = createNatural(context, new BlockPos(3, 2, 2), first.groupData(), spawned);
 			NaturalSpawn third = createNatural(context, new BlockPos(4, 2, 2), second.groupData(), spawned);
@@ -93,6 +96,7 @@ public final class NamedCrewNaturalRoleGameTests implements FabricGameTest {
 						"followers must keep Named-level intelligent traversal and terrain tactics");
 			}
 		} finally {
+			settings.bruteLeaderChance = oldBruteChance;
 			settings.crewRolesEnabled = oldRolesEnabled;
 			settings.crewLeaderEnabled = oldLeaderEnabled;
 			discard(spawned);

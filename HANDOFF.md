@@ -1,5 +1,420 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-26 - RAIDS FIGHT FIRST, OPEN ONE WAY IN, WRECK TOGETHER, LEAVE; NOT INSTALLED
+
+Reported: a village raid spent five minutes breaking fences one by one. Cause, rules, measurements: `docs/RAID_TACTICS_2026-12-26.md`.
+
+- **Cause:** fences were the cheapest target in `RaidOperation.pick`, and nothing decided for the group whether to fight or to wreck.
+- **Now:** defenders first, one opening, spread-out wrecking with guards, paced fire, a real ending for raids and village attacks.
+- **Measured, same closed fence:** 21 fences and 4 other blocks before, 1 and 23 after.
+- **Unchanged:** budgets, breaking speed, protected blocks, eligibility, population, scouting. Furnaces stay protected; targeting them awaits approval.
+- **Tests:** JUnit 801/801, all 693 GameTests on the final code (six shards), 7 of them new. The village and closed-fence tests failed before the change.
+- **Not checked:** live world, several players, real villages with many pens.
+- **Known limit:** two healthy golems often beat ten Hunters.
+- **Install:** not installed. JAR SHA-256 `7270d55cd61c9a91794cb0501a01fa42b23e350fb692978756c24919da4a3b0f`, built in the cloud.
+
+## 2026-12-26 - RAID DAMAGE, FOOD, WORLD AGE, NAMED CREWS, NOT INSTALLED
+
+Four systems on the existing population records. Rules, settings, measurements, pictures: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
+
+- **Raids** wreck fences, doors, windows and crops within one shared, saved budget and boundary, and may set fires that burn nothing else.
+- **Groups eat.** What they eat was carried home from land that runs out. Shortage makes them forage, move, split and starve.
+- **New worlds start mild.** Until day 10 almost only Scattered; the usual mix by day 80. Worlds from before are old ones.
+- **Named crews are founded, not placed:** 1.6 per 100 simulated days, never more than 4.
+- **Review:** an independent review found 12 faults, all fixed. The largest: a resumed raid could break without limit.
+- **Switches off** equals the version before, number for number (simulation, six habits, 3 seeds, 60 days).
+- **Tests:** JUnit 799/799 and the four raid GameTests on the final code. All GameTests green on GitHub for `a45010d` (run 51864710498).
+- **Dot, RTX 3070 (`survival-1`, BLOCKED, no failure):** house raid, fire and restart in the middle of a raid worked. A village attack passed in `survival-2`; 100% arson was not reached. Found: spreading fire was counted as lit; now counted apart, same total limit.
+- **Changed test setup:** in `CampLifeGameTests` the scripted party now really collects before walking home. What it checks is unchanged.
+- **Real Minecraft (Xvfb, software rendering, dedicated server):** a raid with fire, a party leaving and one returning, a founded crew before and after a restart, one world from day 0 to 106.
+- **Not checked:** several players, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
+- **Raids that never arrived, fixed:** bands on their way chased every animal until the raid was called off (found by Dot in `survival-2`). Older than these systems. Five of five raids arrived afterwards in a real server.
+- **Known limit:** a raid in hilly land can still stop at water or a ravine.
+- **Install:** not installed. JAR SHA-256 `cbc9398da2ff77922c470adb29bff4b614b2cea7f38ec1b1b593e731cbc71b70`, built in the cloud.
+
+## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
+
+Pull request 3 (jointed people and `CrossedMotion`) is merged into the camp branch as `63e9ccf`. No conflicts, nothing changed by hand.
+
+- **Tests on `63e9ccf`:** GitHub GameTests run 51837578032 and build/JUnit run 51837585236, both green.
+- **Client (Xvfb, software rendering):** all camp activities with the new people and with the Brute, and a populated camp by day and night with armor. Still pictures only.
+- **Not a bug:** in a test scene with AI switched off and a spectator camera, a whole band can vanish. `PopulationDirector.goRound` folds a stuck band no player can see, and spectators do not count.
+- **Not checked:** real graphics card, Sodium, shaders, several players, hand play.
+- **Install:** not installed. JAR SHA-256 `a85ddfd83f50bb1dfb02c44a62f3a007ed956406383640a92e2c2f223cba4db6`, built in the cloud from `63e9ccf`.
+
+## 2026-12-25 - LIVELIER CROSSED, NOT INSTALLED
+
+The user found the first version of the animations too stiff. Still client only: AI, damage, hitboxes and damage timing unchanged.
+
+- **Faces:** jaws that open, teeth, tongue, blinking (`research/models/crossed_people/README.md`). The Brute's jaw moves too.
+- **Weight:** everything above the hips hangs on springs (`CrossedMotion.State.follow`), so it lags and swings past. Stiff while a blow lands, so that the contact pose stays on the damage tick. Feet are exact.
+- **Behavior:** idle with real steps, quick glances and 13 gestures; feints, screams and beckoning between blows; three reactions to spotting prey; five ways of running; three of coming down from a jump. The Brute's held combat stance gets the same restlessness on top.
+- **Crash fixed:** a Brute who went out of view during a wind-up and was striking when he came back crashed the client (`BruteAnimator`, in the branch since `52c4610`). RED test: `aBlowAfterTimeUnseenDoesNotCrash`.
+- **Tests:** full build passed, JUnit 782/782, GameTests 680/680 (code of `5a1e91e`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death, 60 at once, faces of nine close up. Also swimming, climbing (lifted by command), armor, axe, bow, crossbow and a camp.
+- **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play.
+- **Install:** not installed. JAR SHA-256 `a96b71b88096cf1f3e507da37a4420b21855fcb73a1e252d36583bdcb7c7dbf6`, built in the cloud.
+
+## 2026-12-25 - EVERY CROSSED MOVES LIKE A PERSON, NOT INSTALLED
+
+All Crossed have elbows, knees and ankles and one custom motion system (`client/CrossedMotion`) instead of the vanilla zombie animation. Hunter and Named got two modelled people each. Models and checks: `research/models/crossed_people/README.md`.
+
+- **Gameplay:** AI, damage, hitboxes and damage timing unchanged. One new synced boolean, `Crossed.isWindingUp`, lets the client show the wind-up before the hit.
+- **Models, two rounds:** `audit.py` found 11 to 19 pairs of flickering faces on each old model, now 0. Extreme poses of the ten people checked from several sides.
+- **Final code:** build passed, JUnit 781/781, GameTests 680/680 (code of `ff61096`, cloud session).
+- **Client (Xvfb, software rendering, dedicated server):** all eleven in idle, walk, sprint, attack, jump, hurt and death; swimming; climbing (lifted by command, nobody climbed a ladder on their own in that scene); armor, axe, bow, crossbow; camp seats and beds; 60 at once.
+- **Cost:** 500 bodies posed in about 0.5 ms a frame (JUnit, CPU only, without drawing).
+- **Drawn lower in deep water:** the body is drawn 14 px below its true place while treading, because vanilla floating holds it far out of the water. The hitbox does not move.
+- **Not checked:** frame rate on a real graphics card, Sodium, shaders, several players, hand play, riding, the crawl stroke of strong swimmers.
+- **Unused now:** `hunter_crossed.png`, `named_crew_crossed.png`; left in place.
+- **Install:** not installed. JAR SHA-256 `6092f88caafdbc138ff83988a7d293af563b2a5b3bf96ffefd1409d083e1eb06`, built in the cloud.
+
+## 2026-12-25 - SIX FACES FOR THE ORDINARY CROSSED, NOT INSTALLED
+
+Scattered and Pack Crossed are now one of six modelled people, chosen by UUID, instead of the flat placeholder. Rules and how to rebuild: `research/models/crossed_people/README.md`. Client only; no AI, spawning, saving or networking changed.
+
+- **Armor bug fixed on the way:** the armor layers of all Crossed were declared 64x64 although vanilla armor textures are 64x32, so armor was drawn garbled. This also changes how Hunter and Named look in armor.
+- **JUnit:** 772/772, build passed. New: `CrossedPeopleTest` (2).
+- **Client (Xvfb, software rendering, dedicated server):** all six from the front and back, with weapons, leather, chain and iron, and a group chasing a villager. The Blockbench projects open in the web version of Blockbench.
+- **Not checked:** GameTests were not run; camp poses and swimming with the new models, Hunter and Named in armor, Sodium, shaders, hand play.
+- **Install:** not installed.
+
+## 2026-12-25 - CAMPS PEOPLE LIVE IN, NOT INSTALLED
+
+Bands that live in one place put up the approved raider camp out of sight and go about their own business there. What they do, rules, settings, commands: `docs/CAMP_LIFE.md`.
+
+- **Full suites on `2e6bf79`:** GameTests 680/680 (Actions 51786988840, and once in the cloud session). Build and JUnit passed on `4bbee40`, which only changes this file.
+- **Full suites on `1105ac3`:** GameTests 679/679 (Actions 51779038256), build and JUnit passed (51779046109). A run in the cloud session failed only `fourIndependentPartiesShareOneNarrowBridgeWithoutConstructionFights`. That one is rare and older than the camps: 3 of 600 repetitions on the code before them, 1 of 300 now. Not fixed.
+- **Full suites on `b41f350`:** GameTests 678/678 (Actions 51768082930, and twice in the cloud session), build and JUnit passed (51768090804). On `f38c71d` one of two runs left four people on the sleeping platform in `everybodyWalksOutOfEveryCornerThemselves` (Actions 51765951462). They had gone to bed right beside the spot they were put at, which the test took for being stuck; it now wakes them once and they have to walk out from there.
+- **New tests:** `CampLifeGameTests` (11) and `CampEngineTest`. The 11 were repeated locally until 10 runs in a row passed.
+- **Bugs found and fixed on the way:** people trapped between log and fire, one of them burning to death; parties running into the fence instead of using the gate; stragglers pulled back by the older formation rule and then standing still; companions killing each other over a stray arrow (`RevengeGoal` now ignores other Crossed); a crash when a party thought again after its home was gone.
+- **Exception to the MOVE rule:** `CampRole.shuffle`, at most 3.2 blocks, collisions apply. See `docs/ARCHITECTURE.md`.
+- **`namedPursuesFromActuallyDryBank`:** hit its own setup limit (360 ticks for a chunk) in every full run up to `981b9a6`, before testing anything, and once before there were camps (Actions 51719213043). `isChunkLoaded` there means that entities are loaded. A probe in a full run showed the chunk finished while the notice to the entity manager was still queued. The test now lets the server work off its queue while it waits; limit and assertions are unchanged. Pausing, releasing the camp tests' chunks and loading neighbours up front had not helped.
+- **Live test `camp-1` (Dot, `3025344`):** passed variety, night, fire and reload; failed on seats, scavenging and jumps. Since then: whoever sits or lies cannot be shoved off their place; a person who went out of sight turns up elsewhere only after the time the walk takes (`PopulationMember.couldHaveReached`); stragglers try other ways and are counted as "on their way back"; a party that stands about tries another way after 3 seconds; everybody heading for a camp goes to its gate instead of its middle, which is a camp piece nobody can stand on.
+- **Live test `camp-2` (Dot, `af82bc5`):** seats and log passed; lowering into a seat and lying down were not seen clearly. One person came back 3.5 blocks farther than the walk allows, because the rule measured to the middle of the group; it now measures to the very spot. Nobody shook off the pursuers by running 268 blocks in the open, so settling down after an escape is still unverified live. Pursuit itself was not changed.
+- **Live test `camp-3` (Dot, `96a44d3`):** no jump beyond the walk any more. A scavenging party was counted as home on the far side of the camp; it now counts once everybody with a body has walked in through the gate (after two minutes at the latest, `PopulationDirector.cameIn`). Still unverified live: settling down after a real escape (they broke into or were already inside every shelter tried), and the lowering onto a seat or bedroll.
+- **Live test `camp-4` (Dot, `d32a61a`): passed.** Home through the gate, and after a real escape four were busy again 46 seconds after the last one lost the player. Not seen: the lowering onto a seat. The party had turned back after 13 blocks, which led to the next point.
+- **Live test `camp-5` (Dot, `4e00bd5`), the last of five rounds:** a party got 69 blocks out, nobody was lost without a cause, clean log. Failed: one who had come in strolled out again and was counted as home from 10.6 blocks away. Whoever goes out again now has to come in again before the party counts (2 of 18 before, 0 of 36 after); not tested live any more. The lowering onto seats and bedrolls was never seen clearly.
+- `whoeverStumblesIntoTheFireGetsOut` failed once while its actor was still stepping out after 47 ticks, and not in 120 repetitions.
+- **Scavenging on real ground:** in two natural worlds 5 of 7 parties gave up within 20 blocks of the gate. Whoever went out as the only one of their tier was still led by the crew at home (`GROUP_REJOIN`); points up to 28 blocks ahead were often out of reach; and a party that gave up stood about. Now a party holds itself together (`CampRole.foraging`), checks each stretch before walking it (`openWay`), changes its lead when the one in front is trapped, and looks elsewhere or goes home. The same check afterwards: five trips, 80 to 182 blocks out (two of them still on their way when the check ended).
+- **Stuck in a corner, found by a full run:** one of a scavenging party stood in a corner of the camp for good. Three causes: the check for a straight way out ignored steps and headroom; it was happy to lead from one pocket into the next; and whoever already had an errand never looked for a way out. `everybodyWalksOutOfEveryCornerThemselves` puts them into every corner and they have to walk out.
+- **Cost:** 0.03 to 0.08 ms a tick for a camp with 8 or 9 people; single ticks reached 21 ms. A 6000-tick walk with nothing else running averaged 6.5 ms.
+- **Balance (simulation, 12 worlds, 3 seeds):** camps do not make raids more frequent. Exposed bases saw somewhat fewer; the numbers are noisy.
+- **Client (Xvfb, scripted):** all poses for normal Crossed and the Brute, a camp of 11 by day and night on flat ground, one on a natural hilltop. Screenshots only, so the transitions between poses have not been judged in motion.
+- **Not checked:** hand play, a party leaving and returning on natural terrain, multiplayer, Sodium, shaders.
+- **Known:** Crossed do not climb the tower. After a survivor gets away it takes them about 1.5 to 2 minutes to settle down again.
+- **Install:** not installed. JAR SHA-256 `07c7d6f67737eca974e133c10ff9465ee5a53ab31c390417455d68ce9fedad69`, built in the cloud.
+
+## 2026-12-25 - HEAT AND THE TAKEOVER RULE, NOT INSTALLED
+
+The user confirmed the takeover and asked that heat and attacks depend on how many the Crossed lose, meaning angrier, not frightened. Rules, numbers and simulation: "Heat and the takeover" in `docs/BASE_MARKINGS.md`.
+
+- **Commit `a070c98`:** build and JUnit passed (Actions 51719219211). First full GameTest run 663/664 (51719213043): `namedPursuesFromActuallyDryBank` stopped at its own "chunk readiness limit" before it began; the same class passes 4/4 locally. Second full run (51720194526) 663/664: that test passed, `aHunterWhoComesUponAHomeWatchesAndLeaves` failed because every fixture used one fixed seed and so the same ids, and an earlier body was still loaded ("UUID of added entity already exists"). Test mistake, fixed with a seed per test; no mod code changed.
+- **New tests:** `PopulationHeatTest` (9) and `onlyThoseAPlayerKilledAreHeldAgainstThem`.
+- **Seen on the way:** a crew that failed twice used to forget a base for good, and a crew's rest outlasted its memory of the base, so a bare "after two raids" rule would hardly ever have applied.
+- **Commit `9d9b51d`:** GameTests 664/664 (Actions 51721326960), build and JUnit passed (51721334256).
+- **Live test by Dot, `grudge-1`, 6 of 6 in the first round:** 10 kills gave 39%, a `/kill` nobody caused added nothing, two raids survived gave one takeover and the beaten crew left in REPORT on foot, save and reload changed nothing, two deaths in a raid halved the dead and cleared the count. Five raids fought, no errors.
+- **Not seen live:** the beaten crew arriving, and the stronger crew raiding afterwards. Both are covered by `afterTwoSurvivedRaidsTheNamedCrewTakesOver` only. How raids feel over many days of play is not checked either.
+- **Install:** not installed. JAR SHA-256 `27fd6dbce607fd4da3b94f3c08df6aff1b983b491deb1acfcb64b57497a985b7`, built in the cloud.
+
+## 2026-12-25 - SNEAKING PASSED LIVE TESTS BY DOT, NOT INSTALLED
+
+Dot tests in a real client through draft PR #2; rules in `docs/DOT_BRIDGE.md`. Do not push this branch into `merge/parkour-swimming` while the bridge is in use: GitHub would mark the PR as merged and close it.
+
+- **Tested commit `25ba64f`:** GameTests 663/663, build and JUnit passed (Actions 51710304367, 51710311927).
+- **Round 1, `3e335bd`, 5 of 6 criteria:** 9 of 10 Hunters watched and left in a forest and 9 of 10 on plains, natural terrain, seed 642031. A watcher shot from 41 blocks stayed. Fixed in `e3b1cbf`.
+- **Round 2, `e3b1cbf`, 3 of 6:** 4 of 5 shot Hunters left; two trials ended in REST beside the house and went back to watching. Fixed in `25ba64f`: land without a population region is now peopled at the next step instead of the next 1200-tick pass.
+- **Round 3, `25ba64f`, 3 of 3:** six trials in fresh worlds, all REPORT, none watched again.
+- **Why the regions were missing is inferred.** Dot prepared the site as a spectator, close to the spawn point. Spectators are not counted as survivors, so the first pass probably found nobody. A teleport into new land has the same effect.
+- **Known, not changed:** a Hunter that reports may first walk past the house if its camp lies beyond it.
+- **Not checked:** multiplayer, Sodium, shaders, and how it feels to the user.
+- **Install:** not installed. JAR SHA-256 `85042cb7182598a4fdd7685f5083b067eca268a796f70953445c0a6317ec24e1`, built in the cloud from `25ba64f`; Dot's own build of that commit has another hash.
+
+## 2026-12-24 - SILENT DISCOVERY AND SNEAKING, NOT INSTALLED
+
+Groups led by a Hunter or Named that come upon a survivor at home now usually watch and slip away instead of attacking, and visitors crouch and keep to cover. Rules, settings and the raid table: `docs/BASE_MARKINGS.md`, "Staying unseen".
+
+- **Full suites on `5b630d1`:** GameTests 661/661, build and JUnit passed (Actions 51682249872, 51682251973). Only documents changed after it.
+- **Bug found on the way:** a hiding Crossed with no destination was moved by the vanilla wander goal in plain sight. The tightened `aScoutStaysDownWhileSomebodyLooks` failed 1 of 3 runs before the fix; the marking tests passed 8 of 8 after it.
+- **Test corrected:** the overnight test applied the closed-hut check after tearing the hut down. With the hut standing, 800 random visits never marked the inside.
+- **Client (Xvfb, scripted, flat world, before the wander fix):** a Hunter spawned about 50 blocks from a player at home, among placed trees and on open ground, watched, never targeted the player and left to report. The script gave the group its roam destination near the house.
+- **Not checked:** hand play, natural terrain, multiplayer, Sodium, shaders. The Brute has no crouching pose.
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `fbc9b3073f730746d318a28959579ed5dd5e2d954759978766d3626e8bfd1385`.
+
+## 2026-12-24 - SIGNS OF BEING WATCHED, NOT INSTALLED
+
+A leader who knows a base now sends a scout back every few days to leave old blood and carvings, without this leading to a raid. Raid warnings are unchanged except that every visit shows a cross in fresh blood and named crews may sign. Rules, settings, commands and the before/after table: `docs/BASE_MARKINGS.md`.
+
+- **Full suites on `1aef9f8`:** GameTests 658/658, build and JUnit passed (Actions 51659000330, 51659003881). Only documents changed after it.
+- **Bugs found on the way, each with a test that failed first:** a visit in person put the base's rest period on the scout's camp; a scout who met the survivor could send the group out searching beside the base.
+- **Client (Xvfb, scripted, flat world, raids off):** two scouts walked about 230 blocks, marked by hand and left; the first got home and reported, the run ended before the second did. Marks were the same after two reloads. The four levels were also painted by the debug painter for pictures. This ran before the second bug fix.
+- **Not checked:** hand play, natural terrain, multiplayer, Sodium, shaders.
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `6d71f547fd1639203e46a671fadeb8276fe0156fcbe71e5b0470f13b19d3b71c`.
+- **Next:** the takeover rule. Crew signatures are done for the eight crews with approved art.
+
+## 2026-12-24 - BASE MARKINGS PHASE 2 ON THE LIVING POPULATION, NOT INSTALLED
+
+The user chose the living population as the raid system. `claude/bold-curie-oimbnc` is merged, and a leader who decides to attack now usually marks the base on three nights first. Rules, settings, balance and commands: `docs/BASE_MARKINGS.md`.
+
+- **Full suites:** GameTests 656/656, build and JUnit passed on `d961d89` (Actions 51646711122, 51646714037).
+- **RED evidence:** with warnings, sleep handling and the outdoor check switched off, 2 JUnit tests and 3 GameTests fail. `somebodyOnAnErrandDoesNotHuntAnimals` failed before its fix.
+- **Bugs found on the way:** the camp took its own markers back in as they left (JUnit); markers stopped for good over a sheep (client). Withdrawing Crossed now fight only whoever has just hit them.
+- **Client (Xvfb, scripted, singleplayer, flat world):** camp, two Named walking about 230 blocks, marking by hand, return, leaving and rejoining between visits, two nights skipped by a time jump that stands in for sleeping, stake, raid setting out at dusk.
+- **Balance is a model**, not play: raids stay as frequent as without warnings.
+- **Not checked:** hand play, a real bed, the raid's arrival after a warning in the client, natural terrain, multiplayer, Sodium, shaders.
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `0f4ad1fd2f462387f4bf0841d41e5ea84efdec3d1e147318bac5efd62390e7e9`.
+
+## 2026-12-24 - BASE MARKINGS PHASE 1, NOT INSTALLED
+
+Marked blocks and head stakes work: carry, place, wash, explode, push, drop. Design, rules and commands: `docs/BASE_MARKINGS.md`.
+
+- **RED evidence:** 9 of the 18 `BaseMarkingGameTests` failed with the hooks off; all 18 pass with them on. `BlockMarksTest` 5/5.
+- **Full suites:** GameTests 646/646 in one unfiltered run on `8205b71` (Actions 51639810561). JUnit passed in the same run and in 51639813486.
+- **Client (Xvfb, software rendering, scripted, singleplayer):** wall, glass and floor marks, item icon, break, pick up, place back, wash, both stakes, night light, 35 blocks away, leaving and rejoining.
+- **Not checked:** hand play, multiplayer, Sodium, shaders, a real downloaded skin on a stake (the offline test account has a default one).
+- **Install:** not installed; the cloud session could not reach the user's PC. JAR SHA-256 `714d7a165e1bf3b6d8b12164a5a27037f7b91d83b6e31c78ac2ee2edba3621a6`.
+- **Phase 2:** built on the living population, see above.
+
+## 2026-12-24 - BRUTE'S FIRST FIVE ANIMATIONS: 628/628, SEEN IN A CLOUD CLIENT, NOT INSTALLED
+
+Code at `e3710f1` on `merge/parkour-swimming` (`feature/brute-crew-leader` at `f548f1f`). Supersedes the animation and banner notes below.
+
+- **JUnit:** 731/731. **GameTests:** 628/628 on `e3710f1`, six shards, three at a time.
+- **Animations:** `BruteAnimator` plays combat idle, run, sprint, swing right and swing left from `brute_clips.json` over the vanilla pose. Bow, water, ladder, riding and death stay vanilla. The other 44 clips in `research/models/crossed_brute/animation/README.md` are not wired in.
+- **Speeds (`ea6e444`):** measured in the client, he chases at 0.261 blocks a tick and wanders at 0.140. Both sat inside a blend; run now starts at 0.14 to 0.18 and sprint at 0.20 to 0.25. `speedChoosesStanceRunAndSprint` covers both.
+- **Damage timing:** damage lands on the tick the swing starts, so the wind-up is mostly skipped and the club arrives about 3 ticks later. Showing the wind-up means delaying damage: ask the user first, it is a balance change.
+- **Banner (`286e269`, `f548f1f`):** he no longer carries the red banner; saved Brutes lose it on load, other leaders keep theirs. `onlyARareCrewLeaderIsTheBrute` covers the server side. Telling nearby players when it comes off after he has joined was checked only in the client.
+- **Fixtures (`286e269`):** `namedNaturalCrewHasOneVisibleNamedLeaderAndSmartUnbadgedMembers` and `namedRaidHasOnlyNamedAndItsOwnLeader` failed whenever their random crew rolled a Brute (25%). They now set `bruteLeaderChance` to 0; no assertion changed.
+- **Client (Xvfb, software rendering, scripted, singleplayer):** idle, wander, run, sprint, swings standing and running, a fight, breaking a wall, shield, crossbow, jump, ladder, water, death, two Brutes at once, and an ordinary leader beside him. No joint gaps, no club or arm through head or body, no pose leaking. `/crossednomad crew spawn brute` was used. His fist can poke through a wall he is breaking.
+- **Not checked:** hand play, multiplayer, a real GPU, riding, shader packs.
+
+### The two failures on `4e61a1a` (Actions 51513581219: 622/624)
+
+A second run on the same commit, 51514887833, passed 624/624.
+
+1. `actualCrowdWorkerDoesNotInheritFollowerYield`: the known flake, fixed by `53473ac`, which that branch did not have yet.
+2. `realMovingSurvivalPlayerRevealsActualStarvationOrDuplicateWork` (`P43_INFRA_INVALID`): vanilla entity cramming. The test packs 56 Named into one spot and the limit is 24. With damage logged, every hit was `cramming` for 6 with no attacker, and one actor died in one of 8 repeats on both `4e61a1a` and the merged code. Not caused by the animations. The test is unchanged, so it can still fail this way.
+
+### Install
+
+Not installed: the user's PC was not reachable from the cloud session. JAR built from `e3710f1`, SHA-256 `7b39a70edc307fc3b932091fd34e6263a37337de2fad0147ec8792514f55b0e7`. Follow `docs/DEPLOYMENT.md`.
+
+## 2026-12-24 - BRUTE MERGED WITH THE PURSUIT FIXES: 628/628, NOT INSTALLED
+
+`feature/brute-crew-leader` at `5ec0d53` is merged into `merge/parkour-swimming`.
+
+- **JUnit:** 723/723. **GameTests:** 628/628 on the merged code, run in six shards, three at a time.
+- **Fixed in `5ec0d53`:** the Brute drew the ordinary 0.5 shadow instead of its 0.8, because the dispatcher asks only the registered `NamedCrewRenderer`. About one Brute in twenty was left-handed and swung an empty arm; `setBrute(true)` now makes it right-handed, saved ones included.
+- **Evidence:** `onlyARareCrewLeaderIsTheBrute` fails without the hand fix. A scripted cloud client (software rendering) reported shadow 0.8 for the Brute and 0.5 for an ordinary leader, and its screenshot looked right. No automated test covers the shadow.
+- **Size (`527fb74`):** drawn 1.2 times larger, about 2.6 blocks tall, with shadow and nameplate to match; seen beside a player in the cloud client. The hitbox stays ordinary, so his head can clip through low ceilings and a hit on the very top of it misses.
+- **Name (`c1379e6`):** "Horsecock", without the crew name since `9ccc041`. Already saved Brutes are renamed on load; a name tag wins. JUnit 723/723 and all 628 GameTests (six shards) passed before the crew name was dropped; after it, JUnit and `NamedCrewHierarchyGameTests` were rerun. The code, config and command still say `brute`.
+- **Animations:** none of his own; he uses the shared Crossed ones.
+- **By design:** worn armor protects the Brute but is not drawn.
+- **Not done:** hand play, multiplayer, a real GPU, install.
+
+## 2026-12-24 - PURSUIT STANDSTILLS AND CROWD COST: 627/627, NOT YET PLAYED LIVE
+
+Branch `merge/parkour-swimming`, code at `3227c15`. Supersedes the counts, crowd-yield and crowd-measurement notes in the entry below.
+
+- **JUnit:** 721/721. **GameTests:** 627/627 (4 new) in one unsharded `gradlew build` run on this code.
+- **Existing tests:** one fixture's timing changed (`1b4f00a`), no assertion changed, skipped or loosened.
+- **Not done:** no install, live-client play or multiplayer.
+
+| Commit | Cause | Test |
+| --- | --- | --- |
+| `d41ec73` | A used-up route left a runner standing until the next scheduled search | `runsOnThroughADoorwayWhenThePlayerTurnsAway` |
+| `51f8287` | A straight run was granted where the body itself could not follow | `runsOnPastTheCornerOfALedge` |
+| `53473ac` | A Crossed that declined to break a block decided again without waiting. This was the crowd-yield flake: 180/180 repeats now pass | `aReluctantBreakerWaitsBeforeDecidingAgain` |
+| `1b4f00a` | `namedCompletedStairWaypointPreservesForeignNavigation` depended on tick parity; 120/120 repeats now pass | fixture only |
+| `f545477` | Every hop or step of the player set off a full parkour search | `walksToAHoppingPlayerWithoutPlanningJumps` |
+| `3227c15` | The one-jump shortcut check searched multi-jump routes | measured, no new test |
+
+### Measured
+
+- **Doorways (`passages`):** time standing still 4.9% to 0.9% (12 chases) and 4.9% to 2.4% (6 others); catch 170 to 167 and 152 to 140 ticks. Measured at `f545477`.
+- **64 Crossed on hills, four seeds:** merge before these fixes 11.0 ms per tick, now 7.0; swimming parent `4a71514` 5.6. Average slowest 1% of ticks 89, now 33; parent 21. Now catches in 181 ticks, parent 171.
+- **One seed each:** 64 on flat 4.7 ms (parent 4.8). 96 in forest 14.0 ms (parent 18.9), 91% caught (parent 85%).
+- **Crew fights at `f545477`, six each:** flat fights make contact at tick 53 (parent 66 to 69). Fights with ranks: 12.0 ms per tick, parent 10.6, run side by side.
+- **Chase scores:** canopy 87.1, ground 87.3, vertical 88.8 (parkour `54e712b`: 86.9, 86.3, 88.1). The lower cases are the ones listed below, plus oak ascent 89 to 87.
+
+### Still open
+
+1. Crowds on hills cost about 24% more server time than the swimming parent. When profiled just before the last change, V3 route planning was the largest remaining part (13%).
+2. `canopy_run` catches 33% of runners, the same before and after the hop fix.
+3. Short stops of about 4 ticks on steep block steps are jump physics; the parent has them too.
+4. Rechecking a refused straight line in the same tick was tried and dropped: no clear gain, slightly more doorway stops.
+5. About 80 `isChunkLoaded(long)` terrain checks are still unreviewed.
+6. `preservesNativePursuitOnSameDryBank` failed once in a loaded, sharded run, then passed 12/12 alone and in both full runs since.
+7. Live play before any install.
+
+## 2026-12-23 - BRUTE CREW LEADER: 624/624, SEEN IN A CLOUD CLIENT, NOT INSTALLED
+
+Branch `feature/brute-crew-leader`, from `merge/parkour-swimming` at `8d696ab`. A rare Named crew is led by the Brute, a bulky body with its own model and texture.
+
+- **Rarity:** `namedCrews.bruteLeaderChance` (default `0.25`) of Named crews, rolled from the crew id in `BruteCrew`, so no random draw is added.
+- **State:** `NamedCrewCrossedEntity.isBrute()` is synced and saved. It survives a broken crew and never passes to a successor.
+- **Client:** `NamedCrewRenderer` hands Brutes to `BruteRenderer`/`BruteModel`. Vanilla joints are kept, so existing animations drive it. The club replaces melee weapons; worn armor is not drawn. Hitbox, stats and AI are unchanged.
+- **Source model:** `research/models/crossed_brute/crossed_brute.bbmodel`.
+- **Test command:** `/crossednomad crew spawn brute`.
+- **JUnit:** 723/723, code at `8e5bc8d` (Actions run 51482157817; the push build 51481274380 is also green).
+- **GameTests:** 624/624 in one unsharded, unfiltered run of the same workflow on `8e5bc8d`. All 56 annotated classes are registered (624 methods) and 624 ran. `onlyARareCrewLeaderIsTheBrute` passes, after failing without the feature. The intermittent `actualCrowdWorkerDoesNotInheritFollowerYield` passed this time; its cause is still unknown.
+- **Real client (cloud, Xvfb, software rendering, scripted, singleplayer):** looked right beside a normal leader, running, striking, swimming, with crossbow, shield and red banner, and with armor (not drawn). Still the Brute after leaving and rejoining; followers normal; after his death the successor kept its own body. No code change was needed.
+- **Cosmetic, left alone:** the raised club overlaps his nameplate from some angles.
+- **Not done:** hand play, a second client or dedicated server, shader packs or a real GPU, a naturally spawned Brute crew, install.
+- **User rule:** do not run test suites or game clients on the user's PC; use GitHub or a cloud session.
+
+## 2026-12-23 - PARKOUR + SWIMMING MERGE: 623/623, NOT YET PLAYED LIVE
+
+Branch `merge/parkour-swimming`, code at `a29e1d5`. It merges `4a71514` (`claude/stoic-bell-a721p1`: swimming, straight-line pursuit, crew hierarchy) into `54e712b` (`parkour-2026-12-16`). Neither source branch was changed.
+
+- **JUnit:** 721/721 (717 + 4 new).
+- **GameTests:** 623/623 (620 + 3 new) in one unsharded `gradlew build --continue` run on `a29e1d5`, alone on the machine. BUILD SUCCESSFUL.
+- **Tests changed:** five water tests were rewritten with the user's approval (below). No other existing test was edited, skipped or loosened.
+- **Not done:** no install, live-client play, multiplayer, 64-Named crowd run or server tick-time measurement.
+
+### Five water tests rewritten
+
+These `NamedCrewWaterPursuitGameTests` read the retired bank-exit executor's debug text and private plan. `CrossedSwimSteering` swims to the bank and climbs out itself, so that plan never starts. They now check the body:
+
+| Test | What it checks now |
+| --- | --- |
+| `namedTraversesOwnedWetExitWaypointAtSwimPace` | 0.60 blocks in 12 ticks, still swimming, ready to hit before tick 90 |
+| `namedRevokesWetExitSteeringWhenOwnedWaypointBecomesBlocked` | never enters a pillar placed 2 cells ahead, never stalls 10 ticks, arrives before tick 110 |
+| `namedRevokesDryContinuationWhenLastWetCellIsBlocked` | never enters the blocked cell, arrives before tick 140 |
+| `namedOwnedDryExitConsumesChangedHeading` | never carried away from the runner for 5 ticks at the lip, full footing before tick 90 |
+| `namedOwnedDryExitSettlesWithoutLiftInvalidation` | one clean landing on the exact bank level, no renewed lift, stays dry and keeps running |
+
+Four of the five fail against the swim steering from before `7e9b21f` and `0a30ff6`. The third passes there too. They no longer check the old executor's own claims, which still serve claimed bank exits.
+
+### Still intermittent, on the parkour baseline too
+
+- `NamedCrewW11LowerRingRecoveryGameTests.actualCrowdWorkerDoesNotInheritFollowerYield`: 5 of 60 repeats on `54e712b`, 19 of 240 on the merge. It passed in the final run and can still fail a future one. Cause not found; it is not the chunk fault below.
+
+### Fixed in this pass
+
+| Commit | Cause | Tests |
+| --- | --- | --- |
+| `debfa40` | A steered shortcut only kept the body's centre over ground, not its edges | cliff switchback, second higher oak, `p38v05`, `p38v06` |
+| `bd27035` | The merge granted the sprint without the evidence V3 asks for. Named was only further ahead, not unsafe | `g12`, `p38g04` |
+| `a7a4540` | A straight run launched with only the body's edge on a step | the three W11 interruption cases |
+| `b62bb0d`, `e375d7d` | Steering restarted a running body from rest. The first version broke the canopy chase; the second limits it | `p38n06` |
+| `7e9b21f` | A swimmer aimed at the dry cell from afar, rose out of the water early and could turn back | new `climbsARampedBankWithoutTurningBack` |
+| `77a6b90` | `isChunkLoaded(long)` asks whether a chunk's saved entities are loaded, not its blocks. A player entering such a chunk ended the chase for a tick | `observesRealSwimmerContentionAndBankPassage`: 14 of 120 repeats failed before, 0 of 120 after; new `keepsAPlayerWhoseChunkIsStillLoadingItsEntities` |
+| `0a30ff6` | A block placed in a fresh swim route went unnoticed for about 22 ticks | new `swimsRoundAPillarPlacedInItsRoute` |
+
+`equippedFollowerPhysicallyReusesCompletedPaidStair` and `namedTakesSupportedTerraceApproachTowardContinuouslyMovingRunner` passed in every run of this session; no separate cause was found for them.
+
+### Chase scores (share of samples within 6 blocks of the player)
+
+One baseline run against the final code, all 50 cases, including those that used to fail. Merge figures come from the final full run.
+
+| Suite | Cases | Parkour `54e712b` | Merge |
+| --- | --- | --- | --- |
+| Treetops (canopy) | 15 | 86.9% | 87.2% |
+| Ground (G01-G15 and G38) | 25 | 86.3% | 87.4% |
+| Vertical matrix V38 | 10 | 88.1% | 88.8% |
+
+- **Averages are no worse, but some cases are:** high crown reversal 93 to 89, `G38_01` 90 to 86, moving crown runner 91 to 88, `G03` 93 to 91, `G38_03` 94 to 92, `G13` 77 to 75, `G14` 90 to 89, `V38_01` 89 to 88.
+- **Best gains:** steep hill 80 to 89, stairs up 83 to 88, destroyed support 82 to 86.
+- **Trade-off:** long flat is 80 (baseline 78). The unfinished merge had 88, because it sprinted without evidence; that is what broke the inserted-wall tests.
+
+### How the merge conflicts were resolved
+
+- **Swimming:** `CrossedSwimSteering` owns every water chase; parkour's `tryNamedSwimPursuit` is gone. `CrossedSwimPursuit` keeps only shore entry and claimed bank exits.
+- **Ground chase:** a clear line to the player is steered by `CrossedPursuitSteering`; otherwise parkour's distant sprint segment outranks following the path. The path's node index follows the body, never the aim.
+- **Acceptance change to review:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 one. That came from the swimming branch.
+
+### Next
+
+1. Find the crowd-yield cause.
+2. About 80 other calls still use `isChunkLoaded(long)` for terrain. They fail safe, by refusing briefly. Review them separately.
+3. 64-Named crowd run and live play before any install.
+
+## 2026-12-23 01:00 EST - SWIMMING PURSUIT BUILD DEPLOYED TO PRISM (LOCAL)
+
+Source `4a71514` on `claude/stoic-bell-a721p1`, built and installed locally at the user's request. This supersedes the "not deployed" status of the 2026-12-22/23 entries below.
+
+- **Validation:** JUnit 655/655. GameTests 427/428 in one unsharded run; the only failure is the known `physicalBuiltStandHasLowerFirstHigherPartialAndIndependentShortUpRoute`.
+- **Installed:** `crossed/minecraft/mods/crossed-nomad-0.1.0.jar`, 974,809 bytes, SHA256 `50E74BF964C4CF8B3BA20332D1864CC3EFDAEF9903BE0439C501223D74D8C447`, equal to the build artifact; one active Crossed JAR.
+- **Replaced:** 1,041,550 bytes, SHA256 `1BCA68A29897ADFDADFEB2CAEDD5E8A8535E68FB02ADD9A96D2C3B0F33C70198`, dated 2026-12-17 and not previously recorded here. Backup, hash verified: `crossed/crossed-nomad-backups/20261223-010047262-crossed-nomad-0.1.0.jar`.
+- **Diverged source:** the replaced JAR's top-level classes match `origin/parkour-2026-12-16`, which has 200 commits this branch lacks (merge base `b3880e8`). That work is not in the installed build.
+- **Not done:** no client launch or live play with this build yet.
+## 2026-12-24 - LIVING POPULATION REPLACES HEAT, TRACE, DISTURBANCE AND SCHEDULED RAIDS, CLOUD-VALIDATED, NOT DEPLOYED
+
+Every Overworld Crossed is one persistent record that is either simulated or a loaded body. Groups roam, migrate, merge, split, occupy villages and tell each other what they saw. A raid starts only from what a leader personally knows, and only with people who already exist and walk there. Rules, tables and limits: `docs/LIVING_POPULATION_2026-12-24.md`.
+
+- **GameTests:** 432/433 (144/145, 144/144, 144/144), same pre-existing failure as below.
+- **JUnit:** 652/652.
+- **Balance:** 24 seeds of 100 modelled days per survival style; table in the design doc. This is a model of player behaviour, not play.
+- **Real server:** `runPopulationSoak` with natural terrain, a scripted player, a restart and ordered raids. No consistency faults. Rough mountain targets can make a raid turn back.
+- **Removed:** hunting parties, player progression stages, wilderness spawn weights, the pressure HUD and their commands and saved data. Old saves load; the old data is ignored.
+- **Not done:** hand play, multiplayer, real 100-day play, Prism deployment.
+- **Next:** play a new world, then an old one. Judge encounter frequency (`population.groupsPerRegion`) first.
+
+## 2026-12-23 - SWIMMING PURSUIT FOR HUNTER AND NAMED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Hunter and Named swim after players in three dimensions with a Drowned-style stroke, dive, surface for air, pass underwater gaps and climb out running. Pack and Scattered are unchanged. Design, numbers and limits: `docs/SWIMMING_PURSUIT_2026-12-23.md`.
+
+- **GameTests:** 427/428 (134/134, 142/142, 151/152), same pre-existing failure as below. **JUnit:** 655/655.
+- **RED evidence:** six of the eight first `CrossedSwimPursuitGameTests` fail on `e2d8fe9` (the breathing and lower-tier cases are guards); the archer case fails without its fix.
+- **Real client:** checked in a generated bay with a scripted player at reduced tick rate, not by hand.
+- **Not done:** hand play, multiplayer, Prism deployment.
+- **Next:** play it in a bay and judge the swimming pace (`CrossedSwimMotion.SWIM_TO_RUN`).
+
+## 2026-12-23 - SWIM OR WALK ROUND, CLOUD-VALIDATED, NOT DEPLOYED
+
+Crossed compare swimming with running round the water and take the quicker way, and no longer turn back mid-lake because a route search was postponed. A Named freeze at diagonal steps near a floating player is fixed. See "Fourth pass" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **GameTests:** 418/419 (133/133, 134/134, 151/152), same pre-existing failure as below. **JUnit:** 649/649. Two new cases fail without the fix.
+- **Watch:** 95th-percentile tick time rose from 31-36 to 39-49 ms with 48 Named at one lake, while the mean fell.
+- **Not done:** live-client check, moving swimmer, multiplayer, Prism deployment.
+
+## 2026-12-23 - SHORELINE STOP FIXED, CLOUD-VALIDATED, NOT DEPLOYED
+
+Crossed no longer stop at a shore when the player is in or across water: Named treated water as a void, and any Crossed in water was ordered back out. See "Third pass: water" in `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **GameTests:** 416/417 (133/133, 134/134, 149/150), same pre-existing failure as below. **JUnit:** 643/643. Two new lake cases fail without the fix.
+- **Not done:** live-client check, natural shoreline, Prism deployment. Swimming is slow by design choice still open.
+
+## 2026-12-22 - NAMED CREW HIERARCHY, CLOUD-VALIDATED, NOT DEPLOYED
+
+Branch `claude/stoic-bell-a721p1`. Every Named crew has a superior leader, followers with individual strength and intelligence grades, short-lived leader orders, and succession after the leader dies. Design, numbers, evidence and limits: `docs/CREW_HIERARCHY_2026-12-22.md`.
+
+- **JUnit:** 643/643. **GameTests:** 414/415 in three shards (133/133, 134/134, 147/148), with the same pre-existing failure as below.
+- **Switch:** `namedCrews.crewHierarchyEnabled=false` restores flat crews. `/crossednomad crew spawn` and `crew info` help local testing.
+- **Not done:** live-client play, multiplayer, Prism deployment. Hills, forest and 8-crew server time were checked in the benchmark.
+- **Next:** fight a spawned crew locally and judge the leader's strength and whether the surround reads well.
+
+## 2026-12-22 - DIRECT PURSUIT STEERING, CLOUD-VALIDATED, NOT DEPLOYED
+
+Branch `claude/stoic-bell-a721p1`. All Crossed types now run straight at the player along a certified corridor, or string-pull a complete vanilla path, and time jumps before reaching ledges. Design, before/after table, rejected experiments and limits: `docs/PURSUIT_DIRECT_STEERING_2026-12-22.md`.
+
+- **JUnit:** 639/639.
+- **GameTests:** 404/405, run as three shards (133/133, 134/134, 137/138). The one failure, `namedcrewfirstlowerhigherpartialgametests.physicalbuiltstandhaslowerfirsthigherpartialandindependentshortuproute`, also fails on the unmodified tree.
+- **RED evidence:** four of the five new `NamedCrewDirectPursuitGameTests` fail on the unmodified tree; the wall case is a guard that already held.
+- **Changed acceptance:** `namedPhase4BPredictsVisibleRunningPlayerOnSupportedGround` accepts a direct intercept as well as a V3 intercept. Review this.
+- **Not done:** no Prism deployment, live-client acceptance, natural-world trial or real 64-Named server trial. This branch does not contain or supersede the p36/p43 candidates described below.
+- **Open decision:** Pack and Scattered are slower than a walking player by base speed; changing that is a balance choice.
+- **Next:** play it locally, watching descents, ledges, treetops and dense crowds, before any deployment decision.
+
+## 2026-11-10 20:27 EST - GITHUB INTEGRATION 503 GREEN; GROUP PURSUIT STILL BLOCKED
+
+Canonical private GitHub repository `BrodXI/crossedmodminecraft`, staging
+`cloud/p43-terrain-integration-20261110`, exact production/test source
+`1cb9e7b23b3c87e2b906f707fe28f4fab5afae74`. Use GitHub Actions for all heavy
+Java/Gradle/Minecraft runs; do not develop from the old dirty local feature
+branch or deploy this incomplete staging. See
+`docs/P43_PURSUIT_CLOUD_QUALIFICATION_2026-11-10.md` for exact current receipts.
+
+- Exact combined full [42935854673](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935854673): **503/503 required Minecraft GameTests**, Java21 JUnit success. Includes exhaustion cadence, upper landing, real swim, overhead break, strict front wall, early sprint, reusable stairs and bounded pillar collision retry.
+- Actual integrated flat same-host BA [42936050051](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936050051): 51.52->62.68% near10, all64 catch, mean first catch230.36->178.89 ticks, allocation6.186->5.317MB/tick, ~20TPS both; mean MSPT and mean heap higher. Still below 80% full-window target.
+- Exact integrated W11 [42935858362](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42935858362): physically qualified, clean exit, only128/30720 near10 and244 upper-ground pairs; group ascent unacceptable. Reusable stairs pass a real builder+two followers test but fail to generalize to W11. Isolated pillar recovery169 near10/410 upper, two actors reach top.
+- Real single-Named natural dark/birch 100% near10, genuine steep mountain97.4%, sustained swimming160/160. Separate real 64-water open-bank on exact `c00cf35` [42936109148](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936109148) qualified but only27.4% near10 and35 exit; investigate wet-target-only swim loss and physical shoreline continuity.
+- Original terrace atomic [42936065075](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42936065075) invalid route bounds despite full raw identity; retain original and qualify separate locked continuous bounded player fixture. Do not merge failed same-level terminal watch `9d73f2e`.
+- Native scratch and isolated mod-owned parkour allocation candidates rejected for nonrepeatable/worse aggregate performance. Diagnostic-only `dae18b3` actual W11 [42939343022](https://github.com/BrodXI/crossedmodminecraft/actions/runs/42939343022) records probe causes without changing production.
+- **Release closed.** Current work: focused autonomous shoreline RED and correction, staircase proof/admission, follower shared-route reuse, valid bounded terrace and exact probe cadence diagnosis. No installed JAR or default branch change. No test weakening, artificial movement, cap/stat increases or collision bypass.
+
+
 ## 2026-11-09 09:23 EST - P43 PRIMITIVE CANDIDATE FULL 481 GREEN, 64-NAMED MATCHED CLIFF BENCHMARK RUNNING
 
 **New verified development gate, NOT a release:** exact-R4c-derived p43 immutable primitive overlay experiment at `build/pursuit43-r4c-primitive-overlays-20261109`, Goal **unchanged p41** SHA `0E2B91199516BDF2CC8AFCA753DE8FD1EE314CAF2D05C99F86DA00614D60F6A9`, changed `CrossedTerrainPlanner.java` SHA `68A496F5E39B1CD00F6F586979C1D660854D8CFAF980F3DD4B4EEF766419B563`, new isolated JUnit overlay test; **265/265 source files matched complete lock** `p43-primitive-source-lock-before-fulljunit-20261109.json` SHA `34C40F154F5B820EDF505262B074524FF79698A3071B952250BF75F20E7A1861`.

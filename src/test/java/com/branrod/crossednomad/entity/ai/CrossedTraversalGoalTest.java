@@ -330,18 +330,42 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void distantAlreadyPlacedStepRetainsOnlyTheAdjacentPhysicalAscent() {
+		BlockPos source = new BlockPos(14, 5, 9);
+		BlockPos stand = new BlockPos(13, 6, 9);
+		BlockPos runner = new BlockPos(27, 9, 8);
+		assertFalse(CrossedTraversalGoal.completedStepStillUseful(stand, source, runner, 100, 101));
+		assertTrue(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner.north(), 100, 101), "one exact already placed step is local even when its target is distant");
+		assertTrue(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source.up(),
+				runner, runner.north(), 100, 110), "airborne source cell keeps the local climb");
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source.down(),
+				runner, runner, 100, 101), "falling below source retires the commitment");
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, stand,
+				runner, runner, 100, 101), "arrived stand retires the commitment");
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner.west(5), 100, 101));
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner.down(2), 100, 101));
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand, source,
+				runner, runner, 100, 141));
+		assertFalse(CrossedTraversalGoal.distantCompletedStepStillUseful(source, stand.west(), source,
+				runner, runner, 100, 101));
+	}
+
+	@Test
 	void freshlyGainedCanopyHeightCannotBeImmediatelyLostToADeadEndLowerPartial() {
 		BlockPos gained = new BlockPos(-300, 66, -292);
 		BlockPos runner = new BlockPos(-298, 72, -295);
 		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 65, -295), 66, 200L, 208L),
-				"dark canopy tick207: after real pillar ascent, lower-only fresh partial must not discard height");
+				"the original built-pillar guard still rejects a lower terminal after a level-first suffix");
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 67, -295), 67, 200L, 208L),
 				"a partial with real onward ascent is still allowed");
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 66, -295), 66, 200L, 208L),
-				"a level route that does not lose height remains eligible");
+				"a level terminal that does not lose height remains eligible");
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner.down(6), new BlockPos(-297, 65, -295), 66, 200L, 208L),
 				"a player descending to the pursuer's height permits natural descent");
@@ -354,6 +378,39 @@ final class CrossedTraversalGoalTest {
 		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshAscent(
 				gained, gained, runner, new BlockPos(-297, 65, -295), 66, 200L, 241L),
 				"height cannot be locked indefinitely");
+	}
+
+	@Test
+	void ownedUpperSpurRejectsOnlyDownFirstSuffixWithoutHigherRemainingNode() {
+		BlockPos gained = new BlockPos(-300, 66, -292);
+		BlockPos runner = new BlockPos(-298, 72, -295);
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 65, 66, 200L, 208L),
+				"the post-spur partial ends at the current upper height but begins by stepping down");
+		assertTrue(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"a lower terminal is rejected when the first movement node descends");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 67, -295), 65, 67, 200L, 208L),
+				"a first-down suffix with a later node above the perch has real onward ascent");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 66, 66, 200L, 208L),
+				"a level-first suffix remains eligible");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 66, -295), 67, 67, 200L, 208L),
+				"a genuinely ascending first node remains eligible");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner.down(6), new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"a player descending to the pursuer's height permits natural descent");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner.east(16), new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"the landed upper stand cannot anchor a far-away chase");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained.east(3), runner, new BlockPos(-297, 65, -295), 65, 66, 200L, 208L),
+				"after physically leaving the upper stand, ordinary terrain choices resume");
+		assertFalse(CrossedTraversalGoal.lowerPartialAbandonsFreshUpperSpur(
+				gained, gained, runner, new BlockPos(-297, 65, -295), 65, 66, 200L, 241L),
+				"the upper landing witness expires after 40 ticks");
 	}
 
 
@@ -432,6 +489,65 @@ final class CrossedTraversalGoalTest {
 	}
 
 	@Test
+	void activeOverheadClearanceRelevanceUsesExactPillarGeometryAndExistingDriftBound() {
+		BlockPos source = new BlockPos(33, 77, -16);
+		TerrainAction roof = action(ActionType.BREAK, source.up(2), source, source.up());
+		BlockPos original = new BlockPos(72, 84, 0);
+		assertFalse(CrossedTraversalGoal.locallyRelevantBreachDestination(original, original.east(), roof));
+		assertTrue(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(), roof));
+		assertTrue(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(4), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(5), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.up(), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(source.up(2), source.up(2).east(), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(source.up(6).east(), source.up(6).west(), roof));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(),
+				action(ActionType.BREAK, source.up(2).east(), source, source.up())));
+		assertFalse(CrossedTraversalGoal.locallyRelevantOverheadBreachDestination(original, original.east(),
+				action(ActionType.BREAK, source.up(2), source, source.up(2))));
+	}
+
+	@Test
+	void continuousOverheadClearanceRetainsOnlyAdjacentSupportedCourseUpdates() {
+		BlockPos source = new BlockPos(33, 77, -16);
+		TerrainAction roof = action(ActionType.BREAK, source.up(2), source, source.up());
+		BlockPos original = new BlockPos(72, 84, 0);
+		// Actual W11 trajectory extends well past the old four-cell anchor.
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(4), original.east(5), roof));
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(21), original.east(22), roof));
+		assertTrue(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(22), original.east(21), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original, original.east(5), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(5), original.east(5).up(), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, new BlockPos(33, 84, 0), new BlockPos(32, 84, 0), roof));
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(
+				original, original.east(5), original.east(6),
+				action(ActionType.BREAK, source.east(), source, source.east())));
+	}
+
+	@Test
+	void adjacentOverheadDiagonalSeamIsNotAFullQuadrantRelaxation() {
+		BlockPos source = new BlockPos(33, 77, -16);
+		TerrainAction roof = action(ActionType.BREAK, source.up(2), source, source.up());
+		BlockPos original = new BlockPos(74, 84, 0);
+		BlockPos tie = new BlockPos(49, 84, 0);
+		BlockPos across = tie.west();
+		assertFalse(CrossedTraversalGoal.continuouslyRelevantOverheadBreachDestination(original, tie, across, roof));
+		assertTrue(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, tie, across, roof));
+		assertTrue(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, across, tie, roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, across, across.west(), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, tie, tie.west(2), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, across, across.up(), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, source.up(7).south(), source.up(7).west(), roof));
+		assertFalse(CrossedTraversalGoal.isAdjacentOverheadDiagonalTransition(original, tie, across,
+				action(ActionType.BREAK, source.east(), source, source.east())));
+	}
+
+	@Test
 	void constructionRetentionRequiresBoundedDriftThatStillAdvancesTowardTarget() {
 		BlockPos source = new BlockPos(2, 2, 3);
 		BlockPos stand = new BlockPos(3, 3, 3);
@@ -486,6 +602,25 @@ final class CrossedTraversalGoalTest {
 				planned, planned.south(2),
 						action(ActionType.PILLAR_UP, source, source, source.east().up())),
 				"nonvertical or malformed pillar geometry is never retained");
+	}
+
+	@Test
+	void recordedDistantPillarApproachRetainsOnlyBoundedCompatibleTarget() {
+		BlockPos source = new BlockPos(31, 77, -16);
+		BlockPos planned = new BlockPos(87, 84, 0);
+		TerrainAction pillar = action(ActionType.PILLAR_UP, source, source, source.up());
+		BlockPos drift = new BlockPos(85, 84, 0);
+		assertFalse(CrossedTraversalGoal.locallyRelevantConstructionDestination(planned, drift, pillar));
+		assertFalse(CrossedTraversalGoal.locallyRelevantMovingPlayerPillarDestination(planned, drift, pillar));
+		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift, pillar));
+		assertTrue(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(4), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.west(5), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, planned.down(5), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, source.west().up(7), pillar));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift,
+				action(ActionType.BREAK, source.up(2), source, source.up())));
+		assertFalse(CrossedTraversalGoal.distantPillarDestinationCompatible(planned, drift,
+				action(ActionType.PILLAR_UP, source, source, source.up().east())));
 	}
 
 	@Test
@@ -679,6 +814,37 @@ final class CrossedTraversalGoalTest {
 				"FIRST WRONG TRANSITION: equal logical feet Y must not hide a real support-height step taller than grounded movement can climb");
 		assertTrue(CrossedTraversalGoal.runUpSupportStepReachable(7.5D, 8.0D, 0.6D),
 				"ordinary slab-to-block height remains a reachable grounded step");
+	}
+
+
+	@Test
+	void certifiedCrowdStairRetainsItsOriginalLateralProjectionDuringForwardRunnerMotion() {
+		BlockPos source = new BlockPos(17, 77, -1);
+		BlockPos aligned = new BlockPos(91, 84, 0);
+		var south = net.minecraft.util.math.Direction.SOUTH;
+		assertTrue(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				aligned, aligned.east(2), south, 7),
+				"forward movement must not rerank an already certified aligned shared staircase");
+		assertTrue(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				aligned, aligned.east(8), south, 7));
+		assertFalse(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				aligned, aligned.north(), south, 7),
+				"preserving an original projection must not permit a worse lateral course");
+		BlockPos fullyAligned = source.up(7).east(20).south(6);
+		assertFalse(CrossedTraversalGoal.frontWallStepProjectionStillRelevant(source,
+				fullyAligned, fullyAligned.north(), south, 7));
+	}
+
+	@Test
+	void rollingCrownObservationRequiresAdjacentSameHeightTargetCells() {
+		BlockPos origin = new BlockPos(91, 84, 0);
+		assertTrue(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin));
+		assertTrue(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.east()));
+		assertTrue(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.east().south()));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.east(2)));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.up()));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(origin, origin.down()));
+		assertFalse(CrossedTraversalGoal.frontWallCrownCellTransition(null, origin));
 	}
 
 	private static boolean overlapsUnitCell(double x, double z, double halfWidth, int cellX, int cellZ) {

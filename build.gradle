@@ -30,8 +30,68 @@ fabricApi {
 	}
 }
 
+// Focused runs only; an unfiltered runGameTest stays the acceptance gate.
+//   -PgametestClasses=<fqcn>[,<fqcn>...]  run just these registered classes
+//   -PpursuitBench[=scenario,...]         run the opt-in pursuit benchmark instead of the tests
+def gametestClasses = providers.gradleProperty("gametestClasses").orNull
+def pursuitBench = providers.gradleProperty("pursuitBench").orNull
+tasks.named("processGametestResources").configure {
+	inputs.property "gametestClasses", gametestClasses ?: ""
+	inputs.property "pursuitBench", pursuitBench != null
+	if (gametestClasses != null || pursuitBench != null) {
+		filesMatching("fabric.mod.json") {
+			filter { line ->
+				def entry = line.trim().replaceAll(/^"|",?$/, "")
+				if (!entry.startsWith("com.branrod.crossednomad.")) { return line }
+				if (pursuitBench != null || !gametestClasses.split(",").contains(entry)) { return "" }
+				return line
+			}
+			filter { line -> line.contains('"fabric-gametest": [') && pursuitBench != null
+					? line + '"com.branrod.crossednomad.bench.PursuitBenchmark","com.branrod.crossednomad.bench.CrewSkirmishBenchmark"' : line }
+		}
+		doLast {
+			def manifest = new File(destinationDir, "fabric.mod.json")
+			manifest.text = manifest.text.replaceAll(/,(\s*\])/, '$1')
+		}
+	}
+}
+
+//   runPopulationSoak -Psoak=<walk|villages|raid|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
+def soak = providers.gradleProperty("soak").orNull
+def soakRunDirectory = layout.buildDirectory.dir("run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none"))
+loom {
+	runs {
+		populationSoak {
+			server()
+			source sourceSets.gametest
+			runDir "build/run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none")
+		}
+	}
+}
+tasks.named("runPopulationSoak").configure {
+	systemProperty "crossed.soak", soak ?: "walk"
+	systemProperty "crossed.soak.ticks", providers.gradleProperty("soak.ticks").getOrElse("12000")
+	doFirst {
+		def runDirectory = soakRunDirectory.get().asFile
+		if (!providers.gradleProperty("soak.keep").present) { project.delete(new File(runDirectory, "world")) }
+		runDirectory.mkdirs()
+		new File(runDirectory, "eula.txt").setText("eula=true\n", "UTF-8")
+		new File(runDirectory, "server.properties").setText(
+				"online-mode=false\nserver-ip=127.0.0.1\nserver-port=" + providers.gradleProperty("soak.port").getOrElse("25673")
+				+ "\nlevel-name=world\nspawn-protection=0\nmax-tick-time=-1\nlevel-seed="
+				+ providers.gradleProperty("soak.seed").getOrElse("1234") + "\n", "UTF-8")
+	}
+}
+
 def gameTestRunDirectory = layout.buildDirectory.dir("run/gameTest")
 tasks.named("runGameTest").configure {
+	if (pursuitBench != null) {
+		systemProperty "crossed.bench.only", pursuitBench
+		["replicas", "seed", "out", "mob", "skill"].each { key ->
+			def value = providers.gradleProperty("bench." + key).orNull
+			if (value != null) { systemProperty "crossed.bench." + key, value }
+		}
+	}
 	doFirst {
 		def runDirectory = gameTestRunDirectory.get().asFile
 		runDirectory.mkdirs()

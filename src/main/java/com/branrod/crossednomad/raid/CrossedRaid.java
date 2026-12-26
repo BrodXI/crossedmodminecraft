@@ -31,7 +31,7 @@ public final class CrossedRaid {
 	private final List<UUID> memberUuids;
 	private final UUID leaderUuid;
 	private final long startedTick;
-	private final int initialMemberCount;
+	private int initialMemberCount;
 	private final Set<UUID> confirmedDeadMemberUuids = new HashSet<>();
 	private CrossedRaidState state = CrossedRaidState.CREATED;
 	private long stateStartedTick;
@@ -119,6 +119,14 @@ public final class CrossedRaid {
 
 	public List<UUID> getMemberUuids() {
 		return this.memberUuids;
+	}
+
+	/** A raider that caught up with the others. Idempotent. */
+	void addMember(UUID memberUuid) {
+		if (!this.memberUuids.contains(memberUuid)) {
+			this.memberUuids.add(memberUuid);
+			this.initialMemberCount++;
+		}
 	}
 
 	public UUID getLeaderUuid() {
@@ -241,8 +249,6 @@ public final class CrossedRaid {
 		nbt.putInt("TargetY", this.target.center().getY());
 		nbt.putInt("TargetZ", this.target.center().getZ());
 		nbt.putString("Source", this.target.source().name());
-		nbt.putDouble("Heat", this.target.heat());
-		nbt.putDouble("Disturbance", this.target.disturbance());
 		nbt.putString("Tier", this.tier.name());
 		if (this.faction != null) {
 			nbt.putString("Faction", this.faction.name());
@@ -291,8 +297,8 @@ public final class CrossedRaid {
 		try {
 			RegistryKey<World> dimension = RegistryKey.of(RegistryKeys.WORLD, Identifier.of(nbt.getString("Dimension")));
 			BlockPos center = new BlockPos(nbt.getInt("TargetX"), nbt.getInt("TargetY"), nbt.getInt("TargetZ"));
-			CrossedRaidTarget.Source source = readEnum(CrossedRaidTarget.Source.class, nbt.getString("Source"), CrossedRaidTarget.Source.HIGH_HEAT);
-			CrossedRaidTarget target = new CrossedRaidTarget(dimension, center, source, nbt.getDouble("Heat"), nbt.getDouble("Disturbance"));
+			CrossedRaidTarget.Source source = readEnum(CrossedRaidTarget.Source.class, nbt.getString("Source"), CrossedRaidTarget.Source.BASE);
+			CrossedRaidTarget target = new CrossedRaidTarget(dimension, center, source);
 			Tier tier = readEnum(Tier.class, nbt.getString("Tier"), Tier.SMALL);
 			CrossedArchetype faction = nbt.contains("Faction")
 					? readEnum(CrossedArchetype.class, nbt.getString("Faction"), null) : null;

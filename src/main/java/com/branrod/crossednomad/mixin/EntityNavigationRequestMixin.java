@@ -17,10 +17,27 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(EntityNavigation.class)
 public abstract class EntityNavigationRequestMixin implements CrossedNavigationRequest {
 	@Shadow protected MobEntity entity;
+	@Shadow protected Path currentPath;
 	@Unique private long crossedNomad$requestRevision;
 	@Unique private boolean crossedNomad$trackingFlee;
+	@Unique private Path crossedNomad$recalcEntryPath;
+	@Unique private Path crossedNomad$recalcOriginalPath;
+	@Unique private Path crossedNomad$recalcReplacementPath;
+	@Unique private long crossedNomad$recalcRevision = -1L;
 
 	@Override public long crossedNomad$getRequestRevision() { return this.crossedNomad$requestRevision; }
+	@Override public boolean crossedNomad$isNativeRecalculationOf(Path previous, Path current, long revision) {
+		return previous != null && current != previous
+				&& this.crossedNomad$recalcOriginalPath == previous
+				&& this.crossedNomad$recalcReplacementPath == current
+				&& this.crossedNomad$recalcRevision == revision
+				&& this.crossedNomad$requestRevision == revision;
+	}
+	@Unique private void crossedNomad$clearRecalculationWitness() {
+		this.crossedNomad$recalcOriginalPath = null;
+		this.crossedNomad$recalcReplacementPath = null;
+		this.crossedNomad$recalcRevision = -1L;
+	}
 	@Override public void crossedNomad$trackFleeRequests(boolean enabled) {
 		if (this.entity instanceof VillagerEntity) {
 			this.crossedNomad$trackingFlee = enabled;
@@ -32,6 +49,7 @@ public abstract class EntityNavigationRequestMixin implements CrossedNavigationR
 	private void crossedNomad$beginRequest(Path path, double speed, CallbackInfoReturnable<Boolean> ci) {
 		if (this.entity instanceof Crossed || this.crossedNomad$trackingFlee) {
 			this.crossedNomad$requestRevision++;
+			crossedNomad$clearRecalculationWitness();
 		}
 	}
 
@@ -39,6 +57,28 @@ public abstract class EntityNavigationRequestMixin implements CrossedNavigationR
 	private void crossedNomad$endRequest(CallbackInfo ci) {
 		if (this.entity instanceof Crossed || this.crossedNomad$trackingFlee) {
 			this.crossedNomad$requestRevision++;
+			crossedNomad$clearRecalculationWitness();
 		}
+	}
+
+	// Vanilla rewrites currentPath inside recalculatePath, without calling
+	// startMovingAlong. Capture both real objects so a later Goal cannot claim
+	// an arbitrary same-target Path merely because the request number matches.
+	@Inject(method = "recalculatePath", at = @At("HEAD"))
+	private void crossedNomad$captureRecalculationEntry(CallbackInfo ci) {
+		if (this.entity instanceof Crossed) {
+			this.crossedNomad$recalcEntryPath = this.currentPath;
+		}
+	}
+
+	@Inject(method = "recalculatePath", at = @At("RETURN"))
+	private void crossedNomad$captureRecalculationReplacement(CallbackInfo ci) {
+		if (!(this.entity instanceof Crossed)) { return; }
+		if (this.currentPath != this.crossedNomad$recalcEntryPath) {
+			this.crossedNomad$recalcOriginalPath = this.crossedNomad$recalcEntryPath;
+			this.crossedNomad$recalcReplacementPath = this.currentPath;
+			this.crossedNomad$recalcRevision = this.crossedNomad$requestRevision;
+		}
+		this.crossedNomad$recalcEntryPath = null;
 	}
 }

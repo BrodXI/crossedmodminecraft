@@ -11,6 +11,7 @@ import com.branrod.crossednomad.pressure.ActivitySign;
 import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 import com.branrod.crossednomad.village.VillagePressureManager;
@@ -40,10 +41,42 @@ public final class CrossedObjectiveProviders {
 	}
 
 	public static List<CrossedObjectiveProvider> defaults() {
-		return List.of(pursuitProvider(), formationProvider(),
+		return List.of(pursuitProvider(), unlessWrecking(formationProvider()), CrossedObjectiveProviders::wrecking, CrossedObjectiveProviders::withdrawal,
 				CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
-				new VillageDisruptionProvider());
+				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
+	}
+
+	/** Whoever has been given something to wreck is excused from keeping formation. */
+	private static CrossedObjectiveProvider unlessWrecking(CrossedObjectiveProvider formation) {
+		return new CrossedObjectiveProvider() {
+			@Override
+			public TraversalObjective currentObjective(Crossed mob) { return RaidDestruction.errand(mob) != null ? null : formation.currentObjective(mob); }
+
+			@Override
+			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot snapshot) {
+				return RaidDestruction.errand(mob) != null ? null : formation.currentObjective(mob, snapshot);
+			}
+		};
+	}
+
+	/** Wrecking what a raid came to wreck. They walk there like anybody would; only the target itself is broken. */
+	private static TraversalObjective wrecking(Crossed mob) {
+		RaidDestruction.Errand errand = RaidDestruction.errand(mob);
+		return errand == null ? null : new TraversalObjective(TraversalObjective.Kind.VILLAGE_DISRUPTION, errand.operation(), mob.getWorld().getRegistryKey(),
+				errand.stand(), null, mob.getEffectiveHuntingPartyInvestigateSpeed(), 0.64D, false, errand.target());
+	}
+
+	/** Leaving a fight outranks everything, keeping formation included, except whoever keeps hitting them. */
+	private static TraversalObjective withdrawal(Crossed mob) {
+		return mob.isWithdrawing() ? roaming(mob) : null;
+	}
+
+	/** Everyday travel of the living population. Never builds or breaks anything. */
+	private static TraversalObjective roaming(Crossed mob) {
+		BlockPos destination = mob.getRoamDestination();
+		return destination == null || mob.getTarget() != null ? null : coordinate(mob, TraversalObjective.Kind.ACTIVITY,
+				null, destination, mob.getRoamArrival(), false, mob.getRoamSpeed());
 	}
 
 	static void retireCompletedLocalVillageWarning(
@@ -135,12 +168,12 @@ public final class CrossedObjectiveProviders {
 		return new CrossedObjectiveProvider() {
 			@Override
 			public TraversalObjective currentObjective(Crossed mob) {
-				return formation(mob, TargetSnapshot.capture(mob, false));
+				return mob.isWithdrawing() ? null : formation(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
 			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
-				return formation(mob, targetSnapshot);
+				return mob.isWithdrawing() ? null : formation(mob, targetSnapshot);
 			}
 		};
 	}
@@ -159,7 +192,9 @@ public final class CrossedObjectiveProviders {
 		}
 		boolean namedFormation = mob.getArchetype() == CrossedArchetype.NAMED_CREW && mob.isNamedCrewMember();
 		Crossed leader = CrossedTraversalGuidance.leader(mob);
-		if (leader == null || leader == mob) {
+		// At home everybody goes about their own business. The camp holds them together, not the leader. Whoever is out
+		// scavenging walks with the party; their crew's leader may well have stayed at home.
+		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging()) && targetSnapshot.target() == null) {
 			return null;
 		}
 		double distance = mob.squaredDistanceTo(leader);
@@ -777,7 +812,7 @@ public final class CrossedObjectiveProviders {
 		}
 
 		private static boolean eligible(Crossed mob, ServerWorld world) {
-			return mob.getTarget() == null && PressureSettings.isBlockBreakingEnabled()
+			return mob.getTarget() == null && !RaidDestruction.limited(mob) && PressureSettings.isBlockBreakingEnabled()
 					&& PressureSettings.isRaidBlockDamageEnabled()
 					&& world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING)
 					&& (mob.hasActiveVillageWarningInvestigation() || mob.hasActiveLastKnownTargetSearch()

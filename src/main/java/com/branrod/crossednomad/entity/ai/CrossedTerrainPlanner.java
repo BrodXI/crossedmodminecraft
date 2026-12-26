@@ -18,6 +18,7 @@ import java.util.Set;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
@@ -993,6 +994,633 @@ final class CrossedTerrainPlanner {
 		return isGoal(terrain, Node.start(shore, heuristic(shore, objective)), objective, capabilities);
 	}
 
+	/** A narrow, monotonically rising staircase along a real exterior face.
+	 * Each proposed support is a normal PLACE_STEP/MOVE transition, with the
+	 * original virtual geometry, occupancy, material and forbidden-action checks.
+	 * The last rise is a natural step onto the wall itself. No speculative
+	 * placement is returned unless the entire upper approach is certified. */
+	private static Optional<TerrainPlan> findReusableFrontWallStaircase(
+			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
+			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget work,
+			Direction requiredFace, Direction requiredSide, boolean recertifyRaisedSource, java.util.UUID objectiveToken) {
+		int rise = objective.getY() - start.getY();
+		int steps = rise - 1;
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		long dx = (long) objective.getX() - start.getX(), dz = (long) objective.getZ() - start.getZ();
+		if (!caps.canBuildUp() || steps < 1 || rise > caps.verticalRange()
+				|| steps > caps.horizontalRadius() || steps > caps.maxPlacements()
+				|| 2 * steps + 1 > caps.maxActions() || exceedsManhattanHorizon(dx, dz, horizon)) {
+			return Optional.empty();
+		}
+		Capabilities stair = new Capabilities(false, true, false, false, BreakTier.NONE, false,
+				caps.maxPlacements(), 0, caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
+				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		// Fresh-stair lateral ranking must not reject the already selected side
+		// from a real paid landing. The pinned face/side and full live crown
+		// certificate below still decide whether the continuation is feasible.
+		boolean pinnedPaidContinuation = requiredFace != null && requiredSide != null
+				&& terrain instanceof WorldTerrainView paidView
+				&& terrain.cell(start.down()).loaded()
+				&& paidView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
+		Boolean reusableCrowdDemand = null;
+		TerrainPlan firstProof = null;
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if (requiredFace != null && face != requiredFace
+					|| (long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
+			BlockPos wall = start.offset(face);
+			if (!solidWallCell(terrain.cell(wall)) || !solidWallCell(terrain.cell(wall.up()))) { continue; }
+			for (Direction side : sidesByLateralProgress(dx, dz)) {
+				// A paid, physically supported side staircase may safely overrun the
+				// player's lateral cell by at most two blocks, then return across
+				// the real upper crown. The complete prefix/upper route is certified
+				// below; continue backward only from a genuine built cobble landing.
+				long sideProgress = (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz;
+				// A crowd can reuse a full, body-certified seven-rise stair even
+				// when its last support overshoots the moving runner laterally
+				// by three cells. This extra overrun still needs live co-pursuit
+				// demand (or a real existing cobble stair) and a *complete*
+				// upper approach; it never authorizes a partial placement.
+				long minimumProgress = minimumSharedStairProgress(steps);
+				boolean crowdGroundStair = false;
+				// A ground-level stair is the only shape every crowd member can
+				// later walk with vanilla navigation. When the moving runner is
+				// laterally level with the crowd, a pillar fallback would leave a
+				// two-high, unshareable entry. Live co-pursuit demand may therefore
+				// accept any non-negative lateral progress for a fresh stair from
+				// natural ground; the complete crown route is still proven below.
+				if (sideProgress >= 0 && sideProgress < minimumProgress
+						&& (requiredSide == null || recertifyRaisedSource && requiredFace == face && requiredSide == side)
+						&& side.getAxis() != face.getAxis()
+						&& isNaturalGroundStairStart(terrain, start)) {
+					if (reusableCrowdDemand == null) {
+						reusableCrowdDemand = terrain instanceof WorldTerrainView worldView
+								&& hasNearbyNamedCoPursuer(worldView);
+					}
+					if (reusableCrowdDemand) {
+						minimumProgress = 0L;
+						crowdGroundStair = true;
+					}
+				}
+				if (requiredSide != null && side != requiredSide || side.getAxis() == face.getAxis()
+						|| sideProgress < minimumProgress && !pinnedPaidContinuation
+						|| sideProgress <= 0 && !crowdGroundStair
+								&& (!(terrain instanceof WorldTerrainView worldView)
+								|| !terrain.cell(start.down()).loaded()
+								|| !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE))) { continue; }
+				if (sideProgress < steps) {
+					// A two-cell lateral overrun costs extra material and travel compared
+					// with the ordinary first pillar. Admit it for genuinely shared
+					// pursuit, not an isolated actor's original claimed pillar.
+					// Once a real cobblestone stair is already underneath us, finish
+					// its safe certificate even if crewmates have since moved away.
+					boolean onBuiltStair = terrain instanceof WorldTerrainView worldView
+							&& terrain.cell(start.down()).loaded()
+							&& worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
+					if (!onBuiltStair) {
+						if (reusableCrowdDemand == null) {
+							reusableCrowdDemand = terrain instanceof WorldTerrainView worldView
+									&& hasNearbyNamedCoPursuer(worldView);
+						}
+						if (!reusableCrowdDemand) { continue; }
+					}
+				}
+				Node top = Node.start(start, heuristic(start, objective));
+				PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
+				Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
+				SearchBudget generated = new SearchBudget(rise);
+				boolean valid = true;
+				for (int i = 0; i < steps; i++) {
+					BlockPos next = top.feet().offset(side).up();
+					// A short top-out return must not place a new block in the
+					// headroom of an already-built stair. The builder can reach the
+					// crown before this closure, but followers would be trapped by
+					// their former landing's newly solid head cell. Only real loaded
+					// cobblestone two below the proposed support is relevant.
+					boolean realPaidStep = terrain instanceof WorldTerrainView paidView
+							&& terrain.cell(next.down()).loaded()
+							&& paidView.world.getBlockState(next.down()).isOf(Blocks.COBBLESTONE);
+					BlockPos formerSupport = next.down(3);
+					if (!realPaidStep && terrain instanceof WorldTerrainView worldView
+							&& terrain.cell(formerSupport).loaded()
+							&& isClearLoadedCell(terrain.cell(next.down(2)))
+							&& worldView.world.getBlockState(formerSupport).isOf(Blocks.COBBLESTONE)) {
+						valid = false;
+						break;
+					}
+					// Support is alongside a solid, real wall, not a free-standing
+					// floating zigzag; the staircase never reverses or overhangs itself.
+					if (!work.tryConsume() || !solidWallCell(terrain.cell(next.offset(face).down()))
+							|| !solidWallCell(terrain.cell(next.offset(face)))) { valid = false; break; }
+					if (!work.tryConsume() || !addTransition(terrain, queue, labels, top, next, MoveKind.UP,
+							objective, start, stair, forbidden, generated, Integer.MIN_VALUE, i == 0)) { valid = false; break; }
+					top = queue.poll();
+					// addTransition has proved the body, support and movement geometry.
+					// A MOVE-only segment is valid here only for real loaded cobble.
+					if (top == null || !isCertifiedFrontWallStairStep(top.incomingActions(), realPaidStep)) {
+						valid = false; break;
+					}
+				}
+				if (!valid || top == null || top.placements() == 0) { continue; }
+				BlockPos entry = top.feet().offset(face).up();
+				if (!work.tryConsume() || !solidWallCell(terrain.cell(entry.down()))
+						|| !addTransition(terrain, queue, labels, top, entry, MoveKind.UP,
+								objective, start, stair, forbidden, generated, Integer.MIN_VALUE, false)) { continue; }
+				Node landing = queue.poll();
+				if (landing == null || landing.incomingActions().size() != 1
+						|| landing.incomingActions().getFirst().type() != ActionType.MOVE) { continue; }
+				long tx = (long) objective.getX() - entry.getX(), tz = (long) objective.getZ() - entry.getZ();
+				if (exceedsManhattanHorizon(tx, tz, horizon)) { continue; }
+				boolean crownReached = false;
+				crown: for (boolean xFirst : new boolean[] {true, false}) {
+					BlockPos cursor = entry;
+					if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
+						crownReached = true;
+						break crown;
+					}
+					for (Direction direction : axisOrderedRoute(tx, tz, xFirst, horizon)) {
+						if (!work.tryConsume()) { return completedStairFallback(firstProof, work); }
+						BlockPos next = cursor.offset(direction);
+						Cell feet = terrain.cell(next), head = terrain.cell(next.up());
+						if (!solidWallCell(terrain.cell(next.down())) || !isClearLoadedCell(feet)
+								|| !isClearLoadedCell(head) || terrain.occupied(next)
+								|| !terrain.bodyClear(next, landing.placed(), landing.broken(), landing.opened())
+								|| !terrain.landTransitionClear(cursor, next, landing.placed(), landing.broken(), landing.opened())
+								|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
+						cursor = next;
+						if (isVirtualGoal(terrain, cursor, objective, caps, landing.placed(), landing.broken(), landing.opened())) {
+							crownReached = true;
+							break crown;
+						}
+					}
+				}
+				if (!crownReached) { continue; }
+				TerrainPlan candidate = reconstruct(landing, start, objective, work.totalUsed(), false);
+				// Keep ordinary first-proof ranking and pinned continuation unchanged.
+				// Only a fresh direct staircase at a live shared-route wait may spend
+				// the remaining original stair slice on a different complete shape.
+				if (firstProof == null) {
+					if (objectiveToken == null || !(terrain instanceof WorldTerrainView view)
+							|| !isDirectFrontWallStep(candidate)
+							|| !CrossedTerrainCoordinator.shouldYieldToSharedRoute(view.mob, objective, objectiveToken)) {
+						return Optional.of(candidate);
+					}
+					firstProof = candidate;
+				}
+				if (terrain instanceof WorldTerrainView view && isDirectFrontWallStep(candidate)) {
+					TerrainAction action = candidate.actions().getFirst();
+					if (CrossedTerrainCoordinator.independentCertifiedStairStep(view.mob,
+							action.sourcePos(), action.blockPos(), action.standPos(), objective, objectiveToken)) {
+						return Optional.of(candidate);
+					}
+				}
+			}
+		}
+		return completedStairFallback(firstProof, work);
+	}
+
+	private static boolean isDirectFrontWallStep(TerrainPlan plan) {
+		return !plan.actions().isEmpty() && plan.actions().getFirst().type() == ActionType.PLACE_STEP
+				&& plan.start().equals(plan.actions().getFirst().sourcePos());
+	}
+
+	/** Failed alternate work does not change the original proof or grant authority. */
+	private static Optional<TerrainPlan> completedStairFallback(TerrainPlan plan, PlannerWorkBudget work) {
+		return plan == null ? Optional.empty() : Optional.of(new TerrainPlan(plan.start(), plan.objective(),
+				plan.endpoint(), plan.actions(), plan.cost(), work.totalUsed(), plan.placements(),
+				plan.breaks(), plan.reachesGoal()));
+	}
+
+	/** Only a newly paid rise or a MOVE over real existing cobble can certify a stair step. */
+	static boolean isCertifiedFrontWallStairStep(List<TerrainAction> actions, boolean realPaidStep) {
+		return actions != null && (actions.size() == 2
+				&& actions.getFirst().type() == ActionType.PLACE_STEP && actions.getLast().type() == ActionType.MOVE
+				|| realPaidStep && actions.size() == 1 && actions.getFirst().type() == ActionType.MOVE);
+	}
+
+	/** Lateral stair directions, the one advancing furthest toward the runner first. */
+	static Direction[] sidesByLateralProgress(long dx, long dz) {
+		Direction[] sides = HORIZONTAL_DIRECTIONS.clone();
+		java.util.Arrays.sort(sides, Comparator.comparingLong(
+				(Direction side) -> -((long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz)));
+		return sides;
+	}
+
+	/** Natural (non-cobblestone) full support: a fresh stair, not a continuation. */
+	private static boolean isNaturalGroundStairStart(TerrainView terrain, BlockPos start) {
+		return terrain instanceof WorldTerrainView worldView
+				&& terrain.cell(start.down()).loaded() && terrain.cell(start.down()).solid()
+				&& !worldView.world.getBlockState(start.down()).isOf(Blocks.COBBLESTONE);
+	}
+
+	static long minimumSharedStairProgress(int steps) {
+		// Preserve established two-cell overrun for short ascents. The only
+		// new case is a 4+ support wall staircase with a complete crown proof.
+		return steps >= 4 ? steps - 3L : steps - 2L;
+	}
+
+	private static boolean hasNearbyNamedCoPursuer(WorldTerrainView terrain) {
+		if (!(terrain.mob instanceof NamedCrewCrossedEntity)
+				|| terrain.targetSnapshot == null
+				|| !(terrain.world instanceof ServerWorld world)) {
+			return false;
+		}
+		// No cached decision: exact live same-target participants are checked
+		// only for the narrow optional overrun, once per admitted search.
+		return !world.getEntitiesByClass(NamedCrewCrossedEntity.class,
+				terrain.mob.getBoundingBox().expand(8.0D, 8.0D, 8.0D),
+				other -> other != terrain.mob && other.isAlive()
+						&& other.getTarget() == terrain.targetSnapshot).isEmpty();
+	}
+	private static boolean solidWallCell(Cell cell) {
+		return cell.loaded() && cell.solid() && !cell.hazardous() && !cell.openable();
+	}
+
+	/** A live target can step down just beyond a solid wall crown. Require a real
+	 * one-block-high, body-clear crown and an adjacent supported endpoint before
+	 * considering one additional paid vertical step. This never grants MOVE. */
+	private static boolean hasSupportedHigherFrontWallCrown(TerrainView terrain,
+			BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps, int targetRise) {
+		if (targetRise < 1 || caps.goalVerticalRange() < 1
+				|| targetRise + 1 > caps.verticalRange()
+				|| targetRise + 1 > caps.maxPlacements()
+				|| targetRise + 1 > caps.maxActions()) { return false; }
+		long dx = (long) objective.getX() - start.getX();
+		long dz = (long) objective.getZ() - start.getZ();
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+					|| !crossesFrontWallPlane(start, detourEnd, face)) { continue; }
+			BlockPos blockedTargetHeightStep = start.offset(face).up(targetRise);
+			BlockPos firstCrownStand = blockedTargetHeightStep.up();
+			BlockPos adjacentCrownStand = objective.offset(face.getOpposite()).up();
+			if (adjacentCrownStand.getSquaredDistance(objective) > 2.25D
+					|| !solidWallCell(terrain.cell(blockedTargetHeightStep))
+					|| !solidWallCell(terrain.cell(adjacentCrownStand.down()))
+					|| !isClearLoadedCell(terrain.cell(firstCrownStand))
+					|| !isClearLoadedCell(terrain.cell(firstCrownStand.up()))
+					|| !isClearLoadedCell(terrain.cell(adjacentCrownStand))
+					|| !isClearLoadedCell(terrain.cell(adjacentCrownStand.up()))
+					|| terrain.occupied(firstCrownStand) || terrain.occupied(adjacentCrownStand)
+					|| !terrain.bodyClear(firstCrownStand) || !terrain.bodyClear(adjacentCrownStand)) {
+				continue;
+			}
+			return true;
+		}
+		return false;
+	}
+
+	private static Optional<TerrainPlan> findFrontWallTopOut(
+			TerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd, Capabilities caps,
+			Set<TerrainActionKey> forbidden, PlannerWorkBudget outerWork) {
+		long dx = (long) objective.getX() - start.getX();
+		long dz = (long) objective.getZ() - start.getZ();
+		int targetRise = objective.getY() - start.getY();
+		boolean higherCrown = hasSupportedHigherFrontWallCrown(
+				terrain, start, objective, detourEnd, caps, targetRise);
+		int rise = targetRise + (higherCrown ? 1 : 0);
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		if (rise < 1 || rise > caps.verticalRange() || rise > caps.maxPlacements()
+				|| rise > caps.maxActions()
+				|| exceedsManhattanHorizon(dx, dz, horizon)) {
+			return Optional.empty();
+		}
+		// This shortcut is specifically an exterior wall ascent, not a free-standing
+		// tower. Every pillar and the landing are checked by the existing geometry.
+		boolean besideWall = false;
+		for (Direction direction : HORIZONTAL_DIRECTIONS) {
+			BlockPos wall = start.offset(direction);
+			Cell low = terrain.cell(wall);
+			Cell high = terrain.cell(wall.up());
+			if ((long) direction.getOffsetX() * dx + (long) direction.getOffsetZ() * dz > 0
+					&& low.loaded() && low.solid() && !low.hazardous()
+					&& (rise == 1 || high.loaded() && high.solid() && !high.hazardous())) {
+				besideWall = true;
+				break;
+			}
+		}
+		Cell floor = terrain.cell(start.down());
+		Cell feet = terrain.cell(start);
+		Cell head = terrain.cell(start.up());
+		if (!besideWall || !floor.loaded() || !floor.solid() || floor.hazardous()
+				|| !feet.loaded() || !feet.passable() || feet.hazardous()
+				|| !head.loaded() || !head.passable() || head.hazardous() || !terrain.bodyClear(start)) {
+			return Optional.empty();
+		}
+		// The same bounded direct-vertical allowance used by the existing retry.
+		PlannerWorkBudget work = outerWork.slice(Math.min(outerWork.remaining(),
+				Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8))));
+		Capabilities pillar = new Capabilities(false, false, true, false, BreakTier.NONE, false,
+				caps.maxPlacements(), 0, caps.maxSafeDrop(), 0, caps.verticalRange(),
+				caps.maxExpandedNodes(), caps.maxActions(), caps.goalRangeSquared(), caps.goalVerticalRange());
+		Capabilities proofGoal = higherCrown
+				? new Capabilities(caps.canPlaceSupport(), caps.canBuildUp(), caps.canPillar(), caps.canBreak(),
+						caps.maxBreakTier(), caps.canOpen(), caps.maxPlacements(), caps.maxBreaks(),
+						caps.maxSafeDrop(), caps.horizontalRadius(), caps.verticalRange(),
+						caps.maxExpandedNodes(), caps.maxActions(), Math.max(2.25D, caps.goalRangeSquared()),
+						caps.goalVerticalRange())
+				: caps;
+		Node top = Node.start(start, heuristic(start, objective));
+		PriorityQueue<Node> queue = new PriorityQueue<>(Comparator.comparingDouble(Node::estimatedTotalCost));
+		Map<StateKey, List<SearchLabel>> labels = new HashMap<>();
+		SearchBudget generated = new SearchBudget(rise);
+		for (int step = 0; step < rise; step++) {
+			if (!work.tryConsume() || !addPillarTransition(terrain, queue, labels, top,
+					objective, start, pillar, forbidden, generated)) { return Optional.empty(); }
+			top = queue.poll();
+			if (top == null) { return Optional.empty(); }
+		}
+		// Both axis orderings are deterministic witnesses. A route must walk on
+		// real solid support from the pillar top all the way to a valid goal stand.
+		Set<List<Direction>> routes = new LinkedHashSet<>(2);
+		routes.add(axisOrderedRoute(dx, dz, true, horizon));
+		routes.add(axisOrderedRoute(dx, dz, false, horizon));
+		for (List<Direction> route : routes) {
+			BlockPos cursor = top.feet();
+			if (route.isEmpty()) { continue; }
+			Direction first = route.get(0);
+			if (!crossesFrontWallPlane(start, detourEnd, first)) { continue; }
+			BlockPos face = start.offset(first);
+			boolean fullFace = true;
+			for (int y = 0; y < rise; y++) {
+				if (!work.tryConsume()) { return Optional.empty(); }
+				Cell wall = terrain.cell(face.up(y));
+				if (!wall.loaded() || !wall.solid() || wall.hazardous() || wall.openable()) {
+					fullFace = false;
+					break;
+				}
+			}
+			if (!fullFace) { continue; }
+			for (Direction direction : route) {
+				if (!work.tryConsume()) { return Optional.empty(); }
+				BlockPos next = cursor.offset(direction);
+				Cell nextFloor = terrain.cell(next.down());
+				Cell nextFeet = terrain.cell(next);
+				Cell nextHead = terrain.cell(next.up());
+				if (!nextFloor.loaded() || !nextFloor.solid() || nextFloor.hazardous() || nextFloor.openable()
+						|| !nextFeet.loaded() || !nextFeet.passable() || nextFeet.hazardous()
+						|| !nextHead.loaded() || !nextHead.passable() || nextHead.hazardous()
+						|| terrain.occupied(next) || !terrain.bodyClear(next, top.placed(), top.broken(), top.opened())
+						|| !terrain.landTransitionClear(cursor, next, top.placed(), top.broken(), top.opened())
+						|| isForbiddenAction(forbidden, ActionType.MOVE, next, cursor, next)) { break; }
+				cursor = next;
+				if (isVirtualGoal(terrain, cursor, objective, proofGoal,
+						top.placed(), top.broken(), top.opened())) {
+					return Optional.of(reconstruct(top, start, objective, outerWork.totalUsed(), false));
+				}
+			}
+		}
+		return Optional.empty();
+	}
+
+	/** Read-only natural crown proof for one actual completed stair exit.
+	 * The caller holds the normal planner slot; both deterministic axis
+	 * orderings share the original single-pass allowance. No virtual blocks,
+	 * generated paths, mutations, or additional native probes. */
+	static boolean certifyCompletedStairCrown(Crossed mob, BlockPos stand, BlockPos objective,
+			double goalRangeSquared) {
+		if (stand == null || objective == null || stand.getY() != objective.getY()) { return false; }
+		Capabilities caps = new Capabilities(false, false, false, false, BreakTier.NONE, false,
+				0, 0, mob.getMaximumPlannedDrop(), PressureSettings.getTerrainHorizontalPlanRadius(),
+				PressureSettings.getTerrainVerticalPlanRange(), PressureSettings.getTerrainMaxExpandedNodes(),
+				PressureSettings.getTerrainMaxActionsPerPlan(), Math.max(1.0D, goalRangeSquared), 1);
+		int horizon = Math.min(MAX_VERIFIED_HORIZONTAL_FRONTIER, caps.horizontalRadius() * 4);
+		long dx = (long) objective.getX() - stand.getX(), dz = (long) objective.getZ() - stand.getZ();
+		if (exceedsManhattanHorizon(dx, dz, horizon)) { return false; }
+		WorldTerrainView terrain = new WorldTerrainView(mob, caps);
+		if (!terrain.isDiscreteStandValid(stand) || terrain.occupied(stand)) { return false; }
+		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
+		for (boolean xFirst : new boolean[] {true, false}) {
+			BlockPos cursor = stand;
+			if (isVirtualGoal(terrain, cursor, objective, caps, Set.of(), Set.of(), Set.of())) { return true; }
+			for (Direction direction : axisOrderedRoute(dx, dz, xFirst, horizon)) {
+				if (!work.tryConsume()) { return false; }
+				BlockPos next = cursor.offset(direction);
+				if (!terrain.isDiscreteStandValid(next) || !solidWallCell(terrain.cell(next.down()))
+						|| terrain.occupied(next) || !terrain.landTransitionClear(cursor, next,
+							Set.of(), Set.of(), Set.of())) { break; }
+				cursor = next;
+				if (isVirtualGoal(terrain, cursor, objective, caps, Set.of(), Set.of(), Set.of())) { return true; }
+			}
+		}
+		return false;
+	}
+
+	/** Read-only proof. Caller must hold a planner slot and separately admit fresh natural probes. */
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden, double goalRangeSquared) {
+		return certifyFrontWallTopOut(mob, objective, detourEnd, forbidden, goalRangeSquared, null, null);
+	}
+
+	/** When a face and side are supplied, recertify only that staircase at the
+	 * actor's actual source. Never substitute a pillar or another approach. */
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden,
+			double goalRangeSquared, Direction requiredFace, Direction requiredSide) {
+		return certifyFrontWallTopOut(mob, objective, detourEnd, forbidden, goalRangeSquared,
+				requiredFace, requiredSide, false);
+	}
+
+	/** Only the arrived raised natural source may renew its pinned aligned crowd shape. */
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden,
+			double goalRangeSquared, Direction requiredFace, Direction requiredSide,
+			boolean recertifyRaisedSource) {
+		return certifyFrontWallTopOut(mob, objective, detourEnd, forbidden, goalRangeSquared,
+				requiredFace, requiredSide, recertifyRaisedSource, null);
+	}
+
+	static Optional<TerrainPlan> certifyFrontWallTopOut(
+			Crossed mob, BlockPos objective, BlockPos detourEnd, Set<TerrainActionKey> forbidden,
+			double goalRangeSquared, Direction requiredFace, Direction requiredSide,
+			boolean recertifyRaisedSource, java.util.UUID objectiveToken) {
+		if (mob == null || objective == null || detourEnd == null || detourEnd.getY() >= objective.getY()
+				|| !mob.isOnGround() || mob.isInFluid()
+				|| mob.hasVehicle() || mob.getWorld().isClient()
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(mob.getWorld())
+				|| !mob.canPillarToReach()) {
+			return Optional.empty();
+		}
+		int materials = Math.min(mob.getBuildBlocksAvailable(), PressureSettings.getTerrainMaxActionsPerPlan());
+		Capabilities caps = new Capabilities(false, mob.canBuildToReach(), true, false, BreakTier.NONE, false,
+				materials, 0, mob.getMaximumPlannedDrop(), PressureSettings.getTerrainHorizontalPlanRadius(),
+				PressureSettings.getTerrainVerticalPlanRange(), PressureSettings.getTerrainMaxExpandedNodes(),
+				PressureSettings.getTerrainMaxActionsPerPlan(), Math.max(1.0D, goalRangeSquared), 1);
+		WorldTerrainView terrain = new WorldTerrainView(mob, caps);
+		BlockPos start = mob.getBlockPos();
+		if (!terrain.isDiscreteStandValid(start)) { return Optional.empty(); }
+		PlannerWorkBudget work = new PlannerWorkBudget(plannerSinglePassWorkLimit(caps));
+		Set<TerrainActionKey> blocked = forbidden == null ? Set.of() : Set.copyOf(forbidden);
+		// Both stair candidates share the original allowance and leave the existing
+		// pillar proof's allowance intact.
+		int pillarAllowance = Math.max(32, saturatingMultiply(Math.max(1, caps.verticalRange()), 8));
+		PlannerWorkBudget stairWork = work.slice(Math.min(pillarAllowance,
+				Math.max(0, work.remaining() - pillarAllowance)));
+		Optional<TerrainPlan> staircase = findReusableFrontWallStaircase(terrain, start, objective,
+				detourEnd, caps, blocked, stairWork, requiredFace, requiredSide, recertifyRaisedSource,
+				requiredFace == null && requiredSide == null && !recertifyRaisedSource ? objectiveToken : null);
+		if (staircase.isPresent()) { return staircase; }
+		if (requiredFace != null || requiredSide != null) { return Optional.empty(); }
+		staircase = findAdjacentFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
+		if (staircase.isPresent()) { return staircase; }
+		staircase = findRaisedFrontWallStaircase(terrain, start, objective, detourEnd, caps, blocked, stairWork);
+		if (staircase.isPresent()) { return staircase; }
+		return findFrontWallTopOut(terrain, start, objective, detourEnd, caps,
+				blocked, work);
+	}
+
+	/** Cheap shape gate only: an existing one-rise apron may hide the real
+	 * wall from a lower stand. The actual lower path must cross its plane. */
+	static boolean hasRaisedFrontWallFace(ServerWorld world, BlockPos start, BlockPos objective,
+			BlockPos detourEnd, Direction face) {
+		if (objective.getY() - start.getY() < 3 || !crossesFrontWallPlane(start, objective, face)) {
+			return false;
+		}
+		BlockPos source = start.offset(face).up();
+		BlockPos wall = source.offset(face);
+		if (!crossesFrontWallPlane(source, detourEnd, face)
+				|| !crossesFrontWallPlane(source, objective, face)
+				|| !world.isChunkLoaded(new ChunkPos(source).toLong())
+				|| !world.isChunkLoaded(new ChunkPos(wall).toLong())) {
+			return false;
+		}
+		return world.getBlockState(source.down()).isSolidBlock(world, source.down())
+				&& !world.getBlockState(source.down()).isOf(Blocks.COBBLESTONE)
+				&& world.getBlockState(source).isAir() && world.getBlockState(source.up()).isAir()
+				&& world.getBlockState(wall).isSolidBlock(world, wall)
+				&& world.getBlockState(wall.up()).isSolidBlock(world, wall.up());
+	}
+
+	/** Only a real cardinal natural rise, with no mutation during approach.
+	 * All candidate and crown proof work shares the original stair allowance.
+	 * The Goal independently admits a native source approach and recertifies
+	 * the exact same action after real grounded arrival. */
+	private static Optional<TerrainPlan> findRaisedFrontWallStaircase(
+			WorldTerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
+			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget work) {
+		if (!caps.canBuildUp() || !(terrain.world instanceof ServerWorld world)
+				|| terrain.mob.hasPassengers() || objective.getY() - start.getY() > caps.verticalRange()
+				|| !isNaturalGroundStairStart(terrain, start)) {
+			return Optional.empty();
+		}
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if (!hasRaisedFrontWallFace(world, start, objective, detourEnd, face)) { continue; }
+			if (!work.tryConsume()) { return Optional.empty(); }
+			BlockPos source = start.offset(face).up();
+			if (!insideBounds(source, start, caps) || !terrain.isDiscreteStandValid(source)
+					|| !isNaturalGroundStairStart(terrain, source) || terrain.occupied(source)
+					|| !terrain.bodyClear(source)
+					|| !terrain.landTransitionClear(start, source, Set.of(), Set.of(), Set.of())
+					|| isForbiddenAction(forbidden, ActionType.MOVE, source, start, source)) { continue; }
+			Optional<TerrainPlan> candidate = findReusableFrontWallStaircase(terrain, source, objective,
+					detourEnd, caps, forbidden, work, face, null, false, null);
+			if (candidate.isEmpty()) { continue; }
+			TerrainPlan stair = candidate.get();
+			if (stair.actions().size() + 1 > caps.maxActions()
+					|| stair.actions().stream().anyMatch(action -> !insideBounds(action.sourcePos(), start, caps)
+							|| !insideBounds(action.standPos(), start, caps))) { continue; }
+			List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
+			actions.add(new TerrainAction(ActionType.MOVE, source, start, source, BreakTier.NONE));
+			actions.addAll(stair.actions());
+			return Optional.of(new TerrainPlan(start, objective, stair.endpoint(), List.copyOf(actions),
+					stair.cost() + STEP_UP_COST, work.totalUsed(), stair.placements(), stair.breaks(), stair.reachesGoal()));
+		}
+		return Optional.empty();
+	}
+
+	/** One upstream floor cell only, when another real body obstructs the
+	 * second support of the otherwise relevant direct wall staircase. */
+	private static Optional<TerrainPlan> findAdjacentFrontWallStaircase(
+			WorldTerrainView terrain, BlockPos start, BlockPos objective, BlockPos detourEnd,
+			Capabilities caps, Set<TerrainActionKey> forbidden, PlannerWorkBudget work) {
+		int steps = objective.getY() - start.getY() - 1;
+		if (!caps.canBuildUp() || steps < 2 || 2 * steps + 2 > caps.maxActions()
+				|| !(terrain.world instanceof ServerWorld world) || terrain.mob.hasPassengers()) {
+			return Optional.empty();
+		}
+		long dx = (long) objective.getX() - start.getX(), dz = (long) objective.getZ() - start.getZ();
+		for (Direction face : HORIZONTAL_DIRECTIONS) {
+			if ((long) face.getOffsetX() * dx + (long) face.getOffsetZ() * dz <= 0
+					|| !crossesFrontWallPlane(start, detourEnd, face)
+					|| !solidWallCell(terrain.cell(start.offset(face)))
+					|| !solidWallCell(terrain.cell(start.offset(face).up()))) { continue; }
+			for (Direction side : HORIZONTAL_DIRECTIONS) {
+				if (side.getAxis() == face.getAxis()
+						|| (long) side.getOffsetX() * dx + (long) side.getOffsetZ() * dz < steps) { continue; }
+				if (!work.tryConsume()) { return Optional.empty(); }
+				BlockPos second = start.offset(side, 2).up();
+				if (!terrain.isLoaded(second) || !CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+						world, second, Blocks.COBBLESTONE.getDefaultState(), terrain.mob)
+						|| world.doesNotIntersectEntities(terrain.mob, VoxelShapes.cuboid(new Box(second)))) { continue; }
+				BlockPos source = start.offset(side.getOpposite());
+				if (!terrain.isDiscreteStandValid(source) || terrain.occupied(source)
+						|| !terrain.landTransitionClear(start, source, Set.of(), Set.of(), Set.of())
+						|| isForbiddenAction(forbidden, ActionType.MOVE, source, start, source)
+						|| !canApproachAdjacentStairSource(terrain.mob, source)) { continue; }
+				Optional<TerrainPlan> candidate = findReusableFrontWallStaircase(terrain, source, objective,
+						detourEnd, caps, forbidden, work, face, side, false, null);
+				if (candidate.isEmpty()) { continue; }
+				TerrainPlan stair = candidate.get();
+				List<TerrainAction> actions = new ArrayList<>(stair.actions().size() + 1);
+				actions.add(new TerrainAction(ActionType.MOVE, source, start, source, BreakTier.NONE));
+				actions.addAll(stair.actions());
+				return Optional.of(new TerrainPlan(start, objective, stair.endpoint(), List.copyOf(actions),
+						stair.cost() + WALK_COST, work.totalUsed(), stair.placements(), stair.breaks(), stair.reachesGoal()));
+			}
+		}
+		return Optional.empty();
+	}
+
+	private static boolean canApproachAdjacentStairSource(Crossed mob, BlockPos source) {
+		BlockPos current = mob.getBlockPos();
+		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() || mob.isInFluid()
+				|| mob.hasVehicle() || mob.hasPassengers() || current.getY() != source.getY()
+				|| Math.abs(current.getX() - source.getX()) + Math.abs(current.getZ() - source.getZ()) != 1
+				|| !world.isChunkLoaded(new ChunkPos(current).toLong())
+				|| !world.isChunkLoaded(new ChunkPos(source).toLong())
+				|| Math.abs(mob.getY() - current.getY()) > 0.05D
+				|| CrossedTerrainGeometry.findStandY(world, current, mob.getWidth()) != current.getY()
+				|| CrossedTerrainGeometry.findStandY(world, source, mob.getWidth()) != source.getY()) { return false; }
+		Box body = mob.getBoundingBox();
+		double dx = source.getX() + 0.5D - mob.getX(), dz = source.getZ() + 0.5D - mob.getZ();
+		return !world.getBlockCollisions(mob, body.contract(0.01D).stretch(dx, 0.0D, dz)).iterator().hasNext();
+	}
+
+	/** A lower detour must actually go past the face, not just end along it. */
+	static boolean crossesFrontWallPlane(BlockPos source, BlockPos end, Direction face) {
+		return source != null && end != null && face.getAxis().isHorizontal()
+				&& ((long) end.getX() - source.getX()) * face.getOffsetX()
+					+ ((long) end.getZ() - source.getZ()) * face.getOffsetZ() > 0;
+	}
+
+	/** Live proof that an adjacent full support is blocked only by the builder,
+	 * and that the builder can physically center on its original grounded stand. */
+	static boolean canCenterForAdjacentStepSupport(Crossed mob, BlockPos source, BlockPos support) {
+		if (!(mob.getWorld() instanceof ServerWorld world)
+				|| !mob.isOnGround() || mob.isInFluid() || mob.hasVehicle() || mob.hasPassengers()
+				|| !source.equals(mob.getBlockPos()) || source.getY() != support.getY()
+				|| Math.abs(source.getX() - support.getX()) + Math.abs(source.getZ() - support.getZ()) != 1
+				|| !world.isChunkLoaded(new ChunkPos(source).toLong())
+				|| !world.isChunkLoaded(new ChunkPos(support).toLong())
+				|| Math.abs(mob.getY() - source.getY()) > 0.05D
+				|| CrossedTerrainGeometry.findStandY(world, source, mob.getWidth()) != source.getY()) {
+			return false;
+		}
+		Box block = new Box(support);
+		Box body = mob.getBoundingBox();
+		double dx = source.getX() + 0.5D - mob.getX();
+		double dz = source.getZ() + 0.5D - mob.getZ();
+		if (!body.intersects(block) || body.offset(dx, 0.0D, dz).intersects(block)
+				|| world.getBlockCollisions(mob, body.contract(0.01D).stretch(dx, 0.0D, dz)).iterator().hasNext()) {
+			return false;
+		}
+		// The ordinary full placement check still runs after the actor moves.
+		// This collision proof excludes only the builder, never another Named.
+		return world.doesNotIntersectEntities(mob, VoxelShapes.cuboid(block))
+				&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+						world, support, Blocks.COBBLESTONE.getDefaultState(), mob);
+	}
+
 	private static Optional<TerrainPlan> findPlanSinglePass(
 			TerrainView terrain,
 			BlockPos start,
@@ -1156,8 +1784,8 @@ final class CrossedTerrainPlanner {
 				for (int directionIndex = 0; directionIndex < HORIZONTAL_DIRECTIONS.length; directionIndex++) {
 					Direction direction = orderedDirectionAt(directionOrder, directionIndex);
 					BlockPos horizontal = current.feet().offset(direction);
-					addTransition(terrain, open, bestLabels, current, horizontal, MoveKind.LEVEL, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY);
-					addTransition(terrain, open, bestLabels, current, horizontal.up(), MoveKind.UP, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY);
+					addTransition(terrain, open, bestLabels, current, horizontal, MoveKind.LEVEL, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY, false);
+					addTransition(terrain, open, bestLabels, current, horizontal.up(), MoveKind.UP, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY, false);
 
 				int maximumDrop = Math.min(Math.max(0, capabilities.maxSafeDrop()), Math.max(0, capabilities.verticalRange()));
 
@@ -1166,7 +1794,7 @@ final class CrossedTerrainPlanner {
 					// Consider every safe landing. Stopping at the first syntactically valid
 					// drop made builders place an unnecessary one-block-lower ledge instead
 					// of noticing natural ground two or three blocks below it.
-						addTransition(terrain, open, bestLabels, current, lower, MoveKind.DOWN, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY);
+						addTransition(terrain, open, bestLabels, current, lower, MoveKind.DOWN, objective, start, capabilities, forbiddenActions, generationBudget, inheritedPillarBaseY, false);
 				}
 			}
 
@@ -1490,7 +2118,8 @@ final class CrossedTerrainPlanner {
 			Capabilities capabilities,
 			Set<TerrainActionKey> forbiddenActions,
 			SearchBudget generationBudget,
-			int inheritedPillarBaseY) {
+			int inheritedPillarBaseY,
+			boolean firstFrontWallStairStep) {
 		if (!insideBounds(stand, searchStart, capabilities) || current.feet().equals(stand)) {
 			return false;
 		}
@@ -1622,8 +2251,11 @@ final class CrossedTerrainPlanner {
 
 			if (!canPlace
 					|| placements >= capabilities.maxPlacements()
-					|| !floor.buildable()
+					|| (!floor.buildable() && !(firstFrontWallStairStep
+							&& terrain.centeredFirstStairBuildable(current.feet(), stand.down()))
+							&& !(moveKind == MoveKind.UP && terrain.crowdClearableStep(stand.down())))
 					|| terrain.blockOccupied(stand.down())
+							&& !(moveKind == MoveKind.UP && terrain.crowdClearableStep(stand.down()))
 					// A lower ledge is reachable one block below the current edge. Deeper
 					// placements would let the search place blocks several metres away and
 					// then teleport the route down onto them.
@@ -1633,6 +2265,11 @@ final class CrossedTerrainPlanner {
 
 			BlockPos placementPos = stand.down();
 
+			// The actor's own immediate support must not fill a paid stair
+			// stand's head cell; deeper virtual nodes keep the ordinary search.
+			if (current.feet().equals(searchStart) && terrain.sealsSharedStairHeadroom(placementPos)) {
+				return false;
+			}
 			if (placementPos.getX() == objective.getX() && placementPos.getZ() == objective.getZ()) {
 				return false;
 			}
@@ -1910,7 +2547,11 @@ final class CrossedTerrainPlanner {
 				|| headCell.hazardous()
 				|| terrain.occupied(stand)
 				|| terrain.blockOccupied(placementPos)
-				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)) {
+				|| !placementWasOpened && !isPillarPlacementBuildable(terrain, current, placementPos)
+				// Only the actor's own immediate pillar on a real paid step can seal
+				// the shared stair it stands on. Deeper virtual nodes keep the
+				// ordinary search shape and bounded cost.
+				|| current.feet().equals(searchStart) && terrain.sealsSharedStairStep(placementPos)) {
 			return false;
 		}
 
@@ -2436,7 +3077,7 @@ final class CrossedTerrainPlanner {
 		if (cell.passable()) {
 			return new VerificationClearance(currentBreaks, 0);
 		}
-		if (placed.contains(pos.asLong()) || !isMutationEnvironmentSafe(terrain, pos)) {
+		if (containsPacked(placed, pos.asLong()) || !isMutationEnvironmentSafe(terrain, pos)) {
 			return null;
 		}
 
@@ -2518,7 +3159,29 @@ final class CrossedTerrainPlanner {
 	 * virtual cell lookup.
 	 */
 	private static boolean containsPacked(Set<Long> positions, long packedPos) {
-		return !positions.isEmpty() && positions.contains(packedPos);
+		return positions instanceof SmallPackedOverlay overlay
+				? overlay.containsPacked(packedPos)
+				: positions instanceof CopyOnWriteLongSet copy
+						? containsPacked(copy.delegate(), packedPos)
+						: !positions.isEmpty() && positions.contains(packedPos);
+	}
+
+	/**
+	 * Exact equivalent of intersecting each translated collision-shape box.
+	 * Air and canonical full cubes avoid materializing the bounding-box list;
+	 * noncanonical and multipart shapes keep the original decomposition.
+	 */
+	static boolean intersectsTerrainShape(Box sweep, VoxelShape shape, BlockPos pos) {
+		if (shape.isEmpty()) { return false; }
+		int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+		if (shape == VoxelShapes.fullCube()) {
+			return sweep.intersects(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D);
+		}
+		for (Box local : shape.getBoundingBoxes()) {
+			if (sweep.intersects(local.minX + x, local.minY + y, local.minZ + z,
+					local.maxX + x, local.maxY + y, local.maxZ + z)) { return true; }
+		}
+		return false;
 	}
 
 	private static TerrainPlan reconstruct(
@@ -2698,9 +3361,8 @@ final class CrossedTerrainPlanner {
 			return false;
 		}
 
-		// Axis-ordered routes are intentionally sufficient here. Construction has
-		// broader detour proofs; excavation should not open one facade and then
-		// justify it with an unrelated distant route around the structure.
+		// Axis-ordered proofs retain priority. A bounded same-level monotonic turn
+		// may then prove a necessary tunnel, never an unrelated longer detour.
 		long dx = (long) objective.getX() - node.feet().getX();
 		long dz = (long) objective.getZ() - node.feet().getZ();
 		if (exceedsManhattanHorizon(dx, dz, horizon)) {
@@ -2811,6 +3473,34 @@ final class CrossedTerrainPlanner {
 			}
 		}
 
+        // The local stage need not reach a bend beyond its search radius. Prove
+        // the entire remaining same-level monotonic route before any excavation.
+        // Each split uses precisely the original Manhattan length; each cell is
+        // charged by the existing verifier to the same shared work allowance.
+        // No turn proof grants a new mutation, reach, drop or construction.
+        if (requiredRise == 0 && requiredDrop == 0
+                && node.feet().getY() == objective.getY()
+                && dx != 0L && dz != 0L && verificationBudget.hasRemaining()) {
+            for (boolean splitX : new boolean[]{true, false}) {
+                long length = Math.abs(splitX ? dx : dz);
+                long other = Math.abs(splitX ? dz : dx);
+                Direction axis = splitX ? (dx > 0 ? Direction.EAST : Direction.WEST)
+                        : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+                Direction cross = splitX ? (dz > 0 ? Direction.SOUTH : Direction.NORTH)
+                        : (dx > 0 ? Direction.EAST : Direction.WEST);
+                for (long split = length - 1; split > 0 && verificationBudget.hasRemaining(); split--) {
+                    List<Direction> route = new ArrayList<>((int) (length + other));
+                    appendSteps(route, axis, split, horizon);
+                    appendSteps(route, cross, other, horizon);
+                    appendSteps(route, axis, length - split, horizon);
+                    if (probeExcavationContinuation(terrain, node, objective, capabilities, route,
+                            0, false, forbiddenActions, verificationBudget)) {
+                        return true;
+                    }
+                }
+            }
+        }
+
 		return false;
 	}
 
@@ -2842,8 +3532,8 @@ final class CrossedTerrainPlanner {
 		List<ExcavationProofState> frontier = new ArrayList<>();
 		frontier.add(new ExcavationProofState(
 				node.feet().toImmutable(),
-				Set.copyOf(node.broken()),
-				Set.copyOf(node.opened()),
+				immutableOverlay(node.broken()),
+				immutableOverlay(node.opened()),
 				node.depth(),
 				node.breaks(),
 				0));
@@ -3501,7 +4191,7 @@ final class CrossedTerrainPlanner {
 		if (!floor.loaded() || floor.hazardous()) {
 			return;
 		}
-		if (placed.contains(stand.down().asLong())) {
+		if (containsPacked(placed, stand.down().asLong())) {
 			// Every constructed proof is a simple continuation. Walking back onto an
 			// earlier virtual support only creates exponentially many loop-shaped
 			// overlays and can never be required to reach a new loaded frontier.
@@ -3787,7 +4477,7 @@ final class CrossedTerrainPlanner {
 			return;
 		}
 
-		if (opened.contains(source.asLong()) && !broken.contains(source.asLong())) {
+		if (containsPacked(opened, source.asLong()) && !containsPacked(broken, source.asLong())) {
 			ConstructedClearance removedDoor = clearConstructedVerificationCell(
 					terrain, placed, broken, opened, source, source, stand,
 					breaks, actions, capabilities, forbiddenActions, true);
@@ -3798,7 +4488,7 @@ final class CrossedTerrainPlanner {
 			opened = removedDoor.opened();
 			breaks = removedDoor.breaks();
 			actions = removedDoor.actions();
-		} else if (!broken.contains(source.asLong()) && !terrain.pillarBuildable(source)) {
+		} else if (!containsPacked(broken, source.asLong()) && !terrain.pillarBuildable(source)) {
 			return;
 		}
 
@@ -3861,10 +4551,10 @@ final class CrossedTerrainPlanner {
 		if (!cell.loaded() || cell.hazardous()) {
 			return null;
 		}
-		if (cell.passable() && !(forceBreakOpened && opened.contains(pos.asLong()))) {
+		if (cell.passable() && !(forceBreakOpened && containsPacked(opened, pos.asLong()))) {
 			return new ConstructedClearance(broken, opened, currentBreaks, currentActions);
 		}
-		if (placed.contains(pos.asLong())) {
+		if (containsPacked(placed, pos.asLong())) {
 			return null;
 		}
 
@@ -4011,7 +4701,7 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			if (opened.contains(placement.asLong())) {
+			if (containsPacked(opened, placement.asLong())) {
 				BreakTier placementTier = terrain.verificationBreakTier(
 						placement,
 						capabilities.maxBreakTier());
@@ -4029,7 +4719,7 @@ final class CrossedTerrainPlanner {
 
 				addBrokenWithCompanion(terrain, broken, placement);
 				breaks++;
-			} else if (!broken.contains(placement.asLong()) && !terrain.pillarBuildable(placement)) {
+			} else if (!containsPacked(broken, placement.asLong()) && !terrain.pillarBuildable(placement)) {
 				return false;
 			}
 
@@ -4042,7 +4732,7 @@ final class CrossedTerrainPlanner {
 				if (cell.passable()) {
 					continue;
 				}
-				if (placed.contains(clearance.asLong())) {
+				if (containsPacked(placed, clearance.asLong())) {
 					return false;
 				}
 
@@ -4389,16 +5079,90 @@ final class CrossedTerrainPlanner {
 				&& (cost + 0.01D < other.cost() || depth < other.depth());
 	}
 
+	/** Compact immutable representation for the small overlays produced by bounded search. */
+	private static final class SmallPackedOverlay extends AbstractSet<Long> {
+		private static final int LIMIT = 16;
+		private final long[] values;
+		private final int hash;
+
+		private SmallPackedOverlay(long[] ownedSortedValues) {
+			this.values = ownedSortedValues;
+			int sum = 0;
+			for (long value : ownedSortedValues) { sum += Long.hashCode(value); }
+			this.hash = sum;
+		}
+
+		private boolean containsPacked(long value) {
+			return java.util.Arrays.binarySearch(this.values, value) >= 0;
+		}
+
+		@Override public boolean contains(Object value) {
+			return value instanceof Long boxed && containsPacked(boxed.longValue());
+		}
+		@Override public int size() { return this.values.length; }
+		@Override public int hashCode() { return this.hash; }
+		@Override public boolean equals(Object other) {
+			if (this == other) { return true; }
+			return other instanceof SmallPackedOverlay overlay
+					? java.util.Arrays.equals(this.values, overlay.values)
+					: super.equals(other);
+		}
+		@Override public Iterator<Long> iterator() {
+			return new Iterator<>() {
+				private int index;
+				@Override public boolean hasNext() { return this.index < values.length; }
+				@Override public Long next() {
+					if (!hasNext()) { throw new java.util.NoSuchElementException(); }
+					return values[this.index++];
+				}
+			};
+		}
+		@Override public boolean add(Long value) { throw new UnsupportedOperationException(); }
+		@Override public boolean remove(Object value) { throw new UnsupportedOperationException(); }
+		@Override public void clear() { throw new UnsupportedOperationException(); }
+		@Override public boolean addAll(java.util.Collection<? extends Long> values) { throw new UnsupportedOperationException(); }
+		@Override public boolean removeAll(java.util.Collection<?> values) { throw new UnsupportedOperationException(); }
+		@Override public boolean retainAll(java.util.Collection<?> values) { throw new UnsupportedOperationException(); }
+		@Override public boolean removeIf(java.util.function.Predicate<? super Long> filter) { throw new UnsupportedOperationException(); }
+	}
+
+	private static Set<Long> immutableOverlay(Set<Long> source) {
+		if (source.isEmpty()) { return Set.of(); }
+		if (source instanceof SmallPackedOverlay) { return source; }
+		if (source.size() > SmallPackedOverlay.LIMIT) { return Set.copyOf(source); }
+		long[] values = new long[source.size()];
+		int i = 0;
+		for (long value : source) { values[i++] = value; }
+		java.util.Arrays.sort(values);
+		return new SmallPackedOverlay(values);
+	}
+
 	private static Set<Long> copyAndAdd(Set<Long> source, long value) {
+		if (containsPacked(source, value)) { return source; }
+		if (source.size() < SmallPackedOverlay.LIMIT) {
+			long[] values = new long[source.size() + 1];
+			if (source instanceof SmallPackedOverlay overlay) {
+				int insertion = -java.util.Arrays.binarySearch(overlay.values, value) - 1;
+				System.arraycopy(overlay.values, 0, values, 0, insertion);
+				values[insertion] = value;
+				System.arraycopy(overlay.values, insertion, values, insertion + 1, overlay.values.length - insertion);
+			} else {
+				int i = 0;
+				for (long existing : source) { values[i++] = existing; }
+				values[i] = value;
+				java.util.Arrays.sort(values);
+			}
+			return new SmallPackedOverlay(values);
+		}
 		Set<Long> copy = new HashSet<>(source);
 		copy.add(value);
 		return Set.copyOf(copy);
 	}
 
 	private static Set<Long> copyAndBreak(TerrainView terrain, Set<Long> source, BlockPos pos) {
-		Set<Long> copy = new HashSet<>(source);
-		addBrokenWithCompanion(terrain, copy, pos);
-		return Set.copyOf(copy);
+		Set<Long> result = copyAndAdd(source, pos.asLong());
+		BlockPos companion = terrain.openCompanion(pos);
+		return companion == null ? result : copyAndAdd(result, companion.asLong());
 	}
 
 	private static void addBrokenWithCompanion(
@@ -4599,6 +5363,29 @@ final class CrossedTerrainPlanner {
 		/** Planning check for a pillar cell after the actor jumps clear. */
 		default boolean pillarBuildable(BlockPos blockPos) {
 			return cell(blockPos).buildable();
+		}
+
+		/** Exact first front-wall step after the actor physically centers on its current source. */
+		default boolean centeredFirstStairBuildable(BlockPos source, BlockPos support) {
+			return false;
+		}
+
+		/**
+		 * The rising support cell is blocked only by idle same-target Named bodies
+		 * that the claimed executor will have physically cleared before placement.
+		 */
+		default boolean crowdClearableStep(BlockPos support) {
+			return false;
+		}
+
+		/** A shared crowd stair step must not be sealed by stacking a pillar on it. */
+		default boolean sealsSharedStairStep(BlockPos pillarBase) {
+			return false;
+		}
+
+		/** A new support must not fill the head cell of a stand on a paid stair step. */
+		default boolean sealsSharedStairHeadroom(BlockPos support) {
+			return false;
 		}
 
 		/**
@@ -4888,7 +5675,7 @@ final class CrossedTerrainPlanner {
 		}
 
 		private Set<Long> snapshot() {
-			return this.mutable == null ? this.source : Set.copyOf(this.mutable);
+			return this.mutable == null ? this.source : immutableOverlay(this.mutable);
 		}
 	}
 
@@ -5082,7 +5869,16 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public Cell cell(BlockPos pos) {
-			return this.cache.computeIfAbsent(pos.asLong(), ignored -> classify(pos));
+			// The view is local to one synchronous planning search. Avoid allocating
+			// a capturing callback on each of its heavily repeated cache lookups.
+			long key = pos.asLong();
+			Cell cached = this.cache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			Cell result = classify(pos);
+			this.cache.put(key, result);
+			return result;
 		}
 
 		@Override
@@ -5293,11 +6089,7 @@ final class CrossedTerrainPlanner {
 						|| CrossedTerrainGeometry.isHazardous(state) && !state.isOf(Blocks.WATER)) {
 					return false;
 				}
-				for (Box local : state.getCollisionShape(this.world, pos).getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, state.getCollisionShape(this.world, pos), pos)) { return false; }
 			}
 
 			return true;
@@ -5305,7 +6097,14 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public boolean occupied(BlockPos feetPos) {
-			return this.occupancyCache.computeIfAbsent(feetPos.asLong(), ignored -> computeOccupied(feetPos));
+			Long key = feetPos.asLong();
+			Boolean cached = this.occupancyCache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			boolean occupied = computeOccupied(feetPos);
+			this.occupancyCache.put(key.longValue(), Boolean.valueOf(occupied));
+			return occupied;
 		}
 
 		@Override
@@ -5516,7 +6315,14 @@ final class CrossedTerrainPlanner {
 
 		@Override
 		public boolean bodyClear(BlockPos feetPos) {
-			return this.bodyClearCache.computeIfAbsent(feetPos.asLong(), ignored -> computeBodyClear(feetPos));
+			long key = feetPos.asLong();
+			Boolean cached = this.bodyClearCache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			boolean result = computeBodyClear(feetPos);
+			this.bodyClearCache.put(key, Boolean.valueOf(result));
+			return result;
 		}
 
 		@Override
@@ -5628,11 +6434,7 @@ final class CrossedTerrainPlanner {
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 			return true;
 		}
@@ -5685,9 +6487,9 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			double sourceY = placed.contains(source.down().asLong())
+			double sourceY = containsPacked(placed, source.down().asLong())
 					? source.getY()
-					: broken.contains(source.down().asLong()) || opened.contains(source.down().asLong())
+					: containsPacked(broken, source.down().asLong()) || containsPacked(opened, source.down().asLong())
 							? Double.NaN
 							: standY(source);
 			if (!Double.isFinite(sourceY)) {
@@ -5718,12 +6520,12 @@ final class CrossedTerrainPlanner {
 				}
 
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
@@ -5732,18 +6534,14 @@ final class CrossedTerrainPlanner {
 							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
 						return false;
 					}
-					if (opened.contains(key)
+					if (containsPacked(opened, key)
 							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
 						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 
 			return this.world.getOtherEntities(
@@ -5774,19 +6572,19 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			BlockState landingFloor = placed.contains(landing.down().asLong())
+			BlockState landingFloor = containsPacked(placed, landing.down().asLong())
 					? Blocks.COBBLESTONE.getDefaultState()
 					: this.world.getBlockState(landing.down());
 			if (CrossedTerrainGeometry.bouncesOnLanding(landingFloor)) {
 				return false;
 			}
 
-			double sourceY = placed.contains(source.down().asLong())
+			double sourceY = containsPacked(placed, source.down().asLong())
 					? source.getY()
-					: broken.contains(source.down().asLong()) || opened.contains(source.down().asLong())
+					: containsPacked(broken, source.down().asLong()) || containsPacked(opened, source.down().asLong())
 							? Double.NaN
 							: standY(source);
-			double landingY = placed.contains(landing.down().asLong())
+			double landingY = containsPacked(placed, landing.down().asLong())
 					? landing.getY()
 					: standY(landing);
 			if (!Double.isFinite(sourceY)
@@ -5818,12 +6616,12 @@ final class CrossedTerrainPlanner {
 				}
 
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
@@ -5832,18 +6630,14 @@ final class CrossedTerrainPlanner {
 							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
 						return false;
 					}
-					if (opened.contains(key)
+					if (containsPacked(opened, key)
 							&& state.contains(net.minecraft.state.property.Properties.OPEN)) {
 						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 
 			return this.world.getOtherEntities(
@@ -5867,7 +6661,7 @@ final class CrossedTerrainPlanner {
 				return false;
 			}
 
-			BlockState landingFloor = placed.contains(landing.down().asLong())
+			BlockState landingFloor = containsPacked(placed, landing.down().asLong())
 					? Blocks.COBBLESTONE.getDefaultState()
 					: this.world.getBlockState(landing.down());
 			if (CrossedTerrainGeometry.bouncesOnLanding(landingFloor)) {
@@ -5880,7 +6674,7 @@ final class CrossedTerrainPlanner {
 					&& cell(source.down()).passable()) {
 				sourceY = source.getY();
 			}
-			double landingY = placed.contains(landing.down().asLong())
+			double landingY = containsPacked(placed, landing.down().asLong())
 					? landing.getY()
 					: standY(landing);
 			if (!Double.isFinite(sourceY) || !Double.isFinite(landingY) || landingY >= sourceY) {
@@ -5909,12 +6703,12 @@ final class CrossedTerrainPlanner {
 				}
 
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
@@ -5923,17 +6717,13 @@ final class CrossedTerrainPlanner {
 							|| CrossedTerrainGeometry.altersUncontrolledFall(state)) {
 						return false;
 					}
-					if (opened.contains(key) && state.contains(TrapdoorBlock.OPEN)) {
+					if (containsPacked(opened, key) && state.contains(TrapdoorBlock.OPEN)) {
 						state = state.with(TrapdoorBlock.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (sweep.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(sweep, shape, pos)) { return false; }
 			}
 
 			return this.world.getOtherEntities(
@@ -6011,9 +6801,9 @@ final class CrossedTerrainPlanner {
 			}
 
 			long floorKey = feetPos.down().asLong();
-			double feetY = placed.contains(floorKey)
+			double feetY = containsPacked(placed, floorKey)
 					? feetPos.getY()
-					: broken.contains(floorKey) || opened.contains(floorKey)
+					: containsPacked(broken, floorKey) || containsPacked(opened, floorKey)
 							? Double.NaN
 							: standY(feetPos);
 
@@ -6041,26 +6831,22 @@ final class CrossedTerrainPlanner {
 					body.maxZ - 0.0001D);
 			for (BlockPos pos : BlockPos.iterate(minimum, maximum)) {
 				long key = pos.asLong();
-				if (broken.contains(key)) {
+				if (containsPacked(broken, key)) {
 					continue;
 				}
 
 				VoxelShape shape;
-				if (placed.contains(key)) {
+				if (containsPacked(placed, key)) {
 					shape = VoxelShapes.fullCube();
 				} else {
 					BlockState state = this.world.getBlockState(pos);
-					if (opened.contains(key) && state.contains(net.minecraft.state.property.Properties.OPEN)) {
+					if (containsPacked(opened, key) && state.contains(net.minecraft.state.property.Properties.OPEN)) {
 						state = state.with(net.minecraft.state.property.Properties.OPEN, true);
 					}
 					shape = state.getCollisionShape(this.world, pos);
 				}
 
-				for (Box local : shape.getBoundingBoxes()) {
-					if (body.intersects(local.offset(pos))) {
-						return false;
-					}
-				}
+				if (intersectsTerrainShape(body, shape, pos)) { return false; }
 			}
 
 			return true;
@@ -6081,6 +6867,94 @@ final class CrossedTerrainPlanner {
 					blockPos,
 					Blocks.COBBLESTONE.getDefaultState(),
 					this.mob);
+		}
+
+		@Override
+		public boolean centeredFirstStairBuildable(BlockPos source, BlockPos support) {
+			if (!isDiscreteStandValid(source)) { return false; }
+			if (canCenterForAdjacentStepSupport(this.mob, source, support)) { return true; }
+			// Only the alternate staircase's first support can be the actor's
+			// current cell. The exact approach and live recertification precede work.
+			return support.equals(this.mob.getBlockPos())
+					&& canApproachAdjacentStairSource(this.mob, source)
+					&& this.world.doesNotIntersectEntities(this.mob, VoxelShapes.cuboid(new Box(support)))
+					&& CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob);
+		}
+
+		private Boolean crowdDemand;
+
+		private boolean crowdDemand() {
+			if (this.crowdDemand == null) {
+				this.crowdDemand = hasNearbyNamedCoPursuer(this);
+			}
+			return this.crowdDemand;
+		}
+
+		@Override
+		public boolean sealsSharedStairStep(BlockPos pillarBase) {
+			BlockPos below = pillarBase.down();
+			if (!isLoaded(below) || !this.world.getBlockState(below).isOf(Blocks.COBBLESTONE)
+					|| !crowdDemand()) {
+				return false;
+			}
+			// The base is the stand of a paid step. If a neighbouring stand one
+			// block lower can walk up onto it, a stacked support would turn that
+			// shared +1 rise into an unwalkable +2 for every follower.
+			for (Direction direction : HORIZONTAL_DIRECTIONS) {
+				BlockPos lowerFeet = below.offset(direction);
+				BlockPos lowerFloor = lowerFeet.down();
+				if (!isLoaded(lowerFeet) || !isLoaded(lowerFloor) || !isLoaded(lowerFeet.up(2))) { continue; }
+				Cell floor = cell(lowerFloor), feet = cell(lowerFeet), head = cell(lowerFeet.up()),
+						clearance = cell(lowerFeet.up(2));
+				if (floor.solid() && !floor.hazardous() && feet.passable() && !feet.hazardous()
+						&& head.passable() && !head.hazardous() && clearance.passable() && !clearance.hazardous()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
+		@Override
+		public boolean sealsSharedStairHeadroom(BlockPos support) {
+			BlockPos feet = support.down();
+			BlockPos step = feet.down();
+			return isLoaded(step) && isLoaded(feet)
+					&& this.world.getBlockState(step).isOf(Blocks.COBBLESTONE)
+					&& cell(feet).passable() && !cell(feet).hazardous()
+					&& crowdDemand();
+		}
+
+		@Override
+		public boolean crowdClearableStep(BlockPos support) {
+			if (!isLoaded(support) || this.targetSnapshot == null || !crowdDemand()
+					|| !CrossedWorldModificationPolicy.canPlaceAfterActorMoves(
+							this.world, support, Blocks.COBBLESTONE.getDefaultState(), this.mob)) {
+				return false;
+			}
+			Box block = new Box(support);
+			if (this.mob.getBoundingBox().intersects(block)) {
+				return false;
+			}
+			// The same bodies vanilla World#canPlace rejects: every live
+			// intersection-checked entity, not only hard collidable vehicles.
+			java.util.List<net.minecraft.entity.Entity> bodies = this.world.getOtherEntities(this.mob, block,
+					entity -> !entity.isRemoved() && entity.intersectionChecked);
+			if (bodies.isEmpty()) {
+				return false;
+			}
+			for (net.minecraft.entity.Entity body : bodies) {
+				// Clearance is performed by the occupant's own live AI; a body that
+				// cannot move itself is a real obstruction, never a cleared cell.
+				if (!(body instanceof NamedCrewCrossedEntity other) || !other.isAlive() || other.isAiDisabled()
+						|| other.getTarget() != this.targetSnapshot || !other.isOnGround()
+						|| other.hasVehicle() || other.isInFluid()
+						|| other.getTraversalGoal().hasPendingConstruction()
+						|| other.getBlockY() < support.getY() - 1 || other.getBlockY() > support.getY()) {
+					return false;
+				}
+			}
+			return true;
 		}
 
 		private Cell classify(BlockPos pos) {
@@ -6163,14 +7037,17 @@ final class CrossedTerrainPlanner {
 		}
 
 		private double standY(BlockPos feetPos) {
-			return feetPos == null
-					? Double.NaN
-					: this.standYCache.computeIfAbsent(
-							feetPos.asLong(),
-							ignored -> CrossedTerrainGeometry.findStandY(
-									this.world,
-									feetPos,
-									this.mob.getWidth()));
+			if (feetPos == null) {
+				return Double.NaN;
+			}
+			long key = feetPos.asLong();
+			Double cached = this.standYCache.get(key);
+			if (cached != null) {
+				return cached;
+			}
+			double result = CrossedTerrainGeometry.findStandY(this.world, feetPos, this.mob.getWidth());
+			this.standYCache.put(key, Double.valueOf(result));
+			return result;
 		}
 
 		private boolean isWithinLocalBreachRadius(BlockPos pos) {
