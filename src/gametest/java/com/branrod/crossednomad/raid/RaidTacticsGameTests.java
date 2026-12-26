@@ -62,7 +62,7 @@ public final class RaidTacticsGameTests implements FabricGameTest {
 		final Set<BlockPos> fires = new HashSet<>();
 		final List<Crossed> raiders = new ArrayList<>();
 		final List<IronGolemEntity> golems = new ArrayList<>();
-		final UUID raid = UUID.randomUUID();
+		UUID raid = UUID.randomUUID();
 		RaidOperation operation;
 		ServerPlayerEntity player;
 		long began;
@@ -337,5 +337,41 @@ public final class RaidTacticsGameTests implements FabricGameTest {
 			context.assertTrue(place.structures() >= 3 && place.fences() == 0, "wrecked: " + place.structures());
 			context.complete();
 		});
+	}
+
+	/** The raid's own round comes every five seconds. Whoever they saw before the first one, and then not again, used to be nobody's business. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "raid_tactics_seen_early", required = true, tickLimit = 700)
+	public void whoeverIsSeenOnTheWayInIsNotForgotten(TestContext context) {
+		Settlement place = new Settlement(context, "seen on the way in", false, false);
+		ServerPlayerEntity player = place.player(0, 18, 2, GameMode.SURVIVAL);
+		player.setNoGravity(true);
+		long[] first = {-1L};
+		boolean[] seen = new boolean[1];
+		context.runAtEveryTick(() -> {
+			if (context.getTick() < 20L || place.closed) { return; }
+			if (place.operation == null) {
+				// The first round is then due 90 ticks later.
+				if (place.world.getServer().getTicks() % 100 == 10) { place.attack(8); }
+				return;
+			}
+			if (place.age() == 40L) { seen[0] = place.raiders.stream().anyMatch(raider -> raider.canSee(player)); }
+			if (place.age() == 50L) { walls(place, Blocks.STONE.getDefaultState()); }
+			if (first[0] < 0L && place.atWork() > 0) { first[0] = place.age(); }
+			if (place.age() < 400L) { return; }
+			walls(place, Blocks.AIR.getDefaultState());
+			place.close();
+			context.assertTrue(seen[0], "they see the defender on the way in");
+			context.assertTrue(first[0] < 0L, "the defender comes first: " + first[0]);
+			context.complete();
+		});
+	}
+
+	/** Shuts in whoever is up there, on all sides. */
+	private static void walls(Settlement place, BlockState state) {
+		for (int x = -2; x <= 2; x++) {
+			for (int y = 16; y <= 21; y++) {
+				for (int z = 0; z <= 4; z++) { if (Math.abs(x) == 2 || y == 16 || y == 21 || z == 0 || z == 4) { place.set(x, y, z, state); } }
+			}
+		}
 	}
 }

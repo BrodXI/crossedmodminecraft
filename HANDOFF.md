@@ -1,5 +1,14 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-26 - EVERYTHING TOGETHER ON PULL REQUEST 6, NOT INSTALLED, NOT MERGED
+
+Branch `claude/busy-ride-ypql9k`: pull requests 1, 2, 4, 5 and 7. The default branch is unchanged; merging waits for the user.
+
+- **Put together by hand:** only this file and the place in `PopulationGameTests` where 4 and 5 both added tests. Camps and raid tactics were read side by side: builders are only bound to their camp while the group is at home, so a raid or a village attack frees them.
+- **Fault found in the raid tactics, not from the camps:** `whileOneOutOfReachIsWatchedSomeOfThemTurnToThePlace` failed at random (18 of 90 runs, also without the camps). A raid only knew its members after its first five-second round, so a defender seen before that was ignored. `CrossedRaidManager.begin` now reports them at once: 0 of 60. The new test `whoeverIsSeenOnTheWayInIsNotForgotten` failed 16 of 16 without the fix and passed 16 of 16 with it.
+- **Known random failure:** `realMovingSurvivalPlayerRevealsActualStarvationOrDuplicateWork` failed once here and passed 9 of 9 afterwards; the cause is the entity cramming described further down.
+- **Not checked:** all parts together in a real client, several players, the user's worlds.
+
 ## 2026-12-26 - RAIDS FIGHT FIRST, OPEN ONE WAY IN, WRECK TOGETHER, LEAVE; NOT INSTALLED
 
 Reported: a village raid spent five minutes breaking fences one by one. Cause, rules, measurements: `docs/RAID_TACTICS_2026-12-26.md`.

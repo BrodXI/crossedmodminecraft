@@ -12,7 +12,7 @@ A village attack spent five minutes on fences. Fences had the lowest "reluctance
 
 ## Now
 
-1. **Defenders first.** Players and golems at the place that a raider sees, is after, or was just hit by are everybody's business. This is looked at every half second; whoever is wrecking drops it. Nobody runs after a distant villager meanwhile. Hidden players stay hidden.
+1. **Defenders first.** Players and golems at the place that a raider sees, is after, or was just hit by are everybody's business. This is looked at every half second; whoever is wrecking drops it. Nobody runs after a distant villager meanwhile. Hidden players stay hidden. This counts from the start of the raid: whoever they saw before its first five-second round used to be ignored, and if that defender was then out of sight they began to wreck after 8 seconds (`whoeverIsSeenOnTheWayInIsNotForgotten`).
 2. **One way in.** Fences, walls and bars are never wrecked for their own sake. Only if what they want cannot be reached, and one cannot walk around, does one raider open one block. Nobody opens another within 4 blocks of a gap.
 3. **Wrecking together** begins 5 seconds after the last sight of a defender. One raider per target, spread out, at most 60% at once as before; the others keep watch. Whoever gets no closer for 8 seconds, or cannot get there, takes something else. After two failures a target is left alone until there is a new way in.
 4. **A defender nobody can get at:** after 30 seconds without a blow landed, those who would wreck anyway begin to; the others keep at the defender.

@@ -148,6 +148,8 @@ public final class CrossedRaidManager {
 			join(world, raidId, member, leader);
 		}
 		RaidDestruction.open(world, raidId, target, Math.max(members.size(), plannedSize), temper);
+		// Not only at the raid's next round: whoever they see until then would be nobody's business.
+		RaidDestruction.attend(world, raidId, members, false);
 		transitionRaid(world, raid, CrossedRaidState.APPROACHING, worldTime);
 		RaidState state = getState(world.getServer());
 		state.putActiveRaid(raid);
