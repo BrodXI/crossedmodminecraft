@@ -79,6 +79,8 @@ See `docs/AI_WORKFLOW.md`.
 
 Dot is the user's external testing agent, reached through pull request comments (`docs/DOT_BRIDGE.md`). The user's permission is needed once per chat. If they have not given it yet and Dot would help, ask for it. Once they have given it in a chat, use Dot for testing as much as the work needs for the rest of that chat, also while building, without asking again. The rules in `docs/DOT_BRIDGE.md` still apply, and this permission covers testing only, not merging or anything else.
 
+**Computer use goes to Dot.** When a task needs somebody at a real computer (clicking through Minecraft or another app, looking at the screen, trying a build in the real client), ask Dot to do it instead of using computer use yourself or giving the user the steps. The permission rule above and `docs/DOT_BRIDGE.md` apply here too. The repository is public, so anything that needs the user's sign-ins, private files or account settings, or that merges or deletes something, goes to the user and not to Dot.
+
 ## Deployment
 
 For a mod-changing system/update that is genuinely deploy-ready, deploy it locally without asking for an additional confirmation. "Deploy-ready" means the required validation for that class of change has completed, there are no known blocking regressions, the intended diff has been reviewed, and the remapped JAR is ready to install.
