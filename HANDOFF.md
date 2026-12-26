@@ -1,5 +1,22 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-26 - RAID DAMAGE, FOOD, WORLD AGE, NAMED CREWS, NOT INSTALLED
+
+Four systems on the existing population records. Rules, settings, measurements, pictures: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
+
+- **Raids** wreck fences, doors, windows and crops within one shared, saved budget and boundary, and may set fires that burn nothing else.
+- **Groups eat.** What they eat was carried home from land that runs out. Shortage makes them forage, move, split and starve.
+- **New worlds start mild.** Until day 10 almost only Scattered; the usual mix by day 80. Worlds from before are old ones.
+- **Named crews are founded, not placed:** 1.6 per 100 simulated days, never more than 4.
+- **Review:** an independent review found 12 faults, all fixed. The largest: a resumed raid could break without limit.
+- **Switches off** equals the version before, number for number (simulation, six habits, 3 seeds, 60 days).
+- **Tests:** JUnit 798/798, GameTests green on GitHub (run 51864710498, code of `a45010d`; only docs after it).
+- **Changed test setup:** in `CampLifeGameTests` the scripted party now really collects before walking home. What it checks is unchanged.
+- **Real Minecraft (Xvfb, software rendering, dedicated server):** a raid with fire, a party leaving and one returning, a founded crew before and after a restart, one world from day 0 to 106.
+- **Not checked:** several players, real graphics card, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
+- **Known limit:** a raid in hilly land can stop at water or a ravine, as before.
+- **Install:** not installed. JAR SHA-256 `8a666b3186fad3fbbd2c2f69716cf27d1f112800653d51a11dc20e40c6ff61a7`, built in the cloud.
+
 ## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
 
 Pull request 3 (jointed people and `CrossedMotion`) is merged into the camp branch as `63e9ccf`. No conflicts, nothing changed by hand.

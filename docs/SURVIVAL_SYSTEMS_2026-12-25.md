@@ -78,4 +78,42 @@ java -cp <test classpath> com.branrod.crossednomad.population.EcosystemSimulatio
 java -cp <test classpath> com.branrod.crossednomad.population.SurvivalSimulation 3 60 [legacy]
 ```
 
-@@LIVE@@
+## Server cost
+
+`runPopulationSoak`, 24000 ticks, seed 1, alone on a 4-core cloud machine, one run each. Worst ticks are chunk generation.
+
+| | Mean tick | Worst | Recorded | Most bodies | Arrivals in view |
+|---|---|---|---|---|---|
+| Before, walk | 3.31 ms | 916 ms | 949 | 18 | 0 of 32 |
+| Now, walk, new world | 3.70 ms | 744 ms | 777 | 15 | 0 of 20 |
+| Now, walk, day 90 | 3.45 ms | 778 ms | 984 | 5 | 0 of 11 |
+| Before, raid | 3.51 ms | 631 ms | 451 | 16 | 0 of 246 |
+| Now, raid, new world (no band big enough came) | 2.60 ms | 685 ms | 393 | 3 | 0 of 3 |
+| Now, raid, day 90 | 3.25 ms | 661 ms | 409 | 24 | 0 of 53 |
+
+One run each and different numbers of bodies: this shows no large cost, not an exact difference. The simulated engine takes about 0.3 ms per step of 100 ticks before and 0.5 ms now (three runs at once). Heap of one simulated world: 15 MB on day 1, 15.6 MB on days 25 to 75, the same with the systems on and off. The population file of a world with 1834 people is 87 kB.
+
+## Seen in real Minecraft
+
+Dedicated server and client in the cloud, software rendering, one creative player. Waiting was shortened with `/tick sprint`; what the pictures show ran at normal speed.
+
+- **Raid** (flat world, `worldAgeOffsetDays` 90, `arsonChance` raised to 1.0, sent with `/crossednomad raid start`): an existing band of 16 walked in and broke 37 of 49 allowed blocks: fence, door, windows, a few wall planks, crops. 5 of 5 fires, 4 of 12 blocks burned, all fires out by themselves. House standing, ground untouched.
+
+![before and after](images/survival/raid-before-after.jpg)
+
+- **Scavenging:** eleven of a camp of 13 walked out of the gate at night, leader and lookout stayed (parties that large are an older rule, about one in five). On another day three people were 208 blocks away, walked home and went through the gate; the camp then counted 12 of 12.
+
+![a party leaves, a party returns](images/survival/scavenging.jpg)
+
+- **Named crew** (`crewsPer100Days` raised to 100 to shorten the wait): The Night Vultures formed by themselves after 12 days. After a server restart: the same crew, 1834 people, the same books, and one Talon.
+
+![camp and crew](images/survival/camp-and-crew.jpg)
+
+- **World age** (default settings, one world from day 0 to 106): tiers in % 94.7 / 5.3 / 0 / 0 on day 0, 88.8 / 10.7 / 0.5 on day 22, 75.0 / 23.4 / 1.6 on day 42, 65.6 / 31.9 / 2.5 on day 54, 54.7 / 41.9 / 3.4 on day 106. 645 people at the end, no crew formed. No consistency errors.
+
+## Limits
+
+- A raid in hilly land stopped about 100 blocks away at water and a ravine. Raids could already fail this way before.
+- Not seen live: a crew hunting a player over days, succession, elimination, starvation, a village being wrecked. These rest on JUnit, GameTests and simulation.
+- Not checked: several players, a real graphics card, Sodium, shaders, hand play, the user's own worlds.
+- Most crews do not raid within 100 days; few worlds see one lose and find a trail again.

@@ -37,7 +37,7 @@ Crossed no longer take revenge on each other. A companion's arrow still hurts, b
 `camps` in `config/crossed_nomad.json`: `campsEnabled`, `structuresEnabled`, `scavengingEnabled`, `minGroupSize` 5, `maxGroupSize` 16.
 
 - `/crossednomad camp spawn [size]` puts a camp with a crew about 40 blocks ahead, for testing.
-- `/crossednomad camp info` lists the nearest camps and who is at home.
+- `/crossednomad camp info` lists the nearest camps, who is at home and how long the food lasts. What parties bring home is real: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
 
 ## Tests
 

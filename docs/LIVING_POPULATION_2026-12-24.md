@@ -56,6 +56,8 @@ The live raid takes over within 64 blocks. Before that the group walks by waypoi
 
 ## Measured balance
 
+Measured before food, world age and founded crews. Current numbers: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
+
 24 seeds, 100 modelled days, per seed averages. The survivors are models with assumed habits: how often they are out, how visible the base is, whether they hunt down witnesses. A hidden shelter counts as visible to 30% of witnesses who come near.
 
 | Survivor | Raids launched | Raids that arrived | Seeds with none | Encounters/day | Pack attacks/day |
@@ -94,4 +96,4 @@ Old saved data for the removed systems is ignored. Old configuration keys are ig
 
 `/crossednomad population`, `population groups`, `population villages`. `/crossednomad raid start` now sends the nearest existing organized group, on foot.
 
-Camps and what people do there: `docs/CAMP_LIFE.md`.
+Camps and what people do there: `docs/CAMP_LIFE.md`. Raid damage, food, world age and Named crews: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
