@@ -3,6 +3,10 @@ package com.branrod.crossednomad.gametest;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Comparator;
+import java.util.UUID;
+
+import com.mojang.authlib.GameProfile;
+import io.netty.channel.embedded.EmbeddedChannel;
 
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalGoal;
@@ -11,15 +15,24 @@ import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
+import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.LeavesBlock;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.MovementType;
+import net.minecraft.world.TeleportTarget;
 import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.network.ClientConnection;
+import net.minecraft.network.NetworkSide;
+import net.minecraft.server.network.ConnectedClientData;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.test.BeforeBatch;
+import net.minecraft.test.AfterBatch;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -28,6 +41,8 @@ import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
+import net.minecraft.world.GameRules;
+import net.minecraft.world.World;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +73,26 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
     // bounded, collision-safe detour as a regression at tick 36.
     private static final int POST_LANDING_DETOUR_WINDOW = 80;
     private static final int CONTROL_LIMIT = 165;
+    private static final String LIVE_STEP_PERMISSION_BATCH =
+            "named_real_step_permission_removed_during_windup";
+    private static Boolean permissionBatchOriginalMobGriefing;
+
+    // This is a server-wide gamerule. GameTest batches run sequentially, and
+    // the paired callbacks restore the original value even if a test fails.
+    @BeforeBatch(batchId = LIVE_STEP_PERMISSION_BATCH)
+    public void saveRealStepPermissionBatchRule(ServerWorld world) {
+        permissionBatchOriginalMobGriefing =
+                world.getGameRules().getBoolean(GameRules.DO_MOB_GRIEFING);
+    }
+
+    @AfterBatch(batchId = LIVE_STEP_PERMISSION_BATCH)
+    public void restoreRealStepPermissionBatchRule(ServerWorld world) {
+        if (permissionBatchOriginalMobGriefing != null) {
+            world.getGameRules().get(GameRules.DO_MOB_GRIEFING)
+                    .set(permissionBatchOriginalMobGriefing, world.getServer());
+            permissionBatchOriginalMobGriefing = null;
+        }
+    }
 
     private enum Phase { ASCENT, HEIGHT_HOLD, COMPLETE_DOWN_UP }
 
@@ -1155,7 +1190,7 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
                 e, context, reporter);
     }
 
-    private static boolean hasFootSupport(TestContext c, Entity entity) {
+    static boolean hasFootSupport(TestContext c, Entity entity) {
         Box body = entity.getBoundingBox();
         return c.getWorld().getBlockCollisions(entity, new Box(
                 body.minX + 0.015D, body.minY - 0.13D, body.minZ + 0.015D,
@@ -1171,7 +1206,7 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
                 .iterator().hasNext();
     }
 
-    private static boolean insideSolid(TestContext c, Entity entity) {
+    static boolean insideSolid(TestContext c, Entity entity) {
         return c.getWorld().getBlockCollisions(entity,
                 entity.getBoundingBox().contract(0.015D)).iterator().hasNext();
     }
@@ -1192,7 +1227,7 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
         return BlockPos.ofFloored(context.getRelative(Vec3d.ofBottomCenter(absolute)));
     }
 
-    private static Object field(CrossedTraversalGoal goal, String name) {
+    static Object field(CrossedTraversalGoal goal, String name) {
         try {
             Field found = CrossedTraversalGoal.class.getDeclaredField(name);
             found.setAccessible(true);
@@ -1202,7 +1237,7 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
         }
     }
 
-    private static BlockPos actionPos(Object action, String methodName) {
+    static BlockPos actionPos(Object action, String methodName) {
         try {
             Method method = action.getClass().getDeclaredMethod(methodName);
             method.setAccessible(true);
@@ -1226,7 +1261,1832 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
                 + " lowerPartials=" + e.lowerPartialSamples);
     }
 
-    private static void prepareArena(TestContext c) {
+    /**
+     * A third-party coordinator invalidation can revoke a REAL action's
+     * in-progress route lease between the selected PLACE_STEP windup and its
+     * irreversible cobblestone placement. We do not forge a path, mutation
+     * claim, objective, token or alternate reservation. The coordinator
+     * revocation models a lease expiring/replaced externally while the mob's
+     * original live player and terrain remain otherwise unchanged.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_real_step_external_route_lease_revoked",
+            tickLimit = 600, required = true)
+    public void revokedRealPlannedRouteLeaseMustPreventStaleStepCommit(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity target = c.createMockPlayer(GameMode.SURVIVAL);
+        target.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        target.setInvulnerable(true);
+        target.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(target);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+
+        long[] revokedAt = {-1L};
+        BlockPos[] revokedMutation = {null};
+        TraversalObjective[] revokedObjective = {null};
+        int[] originalBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && !named.isRemoved()
+                            && target.isAlive() && !target.isRemoved()
+                            && named.getTarget() == target && named.isValidLiveTarget(target),
+                    "original live pursuit actor and player must survive lease revocation");
+            if (revokedAt[0] < 0L) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null,
+                            "fixture must observe a genuinely AI-selected exact step");
+                    BlockPos mutation = actionPos(action, "blockPos");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    if (stand.equals(mutation.up())
+                            && stand.getY() == source.getY() + 1
+                            && target.getBlockPos().getY() >= stand.getY() + 3
+                            && c.getWorld().getBlockState(mutation).isAir()
+                            && named.isOnGround() && hasFootSupport(c, named)) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.target() == target && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "real selected step must have a live objective and route reservation");
+                        String before = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(before.contains("self:PLACE_STEP@" + mutation.toShortString()),
+                                "fixture did not own its original exact coordinator route: " + before);
+                        revokedAt[0] = tick;
+                        revokedMutation[0] = mutation.toImmutable();
+                        revokedObjective[0] = task;
+                        originalBudget[0] = named.getBuildBlocksAvailable();
+                        // Revoke ONLY the real coordinator's active planned
+                        // route. No synthetic replacement owner is installed,
+                        // and the Goal's old pending action remains untouched.
+                        CrossedTerrainCoordinator.releaseActiveRoute(named);
+                        String after = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(!after.contains("self:PLACE_STEP@"
+                                        + mutation.toShortString()),
+                                "real coordinator lease did not actually expire: " + after);
+                        LOGGER.info("BUILT_STEP_NEGATIVE event=REAL_ROUTE_LEASE_REVOKED "
+                                        + "tick={} originalMutation={} budget={} before={} after={}",
+                                tick, mutation, originalBudget[0], before, after);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "no real reserved PLACE_STEP windup eligible for lease revocation");
+                return;
+            }
+            c.assertTrue(c.getWorld().getBlockState(revokedMutation[0]).isAir(),
+                    "FIRST WRONG MUTATION: original lease-revoked step placed stale cobblestone");
+            c.assertEquals(named.getBuildBlocksAvailable(), originalBudget[0],
+                    "revoked exact construction lease must never debit its reserved step");
+            if (tick >= revokedAt[0] + 2L) {
+                Object liveAction = field(goal, "pendingAction");
+                c.assertTrue(liveAction == null
+                                || !actionPos(liveAction, "blockPos").equals(revokedMutation[0]),
+                        "Goal retained the exact selected step after losing its coordinator route");
+                String oldRoute = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, revokedObjective[0].position(), revokedObjective[0].token());
+                c.assertTrue(!oldRoute.contains("self:PLACE_STEP@"
+                                + revokedMutation[0].toShortString()),
+                        "the original revoked owner lease was silently resurrected: " + oldRoute);
+            }
+            if (tick >= revokedAt[0] + 8L) {
+                LOGGER.info("BUILT_STEP_NEGATIVE_RESULT pass=true kind=external_route_lease_revoked "
+                                + "trigger={} noStaleCobblestone=true noBudgetDebit=true liveTarget=true",
+                        revokedAt[0]);
+                named.discard();
+                target.discard();
+                c.complete();
+            }
+        });
+    }
+
+    /**
+     * Revoking the actual server mutation permission during a real reserved
+     * PLACE_STEP windup must cancel that exact action BEFORE the placement
+     * tick. No fake claim/path/target/FAILED probe is injected. The original
+     * live Survival player remains valid and the geometry stays unchanged.
+     * The GameTest batch hooks and in-method catch both restore the gamerule.
+     */
+    @GameTest(templateName = ARENA, batchId = LIVE_STEP_PERMISSION_BATCH,
+            tickLimit = 600, required = true)
+    public void removedRealWorldPermissionCancelsUncommittedStepAndLease(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity target = c.createMockPlayer(GameMode.SURVIVAL);
+        target.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        target.setInvulnerable(true);
+        target.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(target);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        ServerWorld world = c.getWorld();
+        long[] deniedAt = {-1L};
+        BlockPos[] originalMutation = {null};
+        TraversalObjective[] originalObjective = {null};
+        int[] originalBudget = {-1};
+
+        c.runAtEveryTick(() -> {
+            try {
+                long tick = c.getTick();
+                c.assertTrue(named.isAlive() && !named.isRemoved()
+                                && target.isAlive() && !target.isRemoved()
+                                && named.getTarget() == target && named.isValidLiveTarget(target),
+                        "same valid live Survival player and Named must outlast permission denial");
+                if (deniedAt[0] < 0L) {
+                    if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                        Object action = field(goal, "pendingAction");
+                        c.assertTrue(action != null,
+                                "must observe a real AI-selected exact PLACE_STEP windup");
+                        BlockPos mutation = actionPos(action, "blockPos");
+                        BlockPos source = actionPos(action, "sourcePos");
+                        BlockPos stand = actionPos(action, "standPos");
+                        if (stand.equals(mutation.up())
+                                && stand.getY() == source.getY() + 1
+                                && target.getBlockPos().getY() >= stand.getY() + 3
+                                && c.getWorld().getBlockState(mutation).isAir()
+                                && named.isOnGround() && hasFootSupport(c, named)) {
+                            TraversalObjective task =
+                                    (TraversalObjective) field(goal, "pendingConstructionObjective");
+                            c.assertTrue(task != null && task.kind() == TraversalObjective.Kind.PURSUIT
+                                            && task.target() == target && task.token() != null
+                                            && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                    "real precommit construction must have its exact owned task");
+                            String before = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                    named, task.position(), task.token());
+                            c.assertTrue(before.contains("self:PLACE_STEP@"
+                                            + mutation.toShortString()),
+                                    "must own actual live coordinator route before permission change: "
+                                            + before);
+                            c.assertTrue(CrossedWorldModificationPolicy
+                                            .isMobWorldModificationAllowed(world),
+                                    "world permission must be enabled before real selected windup");
+                            deniedAt[0] = tick;
+                            originalMutation[0] = mutation.toImmutable();
+                            originalObjective[0] = task;
+                            originalBudget[0] = named.getBuildBlocksAvailable();
+                            // Real server gamerule, not a stubbed permission
+                            // callback or synthetic construction lease.
+                            world.getGameRules().get(GameRules.DO_MOB_GRIEFING)
+                                    .set(false, world.getServer());
+                            c.assertTrue(!CrossedWorldModificationPolicy
+                                            .isMobWorldModificationAllowed(world),
+                                    "live permission toggle failed to forbid world mutations");
+                            LOGGER.info("BUILT_STEP_NEGATIVE event=REAL_WORLD_PERMISSION_REVOKED "
+                                            + "tick={} mutation={} budget={} ownedRoute={}",
+                                    tick, mutation, originalBudget[0], before);
+                        }
+                    }
+                    c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                            "permission-negative fixture never reached genuine PLACE_STEP windup");
+                    return;
+                }
+                c.assertTrue(!CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world),
+                        "permission must remain denied until old windup would have committed");
+                c.assertTrue(c.getWorld().getBlockState(originalMutation[0]).isAir(),
+                        "FIRST WRONG MUTATION: unpermitted PLACE_STEP placed stale cobblestone");
+                c.assertEquals(named.getBuildBlocksAvailable(), originalBudget[0],
+                        "denied real mutation permission must never debit construction budget");
+                // The real step normally reaches its irreversible placement
+                // boundary at t54 after selecting at t51. A policy revocation
+                // can legitimately retain its claim during the preceding
+                // windup. Require release AFTER that full boundary rather
+                // than inventing a two-tick cancellation contract. Cobble
+                // and budget are still checked on EVERY intermediate tick.
+                if (tick >= deniedAt[0] + 8L) {
+                    String oldRoute = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                            named, originalObjective[0].position(), originalObjective[0].token());
+                    c.assertTrue(!oldRoute.contains("self:PLACE_STEP@"
+                                    + originalMutation[0].toShortString()),
+                            "old exact terrain owner survived revoked permission: " + oldRoute);
+                    Object pending = field(goal, "pendingAction");
+                    c.assertTrue(pending == null
+                                    || !actionPos(pending, "blockPos").equals(originalMutation[0]),
+                            "old selected PLACE_STEP continued after real world permission denial");
+                }
+                if (tick >= deniedAt[0] + 10L) {
+                    // Restore before completing to avoid any world-level
+                    // state escaping this isolated sequential test batch.
+                    world.getGameRules().get(GameRules.DO_MOB_GRIEFING)
+                            .set(true, world.getServer());
+                    c.assertTrue(CrossedWorldModificationPolicy
+                                    .isMobWorldModificationAllowed(world),
+                            "world permission did not restore after physical negative");
+                    LOGGER.info("BUILT_STEP_NEGATIVE_RESULT pass=true "
+                                    + "kind=world_permission_removed_precommit "
+                                    + "trigger={} stalePlacement=false budgetDebit=false "
+                                    + "exactOwnerReleased=true permissionRestored=true",
+                            deniedAt[0]);
+                    named.discard();
+                    target.discard();
+                    c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                // Preserve unrelated tests even when this fixture finds a
+                // regression before @AfterBatch has a chance to run.
+                if (deniedAt[0] >= 0L) {
+                    world.getGameRules().get(GameRules.DO_MOB_GRIEFING)
+                            .set(true, world.getServer());
+                }
+                throw failure;
+            }
+        });
+    }
+
+    /**
+     * An otherwise live Survival player can cease being an authorized
+     * pursuit task without dying, relocating, or being swapped with another
+     * player. Withdraw the actual mob target during a real selected windup.
+     * No artificial Path, lease or FAILED-probe state is introduced.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_real_step_live_task_withdrawn_precommit",
+            tickLimit = 600, required = true)
+    public void withdrawnLivePursuitTaskPreventsOldConstructionCommit(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity original = c.createMockPlayer(GameMode.SURVIVAL);
+        original.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        original.setInvulnerable(true);
+        original.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(original);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+
+        long[] withdrawnAt = {-1L};
+        BlockPos[] mutation = {null};
+        TraversalObjective[] oldTask = {null};
+        int[] budget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && !named.isRemoved()
+                            && original.isAlive() && !original.isRemoved(),
+                    "both original Named and unmodified live Survival player must survive");
+            if (withdrawnAt[0] < 0L) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object pending = field(goal, "pendingAction");
+                    c.assertTrue(pending != null,
+                            "real PLACE_STEP windup must have an actual pending action");
+                    BlockPos source = actionPos(pending, "sourcePos");
+                    BlockPos block = actionPos(pending, "blockPos");
+                    BlockPos stand = actionPos(pending, "standPos");
+                    if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
+                            && original.getBlockPos().getY() >= stand.getY() + 3
+                            && c.getWorld().getBlockState(block).isAir()) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == original
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "real selected task did not belong to original live player");
+                        String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(route.contains("self:PLACE_STEP@"
+                                        + block.toShortString()),
+                                "real precommit reservation absent: " + route);
+                        mutation[0] = block.toImmutable();
+                        oldTask[0] = task;
+                        budget[0] = named.getBuildBlocksAvailable();
+                        withdrawnAt[0] = tick;
+                        // Remove the *actual* live pursuit target. This is a
+                        // world/AI task withdrawal, not a forged objective.
+                        named.setTarget(null);
+                        c.assertTrue(named.getTarget() == null,
+                                "mob did not lose its live pursuit task");
+                        LOGGER.info("BUILT_STEP_NEGATIVE event=REAL_TASK_WITHDRAWN "
+                                        + "tick={} mutation={} budget={} route={}",
+                                tick, block, budget[0], route);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "task-withdrawal fixture did not observe a real reserved windup");
+                return;
+            }
+            // Only the target selector is externally withdrawn. Preserve
+            // the actual player, construction cell and original route.
+            c.assertTrue(named.getTarget() == null,
+                    "withdrawn task was unexpectedly reassigned to original player");
+            c.assertTrue(c.getWorld().getBlockState(mutation[0]).isAir(),
+                    "FIRST WRONG MUTATION: obsolete task placed cobblestone");
+            c.assertEquals(named.getBuildBlocksAvailable(), budget[0],
+                    "withdrawn real task may not debit its old construction budget");
+            if (tick >= withdrawnAt[0] + 2L) {
+                Object action = field(goal, "pendingAction");
+                c.assertTrue(action == null
+                                || !actionPos(action, "blockPos").equals(mutation[0]),
+                        "unowned exact PLACE_STEP still pending after task withdrawal");
+                String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!route.contains("self:PLACE_STEP@"
+                                + mutation[0].toShortString()),
+                        "withdrawn task retained exact route owner: " + route);
+            }
+            if (tick >= withdrawnAt[0] + 8L) {
+                LOGGER.info("BUILT_STEP_NEGATIVE_RESULT pass=true kind=task_withdrawn "
+                                + "trigger={} oldCellUntouched=true oldBudgetUntouched=true "
+                                + "oldRouteReleased=true originalPlayerLive=true",
+                        withdrawnAt[0]);
+                named.discard();
+                original.discard();
+                c.complete();
+            }
+        });
+    }
+
+    /**
+     * Real external world obstruction after an admitted PLACE_STEP windup:
+     * a complete solid head block appears above the intended one-block stand.
+     * The already selected step must not place a support under that collision,
+     * take building material, or retain the obsolete action/lease.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_real_step_headroom_obstructed_precommit",
+            tickLimit = 600, required = true)
+    public void blockedLiveStepHeadroomPreventsConstructionCommit(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
+                new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(mob);
+        GameTestEntityAccess.clearTargetGoals(mob);
+        mob.setPersistent();
+        mob.setOnGround(true);
+        mob.refreshBuildBlockBudget();
+        mob.setTarget(player);
+        CrossedTraversalGoal goal = mob.getTraversalGoal();
+        long[] blockedAt = {-1L};
+        BlockPos[] oldCell = {null}, headBlock = {null};
+        TraversalObjective[] oldTask = {null};
+        int[] originalBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(mob.isAlive() && !mob.isRemoved() && player.isAlive()
+                            && !player.isRemoved() && mob.getTarget() == player,
+                    "actual player and Named identity must survive external headroom change");
+            if (blockedAt[0] < 0L) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "must observe actual selected step");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    BlockPos head = stand.up();
+                    if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
+                            && player.getBlockPos().getY() >= stand.getY() + 3
+                            && c.getWorld().getBlockState(block).isAir()
+                            && c.getWorld().getBlockState(head).isAir()
+                            && mob.isOnGround() && hasFootSupport(c, mob)) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == player
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "selected step needs a genuine live task and coordinator route");
+                        String owned = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                mob, task.position(), task.token());
+                        c.assertTrue(owned.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "must own the actual pre-obstruction step: " + owned);
+                        oldCell[0] = block.toImmutable();
+                        headBlock[0] = head.toImmutable();
+                        oldTask[0] = task;
+                        originalBudget[0] = mob.getBuildBlocksAvailable();
+                        blockedAt[0] = tick;
+                        // Actual changed world geometry. This is not a
+                        // fabricated planner path, action, lease or authority.
+                        c.getWorld().setBlockState(head, Blocks.OBSIDIAN.getDefaultState());
+                        c.assertTrue(c.getWorld().getBlockState(head).isOf(Blocks.OBSIDIAN),
+                                "external headroom obstacle did not persist");
+                        LOGGER.info("BUILT_STEP_NEGATIVE event=REAL_HEADROOM_OBSTRUCTED "
+                                        + "tick={} head={} selected={} budget={}",
+                                tick, head, block, originalBudget[0]);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "never selected a naturally authorized PLACE_STEP with clear headroom");
+                return;
+            }
+            c.assertTrue(c.getWorld().getBlockState(headBlock[0]).isOf(Blocks.OBSIDIAN),
+                    "obstruction must remain physical, not silently removed by fixture");
+            c.assertTrue(c.getWorld().getBlockState(oldCell[0]).isAir(),
+                    "FIRST WRONG MUTATION: old step built beneath new solid head collision");
+            c.assertEquals(mob.getBuildBlocksAvailable(), originalBudget[0],
+                    "invalid original step must not debit construction material");
+            if (tick >= blockedAt[0] + 8L) {
+                String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        mob, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!route.contains("self:PLACE_STEP@" + oldCell[0].toShortString()),
+                        "stale route ownership survived headroom invalidation: " + route);
+                Object action = field(goal, "pendingAction");
+                c.assertTrue(action == null
+                                || !actionPos(action, "blockPos").equals(oldCell[0]),
+                        "obsolete exact step remained pending with obstructed stand");
+                LOGGER.info("BUILT_STEP_NEGATIVE_RESULT pass=true kind=physical_headroom_obstructed "
+                                + "trigger={} noStaleStep=true noBudgetDebit=true routeReleased=true",
+                        blockedAt[0]);
+                c.getWorld().setBlockState(headBlock[0], Blocks.AIR.getDefaultState());
+                mob.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    /**
+     * Another genuine player replaces the exact live target during a selected
+     * precommit step. The new player is supported on the lower accessible
+     * bedrock floor, so any old high step would be task-identity stale.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_real_step_target_replaced_precommit",
+            tickLimit = 600, required = true)
+    public void replacementLivePlayerCannotInheritOldConstructionPermission(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity original = c.createMockPlayer(GameMode.SURVIVAL);
+        original.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        original.setInvulnerable(true);
+        original.setOnGround(true);
+        NamedCrewCrossedEntity mob = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED,
+                new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(mob);
+        GameTestEntityAccess.clearTargetGoals(mob);
+        mob.setPersistent();
+        mob.setOnGround(true);
+        mob.refreshBuildBlockBudget();
+        mob.setTarget(original);
+        CrossedTraversalGoal goal = mob.getTraversalGoal();
+        PlayerEntity replacement = c.createMockPlayer(GameMode.SURVIVAL);
+        replacement.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(6, 2, 7))), 0, 0);
+        replacement.setInvulnerable(true);
+        replacement.setOnGround(true);
+        c.assertTrue(c.getWorld().getBlockState(replacement.getBlockPos().down()).isOf(Blocks.BEDROCK),
+                "replacement player must begin on an actual supported lower floor");
+        long[] replacedAt = {-1L};
+        BlockPos[] oldCell = {null};
+        TraversalObjective[] oldTask = {null};
+        int[] originalBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(mob.isAlive() && !mob.isRemoved()
+                            && original.isAlive() && !original.isRemoved()
+                            && replacement.isAlive() && !replacement.isRemoved(),
+                    "all genuine actors survive the target identity transition");
+            if (replacedAt[0] < 0L) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "real target replacement must begin at step windup");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
+                            && original.getBlockPos().getY() >= stand.getY() + 3
+                            && c.getWorld().getBlockState(block).isAir()) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == original
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "actual original player task must own the selected action");
+                        String lease = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                mob, task.position(), task.token());
+                        c.assertTrue(lease.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "missing original live construction reservation: " + lease);
+                        oldTask[0] = task;
+                        oldCell[0] = block.toImmutable();
+                        originalBudget[0] = mob.getBuildBlocksAvailable();
+                        replacedAt[0] = tick;
+                        mob.setTarget(replacement);
+                        c.assertTrue(mob.getTarget() == replacement,
+                                "actual new target assignment was not applied");
+                        LOGGER.info("BUILT_STEP_NEGATIVE event=REAL_PLAYER_TARGET_REPLACED "
+                                        + "tick={} oldCell={} oldTarget={} newTarget={}",
+                                tick, block, original.getUuid(), replacement.getUuid());
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "no real original-target windup to exercise replacement");
+                return;
+            }
+            c.assertTrue(mob.getTarget() == replacement,
+                    "old target was unexpectedly restored after real replacement");
+            c.assertTrue(c.getWorld().getBlockState(oldCell[0]).isAir(),
+                    "FIRST WRONG MUTATION: old-target step committed for replacement");
+            c.assertEquals(mob.getBuildBlocksAvailable(), originalBudget[0],
+                    "old pursuit must not debit its step after target identity changed");
+            if (tick >= replacedAt[0] + 8L) {
+                String oldRoute = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        mob, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!oldRoute.contains("self:PLACE_STEP@" + oldCell[0].toShortString()),
+                        "foreign new target inherited old player's exact construction lease: " + oldRoute);
+                Object pending = field(goal, "pendingAction");
+                c.assertTrue(pending == null
+                                || !actionPos(pending, "blockPos").equals(oldCell[0]),
+                        "old-target step remained current for replacement task");
+                LOGGER.info("BUILT_STEP_NEGATIVE_RESULT pass=true kind=live_player_replaced "
+                                + "trigger={} originalTargetLive=true newTargetLive=true "
+                                + "oldStepUntouched=true oldLeaseReleased=true",
+                        replacedAt[0]);
+                mob.discard();
+                original.discard();
+                replacement.discard();
+                c.complete();
+            }
+        });
+    }
+
+    /**
+     * A real Survival player performs a server-authoritative Minecraft
+     * dimensional transfer WHILE the Named has an actual reserved PLACE_STEP.
+     * Keep the old world, action and budget untouched. The old construction
+     * lease must not be valid simply because the same player UUID survived
+     * in another ServerWorld. This uses Entity.teleportTo(TeleportTarget),
+     * not a fake objective, fake Path, reflected world field or movement
+     * teleport applied to the pursuing Named actor.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_real_step_player_dimension_change_precommit",
+            tickLimit = 600, required = true)
+    public void realPlayerDimensionTransferInvalidatesReservedConstructionStep(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        // GameTest's lightweight mock player does not have a registered
+        // network/player-manager lifecycle and teleportTo returns null for it.
+        // A genuinely connected Survival ServerPlayerEntity can change worlds
+        // using normal server dimension-transfer semantics.
+        ConnectedClientData client = ConnectedClientData.createDefault(
+                new GameProfile(UUID.randomUUID(), "step-dim-real"), false);
+        ServerPlayerEntity original = new ServerPlayerEntity(
+                c.getWorld().getServer(), c.getWorld(),
+                client.gameProfile(), client.syncedOptions());
+        ClientConnection connection = new ClientConnection(NetworkSide.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        c.getWorld().getServer().getPlayerManager().onPlayerConnect(connection, original, client);
+        original.changeGameMode(GameMode.SURVIVAL);
+        original.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        original.setInvulnerable(true);
+        original.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(original);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        ServerWorld nether = c.getWorld().getServer().getWorld(World.NETHER);
+        c.assertTrue(nether != null, "dedicated real Minecraft GameTest Nether must exist");
+        nether.getChunk(0, 0);
+
+        long[] transferredAt = {-1L};
+        BlockPos[] oldMutation = {null};
+        TraversalObjective[] oldObjective = {null};
+        PlayerEntity[] movedPlayer = {null};
+        int[] originalBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && !named.isRemoved()
+                            && named.getWorld() == c.getWorld(),
+                    "same original Named must remain physically in original Overworld");
+            if (transferredAt[0] < 0L) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "must observe real AI-selected step windup");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    BlockPos mutation = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    if (stand.equals(mutation.up())
+                            && stand.getY() == source.getY() + 1
+                            && c.getWorld().getBlockState(mutation).isAir()
+                            && named.isOnGround() && hasFootSupport(c, named)) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.target() == original && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "real precommit action must belong to live original player");
+                        String before = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(before.contains("self:PLACE_STEP@"
+                                        + mutation.toShortString()),
+                                "real original exact coordinator owner not present: " + before);
+                        transferredAt[0] = tick;
+                        oldMutation[0] = mutation.toImmutable();
+                        oldObjective[0] = task;
+                        originalBudget[0] = named.getBuildBlocksAvailable();
+                        Entity changed = original.teleportTo(new TeleportTarget(
+                                nether, new Vec3d(0.5D, 80.0D, 0.5D), Vec3d.ZERO,
+                                original.getYaw(), original.getPitch(), TeleportTarget.NO_OP));
+                        c.assertTrue(changed instanceof PlayerEntity,
+                                "real Survival player dimension transfer must produce live player");
+                        movedPlayer[0] = (PlayerEntity) changed;
+                        c.assertTrue(movedPlayer[0].getWorld() == nether
+                                        && movedPlayer[0].getUuid().equals(original.getUuid()),
+                                "the same exact player UUID must now exist in the Nether");
+                        LOGGER.info("BUILT_STEP_NEGATIVE event=REAL_PLAYER_DIMENSION_TRANSFER "
+                                        + "tick={} oldMutation={} playerUuid={} oldRoute={}",
+                                tick, mutation, original.getUuid(), before);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "dimension-control fixture never found genuine reserved PLACE_STEP");
+                return;
+            }
+
+            c.assertTrue(movedPlayer[0] != null && movedPlayer[0].getWorld() == nether,
+                    "the real live target dimension transfer must remain in the Nether");
+            c.assertTrue(c.getWorld().getBlockState(oldMutation[0]).isAir(),
+                    "FIRST WRONG MUTATION: stale Overworld block placed after player entered Nether");
+            c.assertEquals(named.getBuildBlocksAvailable(), originalBudget[0],
+                    "cross-world stale PLACE_STEP must not consume original build budget");
+            if (tick >= transferredAt[0] + 8L) {
+                Object live = field(goal, "pendingAction");
+                c.assertTrue(live == null
+                                || !actionPos(live, "blockPos").equals(oldMutation[0]),
+                        "old action continued after original target changed dimension");
+                String oldRoute = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, oldObjective[0].position(), oldObjective[0].token());
+                c.assertTrue(!oldRoute.contains("self:PLACE_STEP@"
+                                + oldMutation[0].toShortString()),
+                        "old cross-world planned construction lease survived: " + oldRoute);
+                LOGGER.info("BUILT_STEP_NEGATIVE_RESULT pass=true kind=player_dimension_transfer "
+                                + "trigger={} originalWorldMutation=false oldBudgetDebit=false "
+                                + "oldLeaseReleased=true originalNamedStayedOverworld=true",
+                        transferredAt[0]);
+                named.discard();
+                c.getWorld().getServer().getPlayerManager().remove((ServerPlayerEntity) movedPlayer[0]);
+                channel.finishAndReleaseAll();
+                c.complete();
+            }
+        });
+    }
+
+    // Independently registered adversarial cases on a real naturally selected
+    // PLACE_STEP. Every case records a distinct irreversible safety boundary.
+    @GameTest(templateName = ARENA, batchId = "named_live_step_action_cell_occupied",
+            tickLimit = 600, required = true)
+    public void externalSolidBlockAtActionCellRejectsSelectedStep(TestContext c) {
+        runRealStepCellObstruction(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_live_step_stand_cell_occupied",
+            tickLimit = 600, required = true)
+    public void externalSolidBodyCollisionAtStandRejectsSelectedStep(TestContext c) {
+        runRealStepCellObstruction(c, true);
+    }
+
+    private static void runRealStepCellObstruction(TestContext c, boolean standCollision) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+
+        long[] changedAt = {-1L};
+        BlockPos[] mutation = {null}, obstruction = {null};
+        TraversalObjective[] oldTask = {null};
+        int[] beforeBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && player.isAlive() && named.getTarget() == player,
+                    "both live identities must remain intact during physical block replacement");
+            if (changedAt[0] < 0) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "fixture requires actual AI-selected construction");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    BlockPos occupied = standCollision ? stand : block;
+                    if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
+                            && player.getBlockPos().getY() >= stand.getY() + 3
+                            && c.getWorld().getBlockState(block).isAir()
+                            && c.getWorld().getBlockState(stand).isAir()
+                            && named.isOnGround() && hasFootSupport(c, named)
+                            && !named.getBoundingBox().intersects(new Box(occupied))) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == player
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "physical obstruction requires current task and exact planned route");
+                        String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(route.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "real original route owner not found: " + route);
+                        mutation[0] = block.toImmutable();
+                        obstruction[0] = occupied.toImmutable();
+                        oldTask[0] = task;
+                        beforeBudget[0] = named.getBuildBlocksAvailable();
+                        changedAt[0] = tick;
+                        c.getWorld().setBlockState(occupied, Blocks.BEDROCK.getDefaultState());
+                        c.assertTrue(c.getWorld().getBlockState(occupied).isOf(Blocks.BEDROCK)
+                                        && !insideSolid(c, named),
+                                "real new collision must exist without clipping original grounded mob");
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} tick={} mutation={} occupied={} "
+                                        + "budget={} oldRoute={}",
+                                standCollision ? "stand_body_collision" : "action_cell_solidified",
+                                tick, block, occupied, beforeBudget[0], route);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "no real reserved supported PLACE_STEP found for cell obstruction");
+                return;
+            }
+            c.assertTrue(c.getWorld().getBlockState(obstruction[0]).isOf(Blocks.BEDROCK),
+                    "solid obstacle was unexpectedly replaced or destroyed");
+            c.assertTrue(!c.getWorld().getBlockState(mutation[0]).isOf(Blocks.COBBLESTONE),
+                    "FIRST WRONG MUTATION: stale cobblestone committed into blocked step");
+            c.assertEquals(named.getBuildBlocksAvailable(), beforeBudget[0],
+                    "blocked exact PLACE_STEP may not spend its original material budget");
+            c.assertTrue(!insideSolid(c, named),
+                    "the chosen invalid step must not physically clip the Named into blocks");
+            if (tick >= changedAt[0] + 8) {
+                Object action = field(goal, "pendingAction");
+                c.assertTrue(action == null
+                                || !actionPos(action, "blockPos").equals(mutation[0]),
+                        "invalid original action remained selected after collision changed");
+                String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!route.contains("self:PLACE_STEP@" + mutation[0].toShortString()),
+                        "invalid construction reservation was not released: " + route);
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} trigger={} "
+                                + "originalMutationSafe=true noMaterialDebit=true oldLeaseReleased=true",
+                        standCollision ? "stand_body_collision" : "action_cell_solidified",
+                        changedAt[0]);
+                named.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_live_step_target_dies_during_windup",
+            tickLimit = 600, required = true)
+    public void realTargetDeathInvalidatesLiveReservedStep(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        long[] deathAt = {-1L};
+        BlockPos[] oldMutation = {null};
+        TraversalObjective[] oldTask = {null};
+        int[] oldBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && !named.isRemoved(),
+                    "same Named must survive its target's genuine death");
+            if (deathAt[0] < 0) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "actual selected PLACE_STEP required");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    if (stand.equals(block.up()) && c.getWorld().getBlockState(block).isAir()
+                            && player.isAlive() && named.getTarget() == player
+                            && named.isOnGround() && hasFootSupport(c, named)) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == player
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "the real initial target and coordinator lease must be owned");
+                        String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(route.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "selected real predeath action lacks coordinator owner: " + route);
+                        oldMutation[0] = block.toImmutable();
+                        oldTask[0] = task;
+                        oldBudget[0] = named.getBuildBlocksAvailable();
+                        deathAt[0] = tick;
+                        player.kill();
+                        c.assertTrue(!player.isAlive(),
+                                "target must actually die in the Minecraft world before commit");
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind=live_target_death tick={} "
+                                        + "uuid={} oldAction={} oldRoute={}",
+                                tick, player.getUuid(), block, route);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "death fixture never observed a reserved pending real step");
+                return;
+            }
+            c.assertTrue(!player.isAlive(), "dead target unexpectedly revived");
+            c.assertTrue(c.getWorld().getBlockState(oldMutation[0]).isAir(),
+                    "FIRST WRONG MUTATION: stale step committed toward dead target");
+            c.assertEquals(named.getBuildBlocksAvailable(), oldBudget[0],
+                    "dead target step must not debit its old material budget");
+            if (tick >= deathAt[0] + 8L) {
+                String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!route.contains("self:PLACE_STEP@" + oldMutation[0].toShortString()),
+                        "dead target retained former route: " + route);
+                Object action = field(goal, "pendingAction");
+                c.assertTrue(action == null
+                                || !actionPos(action, "blockPos").equals(oldMutation[0]),
+                        "old death-invalidated construction task still pending");
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind=live_target_death "
+                                + "trigger={} oldCellAir=true oldBudgetUnchanged=true leaseReleased=true",
+                        deathAt[0]);
+                named.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_live_step_player_gamemode_creative",
+            tickLimit = 600, required = true)
+    public void realSurvivalPlayerBecomingCreativeCancelsSelectedStep(TestContext c) {
+        runRealPlayerGamemodeRevocation(c, GameMode.CREATIVE);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_live_step_player_gamemode_spectator",
+            tickLimit = 600, required = true)
+    public void realSurvivalPlayerBecomingSpectatorCancelsSelectedStep(TestContext c) {
+        runRealPlayerGamemodeRevocation(c, GameMode.SPECTATOR);
+    }
+
+    private static void runRealPlayerGamemodeRevocation(TestContext c, GameMode mode) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        ConnectedClientData client = ConnectedClientData.createDefault(
+                new GameProfile(UUID.randomUUID(), "precommit-mode-test"), false);
+        ServerPlayerEntity player = new ServerPlayerEntity(
+                c.getWorld().getServer(), c.getWorld(),
+                client.gameProfile(), client.syncedOptions());
+        ClientConnection connection = new ClientConnection(NetworkSide.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        c.getWorld().getServer().getPlayerManager().onPlayerConnect(connection, player, client);
+        player.changeGameMode(GameMode.SURVIVAL);
+        player.setInvulnerable(true);
+        player.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+
+        long[] changedAt = {-1L};
+        BlockPos[] oldMutation = {null};
+        TraversalObjective[] oldTask = {null};
+        int[] oldBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && player.isAlive() && !player.isRemoved(),
+                    "real connected player and Named must stay alive while game mode changes");
+            if (changedAt[0] < 0) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "real selected pending action required");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    if (stand.equals(block.up()) && c.getWorld().getBlockState(block).isAir()
+                            && named.getTarget() == player && named.isValidLiveTarget(player)
+                            && named.isOnGround() && hasFootSupport(c, named)) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == player
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "genuine Survival player must own the original precommit pursuit");
+                        String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(route.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "genuine coordinator lease not observed: " + route);
+                        oldMutation[0] = block.toImmutable();
+                        oldTask[0] = task;
+                        oldBudget[0] = named.getBuildBlocksAvailable();
+                        changedAt[0] = tick;
+                        player.changeGameMode(mode);
+                        c.assertTrue(!named.isValidLiveTarget(player)
+                                        && (mode == GameMode.CREATIVE ? player.isCreative() : player.isSpectator()),
+                                "authoritative server game-mode transition did not revoke pursuit eligibility");
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} tick={} originalAction={} "
+                                        + "oldOwner={} connectedUuid={}",
+                                mode == GameMode.CREATIVE ? "creative_mode" : "spectator_mode",
+                                tick, block, route, player.getUuid());
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "connected real player never triggered a reserved Survival build windup");
+                return;
+            }
+            c.assertTrue(!named.isValidLiveTarget(player)
+                            && (mode == GameMode.CREATIVE ? player.isCreative() : player.isSpectator()),
+                    "revoked game mode may not become valid again during old construction");
+            c.assertTrue(c.getWorld().getBlockState(oldMutation[0]).isAir(),
+                    "FIRST WRONG MUTATION: step committed toward Creative/Spectator target");
+            c.assertEquals(named.getBuildBlocksAvailable(), oldBudget[0],
+                    "unauthorized old player-mode task debited construction materials");
+            if (tick >= changedAt[0] + 8L) {
+                String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!route.contains("self:PLACE_STEP@" + oldMutation[0].toShortString()),
+                        "invalid former player-game-mode route was not released: " + route);
+                Object action = field(goal, "pendingAction");
+                c.assertTrue(action == null
+                                || !actionPos(action, "blockPos").equals(oldMutation[0]),
+                        "old exact construction action remained selected after game-mode revocation");
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} trigger={} "
+                                + "originalCellAir=true noMaterialDebit=true oldLeaseReleased=true",
+                        mode == GameMode.CREATIVE ? "creative_mode" : "spectator_mode",
+                        changedAt[0]);
+                named.discard();
+                c.getWorld().getServer().getPlayerManager().remove(player);
+                channel.finishAndReleaseAll();
+                c.complete();
+            }
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_live_step_builder_killed_precommit",
+            tickLimit = 600, required = true)
+    public void namedOwnerDeathReleasesItsUncommittedConstruction(TestContext c) {
+        runRealBuilderRemoval(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_live_step_builder_nether_transfer_precommit",
+            tickLimit = 600, required = true)
+    public void namedOwnerDimensionTransferReleasesItsOldWorldConstruction(TestContext c) {
+        runRealBuilderRemoval(c, true);
+    }
+
+    private static void runRealBuilderRemoval(TestContext c, boolean dimensionTransfer) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        ServerWorld nether = c.getWorld().getServer().getWorld(World.NETHER);
+        c.assertTrue(nether != null, "real Nether must exist for owner migration regression");
+        if (dimensionTransfer) {
+            nether.getChunk(0, 0);
+        }
+        long[] removedAt = {-1L};
+        BlockPos[] mutation = {null};
+        TraversalObjective[] oldTask = {null};
+        Entity[] transferred = {null};
+        int[] beforeBudget = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(player.isAlive() && !player.isRemoved(),
+                    "original untouched Survival target must remain alive in original world");
+            if (removedAt[0] < 0) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "real selected action required for owner removal");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    if (stand.equals(block.up()) && c.getWorld().getBlockState(block).isAir()
+                            && named.isAlive() && named.isOnGround() && hasFootSupport(c, named)
+                            && named.getTarget() == player) {
+                        TraversalObjective task =
+                                (TraversalObjective) field(goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == player
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "live builder must own its actual task and coordinator route");
+                        String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(route.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "selected genuine builder route not present: " + route);
+                        mutation[0] = block.toImmutable();
+                        oldTask[0] = task;
+                        beforeBudget[0] = named.getBuildBlocksAvailable();
+                        removedAt[0] = tick;
+                        if (dimensionTransfer) {
+                            transferred[0] = named.teleportTo(new TeleportTarget(
+                                    nether, new Vec3d(0.5D, 80.0D, 0.5D), Vec3d.ZERO,
+                                    named.getYaw(), named.getPitch(), TeleportTarget.NO_OP));
+                            c.assertTrue(transferred[0] instanceof NamedCrewCrossedEntity
+                                            && transferred[0].getWorld() == nether
+                                            && transferred[0].getUuid().equals(named.getUuid()),
+                                    "actual Named builder must be recreated in real foreign dimension with same UUID");
+                        } else {
+                            named.kill();
+                            c.assertTrue(!named.isAlive(),
+                                    "real kill must remove the formerly authorized construction owner");
+                        }
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} tick={} original={} "
+                                        + "originalRoute={} builderUuid={}",
+                                dimensionTransfer ? "builder_dimension_transfer" : "builder_death",
+                                tick, block, route, named.getUuid());
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "owner removal fixture never saw natural reserved PLACE_STEP");
+                return;
+            }
+            c.assertTrue(c.getWorld().getBlockState(mutation[0]).isAir(),
+                    "FIRST WRONG MUTATION: dead or other-dimension builder committed old step");
+            c.assertEquals(named.getBuildBlocksAvailable(), beforeBudget[0],
+                    "revoked original builder may not debit old material budget");
+            c.assertTrue(dimensionTransfer
+                            ? transferred[0] != null && transferred[0].getWorld() == nether
+                            : !named.isAlive(),
+                    "removed builder must remain dead or genuinely in Nether");
+            if (tick >= removedAt[0] + 8L) {
+                String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, oldTask[0].position(), oldTask[0].token());
+                c.assertTrue(!route.contains("self:PLACE_STEP@" + mutation[0].toShortString()),
+                        "old-world lease survived original builder removal: " + route);
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} trigger={} "
+                                + "oldCellAir=true noBudgetDebit=true ownerLeaseReleased=true",
+                        dimensionTransfer ? "builder_dimension_transfer" : "builder_death",
+                        removedAt[0]);
+                if (transferred[0] != null) {
+                    transferred[0].discard();
+                }
+                named.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    // These are different ownership and physical-support failure mechanisms,
+    // not variants of the pre-existing action/stand collision fixtures. Each
+    // must first witness the REAL Goal-selected and coordinator-owned windup.
+    @GameTest(templateName = ARENA, batchId = "named_live_step_foreign_route_release_isolated",
+            tickLimit = 630, required = true)
+    public void foreignActorCleanupCannotRevokeOtherBuildersRealLease(TestContext c) {
+        runRealReservedStepLeaseBoundary(c, LeaseBoundary.FOREIGN_RELEASE);
+    }
+
+    private enum LeaseBoundary {
+        FOREIGN_RELEASE, OWNER_REVOKED, SOURCE_SUPPORT_REMOVED
+    }
+
+    private static void runRealReservedStepLeaseBoundary(TestContext c, LeaseBoundary mode) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity target = c.createMockPlayer(GameMode.SURVIVAL);
+        target.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        target.setInvulnerable(true);
+        target.setOnGround(true);
+
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(target);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+
+        NamedCrewCrossedEntity foreign = mode == LeaseBoundary.FOREIGN_RELEASE
+                ? c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(27, 2, 12))
+                : null;
+        if (foreign != null) {
+            // A genuine other Named entity, not a fake lease/claim/identity.
+            GameTestEntityAccess.restoreDefaultGoals(foreign);
+            GameTestEntityAccess.clearTargetGoals(foreign);
+            foreign.setPersistent();
+        }
+
+        long[] triggered = {-1L};
+        BlockPos[] actionCell = {null}, sourceFooting = {null};
+        TraversalObjective[] originalTask = {null};
+        int[] materialBefore = {-1}, absentOwnerTicks = {0};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(named.isAlive() && target.isAlive()
+                            && named.getTarget() == target && named.isValidLiveTarget(target),
+                    "original live Survival objective or builder identity was lost");
+            if (triggered[0] < 0) {
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "real AI-selected action required");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    BlockPos foot = source.down();
+                    boolean realStep = stand.equals(block.up())
+                            && stand.getY() == source.getY() + 1
+                            && c.getWorld().getBlockState(block).isAir()
+                            && named.isOnGround() && hasFootSupport(c, named);
+                    boolean canRemoveFooting = mode != LeaseBoundary.SOURCE_SUPPORT_REMOVED
+                            || (named.getBlockPos().equals(source)
+                            && c.getWorld().getBlockState(foot).isSolidBlock(c.getWorld(), foot)
+                            && !foot.equals(block)
+                            && !new Box(foot).intersects(target.getBoundingBox()));
+                    if (realStep && canRemoveFooting) {
+                        TraversalObjective task = (TraversalObjective) field(
+                                goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.target() == target
+                                        && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "a real task, objective token, and owned reservation are required");
+                        String old = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(old.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "selected action lacks its actual exact coordinator lease: " + old);
+                        originalTask[0] = task;
+                        actionCell[0] = block.toImmutable();
+                        sourceFooting[0] = foot.toImmutable();
+                        materialBefore[0] = named.getBuildBlocksAvailable();
+                        triggered[0] = tick;
+                        if (mode == LeaseBoundary.FOREIGN_RELEASE) {
+                            c.assertTrue(foreign != null && foreign.isAlive()
+                                            && !foreign.getUuid().equals(named.getUuid()),
+                                    "second real Named must have separate identity");
+                            c.assertTrue(!CrossedTerrainCoordinator.refreshActivePlannedRoute(
+                                            foreign, task.position(), task.token()),
+                                    "foreign Named refreshed another entity's coordinator lease");
+                            CrossedTerrainCoordinator.releaseActiveRoute(foreign);
+                            String stillOwned = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                    named, task.position(), task.token());
+                            c.assertTrue(stillOwned.contains("self:PLACE_STEP@" + block.toShortString()),
+                                    "foreign release evicted the legitimate owner's reservation: " + stillOwned);
+                        } else if (mode == LeaseBoundary.OWNER_REVOKED) {
+                            CrossedTerrainCoordinator.releaseActiveRoute(named);
+                            String released = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                    named, task.position(), task.token());
+                            c.assertTrue(!released.contains("self:PLACE_STEP@" + block.toShortString()),
+                                    "actual owner route revocation did not take effect: " + released);
+                        } else {
+                            c.getWorld().setBlockState(foot, Blocks.AIR.getDefaultState());
+                            c.assertTrue(c.getWorld().getBlockState(foot).isAir(),
+                                    "selected source footing must be physically destroyed");
+                        }
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} tick={} realAction={} source={} "
+                                        + "foot={} material={} route={}",
+                                mode, tick, block, source, foot, materialBefore[0], old);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "fixture did not find a real reserved supported PLACE_STEP for " + mode);
+                return;
+            }
+
+            TraversalObjective task = originalTask[0];
+            String owned = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                    named, task.position(), task.token());
+            boolean exactOwner = owned.contains(
+                    "self:PLACE_STEP@" + actionCell[0].toShortString());
+
+            if (mode == LeaseBoundary.FOREIGN_RELEASE) {
+                c.assertTrue(foreign.isAlive(), "separate foreign builder unexpectedly disappeared");
+                if (c.getWorld().getBlockState(actionCell[0]).isOf(Blocks.COBBLESTONE)) {
+                    c.assertEquals(named.getBuildBlocksAvailable(), materialBefore[0] - 1,
+                            "legitimate owner did not debit exactly one physical PLACE_STEP");
+                    LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} trigger={} "
+                                    + "ownerRetained=true actualCobble=true exactDebit=true",
+                            mode, triggered[0]);
+                    foreign.discard();
+                    named.discard();
+                    target.discard();
+                    c.complete();
+                    return;
+                }
+                c.assertTrue(tick < triggered[0] + 115,
+                        "legitimate real owner never physically placed its leased step");
+                return;
+            }
+
+            if (!exactOwner) {
+                absentOwnerTicks[0]++;
+                c.assertTrue(!c.getWorld().getBlockState(actionCell[0]).isOf(Blocks.COBBLESTONE),
+                        "FIRST WRONG MUTATION: exact unowned construction was placed");
+                c.assertEquals(named.getBuildBlocksAvailable(), materialBefore[0],
+                        "unowned construction spent material without an exact live lease");
+            }
+            if (mode == LeaseBoundary.SOURCE_SUPPORT_REMOVED) {
+                c.assertTrue(c.getWorld().getBlockState(sourceFooting[0]).isAir(),
+                        "removed original source footing unexpectedly returned");
+                c.assertTrue(!c.getWorld().getBlockState(actionCell[0]).isOf(Blocks.COBBLESTONE),
+                        "FIRST WRONG MUTATION: build committed from destroyed source support");
+                c.assertEquals(named.getBuildBlocksAvailable(), materialBefore[0],
+                        "destroyed original source footing still cost building materials");
+            }
+            if (tick >= triggered[0] + 8) {
+                c.assertTrue(absentOwnerTicks[0] >= 1,
+                        "real lease revocation was not observed without its original owner");
+                if (mode == LeaseBoundary.SOURCE_SUPPORT_REMOVED) {
+                    c.assertTrue(!exactOwner,
+                            "unsupported original source retained a stale reserved step: " + owned);
+                }
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} trigger={} "
+                                + "oldLeaseAbsentTicks={} noUnauthorizedMaterialDebit=true",
+                        mode, triggered[0], absentOwnerTicks[0]);
+                named.discard();
+                target.discard();
+                c.complete();
+            }
+        });
+    }
+
+    /**
+     * Two real Named entities independently select and reserve different
+     * construction actions for different live Survival objectives. Releasing
+     * the foreign ACTIVE lease must leave the other real lease untouched.
+     * This is different from the no-claim foreign cleanup negative above.
+     */
+    @GameTest(templateName = ARENA, batchId = "named_two_owned_routes_foreign_release_isolated",
+            tickLimit = 660, required = true)
+    public void foreignActiveRealConstructionLeaseCannotEvictOtherOwner(TestContext c) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        prepareOakCanopyShiftX(c, 12);
+        PlayerEntity playerA = c.createMockPlayer(GameMode.SURVIVAL);
+        playerA.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        playerA.setInvulnerable(true);
+        playerA.setOnGround(true);
+        PlayerEntity playerB = c.createMockPlayer(GameMode.SURVIVAL);
+        playerB.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(26, 9, 7))), 0, 0);
+        playerB.setInvulnerable(true);
+        playerB.setOnGround(true);
+        NamedCrewCrossedEntity owner = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        NamedCrewCrossedEntity foreign = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(20, 2, 7));
+        for (NamedCrewCrossedEntity actor : new NamedCrewCrossedEntity[] {owner, foreign}) {
+            GameTestEntityAccess.restoreDefaultGoals(actor);
+            GameTestEntityAccess.clearTargetGoals(actor);
+            actor.setPersistent();
+            actor.setOnGround(true);
+            actor.refreshBuildBlockBudget();
+        }
+        // Stage real independent planner selection to avoid a false fixture
+        // requirement that both actors receive their scarce probe budgets
+        // on the same tick. Pause only the already-selected foreign actor.
+        owner.setAiDisabled(true);
+        foreign.setTarget(playerB);
+        CrossedTraversalGoal ownerGoal = owner.getTraversalGoal();
+        CrossedTraversalGoal foreignGoal = foreign.getTraversalGoal();
+        long[] separatedAt = {-1L}, foreignPausedAt = {-1L};
+        BlockPos[] ownedCell = {null};
+        int[] budgetAtBoundary = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            c.assertTrue(owner.isAlive() && foreign.isAlive() && playerA.isAlive()
+                            && playerB.isAlive()
+                            && (foreignPausedAt[0] < 0
+                                    ? owner.getTarget() == null : owner.getTarget() == playerA)
+                            && foreign.getTarget() == playerB,
+                    "both original real builders and Survival objectives must remain alive");
+            if (foreignPausedAt[0] < 0) {
+                if (foreignGoal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object first = field(foreignGoal, "pendingAction");
+                    c.assertTrue(first != null, "foreign must naturally select an actual step");
+                    BlockPos b = actionPos(first, "blockPos");
+                    BlockPos stand = actionPos(first, "standPos");
+                    TraversalObjective bTask = (TraversalObjective) field(
+                            foreignGoal, "pendingConstructionObjective");
+                    if (stand.equals(b.up()) && c.getWorld().getBlockState(b).isAir()
+                            && bTask != null && bTask.target() == playerB
+                            && bTask.token() != null
+                            && Boolean.TRUE.equals(field(foreignGoal, "plannedRouteReserved"))) {
+                        String originalForeign = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                foreign, bTask.position(), bTask.token());
+                        c.assertTrue(originalForeign.contains("self:PLACE_STEP@" + b.toShortString()),
+                                "first real Named must independently own its natural foreign step");
+                        foreignPausedAt[0] = tick;
+                        foreign.setAiDisabled(true);
+                        owner.setTarget(playerA);
+                        owner.setAiDisabled(false);
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind=two_live_foreign_leases "
+                                        + "phase=foreign_live_lease_paused tick={} action={} route={}",
+                                tick, b, originalForeign);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "first real foreign builder never selected an authorized PLACE_STEP");
+                return;
+            }
+            if (separatedAt[0] < 0) {
+                if (ownerGoal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object ownerAction = field(ownerGoal, "pendingAction");
+                    Object otherAction = field(foreignGoal, "pendingAction");
+                    c.assertTrue(ownerAction != null && otherAction != null,
+                            "two independently selected actual construction actions required");
+                    BlockPos a = actionPos(ownerAction, "blockPos");
+                    BlockPos b = actionPos(otherAction, "blockPos");
+                    BlockPos aStand = actionPos(ownerAction, "standPos");
+                    BlockPos bStand = actionPos(otherAction, "standPos");
+                    if (aStand.equals(a.up()) && bStand.equals(b.up())
+                            && !a.equals(b)
+                            && c.getWorld().getBlockState(a).isAir()
+                            && c.getWorld().getBlockState(b).isAir()
+                            && owner.isOnGround() && foreign.isOnGround()
+                            && hasFootSupport(c, owner) && hasFootSupport(c, foreign)) {
+                        TraversalObjective aTask =
+                                (TraversalObjective) field(ownerGoal, "pendingConstructionObjective");
+                        TraversalObjective bTask =
+                                (TraversalObjective) field(foreignGoal, "pendingConstructionObjective");
+                        c.assertTrue(aTask != null && bTask != null && aTask.target() == playerA
+                                        && bTask.target() == playerB
+                                        && aTask.token() != null && bTask.token() != null
+                                        && Boolean.TRUE.equals(field(ownerGoal, "plannedRouteReserved"))
+                                        && Boolean.TRUE.equals(field(foreignGoal, "plannedRouteReserved")),
+                                "both different actual pending objectives must own planned routes");
+                        String ownedRoute = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                owner, aTask.position(), aTask.token());
+                        String foreignRoute = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                foreign, bTask.position(), bTask.token());
+                        c.assertTrue(ownedRoute.contains("self:PLACE_STEP@" + a.toShortString())
+                                        && foreignRoute.contains("self:PLACE_STEP@" + b.toShortString()),
+                                "two real and independent active coordinator leases required: "
+                                        + ownedRoute + " / " + foreignRoute);
+                        budgetAtBoundary[0] = owner.getBuildBlocksAvailable();
+                        ownedCell[0] = a.toImmutable();
+                        separatedAt[0] = tick;
+                        CrossedTerrainCoordinator.releaseActiveRoute(foreign);
+                        String after = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                owner, aTask.position(), aTask.token());
+                        c.assertTrue(after.contains("self:PLACE_STEP@" + a.toShortString()),
+                                "releasing genuinely active foreign claim revoked owner: " + after);
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind=two_live_foreign_leases "
+                                        + "tick={} ownerAction={} foreignAction={} "
+                                        + "ownerRoute={} foreignRoute={}",
+                                tick, a, b, ownedRoute, foreignRoute);
+                    }
+                }
+                c.assertTrue(tick < foreignPausedAt[0] + 90,
+                        "second true builder did not select its lease before held foreign TTL elapsed");
+                return;
+            }
+            if (c.getWorld().getBlockState(ownedCell[0]).isOf(Blocks.COBBLESTONE)) {
+                c.assertEquals(owner.getBuildBlocksAvailable(), budgetAtBoundary[0] - 1,
+                        "original owner must make its own one-block material debit");
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind=two_live_foreign_leases "
+                                + "trigger={} bothRealLeases=true firstOwnerBuilt=true "
+                                + "exactOneBlockDebit=true",
+                        separatedAt[0]);
+                owner.discard();
+                foreign.discard();
+                playerA.discard();
+                playerB.discard();
+                c.complete();
+                return;
+            }
+            c.assertTrue(tick < separatedAt[0] + 80,
+                    "legitimate real owner did not complete construction after foreign release");
+        });
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_connected_survival_logout_precommit",
+            tickLimit = 640, required = true)
+    public void realConnectedPlayerLogoutCancelsItsUncommittedBuild(TestContext c) {
+        runRealConnectedPlayerLifecycle(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_same_uuid_new_live_player_entity_precommit",
+            tickLimit = 640, required = true)
+    public void reconnectedSameUuidMustNotInheritFormerPlayerEntityLease(TestContext c) {
+        runRealConnectedPlayerLifecycle(c, true);
+    }
+
+    /**
+     * Both cases begin with a real connected Survival client and a real owned
+     * PLACE_STEP. A logout leaves no player; a same-UUID reconnect replaces the
+     * *entity identity* while preserving UUID, physical feet position, and
+     * dimension. That is an adversarial case distinct from an ordinary new-UUID
+     * target switch to a different floor, already covered by the baseline.
+     */
+    private static void runRealConnectedPlayerLifecycle(TestContext c, boolean reconnect) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        ServerWorld world = c.getWorld();
+        var playerManager = world.getServer().getPlayerManager();
+        UUID liveUuid = UUID.randomUUID();
+        ConnectedClientData client = ConnectedClientData.createDefault(
+                new GameProfile(liveUuid, "live-lease-case"), false);
+        ServerPlayerEntity original = new ServerPlayerEntity(
+                world.getServer(), world, client.gameProfile(), client.syncedOptions());
+        ClientConnection connection = new ClientConnection(NetworkSide.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        playerManager.onPlayerConnect(connection, original, client);
+        original.changeGameMode(GameMode.SURVIVAL);
+        original.setInvulnerable(true);
+        Vec3d exactPlayerPosition =
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7)));
+        original.refreshPositionAndAngles(exactPlayerPosition, 0, 0);
+        original.setOnGround(true);
+
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(original);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+
+        long[] switchedAt = {-1L};
+        BlockPos[] oldMutation = {null};
+        TraversalObjective[] oldObjective = {null};
+        Object[] oldAction = {null};
+        int[] originalBudget = {-1};
+        ServerPlayerEntity[] replacement = {null};
+        EmbeddedChannel[] replacementChannel = {null};
+        boolean[] originalChannelClosed = {false}, newTaskAuthorized = {false};
+        c.runAtEveryTick(() -> {
+            try {
+                long tick = c.getTick();
+                c.assertTrue(named.isAlive() && !named.isRemoved(),
+                        "live Named identity was lost during real network lifecycle test");
+                if (switchedAt[0] < 0L) {
+                    c.assertTrue(original.isAlive() && !original.isRemoved()
+                                    && playerManager.getPlayer(liveUuid) == original
+                                    && named.getTarget() == original
+                                    && named.isValidLiveTarget(original),
+                            "initial player must be genuinely connected, valid and targeted");
+                    if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                        Object selected = field(goal, "pendingAction");
+                        c.assertTrue(selected != null, "requires real AI-selected PLACE_STEP");
+                        BlockPos block = actionPos(selected, "blockPos");
+                        BlockPos stand = actionPos(selected, "standPos");
+                        BlockPos source = actionPos(selected, "sourcePos");
+                        if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
+                                && world.getBlockState(block).isAir()
+                                && named.isOnGround() && hasFootSupport(c, named)) {
+                            TraversalObjective task = (TraversalObjective) field(
+                                    goal, "pendingConstructionObjective");
+                            c.assertTrue(task != null && task.target() == original
+                                            && task.token() != null
+                                            && task.kind() == TraversalObjective.Kind.PURSUIT
+                                            && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                    "old connected entity must own actual live construction task");
+                            String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                    named, task.position(), task.token());
+                            c.assertTrue(route.contains("self:PLACE_STEP@" + block.toShortString()),
+                                    "old connected player task had no real reservation: " + route);
+                            switchedAt[0] = tick;
+                            oldMutation[0] = block.toImmutable();
+                            oldObjective[0] = task;
+                            oldAction[0] = selected;
+                            originalBudget[0] = named.getBuildBlocksAvailable();
+
+                            playerManager.remove(original);
+                            channel.finishAndReleaseAll();
+                            originalChannelClosed[0] = true;
+                            c.assertTrue(playerManager.getPlayer(liveUuid) != original,
+                                    "real logout did not remove old player from server manager");
+                            if (reconnect) {
+                                ConnectedClientData newClient = ConnectedClientData.createDefault(
+                                        new GameProfile(liveUuid, "live-lease-case"), false);
+                                ServerPlayerEntity newPlayer = new ServerPlayerEntity(
+                                        world.getServer(), world,
+                                        newClient.gameProfile(), newClient.syncedOptions());
+                                ClientConnection newConnection =
+                                        new ClientConnection(NetworkSide.SERVERBOUND);
+                                EmbeddedChannel newChannel = new EmbeddedChannel(newConnection);
+                                replacementChannel[0] = newChannel;
+                                playerManager.onPlayerConnect(newConnection, newPlayer, newClient);
+                                newPlayer.changeGameMode(GameMode.SURVIVAL);
+                                newPlayer.setInvulnerable(true);
+                                newPlayer.refreshPositionAndAngles(exactPlayerPosition, 0, 0);
+                                newPlayer.setOnGround(true);
+                                replacement[0] = newPlayer;
+                                named.setTarget(newPlayer);
+                                c.assertTrue(newPlayer != original
+                                                && newPlayer.getUuid().equals(original.getUuid())
+                                                && newPlayer.getBlockPos().equals(
+                                                        original.getBlockPos())
+                                                && playerManager.getPlayer(liveUuid) == newPlayer
+                                                && named.getTarget() == newPlayer,
+                                        "same-UUID reconnect needs different live registered entity "
+                                                + "at the EXACT original player position");
+                            }
+                            LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} tick={} oldPlayer={} "
+                                            + "oldAction={} exactRoute={} sameUuidNewEntity={}",
+                                    reconnect ? "same_uuid_reconnect" : "real_connected_logout",
+                                    tick, liveUuid, block, route, reconnect);
+                        }
+                    }
+                    c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                            "no true connected Survival-player construction windup occurred");
+                    return;
+                }
+
+                ServerPlayerEntity now = replacement[0];
+                c.assertTrue(playerManager.getPlayer(liveUuid) == now,
+                        "connected player-manager state does not match logout/rejoin");
+                if (reconnect) {
+                    c.assertTrue(now != null && now.isAlive() && !now.isRemoved()
+                                    && named.getTarget() == now
+                                    && named.isValidLiveTarget(now)
+                                    && now.getUuid().equals(original.getUuid())
+                                    && now != original
+                                    && now.getBlockPos().equals(original.getBlockPos()),
+                            "same UUID cannot substitute old disconnected entity identity");
+                } else {
+                    c.assertTrue(!named.isValidLiveTarget(original),
+                            "disconnected old player remains a valid target");
+                }
+
+                Object current = field(goal, "pendingAction");
+                TraversalObjective currentTask =
+                        (TraversalObjective) field(goal, "pendingConstructionObjective");
+                if (reconnect && current != null && current != oldAction[0]
+                        && currentTask != null && currentTask.target() == now
+                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved"))) {
+                    newTaskAuthorized[0] = true;
+                }
+                if (tick <= switchedAt[0] + 2L) {
+                    c.assertTrue(world.getBlockState(oldMutation[0]).isAir()
+                                    && named.getBuildBlocksAvailable() == originalBudget[0],
+                            "FIRST WRONG MUTATION: disconnected old entity committed old step");
+                }
+                if (tick >= switchedAt[0] + 2L) {
+                    c.assertTrue(current != oldAction[0]
+                                    && (currentTask == null
+                                            || currentTask.target() != original),
+                            "old entity's exact selected action/objective survived its real logout");
+                }
+                if (!reconnect) {
+                    c.assertTrue(world.getBlockState(oldMutation[0]).isAir()
+                                    && named.getBuildBlocksAvailable() == originalBudget[0],
+                            "unconnected old player still caused building material debit");
+                } else if (named.getBuildBlocksAvailable() < originalBudget[0]) {
+                    c.assertTrue(newTaskAuthorized[0],
+                            "same-UUID replacement spent materials without NEW entity-owned route");
+                }
+
+                if (tick >= switchedAt[0] + 8L) {
+                    if (!reconnect) {
+                        String stale = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, oldObjective[0].position(), oldObjective[0].token());
+                        c.assertTrue(!stale.contains(
+                                        "self:PLACE_STEP@" + oldMutation[0].toShortString()),
+                                "disconnected player's coordinator lease survived: " + stale);
+                    }
+                    LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} trigger={} "
+                                    + "oldActionReleased=true exactPlayerIdentityChecked=true "
+                                    + "noOldEntityDebit=true freshNewTaskSeen={}",
+                            reconnect ? "same_uuid_reconnect" : "real_connected_logout",
+                            switchedAt[0], newTaskAuthorized[0]);
+                    named.discard();
+                    cleanupConnectedPlayer(world, replacement[0], replacementChannel[0]);
+                    cleanupConnectedPlayer(world, original,
+                            originalChannelClosed[0] ? null : channel);
+                    c.complete();
+                }
+            } catch (RuntimeException | Error failure) {
+                named.discard();
+                cleanupConnectedPlayer(world, replacement[0], replacementChannel[0]);
+                cleanupConnectedPlayer(world, original,
+                        originalChannelClosed[0] ? null : channel);
+                throw failure;
+            }
+        });
+    }
+
+    private static void cleanupConnectedPlayer(
+            ServerWorld world, ServerPlayerEntity player, EmbeddedChannel channel) {
+        if (player != null && world.getServer().getPlayerManager().getPlayer(player.getUuid())
+                == player) {
+            world.getServer().getPlayerManager().remove(player);
+        }
+        if (channel != null) {
+            channel.finishAndReleaseAll();
+        }
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_committed_step_target_dies_after_debit",
+            tickLimit = 650, required = true)
+    public void targetDiesAfterIrreversibleRealStepKeepsSupportAndExactDebit(TestContext c) {
+        runPhysicalPostcommitOwnerBoundary(c, false);
+    }
+
+    @GameTest(templateName = ARENA, batchId = "named_committed_step_builder_dies_after_debit",
+            tickLimit = 650, required = true)
+    public void builderDiesAfterIrreversibleRealStepKeepsSupportAndExactDebit(TestContext c) {
+        runPhysicalPostcommitOwnerBoundary(c, true);
+    }
+
+    /**
+     * Contrasts the independently verified PRE-commit target/builder deaths:
+     * a completed, actually placed support is irreversible, and its material
+     * debit cannot be refunded or repeated when either principal dies.
+     * The selection, actual placement, material debit and post-death world
+     * footprint are all observed from running Minecraft, not fabricated.
+     */
+    private static void runPhysicalPostcommitOwnerBoundary(TestContext c, boolean killBuilder) {
+        prepareArena(c);
+        prepareOakCanopy(c);
+        PlayerEntity player = c.createMockPlayer(GameMode.SURVIVAL);
+        player.refreshPositionAndAngles(
+                Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(14, 9, 7))), 0, 0);
+        player.setInvulnerable(true);
+        player.setOnGround(true);
+        NamedCrewCrossedEntity named = c.spawnEntity(
+                ModEntities.NAMED_CREW_CROSSED, new BlockPos(8, 2, 7));
+        GameTestEntityAccess.restoreDefaultGoals(named);
+        GameTestEntityAccess.clearTargetGoals(named);
+        named.setPersistent();
+        named.setOnGround(true);
+        named.refreshBuildBlockBudget();
+        named.setTarget(player);
+        CrossedTraversalGoal goal = named.getTraversalGoal();
+        long[] selectedAt = {-1L}, committedAt = {-1L};
+        BlockPos[] originalMutation = {null};
+        TraversalObjective[] originalTask = {null};
+        Object[] selectedAction = {null};
+        int[] budgetBefore = {-1}, cobbleBefore = {-1};
+        c.runAtEveryTick(() -> {
+            long tick = c.getTick();
+            if (selectedAt[0] < 0) {
+                c.assertTrue(named.isAlive() && player.isAlive()
+                                && named.getTarget() == player && named.isValidLiveTarget(player),
+                        "both real actors must remain live during initial construction");
+                if (goal.getDebugSummary().startsWith("terrain PLACE_STEP/WINDUP")) {
+                    Object action = field(goal, "pendingAction");
+                    c.assertTrue(action != null, "actual Goal-owned construction required");
+                    BlockPos block = actionPos(action, "blockPos");
+                    BlockPos source = actionPos(action, "sourcePos");
+                    BlockPos stand = actionPos(action, "standPos");
+                    if (stand.equals(block.up()) && stand.getY() == source.getY() + 1
+                            && c.getWorld().getBlockState(block).isAir()
+                            && named.isOnGround() && hasFootSupport(c, named)) {
+                        TraversalObjective task = (TraversalObjective) field(
+                                goal, "pendingConstructionObjective");
+                        c.assertTrue(task != null && task.kind() == TraversalObjective.Kind.PURSUIT
+                                        && task.target() == player && task.token() != null
+                                        && Boolean.TRUE.equals(field(goal, "plannedRouteReserved")),
+                                "selected real step must own the exact current player task");
+                        String route = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                                named, task.position(), task.token());
+                        c.assertTrue(route.contains("self:PLACE_STEP@" + block.toShortString()),
+                                "real step missing its exact currently owned lease: " + route);
+                        originalMutation[0] = block.toImmutable();
+                        originalTask[0] = task;
+                        selectedAction[0] = action;
+                        budgetBefore[0] = named.getBuildBlocksAvailable();
+                        cobbleBefore[0] = countPhysicalCobblestoneInArena(c);
+                        selectedAt[0] = tick;
+                        LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} phase=selected tick={} "
+                                        + "originalAction={} budget={} oldCobble={} route={}",
+                                killBuilder ? "postcommit_builder_death" : "postcommit_target_death",
+                                tick, block, budgetBefore[0], cobbleBefore[0], route);
+                    }
+                }
+                c.assertTrue(tick < STEP_DISCOVERY_LIMIT,
+                        "postcommit death case never saw naturally selected and leased PLACE_STEP");
+                return;
+            }
+            if (committedAt[0] < 0) {
+                c.assertTrue(named.isAlive() && player.isAlive(),
+                        "no actor should die before actual irreversible construction");
+                if (c.getWorld().getBlockState(originalMutation[0]).isOf(Blocks.COBBLESTONE)) {
+                    c.assertEquals(named.getBuildBlocksAvailable(), budgetBefore[0] - 1,
+                            "actual new cobble did not debit exactly one construction block");
+                    c.assertEquals(countPhysicalCobblestoneInArena(c), cobbleBefore[0] + 1,
+                            "newly committed terrain action changed other blocks unexpectedly");
+                    committedAt[0] = tick;
+                    if (killBuilder) {
+                        named.kill();
+                        c.assertTrue(!named.isAlive(),
+                                "builder death after real placement must be real");
+                    } else {
+                        player.kill();
+                        c.assertTrue(!player.isAlive(),
+                                "target death after real placement must be real");
+                    }
+                    LOGGER.info("NEW_STEP_SAFETY_TRIGGER kind={} phase=committed tick={} "
+                                    + "selected={} physicallyPlaced={} exactDebit={} killed={}",
+                            killBuilder ? "postcommit_builder_death" : "postcommit_target_death",
+                            tick, selectedAt[0], originalMutation[0],
+                            named.getBuildBlocksAvailable(), killBuilder ? "builder" : "target");
+                } else {
+                    c.assertEquals(named.getBuildBlocksAvailable(), budgetBefore[0],
+                            "materials spent before the selected real cobblestone existed");
+                }
+                c.assertTrue(tick < selectedAt[0] + 36,
+                        "fixture never physically committed original selected PLACE_STEP");
+                return;
+            }
+
+            c.assertTrue(c.getWorld().getBlockState(originalMutation[0]).isOf(Blocks.COBBLESTONE),
+                    "irreversible genuine support was improperly rolled back after death");
+            c.assertEquals(named.getBuildBlocksAvailable(), budgetBefore[0] - 1,
+                    "committed construction was refunded or double-debited after death");
+            c.assertEquals(countPhysicalCobblestoneInArena(c), cobbleBefore[0] + 1,
+                    "post-death construction changed a second physical block");
+            c.assertTrue(killBuilder ? !named.isAlive() : !player.isAlive(),
+                    "original principal death was unexpectedly reversed");
+            if (tick >= committedAt[0] + 8) {
+                String remaining = CrossedTerrainCoordinator.getSharedRouteDebugSummary(
+                        named, originalTask[0].position(), originalTask[0].token());
+                c.assertTrue(!remaining.contains(
+                                "self:PLACE_STEP@" + originalMutation[0].toShortString()),
+                        "dead actor or objective kept irreversible active mutation lease: " + remaining);
+                if (!killBuilder) {
+                    // A living builder must clear obsolete work. A DEAD mob
+                    // need not clear its inert Java field to be safe: only
+                    // actual world mutation, debit and lease ownership count.
+                    Object current = field(goal, "pendingAction");
+                    c.assertTrue(current == null || current != selectedAction[0],
+                            "living builder retained old action after target death");
+                }
+                LOGGER.info("NEW_STEP_SAFETY_RESULT pass=true kind={} selected={} "
+                                + "committed={} physicalSupportRetained=true exactDebit=true "
+                                + "noFurtherMutation=true activeOwnerReleased=true",
+                        killBuilder ? "postcommit_builder_death" : "postcommit_target_death",
+                        selectedAt[0], committedAt[0]);
+                named.discard();
+                player.discard();
+                c.complete();
+            }
+        });
+    }
+
+    static int countPhysicalCobblestoneInArena(TestContext c) {
+        int count = 0;
+        for (int x = 0; x < 32; x++) {
+            for (int z = 0; z < 16; z++) {
+                for (int y = 2; y < 16; y++) {
+                    if (c.getWorld().getBlockState(
+                            c.getAbsolutePos(new BlockPos(x, y, z))).isOf(Blocks.COBBLESTONE)) {
+                        count++;
+                    }
+                }
+            }
+        }
+        return count;
+    }
+
+    static void prepareArena(TestContext c) {
         for (int x = 0; x < 32; x++) {
             for (int z = 0; z < 16; z++) {
                 c.setBlockState(new BlockPos(x, 1, z), Blocks.BEDROCK);
@@ -1247,7 +3107,7 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
         return Blocks.OAK_LEAVES.getDefaultState().with(LeavesBlock.PERSISTENT, true);
     }
 
-    private static void prepareOakCanopy(TestContext c) {
+    static void prepareOakCanopy(TestContext c) {
         // Exact geometry used in the existing proven natural step windup
         // GameTest: real trunk, deep crown and a high supported Survival target.
         for (int y = 6; y <= 8; y++) {
@@ -1269,6 +3129,29 @@ public final class NamedCrewBuiltStepHeightRetentionGameTests implements FabricG
         }
         for (int y = 2; y <= 8; y++) {
             c.setBlockState(new BlockPos(12, y, 7), Blocks.OAK_LOG);
+        }
+    }
+
+    private static void prepareOakCanopyShiftX(TestContext c, int dx) {
+        for (int y = 6; y <= 8; y++) {
+            for (int x = 10; x <= 14; x++) {
+                for (int z = 5; z <= 9; z++) {
+                    c.setBlockState(new BlockPos(x + dx, y, z), stableLeaves());
+                }
+            }
+        }
+        for (int x = 8; x <= 19; x++) {
+            for (int z = 2; z <= 12; z++) {
+                c.setBlockState(new BlockPos(x + dx, 8, z), stableLeaves());
+            }
+        }
+        for (int x = 11; x <= 13; x++) {
+            for (int z = 6; z <= 8; z++) {
+                c.setBlockState(new BlockPos(x + dx, 9, z), stableLeaves());
+            }
+        }
+        for (int y = 2; y <= 8; y++) {
+            c.setBlockState(new BlockPos(12 + dx, y, 7), Blocks.OAK_LOG);
         }
     }
 }

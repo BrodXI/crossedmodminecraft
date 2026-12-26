@@ -12,8 +12,6 @@ import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.gametest.GameTestObjectiveNbtFixtures;
 import com.branrod.crossednomad.gametest.VillageWarningEvidenceIsolation;
 import com.branrod.crossednomad.mixin.EntityNavigationAccessor;
-import com.branrod.crossednomad.pressure.ActivitySign;
-import com.branrod.crossednomad.pressure.ActivitySignManager;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
@@ -462,8 +460,8 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 						firstFixture.close(c); secondFixture.close(c); hunter.discard(); c.complete();
 					}
 
-					@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_assigned_trace_los", tickLimit = 40)
-					public void assignedPlayerTraceSampleReusesFreshAdmissionLos(TestContext c) {
+					@GameTest(templateName = EMPTY_STRUCTURE, batchId = "phase5_assigned_cadence_los", tickLimit = 40)
+					public void assignedPlayerCadenceTickUsesOneFreshAdmissionLos(TestContext c) {
 						arena(c);
 						AssignedLosCountingHunter hunter = new AssignedLosCountingHunter(c.getWorld());
 						Vec3d spawn = Vec3d.ofBottomCenter(c.getAbsolutePos(new BlockPos(2, 2, 3)));
@@ -479,27 +477,15 @@ public final class Phase5TargetingGameTests implements FabricGameTest {
 								hunter.setHuntingPartyInvestigationTarget(player.getBlockPos(), 300L);
 								hunter.assignHuntingPartyPlayerTarget(player);
 									c.assertTrue(hunter.getTarget() == player,
-											"fixture must establish a visible assigned V2 player before the trace cadence");
-									BlockPos tracePos = player.getBlockPos();
-									c.assertTrue(ActivitySignManager.getNearbySigns(c.getWorld(), tracePos, 0, 512).stream()
-											.noneMatch(sign -> sign.getType() == ActivitySign.Type.TRACE
-													&& tracePos.equals(sign.getPos())),
-											"fixture must begin without an exact TRACE sign at the sampled player position");
-
-										// A direct entity tick does not advance age here; pin the real Hunter
-										// TRACE cadence explicitly so the subclass branch executes deterministically.
+											"fixture must establish a visible assigned V2 player before the cadence tick");
 									hunter.age = 40;
 									hunter.resetAssignedLosChecks();
 									hunter.tick();
 
 										c.assertEquals(hunter.rawAssignedLosChecks, 1,
-												"assigned-player tracking and TRACE sampling must share one fresh raw LOS admission");
-									c.assertTrue(ActivitySignManager.getNearbySigns(c.getWorld(), tracePos, 0, 512).stream()
-											.anyMatch(sign -> sign.getType() == ActivitySign.Type.TRACE
-													&& tracePos.equals(sign.getPos())),
-											"real Hunter TRACE cadence must record its production TRACE side effect");
+												"one tick of assigned-player tracking must cost exactly one fresh raw LOS admission");
 									c.assertTrue(hunter.getTarget() == player,
-										"TRACE reuse must preserve the admitted assigned target");
+										"a cadence tick must preserve the admitted assigned target");
 							}, fixture);
 							fixture.close(c); hunter.discard(); c.complete();
 						} finally {

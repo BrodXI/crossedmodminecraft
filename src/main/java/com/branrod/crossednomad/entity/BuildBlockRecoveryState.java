@@ -11,6 +11,17 @@ final class BuildBlockRecoveryState {
 	private BuildBlockRecoveryState() {
 	}
 
+	/**
+	 * An exhausted builder must wait a full interval after its last successful
+	 * placement. A delayed use of a recovered block must not compress the next
+	 * placement interval. Nonempty budgets keep their normal refill schedule.
+	 */
+	static long afterCommittedPlacement(int remaining, long scheduled, long now, int recoveryTicks) {
+		return remaining == 0
+				? Math.max(scheduled, TerrainBreakChainState.boundedFuture(now, Math.max(1, recoveryTicks)))
+				: scheduled;
+	}
+
 	static State update(
 			State previous,
 			long now,

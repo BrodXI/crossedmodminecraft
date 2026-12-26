@@ -3,7 +3,7 @@ package com.branrod.crossednomad.entity;
 import java.util.UUID;
 
 /** Stable, human-readable names derived from the crew's already-persisted identity. */
-final class NamedCrewNames {
+public final class NamedCrewNames {
 	private static final String[] FIRST = {
 			"Ash", "Black", "Broken", "Cold", "Crimson", "Dead", "Grim", "Hollow",
 			"Iron", "Last", "Night", "Rusted", "Silent", "Thorn", "Wicked", "Wolf"
@@ -18,10 +18,18 @@ final class NamedCrewNames {
 			"Bishop", "Reed", "Frost", "Nox", "Flint", "Havoc", "Raze", "Kade"
 	};
 
+	/** The Brute is one character, whichever crew he leads, so his plate leaves the crew out. */
+	static final String BRUTE = "Horsecock";
+
 	private NamedCrewNames() {
 	}
 
-	static String crew(UUID crewId) {
+	/** The part of the name a crew signs with, such as "crows". */
+	public static String family(UUID crewId) {
+		return LAST[Math.floorMod(crewId.getLeastSignificantBits(), LAST.length)].toLowerCase(java.util.Locale.ROOT);
+	}
+
+	public static String crew(UUID crewId) {
 		if (crewId == null) {
 			return "";
 		}

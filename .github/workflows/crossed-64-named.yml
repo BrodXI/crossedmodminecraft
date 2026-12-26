@@ -11,21 +11,52 @@ on:
         options:
           - cliff
           - terrace
+          - terrace64
+          - terrace64-bounded
+          - water64
+          - water64-open-bank-v2
+          - w11
+          - w11-pair
+          - flat64-pair
+          - water64-pair
+          - water64-open-bank-v2-pair
+          - terrace64-bounded-pair
+          - natural-mountain
+          - natural-dark
+          - natural-birch
+          - natural-steep
       candidate:
         description: 'Optional exact archived experiment source name (blank = dev branch).'
         required: false
         default: ''
         type: string
+      control_sha:
+        description: 'Exact 40-character control commit for a paired scenario'
+        required: false
+        type: string
+      candidate_sha:
+        description: 'Exact 40-character candidate commit for a paired scenario'
+        required: false
+        type: string
+      pair_order:
+        description: 'Same-host paired arm order'
+        required: false
+        default: AB
+        type: choice
+        options:
+          - AB
+          - BA
 
 permissions:
   contents: read
 
 concurrency:
-  group: crossed-64-named-${{ github.ref }}
+  group: crossed-64-named-${{ github.ref }}-${{ inputs.scenario }}
   cancel-in-progress: false
 
 jobs:
   source-locked-64-named:
+    if: ${{ !endsWith(inputs.scenario, '-pair') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -42,11 +73,50 @@ jobs:
         run: python3 tools/restore_experimental_source.py "$CROSSED64_CANDIDATE" --ci
       - name: Read-only immutable fixture lock preflight
         run: |
-          python3 tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}" --verify-only
-      - name: Isolated headless Minecraft with real 64 Named and moving Survival runner
+          if [ "${{ inputs.scenario }}" = w11 ]; then
+            python3 tools/cloud64/run_w11.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [ "${{ inputs.scenario }}" = terrace64 ]; then
+            python3 tools/cloud64/run_terrace64.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [ "${{ inputs.scenario }}" = terrace64-bounded ]; then
+            python3 tools/cloud64/run_terrace64_bounded.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [ "${{ inputs.scenario }}" = water64 ]; then
+            python3 tools/cloud64/run_water64.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [ "${{ inputs.scenario }}" = water64-open-bank-v2 ]; then
+            python3 tools/cloud64/run_water64_open_bank_v2.py --verify-only
+            python3 -m unittest discover -s tools/cloud64 -p 'test_*.py'
+          elif [ "${{ inputs.scenario }}" = natural-steep ]; then
+            python3 -m pip install nbtlib==2.0.4
+            python3 tools/cloud64/run_steep.py --verify-only
+          elif [[ "${{ inputs.scenario }}" == natural-* ]]; then
+            python3 -m pip install nbtlib==2.0.4
+            python3 tools/cloud64/run_natural.py --scenario "${{ inputs.scenario }}" --verify-only
+          else
+            python3 tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}" --verify-only
+          fi
+      - name: Isolated headless Minecraft with moving Survival runner (64 Named or natural V4 single Named)
         run: |
           chmod +x gradlew
-          python3 -u tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}"
+          if [ "${{ inputs.scenario }}" = w11 ]; then
+            python3 -u tools/cloud64/run_w11.py
+          elif [ "${{ inputs.scenario }}" = terrace64 ]; then
+            python3 -u tools/cloud64/run_terrace64.py
+          elif [ "${{ inputs.scenario }}" = terrace64-bounded ]; then
+            python3 -u tools/cloud64/run_terrace64_bounded.py
+          elif [ "${{ inputs.scenario }}" = water64 ]; then
+            python3 -u tools/cloud64/run_water64.py
+          elif [ "${{ inputs.scenario }}" = water64-open-bank-v2 ]; then
+            python3 -u tools/cloud64/run_water64_open_bank_v2.py
+          elif [ "${{ inputs.scenario }}" = natural-steep ]; then
+            python3 -u tools/cloud64/run_steep.py
+          elif [[ "${{ inputs.scenario }}" == natural-* ]]; then
+            python3 -u tools/cloud64/run_natural.py --scenario "${{ inputs.scenario }}"
+          else
+            python3 -u tools/cloud64/run_cloud64.py --scenario "${{ inputs.scenario }}"
+          fi
       - name: Save raw server/profile, fixture and qualification receipts (never worlds or passwords)
         if: always()
         uses: actions/upload-artifact@v4
@@ -57,5 +127,105 @@ jobs:
             run/logs/latest.log
             run/debug/**
             !build/cloud64/**/server.properties
+          if-no-files-found: warn
+          retention-days: 7
+
+  matched-physical:
+    if: endsWith(inputs.scenario, '-pair')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CONTROL_SHA: ${{ inputs.control_sha }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      PAIR_ORDER: ${{ inputs.pair_order }}
+      PAIR_SCENARIO: ${{ inputs.scenario }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Lock identical benchmark and build inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROL_SHA" != "$CANDIDATE_SHA" ]]
+          [[ "$PAIR_ORDER" == AB || "$PAIR_ORDER" == BA ]]
+          case "$PAIR_SCENARIO" in
+            w11-pair) runner=w11 ;;
+            flat64-pair) runner=flat64 ;;
+            water64-pair) runner=water64 ;;
+            water64-open-bank-v2-pair) runner=water64_open_bank_v2 ;;
+            terrace64-bounded-pair) runner=terrace64_bounded ;;
+            *) exit 1 ;;
+          esac
+          git fetch --no-tags --depth=1 origin "$CONTROL_SHA" "$CANDIDATE_SHA"
+          git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- "tools/cloud64/run_$runner.py" tools/cloud64/run_cloud64.py tools/cloud64/rcon_client.py "tools/cloud64/$runner" "tools/cloud64/test_$runner.py" build.gradle settings.gradle gradle.properties gradle/wrapper gradlew
+          if [[ "$runner" == water64 || "$runner" == water64_open_bank_v2 || "$runner" == terrace64_bounded ]]; then
+            git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- tools/cloud64/run_w11.py tools/cloud64/w11 tools/cloud64/test_w11.py
+          fi
+          if [[ "$runner" == water64_open_bank_v2 ]]; then
+            git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- tools/cloud64/run_water64.py tools/cloud64/water64 tools/cloud64/test_water64.py
+          fi
+          if [[ "$runner" == terrace64_bounded ]]; then
+            git diff --exit-code "$CONTROL_SHA" "$CANDIDATE_SHA" -- tools/cloud64/run_terrace64.py tools/cloud64/test_terrace64.py research/p43-research-evidence-text-20261109.tar.gz
+          fi
+          pair_root="$RUNNER_TEMP/crossed-$runner-pair-$GITHUB_RUN_ID"
+          mkdir -p "$pair_root" paired-evidence
+          git worktree add --detach "$pair_root/control" "$CONTROL_SHA"
+          git worktree add --detach "$pair_root/candidate" "$CANDIDATE_SHA"
+          printf 'PAIR_ROOT=%s\n' "$pair_root" >> "$GITHUB_ENV"
+          printf 'PAIR_EVIDENCE=%s/paired-evidence\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          printf 'PAIR_RUNNER=%s\n' "$runner" >> "$GITHUB_ENV"
+      - name: Sequential isolated physical arms on this same runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          arms=(control candidate)
+          if [[ "$PAIR_ORDER" == BA ]]; then arms=(candidate control); fi
+          failures=0
+          for arm in "${arms[@]}"; do
+            root="$PAIR_ROOT/$arm"
+            mkdir -p "$PAIR_EVIDENCE/$arm"
+            # Each arm uses its own pristine checkout/world and the same runner.
+            # Never start an arm on an occupied fixture port.
+            if ss -lntH '( sport = :25672 or sport = :25673 )' | grep -q .; then
+              printf 'Fixture port occupied before %s\n' "$arm" >&2
+              failures=1
+              break
+            fi
+            set +e
+            (
+              set -e
+              cd "$root"
+              # Each arm is explicitly pinned to its own full source commit, not the workflow ref.
+              if [[ "$arm" == control ]]; then export GITHUB_SHA="$CONTROL_SHA"; else export GITHUB_SHA="$CANDIDATE_SHA"; fi
+              chmod +x gradlew
+              python3 "tools/cloud64/run_$PAIR_RUNNER.py" --verify-only
+              python3 -m unittest discover -s tools/cloud64 -p "test_$PAIR_RUNNER.py"
+              GITHUB_WORKSPACE="$root" python3 -u "tools/cloud64/run_$PAIR_RUNNER.py"
+            )
+            rc=$?
+            set -e
+            printf '%s\n' "$rc" > "$PAIR_EVIDENCE/$arm/arm-exit-code.txt"
+            if [[ -d "$root/build/cloud64" ]]; then
+              cp -a "$root/build/cloud64/." "$PAIR_EVIDENCE/$arm/"
+            fi
+            if [[ -f "$root/run/logs/latest.log" ]]; then
+              cp "$root/run/logs/latest.log" "$PAIR_EVIDENCE/$arm/latest.log"
+            fi
+            if [[ "$rc" != 0 ]]; then failures=1; fi
+          done
+          python3 tools/cloud64/compare_w11_pair.py "$PAIR_EVIDENCE" "$CONTROL_SHA" "$CANDIDATE_SHA" "$PAIR_ORDER" --scenario "$PAIR_RUNNER" || failures=1
+          exit "$failures"
+      - name: Preserve both exact raw receipts even when either arm fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crossed-${{ inputs.scenario }}-${{ github.run_number }}
+          path: |
+            paired-evidence/**
+            !paired-evidence/**/server.properties
           if-no-files-found: warn
           retention-days: 7

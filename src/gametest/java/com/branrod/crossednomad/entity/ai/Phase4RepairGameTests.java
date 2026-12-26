@@ -9,7 +9,6 @@ import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
-import com.branrod.crossednomad.pressure.HuntingPartyManager;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
@@ -58,14 +57,6 @@ public final class Phase4RepairGameTests implements FabricGameTest {
 		return new TraversalObjective(kind, token, c.getWorld().getRegistryKey(), c.getAbsolutePos(p), null, 1, 0, false);
 	}
 	private static TerrainAction bridge(BlockPos p) { return new TerrainAction(ActionType.PLACE_BRIDGE, p.down().east(), p, p.east(), BreakTier.NONE); }
-	@SuppressWarnings("unchecked")
-	private static Map<UUID, Long> activeParties() {
-		try {
-			Field f = HuntingPartyManager.class.getDeclaredField("ACTIVE_PARTIES"); f.setAccessible(true);
-			return (Map<UUID, Long>) f.get(null);
-		} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
-	}
-
 	@SuppressWarnings("unchecked")
 	private static void installRetryBudgetOverride(TestContext context, TraversalProbeBudget budget) {
 		restoreRetryBudgetOverride();
@@ -298,22 +289,6 @@ public final class Phase4RepairGameTests implements FabricGameTest {
 			c.assertTrue(!changedParty.hasActiveHuntingPartyInvestigation(), "changed party token cannot inherit recovery ownership");
 			c.assertTrue(first.hasActiveHuntingPartyInvestigation(), "same hunt work retains bounded grace");
 			for (int i=1;i<actors.size();i++) c.assertTrue(!actors.get(i).hasActiveHuntingPartyInvestigation(), "unrelated objective terrain cannot extend hunt");
-			Map<UUID, Long> activeParties = activeParties();
-			Map<UUID, Long> originalActiveParties = new HashMap<>(activeParties);
-			java.util.HashSet<UUID> fixturePartyIds = new java.util.HashSet<>();
-			actors.forEach(actor -> { if (actor.getHuntingPartyId() != null) fixturePartyIds.add(actor.getHuntingPartyId()); });
-			if (switched.getHuntingPartyId() != null) fixturePartyIds.add(switched.getHuntingPartyId());
-			if (recovered.getHuntingPartyId() != null) fixturePartyIds.add(recovered.getHuntingPartyId());
-			if (changedParty.getHuntingPartyId() != null) fixturePartyIds.add(changedParty.getHuntingPartyId());
-			try {
-				var cleanup = HuntingPartyManager.class.getDeclaredMethod("cleanupActiveParties", net.minecraft.server.MinecraftServer.class);
-				cleanup.setAccessible(true); cleanup.invoke(null, c.getWorld().getServer());
-				c.assertTrue(activeParties.containsKey(first.getHuntingPartyId()), "cap accounting retains watchdog-active party");
-			} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
-			finally {
-				activeParties.clear(); activeParties.putAll(originalActiveParties);
-				fixturePartyIds.forEach(activeParties::remove);
-			}
 			actors.forEach(h -> { h.getTraversalGoal().stop(); h.discard(); }); c.complete();
 			});
 		}

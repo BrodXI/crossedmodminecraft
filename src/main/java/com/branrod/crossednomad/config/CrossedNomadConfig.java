@@ -2,17 +2,21 @@ package com.branrod.crossednomad.config;
 
 public final class CrossedNomadConfig {
 	public Spawning spawning = new Spawning();
+	public Population population = new Population();
+	public Villages villages = new Villages();
 	public Targeting targeting = new Targeting();
 	public BlockBreaking blockBreaking = new BlockBreaking();
 	public TerrainTraversal terrainTraversal = new TerrainTraversal();
-	public Trace trace = new Trace();
-	public Heat heat = new Heat();
-	public Disturbance disturbance = new Disturbance();
-	public Hud hud = new Hud();
-	public HuntingParties huntingParties = new HuntingParties();
 	public HunterTracking hunterTracking = new HunterTracking();
 	public NamedCrews namedCrews = new NamedCrews();
 	public Raids raids = new Raids();
+	public Warnings warnings = new Warnings();
+	public Watching watching = new Watching();
+	public Camps camps = new Camps();
+	public Heat heat = new Heat();
+	public Economy economy = new Economy();
+	public Progression progression = new Progression();
+	public RaidDestruction raidDestruction = new RaidDestruction();
 	public Debug debug = new Debug();
 
 	public static CrossedNomadConfig createDefault() {
@@ -24,6 +28,14 @@ public final class CrossedNomadConfig {
 	public void validate() {
 		if (this.spawning == null) {
 			this.spawning = new Spawning();
+		}
+
+		if (this.population == null) {
+			this.population = new Population();
+		}
+
+		if (this.villages == null) {
+			this.villages = new Villages();
 		}
 
 		if (this.targeting == null) {
@@ -38,26 +50,6 @@ public final class CrossedNomadConfig {
 			this.terrainTraversal = new TerrainTraversal();
 		}
 
-		if (this.trace == null) {
-			this.trace = new Trace();
-		}
-
-		if (this.heat == null) {
-			this.heat = new Heat();
-		}
-
-		if (this.disturbance == null) {
-			this.disturbance = new Disturbance();
-		}
-
-		if (this.hud == null) {
-			this.hud = new Hud();
-		}
-
-		if (this.huntingParties == null) {
-			this.huntingParties = new HuntingParties();
-		}
-
 		if (this.hunterTracking == null) {
 			this.hunterTracking = new HunterTracking();
 		}
@@ -70,25 +62,45 @@ public final class CrossedNomadConfig {
 			this.raids = new Raids();
 		}
 
+		if (this.warnings == null) {
+			this.warnings = new Warnings();
+		}
+
+		if (this.heat == null) {
+			this.heat = new Heat();
+		}
+		if (this.watching == null) {
+			this.watching = new Watching();
+		}
+		if (this.camps == null) {
+			this.camps = new Camps();
+		}
+
 		if (this.debug == null) {
 			this.debug = new Debug();
 		}
 
+		if (this.economy == null) { this.economy = new Economy(); }
+		if (this.progression == null) { this.progression = new Progression(); }
+		if (this.raidDestruction == null) { this.raidDestruction = new RaidDestruction(); }
+
 		this.spawning.validate();
+		this.population.validate();
+		this.villages.validate();
 		this.targeting.validate();
 		this.blockBreaking.validate();
 		this.terrainTraversal.validate();
-		this.trace.validate();
-		this.heat.validate();
-		this.disturbance.validate();
-		this.hud.validate();
-		this.huntingParties.validate();
 		this.hunterTracking.validate();
 		this.namedCrews.validate();
 		this.raids.validate();
+		this.warnings.validate();
+		this.watching.validate();
+		this.camps.validate();
+		this.heat.validate();
+		this.economy.validate();
+		this.progression.validate();
+		this.raidDestruction.validate();
 		this.targeting.normalizePriorities();
-		this.raids.raidMinHeat = Math.min(this.raids.raidMinHeat, (int) Math.floor(this.heat.maxHeat));
-		this.raids.raidMinDisturbance = Math.min(this.raids.raidMinDisturbance, (int) Math.floor(this.disturbance.maxDisturbance));
 	}
 
 	private static int clampInt(int value, int defaultValue, int minimum, int maximum) {
@@ -108,28 +120,216 @@ public final class CrossedNomadConfig {
 	}
 
 	public static final class Spawning {
+		/** Master switch for the living population. Existing Crossed stay; nobody new appears. */
 		public boolean crossedSpawningEnabled = true;
-		/** Total wilderness Crossed spawn weight, split 90% Scattered / 10% Pack. */
-		public int wildCrossedSpawnWeight = 19;
-		public int scatteredSpawnWeight = 42;
-		public int packSpawnWeight = 24;
-		public int hunterSpawnWeight = 7;
-		public int namedCrewSpawnWeight = 1;
-		public int maxScatteredGroupSize = 2;
-		public int maxPackGroupSize = 4;
-		public int maxHunterGroupSize = 5;
-		public int maxNamedCrewGroupSize = 7;
 
 		private void validate() {
-			this.wildCrossedSpawnWeight = clampInt(this.wildCrossedSpawnWeight, 19, 0, 100);
-			this.scatteredSpawnWeight = clampInt(this.scatteredSpawnWeight, 42, 0, 200);
-			this.packSpawnWeight = clampInt(this.packSpawnWeight, 24, 0, 200);
-			this.hunterSpawnWeight = clampInt(this.hunterSpawnWeight, 7, 0, 100);
-			this.namedCrewSpawnWeight = clampInt(this.namedCrewSpawnWeight, 1, 0, 50);
-			this.maxScatteredGroupSize = clampInt(this.maxScatteredGroupSize, 2, 0, 8);
-			this.maxPackGroupSize = clampInt(this.maxPackGroupSize, 4, 0, 10);
-			this.maxHunterGroupSize = clampInt(this.maxHunterGroupSize, 5, 0, 12);
-			this.maxNamedCrewGroupSize = clampInt(this.maxNamedCrewGroupSize, 7, 0, 12);
+		}
+	}
+
+	/** Who lives where, and how the world refills after losses. */
+	public static final class Population {
+		/** Groups an ordinary 512x512 region supports. Biomes scale it; oceans support none. */
+		public double groupsPerRegion = 5.5D;
+		/** Relative odds of each group size when a region is first populated. */
+		public double loneWeight = 20.0D;
+		public double smallGroupWeight = 40.0D;
+		public double packWeight = 25.0D;
+		public double largePackWeight = 10.0D;
+		public double hordeWeight = 4.0D;
+		public double crewWeight = 1.0D;
+		/** Scales how often Hunters turn up in ordinary groups. */
+		public double hunterChanceMultiplier = 1.0D;
+		/** Nobody starts out closer than this to a player. */
+		public int minStartDistance = 224;
+		/** Groups per region per day that wander in from beyond the known world while a region is empty. */
+		public double replenishPerDay = 0.10D;
+		/** Newcomers never appear closer than this to a player. */
+		public int replenishMinDistance = 800;
+		/** Days until a cleared region stops scaring newcomers off by half. */
+		public double lossMemoryDays = 5.0D;
+		/** Average simulated walking speed in blocks per tick. */
+		public double travelSpeed = 0.055D;
+		/** Physical Crossed allowed around one player, and on the whole server. */
+		public int maxPhysicalPerPlayer = 60;
+		public int maxPhysicalTotal = 150;
+		/** Groups never become physical closer to a player than this, seen or not. */
+		public int minAppearDistance = 48;
+		/** Simulated group updates per five seconds. */
+		public int groupUpdatesPerStep = 64;
+		public int maxPopulation = 12000;
+
+		private void validate() {
+			this.groupsPerRegion = clampDouble(this.groupsPerRegion, 5.5D, 0.0D, 12.0D);
+			this.loneWeight = clampDouble(this.loneWeight, 20.0D, 0.0D, 1000.0D);
+			this.smallGroupWeight = clampDouble(this.smallGroupWeight, 40.0D, 0.0D, 1000.0D);
+			this.packWeight = clampDouble(this.packWeight, 25.0D, 0.0D, 1000.0D);
+			this.largePackWeight = clampDouble(this.largePackWeight, 10.0D, 0.0D, 1000.0D);
+			this.hordeWeight = clampDouble(this.hordeWeight, 4.0D, 0.0D, 1000.0D);
+			this.crewWeight = clampDouble(this.crewWeight, 1.0D, 0.0D, 1000.0D);
+			this.hunterChanceMultiplier = clampDouble(this.hunterChanceMultiplier, 1.0D, 0.0D, 5.0D);
+			this.minStartDistance = clampInt(this.minStartDistance, 224, 96, 1024);
+			this.replenishPerDay = clampDouble(this.replenishPerDay, 0.10D, 0.0D, 10.0D);
+			this.replenishMinDistance = clampInt(this.replenishMinDistance, 800, 256, 4096);
+			this.lossMemoryDays = clampDouble(this.lossMemoryDays, 5.0D, 0.1D, 100.0D);
+			this.travelSpeed = clampDouble(this.travelSpeed, 0.055D, 0.005D, 0.25D);
+			this.maxPhysicalPerPlayer = clampInt(this.maxPhysicalPerPlayer, 60, 0, 300);
+			this.maxPhysicalTotal = clampInt(this.maxPhysicalTotal, 150, 0, 1000);
+			this.minAppearDistance = clampInt(this.minAppearDistance, 48, 24, 160);
+			this.groupUpdatesPerStep = clampInt(this.groupUpdatesPerStep, 64, 8, 2000);
+			this.maxPopulation = clampInt(this.maxPopulation, 12000, 0, 100000);
+		}
+	}
+
+	/** Newly generated villages and what happens to them afterwards. */
+	public static final class Villages {
+		/** Share of newly generated villages that are abandoned and occupied. */
+		public double overrunChance = 0.90D;
+		public boolean replaceZombieVillagers = true;
+		public double occupantsPerHouse = 0.9D;
+		public int minOccupants = 4;
+		public int maxOccupants = 40;
+		/** Share of larger overrun villages that a Named crew runs. */
+		public double headquartersChance = 0.15D;
+		public boolean invasionsEnabled = true;
+		/** Whether villages can fall while nobody is there. Never applies to villages older than this system. */
+		public boolean offscreenInvasions = true;
+		/** Daily chance that new settlers move into a cleared, quiet village. */
+		public double resettleChancePerDay = 0.03D;
+
+		private void validate() {
+			this.overrunChance = clampDouble(this.overrunChance, 0.90D, 0.0D, 1.0D);
+			this.occupantsPerHouse = clampDouble(this.occupantsPerHouse, 0.9D, 0.0D, 5.0D);
+			this.minOccupants = clampInt(this.minOccupants, 4, 0, 60);
+			this.maxOccupants = clampInt(this.maxOccupants, 40, this.minOccupants, 100);
+			this.headquartersChance = clampDouble(this.headquartersChance, 0.15D, 0.0D, 1.0D);
+			this.resettleChancePerDay = clampDouble(this.resettleChancePerDay, 0.03D, 0.0D, 1.0D);
+		}
+	}
+
+	/** Deliberate attacks. There is no timer: a leader needs a witness, people and a reason. {@link Heat} only sways one who has them. */
+	public static final class Raids {
+		public boolean raidsEnabled = true;
+		public int minRaidMembers = 5;
+		public int maxRaidSize = 16;
+		public int maxActiveRaids = 2;
+		/** How sure a leader has to be. Higher means fewer raids. */
+		public double raidCaution = 1.0D;
+		/** How far a leader trusts a home that was only watched from hiding, 0 to 1. Meeting its owner counts 0.8. */
+		public double silentGlimpseTrust = 0.55D;
+		/** How far a leader will march for a target, in blocks. */
+		public int maxRaidDistance = 1800;
+		/** A crew rests at least and at most this many days after an attack, longer after losses. */
+		public double minRecoveryDays = 6.0D;
+		public double maxRecoveryDays = 14.0D;
+		public boolean raidBlockDamageEnabled = true;
+		public boolean raidBaseTargetingEnabled = true;
+
+		private void validate() {
+			this.minRaidMembers = clampInt(this.minRaidMembers, 5, 2, 24);
+			this.maxRaidSize = clampInt(this.maxRaidSize, 16, this.minRaidMembers, 50);
+			this.maxActiveRaids = clampInt(this.maxActiveRaids, 2, 1, 8);
+			this.raidCaution = clampDouble(this.raidCaution, 1.0D, 0.25D, 10.0D);
+			this.silentGlimpseTrust = clampDouble(this.silentGlimpseTrust, 0.55D, 0.0D, 1.0D);
+			this.maxRaidDistance = clampInt(this.maxRaidDistance, 1800, 128, 10000);
+			this.minRecoveryDays = clampDouble(this.minRecoveryDays, 6.0D, 0.0D, 100.0D);
+			this.maxRecoveryDays = clampDouble(this.maxRecoveryDays, 14.0D, this.minRecoveryDays, 200.0D);
+		}
+	}
+
+	/** How a leader announces an attack by marking the base first. */
+	public static final class Warnings {
+		public boolean warningsEnabled = true;
+		/** Chance that the raid comes without any warning. */
+		public double hunterNoWarningChance = 0.12D;
+		public double namedNoWarningChance = 0.05D;
+		/** Nights on which the base is marked. The raid follows on the night after. */
+		public int hunterMarkingNights = 3;
+		public int namedMarkingNights = 3;
+		/** Chance that the last visit leaves a head on a stake. */
+		public double hunterStakeChance = 0.15D;
+		public double namedStakeChance = 0.40D;
+
+		private void validate() {
+			this.hunterNoWarningChance = clampDouble(this.hunterNoWarningChance, 0.12D, 0.0D, 1.0D);
+			this.namedNoWarningChance = clampDouble(this.namedNoWarningChance, 0.05D, 0.0D, 1.0D);
+			this.hunterMarkingNights = clampInt(this.hunterMarkingNights, 3, 1, 7);
+			this.namedMarkingNights = clampInt(this.namedMarkingNights, 3, 1, 7);
+			this.hunterStakeChance = clampDouble(this.hunterStakeChance, 0.15D, 0.0D, 1.0D);
+			this.namedStakeChance = clampDouble(this.namedStakeChance, 0.40D, 0.0D, 1.0D);
+		}
+	}
+
+	/** What the Crossed hold against a survivor for the people they lost to them. Only a leader who already knows
+	 * that survivor's base acts on it, so it never finds anybody. */
+	public static final class Heat {
+		public boolean heatEnabled = true;
+		/** Days after which half of the dead are forgotten. */
+		public double memoryDays = 8.0D;
+		/** Recent dead at which heat reaches about 63%. It nears 100% at three times as many. */
+		public double lossScale = 20.0D;
+		/** How much full heat adds to a leader's resolve, which has to reach 1.2 for an attack. */
+		public double resolveBonus = 0.35D;
+		/** Raiders beyond maxRaidSize, and people a leader first tries to gather beyond minRaidMembers, at full heat. */
+		public int extraRaiders = 8;
+		/** Share of the rest between attacks that full heat takes away. */
+		public double recoveryCut = 0.5D;
+		/** Raids survived at one base before a beaten crew hands it to a stronger one. */
+		public int takeoverRaids = 2;
+
+		private void validate() {
+			this.memoryDays = clampDouble(this.memoryDays, 8.0D, 0.5D, 200.0D);
+			this.lossScale = clampDouble(this.lossScale, 20.0D, 1.0D, 1000.0D);
+			this.resolveBonus = clampDouble(this.resolveBonus, 0.35D, 0.0D, 2.0D);
+			this.extraRaiders = clampInt(this.extraRaiders, 8, 0, 20);
+			this.recoveryCut = clampDouble(this.recoveryCut, 0.5D, 0.0D, 0.9D);
+			this.takeoverRaids = clampInt(this.takeoverRaids, 2, 1, 20);
+		}
+	}
+
+	/** Signs left by somebody who knows a base and keeps coming back to look. They never cause a raid. */
+	public static final class Watching {
+		public boolean watchingEnabled = true;
+		/** Chance that somebody who knows a base starts to watch it. */
+		public double hunterWatchChance = 0.90D;
+		public double namedWatchChance = 1.0D;
+		/** Chance that a group which comes upon somebody at home keeps quiet and only looks, rather than attacking. */
+		public double hunterSilentChance = 0.90D;
+		public double namedSilentChance = 0.95D;
+		/** No base gets another sign, from anybody, sooner than this after the last mark of any kind. Every
+		 * sign it has already had makes that a third longer. */
+		public double baseCooldownDays = 3.0D;
+		/** How long one crew waits between its own visits, give or take a quarter. */
+		public double crewCooldownDays = 4.0D;
+		/** A watch ends after this many visits. */
+		public int maxVisits = 6;
+		public int maxDistance = 1000;
+
+		private void validate() {
+			this.hunterWatchChance = clampDouble(this.hunterWatchChance, 0.90D, 0.0D, 1.0D);
+			this.namedWatchChance = clampDouble(this.namedWatchChance, 1.0D, 0.0D, 1.0D);
+			this.hunterSilentChance = clampDouble(this.hunterSilentChance, 0.90D, 0.0D, 1.0D);
+			this.namedSilentChance = clampDouble(this.namedSilentChance, 0.95D, 0.0D, 1.0D);
+			this.baseCooldownDays = clampDouble(this.baseCooldownDays, 3.0D, 0.5D, 100.0D);
+			this.crewCooldownDays = clampDouble(this.crewCooldownDays, 4.0D, 0.5D, 100.0D);
+			this.maxVisits = clampInt(this.maxVisits, 6, 1, 50);
+			this.maxDistance = clampInt(this.maxDistance, 1000, 64, 10000);
+		}
+	}
+
+	/** Where bands with somebody clever enough to lead them live, and what they do there all day. */
+	public static final class Camps {
+		public boolean campsEnabled = true;
+		/** Put up real camps on natural ground. Off: they still live in one place, but around nothing. */
+		public boolean structuresEnabled = true;
+		/** Send small parties out to scavenge. */
+		public boolean scavengingEnabled = true;
+		public int minGroupSize = 5;
+		public int maxGroupSize = 16;
+
+		private void validate() {
+			this.minGroupSize = clampInt(this.minGroupSize, 5, 2, 30);
+			this.maxGroupSize = Math.max(this.minGroupSize, clampInt(this.maxGroupSize, 16, 2, 50));
 		}
 	}
 
@@ -224,110 +424,6 @@ public final class CrossedNomadConfig {
 		}
 	}
 
-	public static final class Trace {
-		public boolean traceEnabled = true;
-		public double maxTrace = 100.0D;
-		public double traceSprintGain = 0.35D;
-		public double traceCombatGain = 1.25D;
-		public double traceDamageGain = 2.50D;
-		public double traceBlockBreakGain = 1.10D;
-		public double traceDecayRate = 0.05D;
-		public double traceRainDecayMultiplier = 4.40D;
-		public double traceWaterDecayMultiplier = 6.00D;
-
-		private void validate() {
-			this.maxTrace = clampDouble(this.maxTrace, 100.0D, 1.0D, 1000.0D);
-			this.traceSprintGain = clampDouble(this.traceSprintGain, 0.35D, 0.0D, 25.0D);
-			this.traceCombatGain = clampDouble(this.traceCombatGain, 1.25D, 0.0D, 50.0D);
-			this.traceDamageGain = clampDouble(this.traceDamageGain, 2.50D, 0.0D, 50.0D);
-			this.traceBlockBreakGain = clampDouble(this.traceBlockBreakGain, 1.10D, 0.0D, 50.0D);
-			this.traceDecayRate = clampDouble(this.traceDecayRate, 0.05D, 0.0D, 10.0D);
-			this.traceRainDecayMultiplier = clampDouble(this.traceRainDecayMultiplier, 4.40D, 0.0D, 20.0D);
-			this.traceWaterDecayMultiplier = clampDouble(this.traceWaterDecayMultiplier, 6.00D, 0.0D, 20.0D);
-		}
-	}
-
-	public static final class Heat {
-		public boolean heatEnabled = true;
-		public double maxHeat = 1000.0D;
-		public double heatBlockPlaceGain = 1.50D;
-		public double heatBlockBreakGain = 0.35D;
-		public double heatTorchGain = 8.00D;
-		public double heatChestGain = 14.00D;
-		public double heatBedGain = 24.00D;
-		public double heatFurnaceGain = 10.00D;
-		public double heatKillGain = 8.00D;
-		public double heatDecayRate = 1.00D;
-		public int heatSpreadRadius = 2;
-
-		private void validate() {
-			this.maxHeat = clampDouble(this.maxHeat, 1000.0D, 1.0D, 1000.0D);
-			this.heatBlockPlaceGain = clampDouble(this.heatBlockPlaceGain, 1.50D, 0.0D, 100.0D);
-			this.heatBlockBreakGain = clampDouble(this.heatBlockBreakGain, 0.35D, 0.0D, 20.0D);
-			this.heatTorchGain = clampDouble(this.heatTorchGain, 8.00D, 0.0D, 200.0D);
-			this.heatChestGain = clampDouble(this.heatChestGain, 14.00D, 0.0D, 200.0D);
-			this.heatBedGain = clampDouble(this.heatBedGain, 24.00D, 0.0D, 200.0D);
-			this.heatFurnaceGain = clampDouble(this.heatFurnaceGain, 10.00D, 0.0D, 200.0D);
-			this.heatKillGain = clampDouble(this.heatKillGain, 8.00D, 0.0D, 200.0D);
-			this.heatDecayRate = clampDouble(this.heatDecayRate, 1.00D, 0.0D, 20.0D);
-			this.heatSpreadRadius = clampInt(this.heatSpreadRadius, 2, 0, 6);
-		}
-	}
-
-	public static final class Disturbance {
-		public boolean disturbanceEnabled = true;
-		public double maxDisturbance = 1000.0D;
-		public double disturbanceDeathGain = 12.00D;
-		public double disturbanceExplosionGain = 90.00D;
-		public double disturbanceBellGain = 22.00D;
-		public double disturbanceCrossedBreakingGain = 14.00D;
-		public double disturbanceDecayRate = 1.00D;
-		public int disturbanceSpreadRadius = 3;
-
-		private void validate() {
-			this.maxDisturbance = clampDouble(this.maxDisturbance, 1000.0D, 1.0D, 1000.0D);
-			this.disturbanceDeathGain = clampDouble(this.disturbanceDeathGain, 12.00D, 0.0D, 200.0D);
-			this.disturbanceExplosionGain = clampDouble(this.disturbanceExplosionGain, 90.00D, 0.0D, 500.0D);
-			this.disturbanceBellGain = clampDouble(this.disturbanceBellGain, 22.00D, 0.0D, 200.0D);
-			this.disturbanceCrossedBreakingGain = clampDouble(this.disturbanceCrossedBreakingGain, 14.00D, 0.0D, 200.0D);
-			this.disturbanceDecayRate = clampDouble(this.disturbanceDecayRate, 1.00D, 0.0D, 20.0D);
-			this.disturbanceSpreadRadius = clampInt(this.disturbanceSpreadRadius, 3, 0, 6);
-		}
-	}
-
-	public static final class Hud {
-		public boolean hudEnabled = true;
-		public boolean showTraceHud = true;
-		public boolean showHeatHud = true;
-		public boolean showDisturbanceHud = true;
-		public int hudX = 8;
-		public int hudY = -72;
-
-		private void validate() {
-			this.hudX = clampInt(this.hudX, 8, -512, 512);
-			this.hudY = clampInt(this.hudY, -72, -512, 512);
-		}
-	}
-
-	public static final class HuntingParties {
-		public boolean huntingPartiesEnabled = true;
-		public int huntingPartyCooldownTicks = 24000;
-		public int huntingPartyMinSpawnDistance = 56;
-		public int huntingPartyMaxSpawnDistance = 96;
-		public int maxHuntingPartySize = 12;
-		public int maxActiveHuntingParties = 3;
-		public boolean huntingPartyLeaderEnabled = true;
-		public boolean huntingPartyAutoTriggerEnabled = true;
-
-		private void validate() {
-			this.huntingPartyCooldownTicks = clampInt(this.huntingPartyCooldownTicks, 24000, 1200, 96000);
-			this.huntingPartyMinSpawnDistance = clampInt(this.huntingPartyMinSpawnDistance, 56, 32, 160);
-			this.huntingPartyMaxSpawnDistance = clampInt(this.huntingPartyMaxSpawnDistance, 96, this.huntingPartyMinSpawnDistance + 8, 224);
-			this.maxHuntingPartySize = clampInt(this.maxHuntingPartySize, 12, 1, 24);
-			this.maxActiveHuntingParties = clampInt(this.maxActiveHuntingParties, 3, 1, 12);
-		}
-	}
-
 	public static final class HunterTracking {
 		public boolean hunterTrackingEnabled = true;
 		public boolean activitySignsEnabled = true;
@@ -346,31 +442,154 @@ public final class CrossedNomadConfig {
 		public boolean namedCrewsEnabled = true;
 		public boolean crewRolesEnabled = true;
 		public boolean crewLeaderEnabled = true;
+		public boolean crewHierarchyEnabled = true;
+		/** Share of Named crews led by the Brute. */
+		public double bruteLeaderChance = 0.25D;
 		public boolean rangedCrossedEnabled = true;
 		public boolean rangedAmmoLimitEnabled = true;
 		public boolean leaderRangedSupportEnabled = false;
+		/**
+		 * Crews are not placed in the world but founded by a seasoned Hunter and the band behind them. Off: they are seeded as
+		 * before, by {@code population.crewWeight} and {@code villages.headquartersChance}.
+		 */
+		public boolean rareCrewsEnabled = true;
+		/** How many are founded in 100 days, on average, in the whole world, while there is a band fit to do it. */
+		public double crewsPer100Days = 3.5D;
+		/** Never more than this many new ones in any 100 days, and never more than this many at once. */
+		public int maxNewCrewsPer100Days = 4;
+		public int maxActiveCrews = 3;
+		/** No crew is founded before this day. */
+		public double firstCrewDay = 12.0D;
+		public int maxCrewSize = 18;
+		/** Seasoned Hunters of a crew are taken into its inner circle one by one, up to this many. */
+		public int maxNamedMembers = 6;
+		/** A crew takes in strangers at most this often. */
+		public double recruitIntervalDays = 2.0D;
+		/** How long a crew keeps an old trail, and how often it searches in vain before giving it up. */
+		public double leadMemoryDays = 30.0D;
+		public int searchesPerLead = 3;
+		/** Days a crew whose attack was beaten off leaves the survivors alone at the least; twice that if half of them died. */
+		public double crewRegroupDays = 8.0D;
 
 		private void validate() {
+			this.bruteLeaderChance = clampDouble(this.bruteLeaderChance, 0.25D, 0.0D, 1.0D);
+			this.crewsPer100Days = clampDouble(this.crewsPer100Days, 3.5D, 0.0D, 100.0D);
+			this.maxNewCrewsPer100Days = clampInt(this.maxNewCrewsPer100Days, 4, 0, 100);
+			this.maxActiveCrews = clampInt(this.maxActiveCrews, 3, 0, 50);
+			this.firstCrewDay = clampDouble(this.firstCrewDay, 12.0D, 0.0D, 1000.0D);
+			this.maxCrewSize = clampInt(this.maxCrewSize, 18, 5, 50);
+			this.maxNamedMembers = clampInt(this.maxNamedMembers, 6, 1, 20);
+			this.recruitIntervalDays = clampDouble(this.recruitIntervalDays, 2.0D, 0.0D, 100.0D);
+			this.leadMemoryDays = clampDouble(this.leadMemoryDays, 30.0D, 1.0D, 365.0D);
+			this.searchesPerLead = clampInt(this.searchesPerLead, 3, 1, 20);
+			this.crewRegroupDays = clampDouble(this.crewRegroupDays, 8.0D, 0.0D, 1000.0D);
 		}
 	}
 
-	public static final class Raids {
-		public boolean raidsEnabled = true;
-		public int raidCooldownTicks = 48000;
-		public int raidMinHeat = 300;
-		public int raidMinDisturbance = 300;
-		public int maxRaidSize = 16;
-		public int maxActiveRaids = 2;
-		public boolean raidBlockDamageEnabled = true;
-		public boolean raidVillageTargetingEnabled = true;
-		public boolean raidBaseTargetingEnabled = true;
+	/** What a band eats and needs, where it comes from, and what happens when there is none. One unit of food feeds one Hunter for a day. */
+	public static final class Economy {
+		public boolean economyEnabled = true;
+		public double foodPerMemberPerDay = 1.0D;
+		/** Food and useful things an ordinary 128x128 patch of land holds, and how much of it comes back per day. */
+		public double landFood = 18.0D;
+		public double landFoodRegrowthPerDay = 1.8D;
+		public double landSupplies = 10.0D;
+		public double landSuppliesRegrowthPerDay = 0.5D;
+		/** What one Crossed without a camp finds in a day of living off the land. */
+		public double gatherPerMemberPerDay = 2.0D;
+		/** Days of food they can carry, and days of food a camp can store for those who live there. */
+		public double carryDays = 4.0D;
+		public double campStoreDays = 14.0D;
+		/** What one scavenger can bring home. */
+		public double partyLoad = 5.0D;
+		/** Supplies a camp uses up per day, and for everybody who lives there. */
+		public double campUpkeepPerDay = 0.30D;
+		public double campUpkeepPerMember = 0.05D;
+		/** Days without food before they begin to die, and the chance per day that one does. */
+		public double starvationDays = 5.0D;
+		public double starvationChancePerDay = 0.35D;
+		/** How much hunger can add to a leader's resolve to attack a base they already know. It never tells them of one. */
+		public double hungerRaidResolve = 0.08D;
 
 		private void validate() {
-			this.raidCooldownTicks = clampInt(this.raidCooldownTicks, 48000, 2400, 144000);
-			this.raidMinHeat = clampInt(this.raidMinHeat, 300, 0, 1000);
-			this.raidMinDisturbance = clampInt(this.raidMinDisturbance, 300, 0, 1000);
-			this.maxRaidSize = clampInt(this.maxRaidSize, 16, 3, 24);
-			this.maxActiveRaids = clampInt(this.maxActiveRaids, 2, 1, 8);
+			this.foodPerMemberPerDay = clampDouble(this.foodPerMemberPerDay, 1.0D, 0.0D, 20.0D);
+			this.landFood = clampDouble(this.landFood, 18.0D, 0.0D, 10000.0D);
+			this.landFoodRegrowthPerDay = clampDouble(this.landFoodRegrowthPerDay, 1.8D, 0.0D, 10000.0D);
+			this.landSupplies = clampDouble(this.landSupplies, 10.0D, 0.0D, 10000.0D);
+			this.landSuppliesRegrowthPerDay = clampDouble(this.landSuppliesRegrowthPerDay, 0.5D, 0.0D, 10000.0D);
+			this.gatherPerMemberPerDay = clampDouble(this.gatherPerMemberPerDay, 2.0D, 0.0D, 100.0D);
+			this.carryDays = clampDouble(this.carryDays, 4.0D, 0.5D, 100.0D);
+			this.campStoreDays = clampDouble(this.campStoreDays, 14.0D, 1.0D, 365.0D);
+			this.partyLoad = clampDouble(this.partyLoad, 5.0D, 0.5D, 100.0D);
+			this.campUpkeepPerDay = clampDouble(this.campUpkeepPerDay, 0.30D, 0.0D, 100.0D);
+			this.campUpkeepPerMember = clampDouble(this.campUpkeepPerMember, 0.05D, 0.0D, 100.0D);
+			this.starvationDays = clampDouble(this.starvationDays, 5.0D, 0.5D, 100.0D);
+			this.starvationChancePerDay = clampDouble(this.starvationChancePerDay, 0.35D, 0.0D, 1.0D);
+			this.hungerRaidResolve = clampDouble(this.hungerRaidResolve, 0.08D, 0.0D, 1.0D);
+		}
+	}
+
+	/** How the population changes as the world grows older. Everything between the first days and maturity is gradual. */
+	public static final class Progression {
+		public boolean progressionEnabled = true;
+		/** Until this day nearly everybody out there is an ordinary Scattered. */
+		public double earlyDays = 10.0D;
+		/** From this day on the world is as dangerous as it gets. */
+		public double matureDays = 80.0D;
+		/** Added to the age of the world, for those who want to start later or have more time. */
+		public double worldAgeOffsetDays = 0.0D;
+		/** Those who live long enough harden: Scattered become Pack, Pack become Hunters. Nobody is added. */
+		public boolean hardeningEnabled = true;
+		/** Fed days it takes at least. */
+		public double daysToPack = 6.0D;
+		public double daysToHunter = 22.0D;
+		/** Shares of a mature population beyond which nobody else hardens. The rest stays Scattered. */
+		public double maturePackShare = 0.42D;
+		public double matureHunterShare = 0.035D;
+
+		private void validate() {
+			this.earlyDays = clampDouble(this.earlyDays, 10.0D, 0.0D, 1000.0D);
+			this.matureDays = Math.max(this.earlyDays + 1.0D, clampDouble(this.matureDays, 80.0D, 1.0D, 10000.0D));
+			this.worldAgeOffsetDays = clampDouble(this.worldAgeOffsetDays, 0.0D, -10000.0D, 10000.0D);
+			this.daysToPack = clampDouble(this.daysToPack, 6.0D, 0.0D, 1000.0D);
+			this.daysToHunter = clampDouble(this.daysToHunter, 22.0D, 0.0D, 1000.0D);
+			this.maturePackShare = clampDouble(this.maturePackShare, 0.42D, 0.0D, 0.7D);
+			this.matureHunterShare = clampDouble(this.matureHunterShare, 0.035D, 0.0D, 0.25D);
+		}
+	}
+
+	/** What raiders do to the place they attack. Needs {@code raids.raidBlockDamageEnabled} and the mobGriefing game rule. */
+	public static final class RaidDestruction {
+		public boolean destructionEnabled = true;
+		/** Whether bands that attack a village do it there too. */
+		public boolean villagesEnabled = true;
+		/** Blocks a raid may destroy altogether: a base amount, more for every raider, never more than the maximum. */
+		public int baseBlocks = 12;
+		public double blocksPerRaider = 2.5D;
+		public int maxBlocks = 56;
+		/** The place under attack. Nothing outside is wrecked or burned; on the way there everybody is bound by the usual rules for breaking through. */
+		public int boundaryRadius = 24;
+		/** Share of the raiders that wreck things at the same time. The others go on hunting. */
+		public double wreckerShare = 0.6D;
+		public boolean arsonEnabled = true;
+		/** Chance that a raid of average temper brings fire at all. */
+		public double arsonChance = 0.30D;
+		/** Fires a raid may light, and blocks they may burn down altogether. */
+		public int maxFires = 5;
+		public int maxBurnedBlocks = 12;
+		/** Chance that a fire, each time it eats something, moves on to one neighbouring block. */
+		public double fireSpreadChance = 0.35D;
+
+		private void validate() {
+			this.baseBlocks = clampInt(this.baseBlocks, 12, 0, 500);
+			this.blocksPerRaider = clampDouble(this.blocksPerRaider, 2.5D, 0.0D, 50.0D);
+			this.maxBlocks = clampInt(this.maxBlocks, 56, 0, 1000);
+			this.boundaryRadius = clampInt(this.boundaryRadius, 24, 6, 48);
+			this.wreckerShare = clampDouble(this.wreckerShare, 0.6D, 0.0D, 1.0D);
+			this.arsonChance = clampDouble(this.arsonChance, 0.30D, 0.0D, 1.0D);
+			this.maxFires = clampInt(this.maxFires, 5, 0, 64);
+			this.maxBurnedBlocks = clampInt(this.maxBurnedBlocks, 12, 0, 256);
+			this.fireSpreadChance = clampDouble(this.fireSpreadChance, 0.35D, 0.0D, 1.0D);
 		}
 	}
 

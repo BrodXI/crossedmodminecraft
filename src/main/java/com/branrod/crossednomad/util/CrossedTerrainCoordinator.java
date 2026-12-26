@@ -19,10 +19,14 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
+import net.minecraft.block.Blocks;
 import net.minecraft.registry.RegistryKey;
+import net.minecraft.util.math.Direction;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.World;
 
@@ -57,6 +61,149 @@ public final class CrossedTerrainCoordinator {
 	private static boolean registered;
 
 	private CrossedTerrainCoordinator() {
+	}
+
+	/** A specific live pillar lease, never a corridor-wide instruction to move. */
+	public record PillarClearance(UUID owner, BlockPos base, long sequence) {}
+
+	public static synchronized PillarClearance findPillarClearance(Crossed follower) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || follower.getTarget() == null) {
+			return null;
+		}
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return null; }
+		Box body = follower.getBoundingBox();
+		BlockPos.Mutable cell = new BlockPos.Mutable();
+		for (int x = MathHelper.floor(body.minX); x <= MathHelper.floor(body.maxX); x++) {
+			for (int z = MathHelper.floor(body.minZ); z <= MathHelper.floor(body.maxZ); z++) {
+				for (int y = MathHelper.floor(body.minY); y <= MathHelper.floor(body.maxY); y++) {
+					cell.set(x, y, z);
+					if (!body.intersects(new Box(cell))) { continue; }
+					for (UUID owner : state.claimsByActionCell.ownersAt(cell)) {
+						TerrainClaim claim = state.claim(owner);
+						if (claim == null) { continue; }
+						if (livePillarClearance(follower, world, claim)) {
+							return new PillarClearance(claim.owner(), claim.actionBlock(), claim.sequence());
+						}
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	private static final int CLEARANCE_DESTINATION_TTL_TICKS = 20;
+	private static final int MAX_CLEARANCE_DESTINATIONS = 256;
+
+	/** Admit one exclusive, short-lived endpoint per follower before it starts moving. */
+	public static synchronized boolean reserveClearanceDestination(Crossed follower, BlockPos cell, long now) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return false; }
+		DimensionState state = serverState(world).dimension(world.getRegistryKey());
+		return state.clearanceDestinations.reserve(follower.getUuid(), cell.asLong(), now);
+	}
+
+	public static synchronized void releaseClearanceDestination(Crossed follower) {
+		if (!(follower.getWorld() instanceof ServerWorld world)) { return; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state != null) { state.clearanceDestinations.release(follower.getUuid()); }
+	}
+
+	public static synchronized boolean isClearanceDestinationReservedByOther(Crossed follower, BlockPos cell, long now) {
+		if (!(follower.getWorld() instanceof ServerWorld world) || cell == null) { return false; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		return state != null && state.clearanceDestinations.reservedByOther(follower.getUuid(), cell.asLong(), now);
+	}
+
+	/** Whether a body box would overlap any currently claimed PILLAR_UP base/stand column. */
+	public static synchronized boolean intersectsLiveClaimColumn(ServerWorld world, Box body) {
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		BlockPos.Mutable cell = new BlockPos.Mutable();
+		for (int x = MathHelper.floor(body.minX); x <= MathHelper.floor(body.maxX); x++) {
+			for (int z = MathHelper.floor(body.minZ); z <= MathHelper.floor(body.maxZ); z++) {
+				for (int y = MathHelper.floor(body.minY) - 1; y <= MathHelper.floor(body.maxY); y++) {
+					cell.set(x, y, z);
+					for (UUID owner : state.claimsByActionCell.ownersAt(cell)) {
+						TerrainClaim claim = state.claim(owner);
+						if (claim != null && ("PILLAR_UP".equals(claim.actionType())
+								|| "PLACE_STEP".equals(claim.actionType()))
+								&& claim.expiresAt() > world.getTime()
+								&& body.intersects(new Box(claim.actionBlock()).stretch(0.0D, 1.0D, 0.0D))) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	record ClearanceDestination(UUID owner, long expiresAt) {}
+
+	/** Guarded by the coordinator lock. Both indexes describe the same live or expiring lease. */
+	static final class ClearanceReservations {
+		private final Map<Long, ClearanceDestination> byCell = new HashMap<>();
+		private final Map<UUID, Long> byOwner = new HashMap<>();
+
+		boolean reservedByOther(UUID owner, long cell, long now) {
+			ClearanceDestination reservation = this.byCell.get(cell);
+			return reservation != null && reservation.expiresAt() >= now
+					&& !reservation.owner().equals(owner);
+		}
+
+		boolean reserve(UUID owner, long cell, long now) {
+			if (reservedByOther(owner, cell, now)) { return false; }
+			ClearanceDestination previous = this.byCell.get(cell);
+			if (previous != null && !previous.owner().equals(owner)) {
+				// An expired foreign lease cannot keep either index alive.
+				release(previous.owner());
+			}
+			Long oldCell = this.byOwner.get(owner);
+			if (oldCell == null && this.byCell.size() >= MAX_CLEARANCE_DESTINATIONS) {
+				this.byCell.entrySet().removeIf(entry -> {
+					if (entry.getValue().expiresAt() >= now) { return false; }
+					this.byOwner.remove(entry.getValue().owner(), entry.getKey());
+					return true;
+				});
+				if (this.byCell.size() >= MAX_CLEARANCE_DESTINATIONS) { return false; }
+			}
+			if (oldCell != null && oldCell.longValue() != cell) { release(owner); }
+			this.byCell.put(cell, new ClearanceDestination(owner, now + CLEARANCE_DESTINATION_TTL_TICKS));
+			this.byOwner.put(owner, cell);
+			return true;
+		}
+
+		void release(UUID owner) {
+			Long cell = this.byOwner.remove(owner);
+			if (cell != null) { this.byCell.remove(cell); }
+		}
+	}
+
+	public static synchronized boolean isLivePillarClearance(Crossed follower, PillarClearance clearance) {
+		if (clearance == null || !(follower.getWorld() instanceof ServerWorld world)) { return false; }
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		TerrainClaim claim = state == null ? null : state.claim(clearance.owner());
+		return claim != null && claim.sequence() == clearance.sequence()
+				&& claim.actionBlock().equals(clearance.base()) && livePillarClearance(follower, world, claim);
+	}
+
+	private static boolean livePillarClearance(Crossed follower, ServerWorld world, TerrainClaim claim) {
+		if (!("PILLAR_UP".equals(claim.actionType()) || "PLACE_STEP".equals(claim.actionType()))
+				|| claim.expiresAt() <= world.getTime()
+				|| claim.owner().equals(follower.getUuid())
+				|| follower.getTarget() == null || !follower.isValidLiveTarget(follower.getTarget())
+				|| !follower.getTarget().getUuid().equals(claim.objectiveToken())
+				|| !claim.standCell().equals(claim.actionBlock().up())
+				|| !isReservationCellValid(world, claim.actionBlock())
+				|| !isReservationCellValid(world, claim.standCell())) { return false; }
+		return world.getEntity(claim.owner()) instanceof Crossed owner
+				&& owner.isAlive() && owner.getTarget() == follower.getTarget()
+				&& owner.getTraversalGoal().ownsLivePillarClearance(claim.actionBlock(), claim.objectiveToken());
 	}
 
 	public static synchronized void register() {
@@ -294,6 +441,15 @@ public final class CrossedTerrainCoordinator {
 			Crossed mob,
 			BlockPos objective,
 			UUID objectiveToken) {
+		return shouldYieldToSharedRoute(mob, objective, objectiveToken, null);
+	}
+
+	/** A certified natural partial may bypass a remote construction lease. */
+	public static synchronized boolean shouldYieldToSharedRoute(
+			Crossed mob,
+			BlockPos objective,
+			UUID objectiveToken,
+			List<BlockPos> remainingNaturalPath) {
 		if (mob == null
 				|| objective == null
 				|| !(mob.getWorld() instanceof ServerWorld world)) {
@@ -310,7 +466,101 @@ public final class CrossedTerrainCoordinator {
 				mob.getUuid(),
 				mob.getBlockPos(),
 				objective,
-				objectiveToken);
+				objectiveToken,
+				remainingNaturalPath,
+				route -> isToppedOutCompletedRoute(world, route));
+	}
+
+	/**
+	 * A certified local stair's first action may step OUT of the broad wait
+	 * radius. This is a read-only preflight, not a reservation or permission
+	 * to mutate. The normal atomic acquisition must still accept both cells.
+	 * No exemption for overlapping action corridors or completed handoffs.
+	 */
+	public static synchronized boolean independentCertifiedStairStep(
+			Crossed mob, BlockPos source, BlockPos block, BlockPos stand,
+			BlockPos objective, UUID objectiveToken) {
+		if (mob == null || source == null || block == null || stand == null
+				|| objective == null || objectiveToken == null || !mob.isOnGround()
+				|| !source.equals(mob.getBlockPos()) || !stand.equals(block.up())
+				|| source.getY() != block.getY()
+				|| Math.abs((long) source.getX() - block.getX())
+						+ Math.abs((long) source.getZ() - block.getZ()) != 1L
+				|| !(mob.getWorld() instanceof ServerWorld world)) { return false; }
+		cleanup(world);
+		ServerState serverState = SERVER_STATES.get(world.getServer());
+		DimensionState state = serverState == null ? null : serverState.findDimension(world.getRegistryKey());
+		if (state == null) { return false; }
+		UUID owner = mob.getUuid();
+		GroupIdentity group = groupIdentity(mob);
+		double radius = corridorRadius(mob);
+		boolean activeSourceWait = false;
+		for (RouteLease route : state.routesNearAny(owner, List.of(source, block, stand),
+				MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(owner)) { continue; }
+			boolean sameObjective = routesShareObjective(route, objective, objectiveToken);
+			if ((sameObjective || route.group().equals(group))
+					&& routesShareCorridor(route, block, stand, radius)) { return false; }
+			if (sameObjective && routesShareCorridor(route, source, source, route.corridorRadius())
+					&& !isToppedOutCompletedRoute(world, route)) {
+				if (route.actionType().equals(COMPLETED_ACTION)) { return false; }
+				activeSourceWait = true;
+			}
+		}
+		return activeSourceWait;
+	}
+
+	/**
+	 * A completed stage is a handoff lease only while its owner can still extend
+	 * it. Once that owner physically stands, grounded, at the objective's level,
+	 * no further construction by it is pending; followers must not keep waiting
+	 * idle on that finished lease instead of using or repairing the real terrain.
+	 */
+	static boolean isToppedOutCompletedRoute(ServerWorld world, RouteLease route) {
+		return route.actionType().equals(COMPLETED_ACTION)
+				&& world.getEntity(route.owner()) instanceof Crossed owner
+				&& owner.isAlive() && owner.isOnGround()
+				&& owner.getBlockY() >= route.objective().getY() - 1;
+	}
+
+	/** A completed support is only a discovery hint, never a MOVE or mutation
+	 * lease. A follower must independently certify both parts of its route. */
+	public record CompletedStairTop(BlockPos support, BlockPos stand) {}
+
+	public static synchronized CompletedStairTop findCompletedStairTop(Crossed mob,
+			BlockPos objective, UUID token) {
+		if (!(mob.getWorld() instanceof ServerWorld world) || mob.getTarget() == null
+				|| token == null || objective.getY() - mob.getBlockY() < 2) { return null; }
+		cleanup(world);
+		ServerState server = SERVER_STATES.get(world.getServer());
+		DimensionState state = server == null ? null : server.findDimension(world.getRegistryKey());
+		if (state == null) { return null; }
+		CompletedStairTop best = null;
+		double bestDistance = Double.POSITIVE_INFINITY;
+		for (RouteLease route : state.routesNearAny(mob.getUuid(), mob.getBlockPos(), objective,
+				MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(mob.getUuid()) || !route.actionType().equals(COMPLETED_ACTION)
+					|| !routesShareObjective(route, objective, token)
+					|| route.objective().getY() != objective.getY()
+					|| !(world.getEntity(route.owner()) instanceof Crossed owner)
+					|| !owner.isAlive() || owner.getTarget() != mob.getTarget()
+					|| !owner.isOnGround() || owner.getBlockY() < objective.getY()) { continue; }
+			BlockPos support = route.actionBlock();
+			if (!route.committedCells().contains(support) || support.getY() + 2 != objective.getY()
+					|| !world.isChunkLoaded(new ChunkPos(support).toLong())
+					|| !world.getBlockState(support).isOf(Blocks.COBBLESTONE)) { continue; }
+			for (Direction face : Direction.Type.HORIZONTAL) {
+				BlockPos stand = support.up(2).offset(face);
+				if (!world.isChunkLoaded(new ChunkPos(stand).toLong())
+						|| !world.getBlockState(stand.down()).isSolidBlock(world, stand.down())
+						|| !world.getBlockState(stand).isAir() || !world.getBlockState(stand.up()).isAir()) { continue; }
+				double distance = stand.getSquaredDistance(objective);
+				if (distance >= support.up().getSquaredDistance(objective) || distance >= bestDistance) { continue; }
+				bestDistance = distance;
+				best = new CompletedStairTop(support.toImmutable(), stand.toImmutable());
+			}
+		}
+		return best;
 	}
 
 	/** Bounded server-side route state for diagnostics and regression failures. */
@@ -365,27 +615,106 @@ public final class CrossedTerrainCoordinator {
 			BlockPos actorPos,
 			BlockPos objective,
 			UUID objectiveToken) {
+		return shouldYieldToSharedRoute(
+				dimensionState, owner, actorPos, objective, objectiveToken, null);
+	}
+
+	static boolean shouldYieldToSharedRoute(
+			DimensionState dimensionState,
+			UUID owner,
+			BlockPos actorPos,
+			BlockPos objective,
+			UUID objectiveToken,
+			List<BlockPos> remainingNaturalPath) {
+		return shouldYieldToSharedRoute(dimensionState, owner, actorPos, objective, objectiveToken,
+				remainingNaturalPath, route -> false);
+	}
+
+	static boolean shouldYieldToSharedRoute(
+			DimensionState dimensionState,
+			UUID owner,
+			BlockPos actorPos,
+			BlockPos objective,
+			UUID objectiveToken,
+			List<BlockPos> remainingNaturalPath,
+			java.util.function.Predicate<RouteLease> finished) {
 		Objects.requireNonNull(dimensionState, "dimensionState");
 		Objects.requireNonNull(owner, "owner");
 		Objects.requireNonNull(actorPos, "actorPos");
 		Objects.requireNonNull(objective, "objective");
 
+		// Missing path evidence retains the conservative original ownership check.
+		if (remainingNaturalPath != null && remainingNaturalPath.isEmpty()) {
+			return true;
+		}
 		for (RouteLease route : dimensionState.routesNearAny(
-				owner,
-				actorPos,
-				objective,
-				MAX_ROUTE_CORRIDOR_RADIUS)) {
-			if (!route.owner().equals(owner)
-					&& routesShareObjective(route, objective, objectiveToken)
-					&& routesShareCorridor(
-							route,
-							actorPos,
-							actorPos,
-							route.corridorRadius())) {
+				owner, actorPos, objective, MAX_ROUTE_CORRIDOR_RADIUS)) {
+			if (route.owner().equals(owner)
+					|| !routesShareObjective(route, objective, objectiveToken)
+					|| finished.test(route)) {
+				continue;
+			}
+			if (remainingNaturalPath == null
+					? routesShareCorridor(route, actorPos, actorPos, route.corridorRadius())
+					: remainingPathSharesRouteCorridor(route, remainingNaturalPath)
+						|| activeApproachLaneConflict(route, actorPos, remainingNaturalPath)) {
 				return true;
 			}
 		}
+		return false;
+	}
 
+	private static boolean remainingPathSharesRouteCorridor(
+			RouteLease route,
+			List<BlockPos> remainingNaturalPath) {
+		// Check actual path nodes against the protected construction footprint.
+		// Broad coordination radii protect builders claiming terrain, not
+		// independently certified natural walking around the other side.
+		for (BlockPos node : remainingNaturalPath) {
+			if (node == null) { return true; }
+			for (BlockPos reserved : route.corridorCells()) {
+				if (Math.abs(node.getX() - reserved.getX()) <= 1
+						&& Math.abs(node.getY() - reserved.getY()) <= 2
+						&& Math.abs(node.getZ() - reserved.getZ()) <= 1) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A planned builder may still be walking toward its reserved action. Even
+	 * before its first mutation, followers must avoid a narrow shared approach
+	 * lane directly behind that site. A side detour stays independent.
+	 */
+	private static boolean activeApproachLaneConflict(
+			RouteLease route, BlockPos actorPos, List<BlockPos> remainingNaturalPath) {
+		if (route.actionType().equals(COMPLETED_ACTION)
+				|| remainingNaturalPath.isEmpty()) {
+			return false;
+		}
+		BlockPos action = route.actionBlock();
+		BlockPos first = remainingNaturalPath.get(0);
+		if (first == null) { return true; }
+		for (BlockPos node : remainingNaturalPath) {
+			if (node == null) { return true; }
+			int dx = Math.abs(node.getX() - action.getX());
+			int dz = Math.abs(node.getZ() - action.getZ());
+			int dy = Math.abs(node.getY() - action.getY());
+			// Only serialize a same-axis approach that advances toward the
+			// frontier. A safe detour heading away down the flank stays valid.
+			if (dy <= 2 && dx <= 1 && dz >= 3 && dz <= 7
+					&& Math.abs(first.getX() - action.getX()) <= 1
+					&& Math.abs(first.getZ() - action.getZ()) > dz) {
+				return true;
+			}
+			if (dy <= 2 && dz <= 1 && dx >= 3 && dx <= 7
+					&& Math.abs(first.getZ() - action.getZ()) <= 1
+					&& Math.abs(first.getX() - action.getX()) > dx) {
+				return true;
+			}
+		}
 		return false;
 	}
 
@@ -924,7 +1253,10 @@ public final class CrossedTerrainCoordinator {
 				exactCooperativeRoutes);
 		BlockPos first = corridorCells.get(0);
 		BlockPos last = corridorCells.get(corridorCells.size() - 1);
-		double completedRadius = corridorRadius(mob);
+		// A finished route owns only its actually modified cells and their immediate
+		// shared construction area. Its former wide builder approach is now free
+		// for independent fresh-probed routes to the same moving player.
+		double completedRadius = MIN_ROUTE_CORRIDOR_RADIUS;
 
 		// Routes can have been acquired while their objectives were still apart.
 		// Resolve any conflict that converged during execution before publishing the
@@ -1388,12 +1720,24 @@ public final class CrossedTerrainCoordinator {
 		return claim.objective().getSquaredDistance(objective) <= SHARED_OBJECTIVE_RADIUS_SQUARED;
 	}
 
+	/**
+	 * An active builder needs a wide protected approach corridor; after its
+	 * physical mutation completes, only the committed footprint needs a short
+	 * cooperative handoff. A new actor's wide candidate radius cannot expand
+	 * the completed lease back across an unrelated cliff flank.
+	 */
+	private static double conflictCorridorRadius(RouteLease route, double candidateRadius) {
+		return route.actionType().equals(COMPLETED_ACTION)
+				? MIN_ROUTE_CORRIDOR_RADIUS
+				: Math.max(route.corridorRadius(), candidateRadius);
+	}
+
 	static boolean routesShareCorridor(
 			RouteLease route,
 			BlockPos actionBlock,
 			BlockPos standCell,
 			double candidateRadius) {
-		double symmetricRadius = Math.max(route.corridorRadius(), candidateRadius);
+		double symmetricRadius = conflictCorridorRadius(route, candidateRadius);
 		double radiusSquared = symmetricRadius * symmetricRadius;
 		for (BlockPos routeCell : route.corridorCells()) {
 			if (routeCell.getSquaredDistance(actionBlock) <= radiusSquared
@@ -1408,7 +1752,7 @@ public final class CrossedTerrainCoordinator {
 			RouteLease route,
 			Collection<BlockPos> candidateCells,
 			double candidateRadius) {
-		double symmetricRadius = Math.max(route.corridorRadius(), candidateRadius);
+		double symmetricRadius = conflictCorridorRadius(route, candidateRadius);
 		double radiusSquared = symmetricRadius * symmetricRadius;
 		for (BlockPos routeCell : route.corridorCells()) {
 			for (BlockPos candidateCell : candidateCells) {
@@ -1774,6 +2118,7 @@ public final class CrossedTerrainCoordinator {
 		private final Map<GroupIdentity, RouteGroupIndex> routesByGroup = new HashMap<>();
 		private final RouteOwnerIndex allRoutes = new RouteOwnerIndex();
 		private final Map<UUID, OwnershipProof> ownershipProofsByOwner = new HashMap<>();
+		private final ClearanceReservations clearanceDestinations = new ClearanceReservations();
 		private long claimSequence;
 		private long routeSequence;
 		private long routeGeneration;

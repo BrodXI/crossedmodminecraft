@@ -6,7 +6,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.WeakHashMap;
+import java.lang.ref.WeakReference;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.entity.Crossed;
@@ -14,6 +16,7 @@ import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainAction;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.ActionType;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainActionKey;
+import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.entity.ai.CrossedTerrainPlanner.TerrainPlan;
@@ -35,8 +38,10 @@ import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -52,10 +57,38 @@ import net.minecraft.util.math.Vec3d;
 public final class CrossedTraversalGoal extends Goal {
 	private static final String GROUND_PURSUIT_DEBUG_TAG = "crossed_nomad.ground_pursuit_debug";
 	private static final int PROBE_INTERVAL = 10;
+	/** How far below a jumping or stepping-down player their ground is still looked for. */
+	private static final int MAX_HOP_ABOVE_GROUND = 3;
+	/** Least spacing when a good route ran out before the ordinary interval did. */
+	private static final int USED_UP_ROUTE_INTERVAL = 3;
 	private static final int MAX_PLANS_PER_SERVER_TICK = 4;
-	private static MinecraftServer plannerBudgetServer;
-	private static long plannerBudgetTick = Long.MIN_VALUE;
-	private static int plannerBudgetUsed;
+	private static final Map<MinecraftServer, CrossedFairPlannerBudget> PLANNER_BUDGETS = new WeakHashMap<>();
+	// Isolated p43 physical GameTest bridge. Never affects admission decisions,
+	// ticket priority, readiness, task/route ownership, or movement.
+	private static long p43GameTestGlobalEventOrder;
+	private boolean p43GameTestTelemetryEnabled;
+	private boolean p43SchedulerTraceEnabled;
+	// Test bridge for the scheduler's already emitted, opt-in, genuine events.
+	// Each event is stored on the Goal whose acquire/revoke produced the trace,
+	// even when a checked older ticket belongs to another actor.
+	private List<String> p43SchedulerTraceEvents;
+	private final List<Map<String, Object>> p43GameTestEvents = new java.util.ArrayList<>();
+	private String p43GameTestDeniedKey;
+	private static final long STRAIGHT_SPRINT_LEASE_TICKS = 12L;
+	/** A straight chase only breaks into a sprint for a gap this long; nearer, its ordinary pace closes in. */
+	private static final double STRAIGHT_SPRINT_START_DISTANCE = 12.0D;
+	private static final long SETTLED_TARGET_TICKS = 26L;
+	private long straightSprintUntil = Long.MIN_VALUE;
+	private boolean straightSprintFromOwnedWalk;
+	private int straightSprintTicks;
+	// A rear sprint is authorized only at the actual MoveControl tick by a
+	// specific remaining straight owned path segment, never a target prefix.
+	private Path rearSprintPath;
+	private long rearSprintRequest;
+	private PlayerEntity rearSprintTarget;
+	private PlayerEntity rearSprintSampleTarget;
+	private Vec3d rearSprintSample;
+	private long rearSprintSampleAt = Long.MIN_VALUE;
 	private static final int MAX_PROBES_PER_SERVER_TICK = 32;
 	private static final double RANGED_REPOSITION_DISTANCE_SQUARED = 45.0D;
 	private static final double RANGED_BLOCKED_REPOSITION_DISTANCE_SQUARED = 324.0D;
@@ -77,13 +110,14 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
 	/** Only one same-player Named vertical step may survive modest canopy-runner motion. */
 	private static final double RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED = 16.0D;
+	/** Bounded gap between route reservation and the installed exact source approach. */
+	private static final long SOURCE_APPROACH_ADMISSION_GRACE_TICKS = 20L;
 	private static final double RETAINED_NAMED_PILLAR_TARGET_FROM_SOURCE_SQUARED = 100.0D;
 	private static final int MAX_EXHAUSTED_PARTIAL_ENDS = 4;
 	/** The exact new step must be physically reached soon; it is not a permanent goal. */
 	private static final long COMPLETED_STEP_CONTINUATION_TICKS = 40L;
 	// Probes fire almost every tick while a player runs. A search that found nothing from this
 	// stand is not repeated until Named moves, the pursuit target shifts, or this window passes.
-	private static final long FAILED_PARKOUR_PLAN_RETRY_TICKS = 10L;
 	private static final long FAILED_V3_EXECUTION_RETRY_TICKS = 10L;
 	private static final double FAILED_PARKOUR_PLAN_TARGET_DRIFT_SQUARED = 4.0D;
 	private static final Map<MinecraftServer, TraversalProbeBudget> PROBE_BUDGETS = new WeakHashMap<>();
@@ -101,14 +135,22 @@ public final class CrossedTraversalGoal extends Goal {
 	/** True while this goal holds Named's vanilla sprint for one committed sprint-jump replay. */
 	private boolean parkourSprinting;
 	private final PursuitTargetPredictor parkourTargetMotion = new PursuitTargetPredictor();
+	private final PursuitTargetPredictor steeringTargetMotion = new PursuitTargetPredictor();
 	private final ParkourRouteCommitment parkourRoute = new ParkourRouteCommitment();
 	/** Prevents short multi-hop loops that per-search progress scoring cannot see. */
 	private final ParkourCycleGuard parkourCycleGuard = new ParkourCycleGuard();
 	private final CrossedPursuitWalkCommitment pursuitWalkRoute = new CrossedPursuitWalkCommitment();
+	/** Short-range heading decisions between A* probes; executed only by this goal's MOVE control. */
+	private final CrossedPursuitSteering pursuitSteering;
+	/** Its counterpart in water, for the tiers that can swim. */
+	private final CrossedSwimSteering swimSteering;
+	private static final long FALLBACK_PROBE_INTERVAL = 40L;
+	private long lastFallbackProbeAt = -FALLBACK_PROBE_INTERVAL;
 	/** Complete, safe walking routes can still be physically stalled against obstacles. */
 	private final CrossedPursuitStallWatch pursuitStallWatch = new CrossedPursuitStallWatch();
 	/** A lower, incomplete walking path is not infinite progress toward a player in a crown. */
 	private final CrossedElevatedPartialStallWatch elevatedPartialStallWatch = new CrossedElevatedPartialStallWatch();
+	private final CrossedExhaustedFrontierWatch exhaustedFrontierWatch = new CrossedExhaustedFrontierWatch();
 	private TraversalObjective elevatedPartialObjective;
 	private boolean pursuitRecoveryPending;
 	private int stalledPursuitRecoveries;
@@ -122,6 +164,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private int v3JumpClimbRouteStarts;
 	private int v3RouteEdgeIndex;
 	private java.util.UUID v3RouteTargetId;
+	private long v3RouteTargetRevision;
+	private ServerWorld v3RouteWorld;
 	private BlockPos v3RouteTargetStand;
 	/** Phase 4B: a certified *future* player stand distinct from the current target snapshot. */
 	private BlockPos v3RouteInterceptStand;
@@ -129,6 +173,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private long v3RouteExpiresAt;
 	private long v3RouteEdgeStartedAt;
 	private boolean v3RoutePhysicalActionStarted;
+	private boolean v3JumpArmed;
 	private boolean v3OwnedSprint;
 	private int v3RouteStalledTicks;
 	private Vec3d v3RouteLastPosition;
@@ -172,6 +217,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private Path ownedPath;
 	private long ownedRequest = -1L;
 	private boolean ownedTaskApproach;
+	private static final double MIN_SHORE_ROUTE_DISTANCE = 6.0D;
+	private int shoreRouteStarts;
+	private boolean lastRouteSwam;
+	private boolean lastSearchUsable;
 	private TraversalObjective terminalEdgeHoldObjective;
 	private BlockPos terminalEdgeHoldStand;
 	private long terminalEdgeHoldUntil;
@@ -183,8 +232,53 @@ public final class CrossedTraversalGoal extends Goal {
 	private long probeDeniedUntil;
 	private TraversalObjective objectiveAnchor;
 	private Vec3d progressPosition;
+	// Recenter only a real, overlapping support witnessed by a rejected fresh
+	// native route. This is a local reversible MOVE, never a path or mutation permit.
+	private record SupportedTreadCenter(TraversalObjective objective, BlockPos stand,
+			long request, long deadline, Direction apronFace, BlockPos apronDetour) {}
+	private SupportedTreadCenter supportedTreadCenter;
+	private long nextSupportedTreadCenterAt;
 	private long nextProbeAt;
+	/** Where the body and its quarry stood at the last admitted search. */
+	private BlockPos probedFrom;
+	private BlockPos probedTarget;
 	private long freshProbeCount;
+	// A blocked actor's already scheduled observation, never a cached path or
+	// permission to mutate. The geometry witness is only an early-wakeup trigger.
+	private TraversalObjective cadenceObservedObjective;
+	private Vec3d cadenceObservedPosition;
+	private long cadenceObservedAt = Long.MIN_VALUE;
+	private long cadenceObservedTargetRevision = Long.MIN_VALUE;
+	private double cadenceCourseX, cadenceCourseZ;
+	private TraversalObjective cadenceProbeObjective;
+	private Vec3d cadenceProbeTargetPosition;
+	private BlockPos cadenceProbeStand, cadenceTerrainMin, cadenceTerrainMax;
+	private long cadenceTerrainRevision;
+	private BlockState[] cadenceTerrainStates;
+	// Independent, short-lived permission to keep a physically advancing owned
+	// WALK suffix until its already scheduled observation. Never a FAILED witness.
+	private record PartialWalkCadence(TraversalObjective objective, Path path, long request,
+			long targetRevision, Vec3d targetPosition, BlockPos min, BlockPos max,
+			long terrainRevision, long deadline) {}
+	private PartialWalkCadence partialWalkCadence;
+	private Vec3d partialWalkPreviousPosition;
+	private int partialWalkPreviousNode;
+	private long partialWalkProgressAt;
+	private BlockPos frontWallWitnessStand;
+	private TraversalObjective frontWallWitnessObjective;
+	private BlockPos frontWallWitnessEnd;
+	// Evidence for another fresh search, never an executable plan suffix.
+	private record FrontWallStairWitness(TraversalObjective objective, BlockPos detourEnd,
+			Direction face, Direction side, TerrainAction action, long expiresAt, boolean completed,
+			boolean needsSourceRecertification, boolean raisedSourceApproach) {}
+	private FrontWallStairWitness frontWallStair;
+	// Original proof and deadline stay immutable. This separate observation is
+	// only evidence that the same runner has remained on a supported crown.
+	private BlockPos frontWallStairObservedTarget;
+	private long frontWallStairObservedAt = Long.MIN_VALUE;
+	private final CrossedTerrainAdmissionPreference terrainAdmissionPreference =
+			new CrossedTerrainAdmissionPreference(2L * PROBE_INTERVAL);
+	private long frontWallStairReplayCenterRequest = Long.MIN_VALUE;
 	private TraversalEscalation.Probe lastProbe = TraversalEscalation.Probe.UNKNOWN;
 	private String lastTerrainCancellation;
 	private long lastTerrainCancellationAt = Long.MIN_VALUE;
@@ -198,6 +292,12 @@ public final class CrossedTraversalGoal extends Goal {
 	// Vanilla's partial path onto that support is the construction's own continuation, not new
 	// natural progress, so following it must not discard the confirmed failure evidence.
 	private BlockPos constructionContinuationStand;
+	private BlockPos constructionContinuationSource;
+	private boolean activeCompletedStepReplay;
+	private long completedStepCenterRequest = Long.MIN_VALUE;
+	private BlockPos centeredDistantBuiltStep;
+	private TraversalObjective centeredDistantBuiltObjective;
+	private long centeredDistantBuiltAt = Long.MIN_VALUE;
 	private boolean followingConstructionContinuation;
 	private TraversalObjective constructionContinuationObjective;
 	private long constructionContinuationBuiltAt = Long.MIN_VALUE;
@@ -205,11 +305,35 @@ public final class CrossedTraversalGoal extends Goal {
 	private BlockPos recentlyGainedStand;
 	private TraversalObjective recentlyGainedObjective;
 	private long recentlyGainedAt = Long.MIN_VALUE;
+	/** A real landing on the separately supported upper spur remains fresh after its Path finishes. */
+	private BlockPos postStepSpurLandedStand;
+	private TraversalObjective postStepSpurLandedObjective;
+	private long postStepSpurLandedAt = Long.MIN_VALUE;
+	/** A complete *world-supported* short ascent, never a synthetic route or mutation grant. */
+	private BlockPos postStepSpurStand;
+	private TraversalObjective postStepSpurObjective;
+	private Path postStepSpurOwnedPath;
+	private long postStepSpurOwnedRequest = -1L;
+	private long postStepSpurStartedAt = Long.MIN_VALUE;
+	private long postStepSpurLastProgressAt = Long.MIN_VALUE;
+	private Vec3d postStepSpurLastProgressPos;
+	private long postStepSpurAttemptedBuiltAt = Long.MIN_VALUE;
+	/** The ordinary fresh probe must atomically reserve the extra unit first. */
+	private long postStepSpurProbeReservedAt = Long.MIN_VALUE;
+	// An ordinary Goal-owned coordinate approach to a real paid stair exit.
+	// This is neither a player-complete path nor authority to mutate terrain.
+	private record CompletedStairApproach(CrossedTerrainCoordinator.CompletedStairTop top,
+			TraversalObjective objective, Path path, long request, long expiresAt,
+			long proofAt, BlockPos proofTarget, BlockPos proofMin, BlockPos proofMax,
+			long proofRevision, long progressAt, Vec3d progressPos) {}
+	private CompletedStairApproach completedStairApproach;
 	// A successfully completed consecutive PILLAR_UP run is real traversal progress
 	// across exact-task replans. Preserve the original run base plus the real supports
 	// only while the actor remains on that committed top for the same objective.
 	private int retainedPillarBaseY = Integer.MIN_VALUE;
 	private BlockPos retainedPillarStand;
+	private final CrossedPaidAscent paidAscent = new CrossedPaidAscent();
+	private long pendingActionPlannedAt = Long.MIN_VALUE;
 	private TraversalObjective retainedPillarObjective;
 	private final HashSet<BlockPos> retainedPillarSupports = new HashSet<>();
 	private final CrossedConstructionService construction;
@@ -220,12 +344,17 @@ public final class CrossedTraversalGoal extends Goal {
 	private int breachStarts;
 	private int openingStarts;
 	private TerrainAction pendingAction;
+	private CrossedTerrainCoordinator.PillarClearance pillarClearance;
+	private BlockPos pillarClearanceDestination;
+	private BlockPos pillarClearanceRouteEnd;
+	private long pillarClearanceUntil;
 	private TraversalObjective pendingConstructionObjective;
 	private TraversalObjective pendingBreachObjective;
 	private CrossedBreachEnclosure breachEnclosure;
 	private final Map<BlockPos, BlockState> taskTerrain = new HashMap<>();
 	private long taskExpiresAt;
 	private long nextTerrainPlanAt;
+	private long breachUnwillingUntil;
 	private long lastFreshProbeAt = Long.MIN_VALUE;
 	private int constructionStarts;
 	private boolean sourceProbeReserved;
@@ -242,6 +371,12 @@ public final class CrossedTraversalGoal extends Goal {
 	private long certifiedTargetRevision = Long.MIN_VALUE;
 	private int fullSafetyScanCount;
 	private LivingEntity crowdYieldTarget;
+	private Crossed crowdYieldBlocker;
+	private LivingEntity crowdObservedTarget;
+	private Vec3d crowdProgressPosition;
+	private Path crowdYieldPath;
+	private long crowdYieldRequest = Long.MIN_VALUE;
+	private long crowdYieldMoveRevision = Long.MIN_VALUE;
 	private long crowdYieldUntil;
 	private long nextCrowdPassageAttemptAt;
 	private int crowdStalledTicks;
@@ -265,12 +400,179 @@ public final class CrossedTraversalGoal extends Goal {
 		this.mob = mob;
 		this.providers = List.copyOf(providers);
 		this.guidance = new CrossedTraversalGuidance(mob);
+		this.pursuitSteering = new CrossedPursuitSteering(mob);
+		this.swimSteering = new CrossedSwimSteering(mob);
 		this.construction = new CrossedConstructionService(mob);
 		this.breach = new CrossedBreachService(mob);
 		this.opening = new CrossedOpeningService(mob);
 		this.waterExit = new CrossedWaterExitService(mob);
 		this.villageDisruption = new CrossedVillageDisruptionService(mob);
 		setControls(EnumSet.of(Control.MOVE));
+	}
+
+	/** Test-only opt-in. No observer work during ordinary gameplay. */
+	public void p43EnableGameTestEvents() {
+		this.p43GameTestTelemetryEnabled = true;
+		this.p43GameTestEvents.clear();
+		this.p43GameTestDeniedKey = null;
+	}
+
+	/** Opt-in only for the 56 real Named fairness GameTest; persisted to server.log. */
+	public void p43EnableSchedulerTrace() {
+		this.p43SchedulerTraceEnabled = true;
+		this.p43SchedulerTraceEvents = new java.util.ArrayList<>();
+	}
+
+	/** Test-only drain; the caller sorts by the scheduler's global event order. */
+	public List<String> p43DrainSchedulerTraceEvents() {
+		if (!this.p43SchedulerTraceEnabled) {
+			throw new IllegalStateException("P43_INFRA_INVALID: scheduler trace disabled");
+		}
+		List<String> result = List.copyOf(this.p43SchedulerTraceEvents);
+		this.p43SchedulerTraceEvents.clear();
+		return result;
+	}
+
+	private void p43RecordSchedulerTrace(String event) {
+		CrossedNomad.LOGGER.info("P43_SCHED_TRACE {}", event);
+		if (this.p43SchedulerTraceEvents.size() >= 8192) {
+			throw new IllegalStateException("P43_INFRA_INVALID: real-request trace buffer overflow");
+		}
+		this.p43SchedulerTraceEvents.add(event);
+	}
+
+	/** Identical immutable event shape and actor/key semantics to the physical baseline. */
+	public List<Map<String, Object>> p43DrainGameTestEvents() {
+		if (!this.p43GameTestTelemetryEnabled) {
+			throw new IllegalStateException("P43_INFRA_INVALID: GameTest Goal telemetry disabled");
+		}
+		List<Map<String, Object>> result = List.copyOf(this.p43GameTestEvents);
+		this.p43GameTestEvents.clear();
+		return result;
+	}
+
+	private String p43GameTestKey(String site) {
+		TraversalObjective task = this.objective;
+		if (task == null) return site + "|none";
+		return site + "|" + task.kind() + "|" + task.token() + "|" + task.dimension()
+				+ "|" + (task.target() == null ? "none" : task.target().getUuid())
+				// The moving player's block is a planning input, not a new
+				// actor/target fairness identity. The search snapshot records it.
+				+ "|" + task.destructiveEntryAllowed()
+				+ "|" + task.advisoryActionPos();
+	}
+
+	private void p43GameTestEvent(ServerWorld world, String type, String site,
+			String key, String snapshot, String outcome, long expandedNodes, long elapsedNanos) {
+		if (!this.p43GameTestTelemetryEnabled) return;
+		if (this.p43GameTestEvents.size() >= 8192) {
+			throw new IllegalStateException("P43_INFRA_INVALID: diagnostic event buffer overflow");
+		}
+		long order;
+		synchronized (CrossedTraversalGoal.class) {
+			order = ++p43GameTestGlobalEventOrder;
+		}
+		Map<String, Object> event = new HashMap<>();
+		event.put("order", order);
+		event.put("serverTick", world.getServer().getOverworld().getTime());
+		event.put("actorId", this.mob.getId());
+		event.put("type", type);
+		event.put("site", site);
+		event.put("key", key);
+		event.put("snapshot", snapshot);
+		event.put("outcome", outcome);
+		event.put("expandedNodes", expandedNodes);
+		event.put("elapsedNanos", elapsedNanos);
+		this.p43GameTestEvents.add(Map.copyOf(event));
+	}
+
+	private String p43GameTestObservedSite(PlannerSite site) {
+		return switch (site) {
+			case V3 -> "V3";
+			case CLIMB -> "CLIMB";
+			case WATER -> "WATER_EXIT";
+			case TERRAIN -> "TERRAIN_EXACT";
+			case FRONT_WALL -> "FRONT_WALL";
+			case TERRAIN_BREAK -> "TERRAIN_BREAK";
+			case PARKOUR -> "PARKOUR";
+		};
+	}
+
+	/** Pre-observation occurs only when the actual fair Goal reaches acquisition. */
+	private String p43GameTestBeforeFairAdmission(ServerWorld world, String observedSite) {
+		if (!this.p43GameTestTelemetryEnabled || observedSite == null) return null;
+		String key = p43GameTestKey(observedSite);
+		if (this.p43GameTestDeniedKey != null) {
+			if (this.p43GameTestDeniedKey.equals(key)) {
+				p43GameTestEvent(world, "PENDING", observedSite, key, "", "", 0L, 0L);
+			} else {
+				p43GameTestEvent(world, "WITHDRAWN", observedSite,
+						this.p43GameTestDeniedKey, "", "", 0L, 0L);
+				this.p43GameTestDeniedKey = null;
+			}
+		}
+		return key;
+	}
+
+	/** Post-observation occurs only after fair.acquire returned the real decision. */
+	private void p43GameTestAfterFairAdmission(ServerWorld world, String observedSite,
+			String key, boolean admitted) {
+		if (key == null) return;
+		p43GameTestEvent(world, admitted ? "ADMITTED" : "DENIED",
+				observedSite, key, "", "", 0L, 0L);
+		this.p43GameTestDeniedKey = admitted ? null : key;
+	}
+
+	/**
+	 * Observational fingerprint only. No live caching or scheduler decisions use
+	 * this incomplete signature. The existing test labels it OBSERVED, not VERIFIED.
+	 */
+	private String p43GameTestSnapshot(ServerWorld world, String site,
+			boolean canConstruct, boolean canBreak, boolean canOpen,
+			Set<TerrainActionKey> failed, double goalRange, int pillarBase) {
+		if (!this.p43GameTestTelemetryEnabled) return "";
+		BlockPos start = this.mob.getBlockPos();
+		BlockPos target = this.objective.position();
+		BlockPos min = new BlockPos(Math.min(start.getX(), target.getX()) - 48,
+				Math.min(start.getY(), target.getY()) - 24,
+				Math.min(start.getZ(), target.getZ()) - 48);
+		BlockPos max = new BlockPos(Math.max(start.getX(), target.getX()) + 48,
+				Math.max(start.getY(), target.getY()) + 24,
+				Math.max(start.getZ(), target.getZ()) + 48);
+		long revision = ParkourTerrainRevision.revision(world, min, max);
+		List<String> failedKeys = failed.stream().map(String::valueOf).sorted().toList();
+		return "OBSERVED:" + site + "|" + p43GameTestKey(site)
+				+ "|actor=" + this.mob.getPos() + "/" + this.mob.getVelocity()
+				+ "/" + this.mob.isOnGround() + "/" + this.mob.isInFluid()
+				+ "|target=" + (this.objective.target() == null ? "none"
+						: this.objective.target().getPos() + "/"
+								+ this.objective.target().getVelocity())
+				+ "|permissions=" + canConstruct + "/" + canBreak + "/" + canOpen
+				+ "|goalRange=" + goalRange + "|pillar=" + pillarBase
+				+ "|materials=" + this.mob.getBuildBlocksAvailable()
+				+ "|failed=" + failedKeys + "|worldRevision=" + revision
+				+ "|loaded=" + world.isChunkLoaded(new ChunkPos(start).toLong())
+				+ "/" + world.isChunkLoaded(new ChunkPos(target).toLong());
+	}
+
+	private void p43GameTestResult(ServerWorld world, String site, String snapshot,
+			TerrainPlan result, boolean actualMutation, long elapsedNanos) {
+		if (!this.p43GameTestTelemetryEnabled) return;
+		p43GameTestEvent(world, "RESULT", site, p43GameTestKey(site), snapshot,
+				actualMutation ? "ACTION" : "NO_ACTION",
+				result == null ? -1L : result.expandedNodes(), elapsedNanos);
+		// Diagnostic-only receipt of the actual selected mutation, not another planner call.
+		if ("FRONT_WALL".equals(site) && result != null) {
+			TerrainAction action = firstMutation(result);
+			if (action != null) {
+				Map<String, Object> receipt = new HashMap<>(this.p43GameTestEvents.getLast());
+				receipt.put("firstType", action.type().name());
+				receipt.put("firstSource", action.sourcePos().toShortString());
+				receipt.put("firstBlock", action.blockPos().toShortString());
+				receipt.put("firstStand", reservationStand(action).toShortString());
+				this.p43GameTestEvents.set(this.p43GameTestEvents.size() - 1, Map.copyOf(receipt));
+			}
+		}
 	}
 
 	@Override
@@ -305,15 +607,25 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void start() {
+		clearSupportedTreadCenter();
+		this.nextSupportedTreadCenterAt = 0L;
+		clearBlockedProbeCadence();
+		this.exhaustedFrontierWatch.clear();
+		revokePlannerTicket();
 		clearV3Route();
+		this.lastSearchUsable = false;
+		this.lastRouteSwam = false;
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
+		this.pursuitSteering.clear();
+		this.swimSteering.clear();
 		this.pursuitStallWatch.clear();
 		this.elevatedPartialStallWatch.clear();
 		this.elevatedPartialObjective = null;
 		this.pursuitRecoveryPending = false;
 		clearTerminalEdgeHold();
 		clearRetainedPillarContinuity();
+		clearPostStepSpurLanding();
 		this.terminalEdgeLastArmedRequest = -1L;
 		this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 		this.objective = null;
@@ -324,14 +636,25 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void stop() {
+		clearSupportedTreadCenter();
+		clearBlockedProbeCadence();
+		this.frontWallStair = null;
+		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+		clearPillarClearance();
+		this.exhaustedFrontierWatch.clear();
+		revokePlannerTicket();
+		this.mob.setSwimsFreely(false);
 		clearV3Route();
 		clearFailedV3Execution();
 		this.pursuitWalkRoute.clear();
+		this.pursuitSteering.clear();
+		this.swimSteering.clear();
 		this.pursuitStallWatch.clear();
 		this.elevatedPartialStallWatch.clear();
 		this.elevatedPartialObjective = null;
 		this.pursuitRecoveryPending = false;
 		clearTerminalEdgeHold();
+		clearPostStepSpurLanding();
 		this.terminalEdgeLastArmedRequest = -1L;
 		this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 		clearSchedulerPreflight();
@@ -341,6 +664,10 @@ public final class CrossedTraversalGoal extends Goal {
 		cancelTerrainTask("goal-stopped");
 		this.villageDisruption.cancel();
 		this.parkourReplay.reset();
+		this.activeCompletedStepReplay = false;
+		this.centeredDistantBuiltStep = null;
+		this.centeredDistantBuiltObjective = null;
+		this.centeredDistantBuiltAt = Long.MIN_VALUE;
 		this.playerMovementObservation.reset();
 		this.playerMovementTrackEpoch = Long.MIN_VALUE;
 		this.movementKit.reset();
@@ -367,6 +694,12 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		// Early-return movement/terrain owners must not inherit a crowd lease.
+		if (this.crowdObservedTarget != null && !crowdPassageEligible(this.crowdObservedTarget)) {
+			resetCrowdPassageState();
+		}
+		observeFrontWallStairTarget(this.mob.getWorld().getTime());
+		updateStraightSprint(this.mob.getWorld().getTime());
 		this.arrivalCheckObjective = null;
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()) {
 				this.elevatedPartialStallWatch.pauseForExactTask(this.mob.getWorld().getTime());
@@ -414,9 +747,13 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.movementKit.isActive() && tickActiveCustomMovement()) {
 			return;
 		}
-		if (this.v3Route != null && this.mob.getWorld() instanceof ServerWorld v3World
-				&& tickV3Route(v3World, v3World.getTime())) {
-			return;
+		if (this.v3Route != null && this.mob.getWorld() instanceof ServerWorld v3World) {
+			// A grid route is only useful while the straight chase is obstructed.
+			if (!this.v3RoutePhysicalActionStarted && canSteerPursuit() && updateDirectPursuit(v3World)) {
+				clearV3Route();
+			} else if (tickV3Route(v3World, v3World.getTime())) {
+				return;
+			}
 		}
 					TraversalObjective raw = consumeSchedulerPreflightOrResolve();
 				CrossedObjectiveProviders.TargetSnapshot resolutionTarget = this.targetSnapshot;
@@ -432,6 +769,12 @@ public final class CrossedTraversalGoal extends Goal {
 			return;
 		}
 		long now = this.mob.getWorld().getTime();
+			if (this.frontWallStair != null && !liveFrontWallStair(next, now)) {
+				this.frontWallStair = null;
+				this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+			}
+			if (tickFrontWallStairReplayCenter(next, now)) { return; }
+			if (tickSupportedTreadCenter(next, now)) { return; }
 		if (this.villageDisruption.isActive()) {
 			if (next.kind() != TraversalObjective.Kind.VILLAGE_DISRUPTION) {
 				this.villageDisruption.cancel();
@@ -464,7 +807,17 @@ public final class CrossedTraversalGoal extends Goal {
 								}
 							}
 						}
+					// A native step can touch down with only its outer footprint supported.
+					// Finish that exact owned local landing before target drift or a fresh
+					// lower partial can replace the command.
+					if (tickDistantBuiltStepCenter(next, now)) { return; }
+					if (this.mob.getWorld() instanceof ServerWorld clearanceWorld
+							&& tickPillarClearance(clearanceWorld, next, now)) { return; }
 					boolean changed = !next.sameDestination(this.objectiveAnchor);
+					if (this.postStepSpurLandedObjective != null
+							&& !sameRetainedPillarObjective(this.postStepSpurLandedObjective, next)) {
+						clearPostStepSpurLanding();
+					}
 				// Retain one exact obstruction only when target identity and entrance relevance
 				// hold. A certified sealed chamber may justify far-away target movement.
 				boolean targetDrift = next.target() != null && this.objective != null
@@ -493,6 +846,10 @@ public final class CrossedTraversalGoal extends Goal {
 					&& next.dimension().equals(this.objective.dimension())
 					&& java.util.Objects.equals(next.advisoryActionPos(), this.objective.advisoryActionPos())
 					&& next.destructiveEntryAllowed() == this.objective.destructiveEntryAllowed();
+				// Ordinary coordinate drift is still a new destination snapshot.
+				// Only the blocked actor's existing probe deadline may survive it.
+				boolean keepPartialWalk = observeProgressingPartialCadence(next, now);
+				boolean keepBlockedProbeDeadline = observeBlockedProbeCadence(next, now);
 				// Phase 1B: same-player one-block zigzags do not evict an owned, still-usable
 				// complete walking route. The immutable committed target/course sets a bounded
 				// switching cost; meaningful reversals, obstructions and identity changes replan.
@@ -506,10 +863,32 @@ public final class CrossedTraversalGoal extends Goal {
 							&& !retainGroundPursuit && canHoldForwardPursuitWalk(next, now);
 					boolean retainCompletedStep = (changed || targetDrift)
 							&& canContinueCompletedStepWalk(next, now);
+						// A real same-player diagonal move changes the generic objective
+						// anchor, but must not stop the exact Goal-owned, still-safe
+						// post-step upward route before its stricter owner/support/lease
+						// retention check below has a chance to run.
+						boolean retainPostStepSpur = (changed || targetDrift)
+								&& this.postStepSpurStand != null
+								&& canRetainPostStepSpur(next, now);
+					boolean retainCompletedStair = canRetainCompletedStairApproach(next, now);
+					if (!retainCompletedStair && this.completedStairApproach != null) {
+						retireCompletedStairApproach();
+						this.nextProbeAt = 0L;
+					}
 					boolean invalidated = (changed || targetDrift || rejoinDrift)
-								&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
+									&& !retainGroundPursuit && !holdForwardPursuit && !retainCompletedStep
+									&& !retainPostStepSpur && !retainCompletedStair && !keepPartialWalk
 								&& !retainWaterExit && !retainBreach && !retainConstruction;
 						if (invalidated) {
+							// Only the queue's physical observation survives a small same-player
+							// coordinate drift. Ordinary path and escalation invalidation is unchanged.
+							boolean retainCrowdPassage = retainPursuitFailureEvidence
+									&& next.target() instanceof PlayerEntity
+									&& this.crowdObservedTarget == next.target()
+									&& resolutionTarget != null && resolutionTarget.matches(next.target())
+									&& next.position().getY() == this.objective.position().getY()
+									&& next.position().getSquaredDistance(this.objective.position()) <= 4.0D
+									&& crowdPassageEligible(next.target());
 							// Coordinate drift of the SAME chased player does not change
 							// the physical unsupported lip. Keep its safety lease, but let
 							// all ordinary path and task invalidation run as usual.
@@ -538,10 +917,10 @@ public final class CrossedTraversalGoal extends Goal {
 					this.failedTerrainPlanAttempts = 0;
 					if (!retainPursuitFailureEvidence) { resetEscalationEvidence(); }
 					this.progressPosition = this.mob.getPos();
-			this.nextProbeAt = 0L;
+			if (!keepBlockedProbeDeadline) { this.nextProbeAt = 0L; }
 			this.arrived = false;
 			clearPathSafetyCertification();
-			resetCrowdPassageState();
+			if (!retainCrowdPassage) { resetCrowdPassageState(); }
 				if (changed && !isComplete(this.ownedPath, next)) {
 					stopOwnedPath();
 				}
@@ -568,11 +947,21 @@ public final class CrossedTraversalGoal extends Goal {
 				this.arrived = false;
 				this.nextProbeAt = 0L;
 			}
+			if (trySwimPursuit(next, now)) { return; }
 			if (this.waterExit.isActive()) {
 				stopOwnedPath();
 				tickWaterExitTask(now);
 				return;
 			}
+					// A supported post-step spur remains an ordinary Goal-owned vanilla
+					// route. Invalidate it every tick, even when fresh probing is denied.
+						if (this.postStepSpurStand != null && !canRetainPostStepSpur(next, now)) {
+							// Metadata may be older than a newer, independently certified
+							// complete player route. Stop ONLY the exact original spur
+							// request; never revoke a successor or a foreign MOVE owner.
+							if (stillOwnsPostStepSpurRequest() || stillOwnsPostStepSpurCommand()) { stopOwnedPath(); }
+							else { clearPostStepSpurMetadataOnly(); }
+						}
 				// A one-block support already placed under a moving canopy runner has
 				// a bounded, certified walking continuation. Complete that physical
 				// ascent before reacquiring more lower partial paths. Each tick checks
@@ -588,6 +977,15 @@ public final class CrossedTraversalGoal extends Goal {
 				if (this.pendingAction == null
 						&& !isArrived(next)
 						&& this.waterExit.isAtWaterSource()
+						// Whoever is going somewhere swims on while there is a way on; put back on the near bank they would only step in again.
+						&& !(next.target() == null && this.lastSearchUsable)
+						// Leaving the water abandons a swimming chase. The last search that really ran decides;
+						// one merely postponed by the shared budget says nothing.
+						&& !(next.kind() == TraversalObjective.Kind.PURSUIT
+								&& (this.lastSearchUsable
+										// Stepping off the shore after a player is not a reason to plan a way back out.
+										|| this.mob.isStrongSwimmer() && !this.mob.isTouchingWater()
+												&& next.target() instanceof PlayerEntity))
 					&& this.mob.getWorld() instanceof ServerWorld waterWorld
 					&& tryStartImmediateWaterExit(waterWorld, now)) {
 				stopOwnedPath();
@@ -603,6 +1001,7 @@ public final class CrossedTraversalGoal extends Goal {
 				live = null;
 			}
 					boolean liveComplete = safeLive && isCompleteAfterSafetyCheck(live, next);
+					if (liveComplete) { this.exhaustedFrontierWatch.clear(); }
 					if (liveComplete
 							|| next.kind() != TraversalObjective.Kind.PURSUIT
 							|| !(next.target() instanceof PlayerEntity)
@@ -623,11 +1022,12 @@ public final class CrossedTraversalGoal extends Goal {
 			boolean activeCompletePursuit = next.kind() == TraversalObjective.Kind.PURSUIT
 					&& next.target() instanceof PlayerEntity player
 					&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
-					&& liveComplete && live != null && !live.isFinished()
-					&& !this.arrived && this.pendingAction == null && this.ownedPath != null
-					&& !this.ownedTaskApproach && !this.ownedRangedReposition
-					&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
-					&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest
+					&& (this.pursuitSteering.isDirect() || liveComplete && live != null && !live.isFinished()
+							&& this.ownedPath != null && !this.ownedTaskApproach
+							&& this.mob.getNavigation() instanceof CrossedNavigationRequest ownedRequest
+							&& ownedRequest.crossedNomad$getRequestRevision() == this.ownedRequest)
+					&& !this.arrived && this.pendingAction == null && !this.ownedRangedReposition
+					&& !this.pursuitSteering.isHolding()
 					&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
 					&& (!this.mob.isInAttackRange(player)
 							|| !CrossedNavigationHelper.isReadyForMelee(this.mob, player));
@@ -636,8 +1036,12 @@ public final class CrossedTraversalGoal extends Goal {
 					this.mob.getPos(), now, activeCompletePursuit)) {
 				this.pursuitRecoveryPending = true;
 				this.nextProbeAt = 0L;
+				this.pursuitSteering.suspendDirect(now);
 			}
 			if (!activeCompletePursuit) { this.pursuitRecoveryPending = false; }
+			if (tryDirectPursuit(next, now)) {
+				return;
+			}
 
 			if (this.pendingAction != null) {
 			if (!service().isActive() && !refreshPlannedRouteReservation()) {
@@ -651,7 +1055,7 @@ public final class CrossedTraversalGoal extends Goal {
 				cancelTerrainTask("terrain-context-invalid");
 				this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 				this.nextProbeAt = 0L;
-					} else if (service().isActive() || service().atSource(this.pendingAction)) {
+					} else if (service().isActive() || atPendingActionSource()) {
 				// Exact work still requires a same-tick failed objective probe. While merely
 				// travelling to the source, keep the normal cadence instead of recomputing A*
 				// every server tick.
@@ -659,11 +1063,12 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 
+		if (hasOutrunUsedUpRoute(next, live, now)) { this.nextProbeAt = now; }
 		if (now < this.nextProbeAt || now < this.probeDeniedUntil) {
 			return;
 		}
 		this.sourceProbeReserved = this.pendingAction != null && !service().isActive()
-				&& !service().atSource(this.pendingAction) && !hasTaskApproach();
+				&& !atPendingActionSource() && !hasTaskApproach();
 			boolean arrivalCandidateProbe = next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH
 					&& this.guidance.isArrivalSearch() && !liveComplete;
 				// An opened shell or newly altered interior can provide a real vanilla exit.
@@ -673,21 +1078,48 @@ public final class CrossedTraversalGoal extends Goal {
 				boolean interiorChanged = this.pendingAction != null && this.breachEnclosure != null
 						&& this.breachEnclosure.hasPotentialInteriorEscapeChange(this.mob, now);
 				boolean potentialExit = shellOpened || interiorChanged;
-				int probeCost = freshProbeAdmissionCost(
+						// An already complete live player route makes the optional spur
+						// impossible. Never consume a second global probe unit for it.
+						boolean potentialSpurProbe = !liveComplete
+								&& canReservePostStepSpurProbe(next, now);
+					// An uninstalled continuation can require a second fresh vanilla
+					// search to the paid-for stand after the objective search. Charge
+					// that potential call atomically with the primary probe, just as
+					// for the local source/exit/spur. Denial leaves the witness intact.
+					boolean potentialCompletedStepProbe = !liveComplete
+							&& canReserveCompletedStepContinuationProbe(next, now);
+					CrossedTerrainCoordinator.CompletedStairTop completedStairCandidate =
+							!liveComplete && this.completedStairApproach == null
+							&& eligibleCompletedStairApproach(next) && this.mob.isOnGround()
+							? CrossedTerrainCoordinator.findCompletedStairTop(this.mob, next.position(), next.token())
+							: null;
+					int probeCost = freshProbeAdmissionCost(
 						this.sourceProbeReserved, next.kind() == TraversalObjective.Kind.STRUCTURE_SEARCH,
-						arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0);
+							arrivalCandidateProbe, liveComplete) + (potentialExit ? 1 : 0)
+							+ (potentialSpurProbe ? 1 : 0)
+							+ (potentialCompletedStepProbe ? 1 : 0)
+							+ (completedStairCandidate != null ? 1 : 0);
+				boolean shoreProbeReserved = mayNeedShoreRoute(next);
+				if (shoreProbeReserved) { probeCost++; }
 				if (!(this.mob.getWorld() instanceof ServerWorld world)
 						|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor)
 						|| !this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
 						|| !acquireProbe(world, now, probeCost, invalidated)) {
 					this.lastProbe = TraversalEscalation.Probe.UNKNOWN;
+						this.postStepSpurProbeReservedAt = Long.MIN_VALUE;
 					this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
 			this.escalation.recordFreshProbe(now, this.lastProbe);
 				this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
 			return;
 		}
 
+		this.probedFrom = this.mob.getBlockPos().toImmutable();
+		this.probedTarget = next.position().toImmutable();
 		this.nextProbeAt = now + PROBE_INTERVAL;
+		// Every admitted observation retires the prior blocked-clock witness.
+		// Only a freshly classified FAILED result may arm another one.
+		this.cadenceProbeObjective = null;
+		this.partialWalkCadence = null;
 
 		// Even a cached/live complete route or close combat must first pass a fresh probe.
 		Path fresh = arrivalCandidateProbe ? null : raw.target() == null
@@ -721,11 +1153,17 @@ public final class CrossedTraversalGoal extends Goal {
 			this.pursuitRecoveryPending = false;
 			if (recoveringStalledPursuit) { this.stalledPursuitRecoveries++; }
 			this.arrived = isArrived(next);
+			if (shoreProbeReserved && tryShoreRoute(world, next, fresh, now)) { return; }
+			this.lastRouteSwam = crossesWater(world, fresh);
 					boolean complete = fresh == live ? liveComplete : isComplete(fresh, next);
 						if (complete) {
 							this.elevatedPartialStallWatch.clear();
 							this.elevatedPartialObjective = null;
 						}
+			if (!complete && !liveComplete && !this.arrived
+					&& tryStartSupportedTreadCenter(world, next, fresh, now)) {
+				return;
+			}
 			// The target can be beyond vanilla's finite search horizon while a trapped
 			// breacher has a newly opened *nearby* exit. Ask vanilla about the local exit
 			// only if no safe complete target path exists; this never authorizes mutation.
@@ -752,6 +1190,28 @@ public final class CrossedTraversalGoal extends Goal {
 					boolean usefulPartial = this.pendingAction == null
 						&& next.kind() != TraversalObjective.Kind.STRUCTURE_SEARCH
 						&& isUsefulPartial(fresh, next);
+					// A complete/live player route always wins. Otherwise a real paid
+					// staircase can offer an independently complete coordinate approach
+					// and supported onward proof, without granting any mutation permit.
+					if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
+							&& (this.mob.getBuildBlocksAvailable() == 0 || this.completedStairApproach != null)
+							&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {
+						this.lastProbe = TraversalEscalation.Probe.USABLE;
+						this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
+						resetEscalationEvidence();
+						return;
+					}
+					// Real height already paid for with this actor's own supports is
+					// genuine ascent progress. A fresh lower partial that would walk
+					// back down off it toward the runner's ground projection is not.
+					if (usefulPartial && !complete && !liveComplete && !fresh.reachesTarget()
+							&& fresh.getEnd() != null
+							&& holdsPaidAscent(world, next, fresh.getEnd().y,
+									highestRemainingPathNodeY(fresh), now)) {
+						usefulPartial = false;
+					}
+							boolean exhaustedFrontier = observeExhaustedFrontier(fresh, next,
+									complete, liveComplete, now);
 					// A runner moving across a high crown can generate endlessly fresh
 					// horizontal partial paths several blocks below their feet. Give the
 					// natural approach time to gain real height. Only after sustained
@@ -788,15 +1248,25 @@ public final class CrossedTraversalGoal extends Goal {
 								}
 						}
 					}
+					this.postStepSpurProbeReservedAt = potentialSpurProbe ? now : Long.MIN_VALUE;
 				// Phase 2: a certified Crossed-owned multimodal route may win over a safe
 				// vanilla detour, or provide a complete alternative to an incomplete one.
 				// Budget exhaustion means UNKNOWN, never evidence for block mutation.
-				V3Selection v3Selection = tryStartV3Route(world, next,
+				// A real denied terrain request at this same grounded source gets one
+				// opportunity to use the shared budget before another optional V3 search.
+				// Complete/live/useful natural routes retain their normal precedence.
+				boolean deferV3ForTerrain = !complete && !liveComplete && !usefulPartial
+						&& !this.arrived && preferDeniedTerrainAdmission(world, next, now);
+				if (deferV3ForTerrain && this.p43GameTestTelemetryEnabled) {
+					CrossedNomad.LOGGER.info("P43_TERRAIN_ADMISSION_PREFERENCE tick={} actor={}", now, this.mob.getId());
+				}
+				V3Selection v3Selection = deferV3ForTerrain ? V3Selection.DEFERRED : tryStartV3Route(world, next,
 						// The old complete path has failed to move this actor for 32 ticks.
 						// Let a separately certified alternative compete without its stale ETA.
 						recoveringStalledPursuit ? null : complete ? fresh : liveComplete ? live : null, now);
 				if (v3Selection == V3Selection.STARTED) { return; }
 				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null
+						&& potentialCompletedStepProbe
 						&& tryStartCompletedStepContinuation(world, next, now)) {
 					return;
 				}
@@ -804,14 +1274,96 @@ public final class CrossedTraversalGoal extends Goal {
 				// not overwrite the separately admitted vanilla/world failure evidence:
 				// existing proven terrain fallbacks must not be starved forever by a
 				// repeatedly deferred optional custom search.
+				TerrainPlan frontWallPlan = null;
+				BlockPos detourEnd = usefulPartial && !fresh.reachesTarget()
+						&& highestRemainingPathNodeY(fresh) < next.position().getY()
+						? fresh.getEnd().getBlockPos() : null;
+				// The alternative competes only with a real incomplete detour. Once
+				// selected, a second fresh failure may confirm the same source witness,
+				// but ordinary failed probes retain the original exact terrain planner.
+				if (detourEnd == null && !usefulPartial
+						&& this.mob.getBlockPos().equals(this.frontWallWitnessStand)
+						&& sameRetainedPillarObjective(this.frontWallWitnessObjective, next)
+						&& this.frontWallWitnessObjective.position().getSquaredDistance(next.position()) <= 49.0D) {
+					detourEnd = this.frontWallWitnessEnd;
+				}
+				if (!complete && !liveComplete && !this.arrived && this.pendingAction == null) {
+					BlockPos competingDetour = isConstructionContinuation(fresh, this.constructionContinuationStand)
+							? null : detourEnd;
+					frontWallPlan = selectFrontWallPreference(world, next, competingDetour, now,
+							!usefulPartial && this.lastFreshProbeAt == now);
+					if (frontWallPlan != null && usefulPartial) {
+						// The incomplete lower route cannot reach the live player, while this
+						// current stand has a complete certified upper approach. Only the
+						// separately admitted fresh natural probe becomes FAILED here.
+						if (!frontWallPlan.start().equals(this.frontWallWitnessStand)
+								|| !sameRetainedPillarObjective(this.frontWallWitnessObjective, next)
+								|| this.frontWallWitnessObjective.position().getSquaredDistance(next.position()) > 49.0D) {
+							resetEscalationEvidence();
+						}
+						this.frontWallWitnessStand = frontWallPlan.start();
+						this.frontWallWitnessObjective = next;
+						this.frontWallWitnessEnd = detourEnd;
+						usefulPartial = false;
+						stopOwnedPath();
+					}
+				}
+				// A crowded builder standing against a verified seven-high wall may
+				// already be at the end of its vanilla lower partial. The old
+				// sideways-detour witness then disappears, even though a fully
+				// certified shareable staircase could reach the same moving player.
+				// Test only after independently confirmed fresh failures; the
+				// global FRONT_WALL planner admission and all real-world placement
+				// checks remain unchanged. No partial/fabricated MOVE is issued.
+				if (frontWallPlan == null && detourEnd == null && !complete && !liveComplete
+						&& !usefulPartial && !this.arrived && this.pendingAction == null
+						&& this.lastFreshProbeAt == now && this.escalation.isConfirmed()
+						&& fresh != null && fresh.getEnd() != null && !fresh.reachesTarget()
+						&& highestRemainingPathNodeY(fresh) < next.position().getY()
+						&& isSafe(fresh) && hasNearbyNamedPursuitCrowd(world, next)) {
+					// This MUST be an actual lower path terminal from the admitted,
+					// terrain-safe vanilla probe. The player's elevated block itself
+					// is not a detour witness and cannot certify a wall crossing.
+					BlockPos observedLowerEnd = fresh.getEnd().getBlockPos();
+					TerrainPlan crowdedStair = certifyFrontWallPreference(
+							world, next, observedLowerEnd, now);
+					if (stairSide(crowdedStair) != null) {
+						frontWallPlan = crowdedStair;
+						this.frontWallWitnessStand = crowdedStair.start();
+						this.frontWallWitnessObjective = next;
+						this.frontWallWitnessEnd = observedLowerEnd;
+					}
+				}
+				if (frontWallPlan == null) {
+					this.frontWallWitnessStand = null;
+					this.frontWallWitnessObjective = null;
+					this.frontWallWitnessEnd = null;
+				}
 				debugGroundPursuitProbe(now, next, changed, targetDrift, live, fresh, complete, usefulPartial);
 					boolean continuationPartial = usefulPartial && !complete
 							&& isConstructionContinuation(fresh, this.constructionContinuationStand);
+						// A verified post-construction continuation is actual progress
+						// evidence, not an exhausted lower frontier. Retire the witness
+						// before classifying or adopting that independently safe route.
+						if (continuationPartial && exhaustedFrontier
+								&& canContinueCompletedStepWalk(next, now)) {
+							this.exhaustedFrontierWatch.clear();
+							exhaustedFrontier = false;
+						}
+							if (exhaustedFrontier && this.exhaustedFrontierWatch.consumeNewExhaustion()) {
+								// Do not clear a verified construction continuation before
+								// it has had its independent precedence check above.
+								resetEscalationEvidence();
+								continuationPartial = false;
+							}
 					boolean sharedRouteConflict = usefulPartial
 							&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-									this.mob, next.position(), next.token());
-				this.lastProbe = complete || usefulPartial || this.arrived
+									this.mob, next.position(), next.token(),
+									remainingNaturalRouteCells(fresh));
+					this.lastProbe = complete || usefulPartial && !exhaustedFrontier || this.arrived
 						? TraversalEscalation.Probe.USABLE : TraversalEscalation.Probe.FAILED;
+					rememberBlockedProbeCadence(world, next, complete || liveComplete || this.arrived);
+				this.lastSearchUsable = this.lastProbe == TraversalEscalation.Probe.USABLE;
 				if (continuationPartial) {
 					this.escalation.recordConstructionContinuationProbe();
 				} else {
@@ -819,6 +1371,7 @@ public final class CrossedTraversalGoal extends Goal {
 					clearConstructionContinuation();
 				}
 				if (complete) {
+						this.frontWallStair = null;
 					// A complete vanilla route is newer topology evidence than any
 					// previously exhausted partial endpoint for this objective. Keeping
 					// those dead-end markers can suppress legitimate partial progress if
@@ -908,7 +1461,7 @@ public final class CrossedTraversalGoal extends Goal {
 					resetTerrainPlanBackoff(now);
 					return;
 				}
-			if (complete || usefulPartial) {
+			if (complete || usefulPartial && !exhaustedFrontier) {
 				cancelTerrainTask(complete ? "fresh-complete-path" : "fresh-useful-partial-path");
 						resetTerrainPlanBackoff(now);
 					}
@@ -924,13 +1477,36 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 				if (usefulPartial
 						&& shouldAttemptParkourReplay(complete, true, this.lastProbe)
-						&& tryStartParkourReplay(world, next, now)) {
+						&& tryStartParkourReplay(world, next, fresh, now)) {
 					return;
 				}
 				if (usefulPartial && tryStartCustomClimb(world, next, now)) {
 					return;
 				}
-				if (usefulPartial) {
+						// Complete player routes, certified V3 and parkour have already won
+						// their precedence checks. Only then consider one real, complete,
+						// very short supported uphill spur against a non-reaching FIRST-DOWN
+						// player partial. Never veto legitimate down/up routes globally.
+						if (!complete && !liveComplete && !this.arrived && this.pendingAction == null) {
+							if (canRetainPostStepSpur(next, now)
+									|| tryStartPostStepSpur(world, next, fresh, now)) {
+								return;
+							}
+						}
+					if (usefulPartial && !exhaustedFrontier) {
+					// Equipped actors may choose a fully certified existing paid stair
+					// instead of the lower partial they would otherwise install. Do not
+					// replace a construction continuation, FAILED-probe terrain work,
+					// complete player route, or any earlier certified movement choice.
+					if (!complete && !liveComplete && !this.arrived && !continuationPartial
+							&& this.mob.getBuildBlocksAvailable() > 0
+							&& completedStairCandidate != null
+							&& tryCompletedStairApproach(world, next, fresh, completedStairCandidate, now)) {
+						this.lastProbe = TraversalEscalation.Probe.USABLE;
+						this.terminalEdgeSafetyEvidenceAt = Long.MIN_VALUE;
+						resetEscalationEvidence();
+						return;
+					}
 					long requestBefore = groundPursuitDebugRequestRevision();
 					Path pathBefore = this.mob.getNavigation().getCurrentPath();
 					if (this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
@@ -940,7 +1516,10 @@ public final class CrossedTraversalGoal extends Goal {
 					this.adoptedPartialEnd = fresh.getEnd().getBlockPos().toImmutable();
 					this.followingConstructionContinuation = continuationPartial;
 				}
-				if (!continuationPartial) { resetEscalationEvidence(); }
+				if (!continuationPartial) {
+					resetEscalationEvidence();
+					rememberProgressingPartialCadence(world, next, now);
+				}
 				return;
 			}
 					if (!complete) {
@@ -954,7 +1533,7 @@ public final class CrossedTraversalGoal extends Goal {
 							}
 						}
 						if (shouldAttemptParkourReplay(complete, false, this.lastProbe)
-								&& tryStartParkourReplay(world, next, now)) {
+								&& tryStartParkourReplay(world, next, fresh, now)) {
 							return;
 						}
 						if (tryStartCustomClimb(world, next, now)) {
@@ -965,19 +1544,37 @@ public final class CrossedTraversalGoal extends Goal {
 					}
 			if (this.lastProbe == TraversalEscalation.Probe.FAILED
 					&& CrossedTerrainCoordinator.shouldYieldToSharedRoute(
-							this.mob, next.position(), next.token())) {
+							this.mob, next.position(), next.token())
+					&& !independentCertifiedFrontWallAction(frontWallPlan, next, now)) {
+				// Annotate the same actual admitted result; never add an admission or search.
+				if (this.p43GameTestTelemetryEnabled && frontWallPlan != null) {
+					for (int i = this.p43GameTestEvents.size() - 1; i >= 0; i--) {
+						Map<String, Object> event = this.p43GameTestEvents.get(i);
+						if ("RESULT".equals(event.get("type")) && "FRONT_WALL".equals(event.get("site"))
+								&& Long.valueOf(world.getServer().getOverworld().getTime()).equals(event.get("serverTick"))) {
+							Map<String, Object> receipt = new HashMap<>(event);
+							receipt.put("sharedRouteYield", true);
+							this.p43GameTestEvents.set(i, Map.copyOf(receipt));
+							break;
+						}
+					}
+				}
 				cancelTerrainTask("shared-route-failed-probe-yield");
 					stopOwnedPath();
 					resetTerrainPlanBackoff(now);
 					return;
 				}
 					if (!complete && (this.pendingAction != null || this.escalation.isConfirmed())) {
-				if (this.pendingAction == null) { planTerrain(world, now); }
+				if (this.pendingAction == null) { planTerrain(world, now, frontWallPlan); }
 			if (this.pendingAction != null) {
 				approachOrExecute(world, now);
 				return;
 			}
 		}
+				// Keep an already owned safe path moving while the independently
+				// confirmed failure waits for admission. Do not reissue the exhausted
+				// terminal or stop an unrelated navigation owner.
+				if (exhaustedFrontier) { return; }
 
 					if (complete) {
 				long requestBefore = groundPursuitDebugRequestRevision();
@@ -999,6 +1596,299 @@ public final class CrossedTraversalGoal extends Goal {
 			stopOwnedPath();
 		}
 		}
+
+	/**
+	 * Local steering may only act for an ordinary grounded or falling chase of the current player.
+	 * Committed jumps, climbs, terrain work, ranged spacing and edge holds keep exclusive control.
+	 */
+	/**
+	 * A route that was good when searched has been walked to its end and the player has moved on. Waiting out the
+	 * ordinary interval would leave the body standing in the open, so the next search is due at once.
+	 */
+	private boolean hasOutrunUsedUpRoute(TraversalObjective next, Path live, long now) {
+		return next.kind() == TraversalObjective.Kind.PURSUIT && next.target() instanceof PlayerEntity
+				&& (live == null || live.isFinished()) && !this.arrived && this.pendingAction == null
+				&& this.lastProbe == TraversalEscalation.Probe.USABLE
+				&& now - this.lastFreshProbeAt >= USED_UP_ROUTE_INTERVAL
+				&& this.mob.isOnGround() && !this.mob.isInFluid()
+				&& (!next.position().equals(this.probedTarget) || !this.mob.getBlockPos().equals(this.probedFrom));
+	}
+
+	private boolean canSteerPursuit() {
+		return this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+				&& !this.waterExit.isActive() && !this.villageDisruption.isActive()
+				&& !isTerrainServiceSteering()
+				&& !this.ownedRangedReposition && !isCrowdPassageYielding()
+				&& !this.mob.isInFluid() && !this.mob.hasVehicle() && !this.mob.isClimbing();
+	}
+
+	private boolean updateDirectPursuit(ServerWorld world) {
+		long now = world.getTime();
+		PlayerEntity player = (PlayerEntity) this.objective.target();
+		return this.pursuitSteering.updateDirect(world, player, steeringTargetVelocity(player, now),
+				steeringGroundSpeed(this.objective.speed()), now);
+	}
+
+	/** Named share the witnessed parkour history; the others only need where the player is heading now. */
+	private Vec3d steeringTargetVelocity(PlayerEntity player, long now) {
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW) {
+			return this.parkourTargetMotion.velocity(now);
+		}
+		this.steeringTargetMotion.observe(player.getUuid(), player.getPos(), player.isOnGround(), now);
+		return this.steeringTargetMotion.velocity(now);
+	}
+
+	private double steeringGroundSpeed(double speed) {
+		return CrossedJumpTiming.steadyGroundSpeed(speed * this.mob.getAttributeValue(
+				net.minecraft.entity.attribute.EntityAttributes.GENERIC_MOVEMENT_SPEED));
+	}
+
+	/**
+	 * A straight, physically certified corridor to the live player is stronger evidence than any block
+	 * path to where they stood: no terrain plan or waypoint is needed while it holds. A* is only
+	 * refreshed at a low cadence, so a corridor that closes hands over to a live route, not a pause.
+	 */
+	private boolean tryDirectPursuit(TraversalObjective next, long now) {
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !canSteerPursuit()
+				|| this.mob.shouldUseRangedAttack(next.target()) || !updateDirectPursuit(world)) {
+			return false;
+		}
+		cancelTerrainTask("direct-pursuit-corridor");
+		this.exhaustedFrontierWatch.clear();
+		revokePlannerTicket();
+		resetTerrainPlanBackoff(now);
+		this.parkourRoute.clear();
+		clearTerminalEdgeHold();
+		clearConstructionContinuation();
+		clearExhaustedPartialEnds();
+		clearRetainedPillarContinuity();
+		resetEscalationEvidence();
+		this.elevatedPartialStallWatch.clear();
+		this.elevatedPartialObjective = null;
+		this.pursuitRecoveryPending = false;
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.arrived = isArrived(next);
+		// The first tick the corridor closes must be free to ask A* for the way around.
+		this.nextProbeAt = now;
+		refreshFallbackPath(world, next, now);
+		leaseStraightSprint((PlayerEntity) next.target(), now);
+		return true;
+	}
+
+	/**
+	 * The straight chase answers before the route planner that used to grant this lease. It only asks for
+	 * the sprint, and once begun lets it run: {@link #updateStraightSprint} still certifies the level corridor
+	 * and owned path each tick and ends it at the close pursuit band.
+	 */
+	private void leaseStraightSprint(PlayerEntity player, long now) {
+		boolean running = now <= this.straightSprintUntil && !this.straightSprintFromOwnedWalk;
+		if (this.rearSprintPath == null && !this.pursuitSteering.isHolding()
+				&& (running || this.mob.squaredDistanceTo(player)
+						>= STRAIGHT_SPRINT_START_DISTANCE * STRAIGHT_SPRINT_START_DISTANCE
+								&& hasWitnessedSprintCourse(player, now))
+				&& this.mob.isPhase3ASafeFastGround(player)) {
+			this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+			this.straightSprintFromOwnedWalk = false;
+		}
+	}
+
+	/**
+	 * The route planner's own bar for committing to a sprint: a runner watched long enough to predict, or one
+	 * who has kept to the same block for {@link #SETTLED_TARGET_TICKS}. A first glimpse earns the ordinary pace.
+	 */
+	private boolean hasWitnessedSprintCourse(PlayerEntity player, long now) {
+		BlockPos target = player.getBlockPos().toImmutable();
+		if (!CrossedInterceptChoice.select(target, this.parkourTargetMotion.predict(this.mob.getPos(), now),
+				this.parkourTargetMotion.velocity(now), this.mob.getPos(),
+				this.mob.getVisibilityCache().canSee(player)).equals(target)) {
+			return true;
+		}
+		return observeTargetStand(player, target, now) >= SETTLED_TARGET_TICKS;
+	}
+
+	/** Ticks this player has kept to {@code stand}, shared by every sprint and route commitment. */
+	private long observeTargetStand(PlayerEntity player, BlockPos stand, long now) {
+		if (!player.getUuid().equals(this.v3ObservedTargetId) || !stand.equals(this.v3ObservedTargetStand)) {
+			this.v3ObservedTargetId = player.getUuid();
+			this.v3ObservedTargetStand = stand;
+			this.v3ObservedTargetSince = now;
+		}
+		return now - this.v3ObservedTargetSince;
+	}
+
+	/**
+	 * While a strong swimmer is in the water, the swim steering owns the chase and the ground machinery
+	 * rests. The first dry tick is free to probe, so the run picks up where the swim ended.
+	 */
+	private boolean trySwimPursuit(TraversalObjective next, long now) {
+		LivingEntity quarry = next.target();
+		boolean chase = next.kind() == TraversalObjective.Kind.PURSUIT && quarry instanceof PlayerEntity
+				&& this.mob.getTarget() == quarry && this.mob.isValidLiveTarget(quarry);
+		this.mob.setSwimsFreely(chase);
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !this.mob.isStrongSwimmer()
+				|| !this.mob.isTouchingWater() || this.mob.hasVehicle()
+				|| !chase && !((next.kind() == TraversalObjective.Kind.SEARCH || next.kind() == TraversalObjective.Kind.ACTIVITY
+						|| next.kind() == TraversalObjective.Kind.RAID) && quarry == null)) {
+			return false;
+		}
+		if (!this.swimSteering.update(world, chase ? quarry : null, next.position(),
+				steeringGroundSpeed(next.speed()) * CrossedSwimMotion.SWIM_TO_RUN, now,
+				cost -> now >= this.probeDeniedUntil && acquireProbe(world, now, cost, false))) {
+			return false;
+		}
+		cancelTerrainTask("swim-pursuit");
+		this.exhaustedFrontierWatch.clear();
+		revokePlannerTicket();
+		stopOwnedPath();
+		resetTerrainPlanBackoff(now);
+		this.pursuitSteering.clear();
+		this.pursuitWalkRoute.clear();
+		this.parkourRoute.clear();
+		clearTerminalEdgeHold();
+		clearConstructionContinuation();
+		clearExhaustedPartialEnds();
+		clearRetainedPillarContinuity();
+		resetEscalationEvidence();
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.lastRouteSwam = true;
+		this.arrived = isArrived(next);
+		this.nextProbeAt = now;
+		return true;
+	}
+
+	public boolean isSwimPursuing() { return this.swimSteering.isActive(this.mob.getWorld().getTime()); }
+
+	CrossedSwimSteering getSwimSteering() { return this.swimSteering; }
+
+	/** Velocity the swim wants this tick, or null when ordinary travel applies. */
+	public Vec3d getSwimVelocity() {
+		return this.swimSteering.commandedAt(this.mob.getWorld().getTime()) ? this.swimSteering.wantedVelocity() : null;
+	}
+
+	public int getSwimPursuitStarts() { return this.swimSteering.starts(); }
+
+	public int getSwimRouteSearches() { return this.swimSteering.routeSearches(); }
+
+	/** A distant chase with water under either party, or on the route found last time. */
+	private boolean mayNeedShoreRoute(TraversalObjective next) {
+		return this.pendingAction == null && !this.mob.hasVehicle()
+				&& next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.squaredDistanceTo(player) >= MIN_SHORE_ROUTE_DISTANCE * MIN_SHORE_ROUTE_DISTANCE
+				&& (this.lastRouteSwam || this.mob.isTouchingWater() || player.isTouchingWater());
+	}
+
+	private static boolean crossesWater(ServerWorld world, Path path) {
+		for (int index = 0; path != null && index < path.getLength(); index++) {
+			if (world.getFluidState(path.getNode(index).getBlockPos()).isIn(FluidTags.WATER)) { return true; }
+		}
+		return false;
+	}
+
+	/**
+	 * Follows the quickest way past water when vanilla cannot see far enough to choose it: swimming is
+	 * several times slower than running, so walking round is often faster. Dry complete routes stand.
+	 */
+	private boolean tryShoreRoute(ServerWorld world, TraversalObjective next, Path fresh, long now) {
+		if (this.arrived || service().isActive() || !(next.target() instanceof PlayerEntity player)) {
+			return false;
+		}
+		boolean complete = isComplete(fresh, next);
+		float vanillaTicks = 0.0F;
+		boolean swims = false;
+		for (int index = 0; fresh != null && index < fresh.getLength(); index++) {
+			boolean wet = world.getFluidState(fresh.getNode(index).getBlockPos()).isIn(FluidTags.WATER);
+			swims |= wet;
+			vanillaTicks += wet ? CrossedShoreRoute.swimTicks(this.mob.isStrongSwimmer()) : CrossedShoreRoute.RUN_TICKS;
+		}
+		if (complete && !swims) { return false; }
+		CrossedShoreRoute.Survey survey = CrossedShoreRoute.survey(world, player, now, this.mob.isStrongSwimmer());
+		CrossedShoreRoute.Waypoint waypoint = survey == null ? null : survey.from(this.mob.getPos());
+		if (waypoint == null || complete && waypoint.ticks() > vanillaTicks * 0.8F) {
+			return false;
+		}
+		Path route = CrossedNaturalPathProbe.findFreshPathTo(this.mob, waypoint.pos(), 1);
+		if (route == null || !route.reachesTarget() || route.getLength() < 2 || !isSafe(route)
+				|| !this.mob.getNavigation().startMovingAlong(route, next.speed())) {
+			return false;
+		}
+		cancelTerrainTask("shore-route");
+		resetTerrainPlanBackoff(now);
+		clearTerminalEdgeHold();
+		resetEscalationEvidence();
+		rememberOwnedPath(1, false);
+		this.adoptedPartialEnd = null;
+		this.lastProbe = TraversalEscalation.Probe.USABLE;
+		this.lastSearchUsable = true;
+		this.lastRouteSwam = waypoint.crossesWater();
+		this.shoreRouteStarts++;
+		return true;
+	}
+
+	/** Paths taken because a shared survey found them the quickest way past water. */
+	public int getShoreRouteStarts() { return this.shoreRouteStarts; }
+
+	private void refreshFallbackPath(ServerWorld world, TraversalObjective next, long now) {
+		if (this.arrived || now - this.lastFallbackProbeAt < FALLBACK_PROBE_INTERVAL
+				|| now < this.probeDeniedUntil || !this.mob.isOnGround()) {
+			return;
+		}
+		if (!acquireProbe(world, now, 1, false)) {
+			this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
+			return;
+		}
+		this.lastFallbackProbeAt = now;
+		this.lastFreshProbeAt = now;
+		this.freshProbeCount++;
+		Path fresh = CrossedNaturalPathProbe.findFreshPathTo(this.mob, next.target(), 1);
+		if (isComplete(fresh, next) && this.mob.getNavigation().startMovingAlong(fresh, next.speed())) {
+			rememberOwnedPath(1, false);
+		} else {
+			stopOwnedPath();
+		}
+	}
+
+	/** Certified heading for this tick's MOVE control, or null to keep ordinary path following. */
+	CrossedPursuitSteering.Command steerPursuit() {
+		if (!(this.mob.getWorld() instanceof ServerWorld world) || !canSteerPursuit()
+				|| this.pendingAction != null) {
+			return null;
+		}
+		if (!this.pursuitSteering.isDirect()) {
+			Path live = this.mob.getNavigation().getCurrentPath();
+			if (this.v3Route != null || this.parkourRoute.isActive() || this.terminalEdgeHoldStand != null
+					|| this.ownedPath == null || live != this.ownedPath || this.ownedTaskApproach
+					|| this.followingConstructionContinuation
+					// These approaches are proved cell by cell; a shortcut would void their own certificate.
+					|| this.completedStairApproach != null || this.postStepSpurStand != null
+					|| !this.pursuitSteering.updatePath(world, live, world.getTime())) {
+				return null;
+			}
+		}
+		return this.pursuitSteering.command(world);
+	}
+
+	/** Speed the steering layer should carry this tick. */
+	double getPursuitSteeringSpeed() {
+		if (this.objective == null) { return 1.0D; }
+		double speed = this.objective.speed();
+		return this.pursuitSteering.isDirect() && this.objective.target() instanceof PlayerEntity player
+				&& this.mob.squaredDistanceTo(player) > 9.0D
+				? Math.max(speed, this.mob.getCertifiedCorridorPursuitSpeed(player)) : speed;
+	}
+
+	/** Straight chases that began by leading a moving player instead of running at where they are. */
+	public int getDirectInterceptStarts() { return this.pursuitSteering.interceptStarts(); }
+
+	/** Approaches bent to one side on a crew leader's surround order. */
+	public int getCrewFlankStarts() { return this.pursuitSteering.flankStarts(); }
+
+	public int getDirectPursuitStarts() { return this.pursuitSteering.directStarts(); }
 
 	private enum V3Selection { SKIPPED, STARTED, DEFERRED }
 
@@ -1055,21 +1945,16 @@ public final class CrossedTraversalGoal extends Goal {
 		// With no reliable intercept, retain the earlier 26-tick settling gate
 		// to avoid route churn after harmless player sidesteps. A sustained
 		// visible runner must not be excluded merely because their block changes.
-		if (!player.getUuid().equals(this.v3ObservedTargetId)
-				|| !target.equals(this.v3ObservedTargetStand)) {
-			this.v3ObservedTargetId = player.getUuid();
-			this.v3ObservedTargetStand = target;
-			this.v3ObservedTargetSince = now;
-		}
+		long settledTicks = observeTargetStand(player, target, now);
 		if (completeWalk != null && proposedIntercept.equals(target)
-				&& now - this.v3ObservedTargetSince < 26L) {
+				&& settledTicks < SETTLED_TARGET_TICKS) {
 			return V3Selection.SKIPPED;
 		}
 		if (completeWalk != null && proposedIntercept.equals(target)
 				&& estimatedCompleteWalkTicks(completeWalk, next) <= 16.0D) {
 			return V3Selection.SKIPPED;
 		}
-		if (!tryAcquirePlannerSlot(world)) {
+		if (!tryAcquirePlannerSlot(world, PlannerSite.V3)) {
 			return completeWalk == null ? V3Selection.DEFERRED : V3Selection.SKIPPED;
 		}
 		java.util.function.BiPredicate<BlockPos, BlockPos> knownUnsafeJump =
@@ -1129,6 +2014,31 @@ public final class CrossedTraversalGoal extends Goal {
 				|| this.mob.getTarget() != player || !player.getBlockPos().equals(target)) {
 			return V3Selection.SKIPPED;
 		}
+			// Ground pursuit should not trade a real complete safe player walk for
+			// visual one-cell zigzags from an equivalent pure WALK/SPRINT grid
+			// intercept when the ENTIRE direct player corridor is independently
+			// confirmed open, level, loaded and body-collision-free right now.
+			// V3 remains eligible on every obstructed/vertical route, including
+			// downhill-then-uphill, jumps, climbs and route construction.
+			if (completeWalk != null && completeWalk.reachesTarget()
+					&& player.isOnGround() && !player.isInFluid()
+					&& route.edges().stream().allMatch(edge ->
+							edge.action() == CrossedRoutePlanner.Action.WALK
+									|| edge.action() == CrossedRoutePlanner.Action.SPRINT)
+					&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl ground
+					&& ground.hasCertifiedLevelGroundCorridorTo(player.getPos())) {
+				if (route.edges().stream().anyMatch(edge -> edge.action() == CrossedRoutePlanner.Action.SPRINT)) {
+					this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+					this.straightSprintFromOwnedWalk = false;
+				}
+				if (groundPursuitDebugEnabled(next)) {
+					CrossedNomad.LOGGER.info(
+							"[GroundPursuitDebug] event=KEEP_STRAIGHT_COMPLETE_GROUND tick={} mob={} walkTicks={} v3Ticks={} unchangedSafePlayer={} actor={} player={}",
+							now, this.mob.getId(), walkTicks, route.ticks(),
+							player.getUuid(), this.mob.getPos(), player.getPos());
+				}
+				return V3Selection.SKIPPED;
+			}
 		stopOwnedPath();
 		this.parkourRoute.clear();
 		clearTerminalEdgeHold();
@@ -1150,6 +2060,8 @@ public final class CrossedTraversalGoal extends Goal {
 		if (jumpEdges >= 1L && hasClimb) { this.v3JumpClimbRouteStarts++; }
 		this.v3RouteEdgeIndex = 0;
 		this.v3RouteTargetId = player.getUuid();
+		this.v3RouteTargetRevision = this.mob.getTraversalTargetRevision();
+		this.v3RouteWorld = world;
 		this.v3RouteTargetStand = target;
 		this.v3RouteInterceptStand = planTarget.equals(target) ? null : planTarget;
 		this.v3RouteChosenAt = now;
@@ -1157,6 +2069,7 @@ public final class CrossedTraversalGoal extends Goal {
 				Math.min(300L, (long) Math.ceil(route.ticks() * 2.5D + 35.0D)));
 		this.v3RouteEdgeStartedAt = now;
 		this.v3RoutePhysicalActionStarted = false;
+		this.v3JumpArmed = false;
 		this.v3RouteStalledTicks = 0;
 		this.v3RouteLastPosition = this.mob.getPos();
 		this.arrived = false;
@@ -1168,6 +2081,13 @@ public final class CrossedTraversalGoal extends Goal {
 						route.ticks(), walkTicks, route.expanded(), route.checkedEdges(), this.v3RouteInterceptStand);
 		}
 		return tickV3Route(world, now) ? V3Selection.STARTED : V3Selection.SKIPPED;
+	}
+
+	/** Hard authority only. Same-player motion and visibility remain route-level decisions. */
+	private boolean hasV3TargetAuthority(ServerWorld world, PlayerEntity player, long now) {
+		return world == this.v3RouteWorld && now <= this.v3RouteExpiresAt
+				&& this.mob.getTraversalTargetRevision() == this.v3RouteTargetRevision
+				&& player.getUuid().equals(this.v3RouteTargetId);
 	}
 
 	/** One certified edge at a time: vanilla gravity/collision and existing jump/climb adapters. */
@@ -1195,8 +2115,8 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 				|| !(this.mob.getTarget() instanceof PlayerEntity player)
-				|| !this.mob.isValidLiveTarget(player) || !player.getUuid().equals(this.v3RouteTargetId)
-				|| this.pendingAction != null || now > this.v3RouteExpiresAt || !interceptStillValid) {
+				|| !this.mob.isValidLiveTarget(player) || !hasV3TargetAuthority(world, player, now)
+				|| this.pendingAction != null || !interceptStillValid) {
 			clearV3Route();
 			return false;
 		}
@@ -1322,6 +2242,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.v3RouteEdgeIndex++;
 		this.v3RouteEdgeStartedAt = now;
 		this.v3RoutePhysicalActionStarted = false;
+		this.v3JumpArmed = false;
 		this.v3RouteStalledTicks = 0;
 		this.v3RouteLastPosition = this.mob.getPos();
 	}
@@ -1381,14 +2302,164 @@ public final class CrossedTraversalGoal extends Goal {
 		this.v3Route = null;
 		this.v3RouteEdgeIndex = 0;
 		this.v3RouteTargetId = null;
+		this.v3RouteWorld = null;
 		this.v3RouteTargetStand = null;
 		this.v3RouteInterceptStand = null;
 		this.v3RoutePhysicalActionStarted = false;
+		this.v3JumpArmed = false;
 		this.v3RouteStalledTicks = 0;
 		this.v3RouteLastPosition = null;
 	}
 
+	/** Goal-owned sprint on an exact owned walk; the full live certificate is rechecked every tick. */
+	private void updateStraightSprint(long now) {
+		if (this.rearSprintPath != null) {
+			// Keep the provisional state only for the same still-owned route.
+			// MoveControl re-certifies and selects the exact segment after the
+			// navigation update, before it can actually move this tick.
+			if (now <= this.straightSprintUntil
+					&& this.rearSprintPath == this.ownedPath
+					&& this.rearSprintRequest == this.ownedRequest
+					&& this.mob.getTarget() == this.rearSprintTarget
+					&& this.mob.squaredDistanceTo(this.rearSprintTarget) > 400.0D
+					&& isPhase3ADirectPlayerBearingAllowed()) {
+				return;
+			}
+			revokeRearOwnedSprintSegment();
+		}
+		if (this.v3Route != null) {
+			this.straightSprintUntil = Long.MIN_VALUE;
+			this.straightSprintFromOwnedWalk = false;
+			return;
+		}
+		boolean hasLease = this.straightSprintUntil != Long.MIN_VALUE && now <= this.straightSprintUntil;
+		if (isPhase3ADirectPlayerBearingAllowed() && this.mob.getTarget() instanceof PlayerEntity player
+				// Sprint only closes to the 6-block pursuit band; normal pace tracks dodges inside it.
+				&& this.mob.squaredDistanceTo(player) >= 36.0D
+				&& (hasLease && !this.straightSprintFromOwnedWalk
+						|| player.isSprinting() && player.isOnGround() && !player.isInFluid()
+								&& !player.hasVehicle() && this.mob.hurtTime == 0)
+				&& this.mob.getMoveControl() instanceof CrossedGroundMoveControl ground
+				// Keep the original 20-block full corridor ceiling and physical
+				// swept-body certificate. No short-prefix permission through walls.
+				&& ground.hasCertifiedLevelGroundCorridorTo(player.getPos())
+				&& (hasLease || this.mob.isPhase3ASafeFastGround(player)
+							&& isSafe(this.ownedPath))) {
+			if (!hasLease) {
+				// Direct bearing already requires our live, complete navigation path.
+				// Its old melee endpoint may lag a moving player; the full current
+				// player corridor above independently certifies the sprint direction.
+				// Preserve path safety and never alter path selection.
+				this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+				this.straightSprintFromOwnedWalk = true;
+			}
+			if (!this.mob.isSprinting()) {
+				this.mob.setSprinting(true);
+				this.v3OwnedSprint = true;
+			}
+			this.straightSprintTicks++;
+			return;
+		}
+		this.straightSprintUntil = Long.MIN_VALUE;
+		this.straightSprintFromOwnedWalk = false;
+		stopV3Sprint();
+	}
+
+	public int getStraightSprintTicks() { return this.straightSprintTicks; }
+
+	/**
+	 * Called by our sole MOVE controller after navigation has updated. The
+	 * chosen endpoint must be an actual node on the first straight, level
+	 * run of the exact live complete path. Leave at least ten blocks of
+	 * certified runway before its end/corner, well beyond a normal ground
+	 * sprint's physical coast; never sprint a turn or an arbitrary prefix.
+	 */
+	Vec3d updateRearOwnedSprintSegment(CrossedGroundMoveControl ground, boolean moving) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW) { return null; }
+		long now = this.mob.getWorld().getTime();
+		PlayerEntity runner = this.mob.getTarget() instanceof PlayerEntity p ? p : null;
+		Vec3d target = runner == null ? null : runner.getPos();
+		Vec3d runnerDelta = runner != null && runner == this.rearSprintSampleTarget
+				&& this.rearSprintSample != null && now == this.rearSprintSampleAt + 1
+				? target.subtract(this.rearSprintSample) : Vec3d.ZERO;
+		this.rearSprintSampleTarget = runner;
+		this.rearSprintSample = target;
+		this.rearSprintSampleAt = now;
+		if (!moving || runner == null || !isPhase3ADirectPlayerBearingAllowed()
+				|| this.mob.squaredDistanceTo(runner) <= 400.0D
+				|| !runner.isSprinting() || !runner.isOnGround() || runner.isInFluid() || runner.hasVehicle()
+				|| this.mob.hurtTime != 0 || !this.mob.isPhase3ASafeFastGround(runner)
+				|| Math.abs(target.y - this.mob.getY()) > .14D
+				|| Math.abs(runnerDelta.y) > .14D || runnerDelta.horizontalLength() < .04D
+				|| runnerDelta.length() > 1.0D || this.mob.getVelocity().horizontalLength() > .65D) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		Path path = this.ownedPath;
+		int start = path.getCurrentNodeIndex();
+		Vec3d origin = this.mob.getPos();
+		var previous = path.getNode(start);
+		if (Math.abs(previous.y - origin.y) > .14D
+				|| Math.hypot(previous.x + .5D - origin.x, previous.z + .5D - origin.z) > 3.0D) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		int stepX = 0, stepZ = 0;
+		int selectedIndex = -1;
+		for (int i = start + 1; i < Math.min(path.getLength(), start + 24); i++) {
+			var node = path.getNode(i);
+			int dx = node.x - previous.x, dz = node.z - previous.z;
+			if (node.y != previous.y || Math.abs(dx) > 1 || Math.abs(dz) > 1
+					|| dx == 0 && dz == 0) { break; }
+			if (i == start + 1) { stepX = dx; stepZ = dz; }
+			else if (dx != stepX || dz != stepZ) { break; }
+			previous = node;
+			double range = Math.hypot(node.x + .5D - origin.x, node.z + .5D - origin.z);
+			if (range > 20.0D || Math.abs(node.y - origin.y) > .14D) { break; }
+			if (range >= 10.0D) { selectedIndex = i; }
+		}
+		if (selectedIndex < 0) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		Vec3d selected = Vec3d.ofBottomCenter(path.getNode(selectedIndex).getBlockPos());
+		Vec3d direction = selected.subtract(origin).multiply(1, 0, 1).normalize();
+		Vec3d velocity = this.mob.getVelocity().multiply(1, 0, 1);
+		if (direction.dotProduct(new Vec3d(stepX, 0, stepZ).normalize()) < .98D
+				|| direction.dotProduct(target.subtract(origin).multiply(1, 0, 1).normalize()) < .98D
+				|| direction.dotProduct(this.mob.getRotationVec(1.0F).multiply(1, 0, 1).normalize()) < .97D
+				|| direction.dotProduct(runnerDelta.multiply(1, 0, 1).normalize()) < .90D
+				|| velocity.horizontalLength() >= .05D && direction.dotProduct(velocity.normalize()) < .95D
+				|| !ground.hasCertifiedLevelGroundCorridorTo(selected) || !isSafe(path)) {
+			revokeRearOwnedSprintSegment();
+			return null;
+		}
+		// This is the exact path/revision/target we just certified, at the
+		// movement tick. A new route requires a fresh grant, never the old aim.
+		this.rearSprintPath = path;
+		this.rearSprintRequest = this.ownedRequest;
+		this.rearSprintTarget = runner;
+		this.straightSprintUntil = now + STRAIGHT_SPRINT_LEASE_TICKS;
+		this.straightSprintFromOwnedWalk = true;
+		if (!this.mob.isSprinting()) {
+			this.mob.setSprinting(true);
+			this.v3OwnedSprint = true;
+		}
+		this.straightSprintTicks++;
+		return selected;
+	}
+
+	void revokeRearOwnedSprintSegment() {
+		if (this.rearSprintPath != null) { stopV3Sprint(); }
+	}
+
 	private void stopV3Sprint() {
+		if (this.rearSprintPath != null) {
+			this.rearSprintPath = null;
+			this.rearSprintTarget = null;
+			this.straightSprintUntil = Long.MIN_VALUE;
+			this.straightSprintFromOwnedWalk = false;
+		}
 		if (this.v3OwnedSprint) {
 			this.mob.setSprinting(false);
 			this.v3OwnedSprint = false;
@@ -1427,7 +2498,7 @@ public final class CrossedTraversalGoal extends Goal {
 		// an extra 16 ticks for initial alignment and grounded top-out.
 		double climbTicks = rise / 0.11D + 16.0D;
 		if (!CrossedObstacleRouteChoice.preferCertifiedClimb(walkTicks, climbTicks, true)
-				|| !tryAcquirePlannerSlot(world)) {
+				|| !tryAcquirePlannerSlot(world, PlannerSite.CLIMB)) {
 			return false;
 		}
 		BlockPos launch = CrossedMotionModel.resolveParkourStand(
@@ -1539,11 +2610,17 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private boolean tryStartImmediateWaterExit(ServerWorld world, long now) {
+		if (this.objective != null && this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& CrossedSwimPursuit.isWaterTarget(this.mob, player)) {
+			// A swimmer is a water destination, not evidence of a dry-bank problem.
+			return false;
+		}
 		if (world == null || this.objective == null || now < this.nextTerrainPlanAt
 				|| !PressureSettings.isTerrainTraversalEnabled() || !this.waterExit.isAtWaterSource()) {
 			return false;
 		}
-		if (!tryAcquirePlannerSlot(world)) {
+		if (!tryAcquirePlannerSlot(world, PlannerSite.WATER)) {
 			this.nextTerrainPlanAt = Math.max(this.nextTerrainPlanAt, probeRetryAt(now, this.mob.getId()));
 			return false;
 		}
@@ -1551,16 +2628,27 @@ public final class CrossedTraversalGoal extends Goal {
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		boolean modificationAllowed = CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world);
 		var failures = new HashSet<TerrainActionKey>(this.waterExit.failedActions(now));
+		boolean canConstruct = modificationAllowed && allowsConstruction(this.objective);
+		boolean canBreak = modificationAllowed && mayBreach(this.objective)
+				&& !this.mob.isTerrainBreakRecoveryActive();
+		boolean canOpen = modificationAllowed && allowsOpeningContinuation(this.objective);
+		String p43WaterSnapshot = p43GameTestSnapshot(world, "WATER_EXIT",
+				canConstruct, canBreak, canOpen, failures,
+				this.objective.arrivalDistanceSquared(), Integer.MIN_VALUE);
+		long p43WaterStarted = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 		TerrainPlan planned = CrossedTerrainPlanner.findPlan(
 				this.mob,
 				this.objective.position(),
-				modificationAllowed && allowsConstruction(this.objective),
-				modificationAllowed && allowsBreaching(this.objective) && !this.mob.isTerrainBreakRecoveryActive(),
-				modificationAllowed && allowsOpeningContinuation(this.objective),
+				canConstruct,
+				canBreak,
+				canOpen,
 				failures,
 				this.objective.arrivalDistanceSquared(),
 				1).orElse(null);
 		TerrainPlan route = waterExitPrefix(planned);
+		p43GameTestResult(world, "WATER_EXIT", p43WaterSnapshot,
+				planned, route != null,
+				this.p43GameTestTelemetryEnabled ? System.nanoTime() - p43WaterStarted : 0L);
 		if (route == null) {
 			if (modificationAllowed) {
 				recordTerrainPlanFailure(now);
@@ -1573,6 +2661,9 @@ public final class CrossedTraversalGoal extends Goal {
 		this.failedTerrainPlanAttempts = 0;
 		return this.waterExit.start(this.objective, route);
 	}
+
+	/** Ticks spent swimming a searched way round an obstruction instead of straight at the quarry. */
+	public int getSwimDetourSteeringTicks() { return this.swimSteering.routeTicks(); }
 
 	static TerrainPlan waterExitPrefix(TerrainPlan plan) {
 		if (plan == null || plan.actions().isEmpty() || plan.actions().get(0).type() != ActionType.WATER_EXIT) {
@@ -1596,7 +2687,423 @@ public final class CrossedTraversalGoal extends Goal {
 				end == plan.actions().size() && plan.reachesGoal());
 	}
 
+	private boolean hasNearbyNamedPursuitCrowd(ServerWorld world, TraversalObjective next) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
+			return false;
+		}
+		// One bounded, on-admission query for live, original same-player crew.
+		// A synthetic marker, different target or remote actor never suffices.
+		return !world.getEntitiesByClass(Crossed.class,
+				this.mob.getBoundingBox().expand(8.0D, 2.0D, 8.0D),
+				other -> other != this.mob && other.isAlive() && !other.isRemoved()
+						&& other.getArchetype() == CrossedArchetype.NAMED_CREW
+						&& other.getTarget() == player).isEmpty();
+	}
+
+	/** Prefer a live paid stair before spending a slot on a competing terrain shape. */
+	private TerrainPlan selectFrontWallPreference(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, boolean preferPaid) {
+		TerrainPlan paid = preferPaid ? recertifyFrontWallStair(world, next, now) : null;
+		if (paid != null) {
+			this.frontWallWitnessStand = null;
+			this.frontWallWitnessObjective = null;
+			this.frontWallWitnessEnd = null;
+			return paid;
+		}
+		return detourEnd == null ? null : certifyFrontWallPreference(world, next, detourEnd, now);
+	}
+
+	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd, long now) {
+		return certifyFrontWallPreference(world, next, detourEnd, now, null, null);
+	}
+
+	private TerrainPlan certifyFrontWallPreference(ServerWorld world, TraversalObjective next, BlockPos detourEnd,
+			long now, Direction requiredFace, Direction requiredSide) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !this.mob.canPillarToReach()
+				|| now < this.nextTerrainPlanAt) {
+			return null;
+		}
+		BlockPos start = this.mob.getBlockPos();
+		int rise = next.position().getY() - start.getY();
+		if (rise < 1 || rise == 1 && committedPillarBaseY(world) == Integer.MIN_VALUE
+				|| rise > PressureSettings.getTerrainVerticalPlanRange()
+				|| rise > this.mob.getBuildBlocksAvailable()) { return null; }
+		// Cheap geometric gate before consuming the unchanged shared planner allowance.
+		boolean face = false;
+		for (Direction direction : Direction.Type.HORIZONTAL) {
+			BlockPos wall = start.offset(direction);
+			if (wall.getSquaredDistance(next.position()) >= start.getSquaredDistance(next.position())
+					|| !CrossedTerrainPlanner.crossesFrontWallPlane(start, detourEnd, direction)
+					|| !world.isChunkLoaded(new ChunkPos(wall).toLong())) { continue; }
+			if (world.getBlockState(wall).isSolidBlock(world, wall)
+					&& (rise == 1 || world.getBlockState(wall.up()).isSolidBlock(world, wall.up()))
+					|| requiredFace == null && requiredSide == null
+						&& CrossedTerrainPlanner.hasRaisedFrontWallFace(world, start, next.position(), detourEnd, direction)) {
+				face = true;
+				break;
+			}
+		}
+		if (!face) { return null; }
+		return admitFrontWallCertification(world, next, detourEnd, now, requiredFace, requiredSide).plan();
+	}
+
+	private record FrontWallCertification(boolean admitted, TerrainPlan plan) {}
+
+	/** Both the original witness and an arrived alternate source use the same
+	 * FRONT_WALL admission site, telemetry and failure keys. */
+	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide) {
+		return admitFrontWallCertification(world, next, detourEnd, now, requiredFace, requiredSide, false);
+	}
+
+	private FrontWallCertification admitFrontWallCertification(ServerWorld world, TraversalObjective next,
+			BlockPos detourEnd, long now, Direction requiredFace, Direction requiredSide, boolean recertifyRaisedSource) {
+		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return new FrontWallCertification(false, null); }
+		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
+		failures.addAll(this.breach.failedActions(now));
+		failures.addAll(this.opening.failedActions(now));
+		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", true, false, false, failures,
+				next.arrivalDistanceSquared(), committedPillarBaseY(world));
+		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
+		TerrainPlan plan = CrossedTerrainPlanner.certifyFrontWallTopOut(this.mob, next.position(), detourEnd, failures,
+				next.arrivalDistanceSquared(), requiredFace, requiredSide, recertifyRaisedSource, next.token()).orElse(null);
+		p43GameTestResult(world, "FRONT_WALL", snapshot, plan, false,
+				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
+		return new FrontWallCertification(true, plan);
+	}
+
+
+	/**
+	 * A certificate already paid for a particular monotonic staircase. The
+	 * lateral ranking used to choose a NEW shape must not invalidate an aligned
+	 * shared shape merely because the runner advances along the wall normal.
+	 * Preserve the original projection floor, never admit a worse lateral course.
+	 */
+	static boolean frontWallStepProjectionStillRelevant(BlockPos source, BlockPos planned,
+			BlockPos current, Direction side, int rise) {
+		if (source == null || planned == null || current == null || side == null
+				|| !side.getAxis().isHorizontal() || rise < 2) { return false; }
+		long original = ((long) planned.getX() - source.getX()) * side.getOffsetX()
+				+ ((long) planned.getZ() - source.getZ()) * side.getOffsetZ();
+		long live = ((long) current.getX() - source.getX()) * side.getOffsetX()
+				+ ((long) current.getZ() - source.getZ()) * side.getOffsetZ();
+		return live >= Math.min((long) rise - 1L, original);
+	}
+
+	/** No teleport, new target, air/water transition or missed tick can extend the
+	 * original seven-block drift bound. Observe even during atomic step landing;
+	 * this never changes its executor, objective or fixed expiry. */
+	private void observeFrontWallStairTarget(long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		BlockPos previous = this.frontWallStairObservedTarget;
+		if (w == null || previous == null) {
+			this.frontWallStairObservedTarget = null;
+			return;
+		}
+		if (now > w.expiresAt() || now < this.frontWallStairObservedAt
+				|| now - this.frontWallStairObservedAt > 1L
+				|| !(w.objective().target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.isOnGround() || player.isInFluid() || player.hasVehicle()
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) {
+			this.frontWallStairObservedTarget = null;
+			return;
+		}
+		BlockPos current = player.getBlockPos();
+		BlockPos original = w.objective().position();
+		BlockPos source = w.action().sourcePos();
+		long horizon = Math.min(128L, 4L * PressureSettings.getTerrainHorizontalPlanRadius());
+		long dx = Math.abs((long) current.getX() - source.getX());
+		long dz = Math.abs((long) current.getZ() - source.getZ());
+		if (current.getY() != original.getY() || w.face() == null
+				|| dx + dz > horizon
+				|| !CrossedTerrainPlanner.crossesFrontWallPlane(source, current, w.face())
+				|| !isContinuousFrontWallCrownCell(world, previous, current)
+				// Beyond the original bound, require a real, loaded, full-supported
+				// corridor between the old certified crown target and the live one.
+				// No world/cache writes, no route installation and no expiry renewal.
+				|| original.getSquaredDistance(current) > 49.0D
+						&& !hasFrontWallCrownConnection(world, original, current, horizon)) {
+			this.frontWallStairObservedTarget = null;
+			return;
+		}
+		this.frontWallStairObservedTarget = current.toImmutable();
+		this.frontWallStairObservedAt = now;
+	}
+
+	static boolean frontWallCrownCellTransition(BlockPos previous, BlockPos current) {
+		return previous != null && current != null && previous.getY() == current.getY()
+				&& Math.abs((long) previous.getX() - current.getX()) <= 1L
+				&& Math.abs((long) previous.getZ() - current.getZ()) <= 1L;
+	}
+
+	private static boolean isFrontWallCrownCell(ServerWorld world, BlockPos stand) {
+		return world.isChunkLoaded(new ChunkPos(stand).toLong())
+				&& CrossedNavigationHelper.isValidGroundPos(world, stand)
+				&& world.getBlockState(stand.down()).isSolidBlock(world, stand.down());
+	}
+
+	private static boolean isContinuousFrontWallCrownCell(ServerWorld world,
+			BlockPos previous, BlockPos current) {
+		if (!frontWallCrownCellTransition(previous, current)
+				|| !isFrontWallCrownCell(world, previous)
+				|| !isFrontWallCrownCell(world, current)) { return false; }
+		// Require both cardinal corner cells on a diagonal. No corner clipping.
+		return previous.getX() == current.getX() || previous.getZ() == current.getZ()
+				|| isFrontWallCrownCell(world, new BlockPos(previous.getX(), current.getY(), current.getZ()))
+						&& isFrontWallCrownCell(world, new BlockPos(current.getX(), current.getY(), previous.getZ()));
+	}
+
+	private static boolean hasFrontWallCrownConnection(ServerWorld world, BlockPos from,
+			BlockPos to, long horizon) {
+		if (from.getY() != to.getY()
+				|| Math.abs((long) from.getX() - to.getX()) + Math.abs((long) from.getZ() - to.getZ()) > horizon
+				|| !isFrontWallCrownCell(world, from)) { return false; }
+		// The existing certificate uses axis-ordered supported crown approaches.
+		// Recheck a bounded real connection without an additional A* search.
+		for (boolean xFirst : new boolean[] {true, false}) {
+			BlockPos cursor = from;
+			boolean clear = true;
+			while (!cursor.equals(to)) {
+				boolean x = cursor.getX() != to.getX()
+						&& (xFirst || cursor.getZ() == to.getZ());
+				cursor = x ? cursor.add(Integer.compare(to.getX(), cursor.getX()), 0, 0)
+						: cursor.add(0, 0, Integer.compare(to.getZ(), cursor.getZ()));
+				if (!isFrontWallCrownCell(world, cursor)) { clear = false; break; }
+			}
+			if (clear) { return true; }
+		}
+		return false;
+	}
+
+	private boolean frontWallStairTargetStillObserved(FrontWallStairWitness w, BlockPos current, long now) {
+		return w.objective().position().getSquaredDistance(current) <= 49.0D
+				|| this.frontWallStairObservedAt == now
+						&& current.equals(this.frontWallStairObservedTarget);
+	}
+
+	private boolean liveFrontWallStair(TraversalObjective next, long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || now > w.expiresAt() || next == null
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(w.objective(), next)
+				|| !frontWallStairTargetStillObserved(w, next.position(), now)
+				|| next.position().getY() != w.objective().position().getY()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)) { return false; }
+		if (!w.completed()) { return w.action().equals(this.pendingAction); }
+		BlockPos stand = w.action().standPos();
+		BlockPos actor = this.mob.getBlockPos();
+		return world.isChunkLoaded(new ChunkPos(w.action().blockPos()).toLong())
+				&& world.getBlockState(w.action().blockPos()).isOf(Blocks.COBBLESTONE)
+				&& horizontalDistanceSquared(actor, stand) <= 2.0D
+				&& actor.getY() >= w.action().sourcePos().getY() && actor.getY() <= stand.getY() + 1;
+	}
+
+	/** Derive only the monotonic stair shape from the freshly certified prefix. */
+	static Direction stairSide(TerrainPlan plan) {
+		if (plan == null || plan.actions().size() < 3) { return null; }
+		int lastIndex = plan.actions().size() - 1;
+		int offset = 0;
+		BlockPos start = plan.start();
+		TerrainAction approach = plan.actions().getFirst();
+		Direction raisedFace = null;
+		TerrainAction finalMove = plan.actions().getLast();
+		if (approach.type() == ActionType.MOVE && approach.sourcePos().equals(start)
+				&& approach.blockPos().equals(approach.standPos()) && finalMove.type() == ActionType.MOVE) {
+			for (Direction face : Direction.Type.HORIZONTAL) {
+				if (approach.standPos().equals(start.offset(face).up())
+						&& finalMove.standPos().equals(finalMove.sourcePos().offset(face).up())) {
+					raisedFace = face;
+					break;
+				}
+			}
+		}
+		if (approach.type() == ActionType.MOVE && (approach.standPos().getY() == start.getY() || raisedFace != null)) {
+			if (!approach.sourcePos().equals(start) || !approach.blockPos().equals(approach.standPos())
+					|| Math.abs(approach.standPos().getX() - start.getX())
+						+ Math.abs(approach.standPos().getZ() - start.getZ()) != 1) { return null; }
+			start = approach.standPos();
+			offset = 1;
+		}
+		for (Direction side : Direction.Type.HORIZONTAL) {
+			if (offset == 1 && raisedFace == null && !start.offset(side).equals(plan.start())) { continue; }
+			BlockPos cursor = start;
+			boolean valid = true, hasPlacement = false;
+			for (int i = offset; i < lastIndex;) {
+				BlockPos stand = cursor.offset(side).up();
+				TerrainAction action = plan.actions().get(i++);
+				if (action.type() == ActionType.PLACE_STEP) {
+					if (!action.sourcePos().equals(cursor) || !action.blockPos().equals(stand.down())
+							|| !action.standPos().equals(stand) || i >= lastIndex) { valid = false; break; }
+					hasPlacement = true;
+					action = plan.actions().get(i++);
+				}
+				// MOVE-only rises have already been certified on real loaded cobble.
+				if (action.type() != ActionType.MOVE || !action.sourcePos().equals(cursor)
+						|| !action.standPos().equals(stand)) { valid = false; break; }
+				cursor = stand;
+			}
+			TerrainAction last = plan.actions().getLast();
+			if (valid && hasPlacement && last.type() == ActionType.MOVE && last.sourcePos().equals(cursor)) {
+				for (Direction face : Direction.Type.HORIZONTAL) {
+					if (face.getAxis() != side.getAxis() && (raisedFace == null || face == raisedFace)
+							&& last.standPos().equals(cursor.offset(face).up())
+							&& last.standPos().getY() == plan.objective().getY()) { return side; }
+				}
+			}
+		}
+		return null;
+	}
+
+	private static Direction stairFace(TerrainPlan plan, Direction side) {
+		TerrainAction last = plan.actions().getLast();
+		for (Direction face : Direction.Type.HORIZONTAL) {
+			if (face.getAxis() != side.getAxis() && last.standPos().equals(last.sourcePos().offset(face).up())) { return face; }
+		}
+		return null;
+	}
+
+	private TerrainPlan recertifyFrontWallStair(ServerWorld world, TraversalObjective next, long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.completed() || !liveFrontWallStair(next, now)
+				|| !this.mob.isOnGround() || !this.mob.getBlockPos().equals(w.action().standPos())
+				|| !isSafeParkourStand(world, w.action().standPos())
+				|| !overlapsOriginalTerminalSupport(world, w.action().standPos())
+				|| next.position().getY() <= w.action().standPos().getY() + 1) { return null; }
+		// Called only from the fresh player-probe branch after complete/V3 routes
+		// have won their normal precedence checks. No extra planner admission.
+		// Reprove the paid staircase itself, rather than selecting a new shape
+		// that may now rank first as the player moves across the crown.
+		TerrainPlan plan = certifyFrontWallPreference(world, next, w.detourEnd(), now, w.face(), w.side());
+		Direction side = stairSide(plan);
+		return side == w.side() && stairFace(plan, side) == w.face()
+				&& plan.start().equals(w.action().standPos()) ? plan : null;
+	}
+
+	/** A completed exact stair replay may touch the landing with its footprint
+	 * before the floored actor cell enters it. Retire the jump and settle only
+	 * that same paid support; a foreign navigation command cannot be displaced. */
+	private boolean armFrontWallStairReplayCenter(ServerWorld world, PlayerParkourTrail.Link link,
+			BlockPos actualGroundedStand, PlayerEntity player, long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.completed() || now > w.expiresAt()
+				|| w.objective().target() != player || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !sameRetainedPillarObjective(w.objective(), this.objective)
+				|| !frontWallStairTargetStillObserved(w, player.getBlockPos(), now)
+				|| player.getBlockPos().getY() != w.objective().position().getY()
+				|| !w.action().sourcePos().equals(link.launch()) || !w.action().standPos().equals(link.landing())
+				|| !link.landing().equals(actualGroundedStand) || !this.mob.isOnGround()
+				|| !world.isChunkLoaded(new ChunkPos(w.action().blockPos()).toLong())
+				|| !world.getBlockState(w.action().blockPos()).isOf(Blocks.COBBLESTONE)
+				|| !isSafeParkourStand(world, link.landing()) || !overlapsOriginalTerminalSupport(world, link.landing())
+				|| this.mob.getNavigation().getCurrentPath() != null
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) { return false; }
+		stopParkourRunUpMotion();
+		this.frontWallStairReplayCenterRequest = request.crossedNomad$getRequestRevision();
+		return true;
+	}
+
+	private boolean tickFrontWallStairReplayCenter(TraversalObjective next, long now) {
+		if (this.frontWallStairReplayCenterRequest == Long.MIN_VALUE) { return false; }
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.completed() || !liveFrontWallStair(next, now)
+				|| this.pendingAction != null || !this.mob.isOnGround() || this.mob.hurtTime > 0
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != this.frontWallStairReplayCenterRequest
+				|| this.mob.getNavigation().getCurrentPath() != null
+				|| !isSafeParkourStand(world, w.action().standPos())
+				|| !overlapsOriginalTerminalSupport(world, w.action().standPos())
+				|| Math.abs(this.mob.getY() - w.action().standPos().getY()) > 0.05D) {
+			this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+			return false;
+		}
+		BlockPos stand = w.action().standPos();
+		Vec3d center = Vec3d.ofBottomCenter(stand);
+		if (world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)
+				.stretch(center.x - this.mob.getX(), 0.0D, center.z - this.mob.getZ())).iterator().hasNext()) {
+			this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+			return false;
+		}
+		this.objective = next;
+		stopParkourRunUpMotion();
+		if (this.mob.getPos().squaredDistanceTo(center) > 0.30D * 0.30D) {
+			this.mob.getMoveControl().moveTo(center.x, center.y, center.z, 0.8D);
+			return true;
+		}
+		this.frontWallStairReplayCenterRequest = Long.MIN_VALUE;
+		this.centeredDistantBuiltStep = stand.toImmutable();
+		this.centeredDistantBuiltObjective = next;
+		this.centeredDistantBuiltAt = now;
+		this.recentlyGainedStand = stand.toImmutable();
+		this.recentlyGainedObjective = next;
+		this.recentlyGainedAt = now;
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
+	private void rememberFrontWallStair(TerrainPlan plan, TerrainAction action, long now) {
+		Direction side = stairSide(plan);
+		FrontWallStairWitness previous = this.frontWallStair;
+		BlockPos detour = previous != null && previous.completed() ? previous.detourEnd() : this.frontWallWitnessEnd;
+		if (side == null || detour == null || !action.equals(firstMutation(plan))) {
+			this.frontWallStair = null;
+			return;
+		}
+		Direction face = stairFace(plan, side);
+		this.frontWallStair = new FrontWallStairWitness(this.objective, detour.toImmutable(), face, side,
+				action, now + PressureSettings.getTerrainPlanTimeoutTicks(), false,
+				!plan.start().equals(action.sourcePos()),
+				plan.actions().getFirst().type() == ActionType.MOVE
+					&& action.sourcePos().getY() == plan.start().getY() + 1
+					&& plan.actions().getFirst().standPos().equals(action.sourcePos())
+					&& action.sourcePos().equals(plan.start().offset(face).up()));
+		this.frontWallStairObservedTarget = this.objective.position();
+		this.frontWallStairObservedAt = now;
+	}
+
+	/** Only a fresh, confirmed, physically local front-wall stair proof may
+	 * replace a source-based broad yield with the exact action conflict test.
+	 * The original planTerrain path still owns atomic reservation and execution. */
+	private boolean independentCertifiedFrontWallAction(TerrainPlan plan, TraversalObjective next, long now) {
+		if (plan == null || this.pendingAction != null || this.lastFreshProbeAt != now
+				|| !this.escalation.isConfirmed() || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !plan.objective().equals(next.position()) || !this.mob.isOnGround()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !plan.start().equals(this.mob.getBlockPos()) || stairSide(plan) == null) { return false; }
+		TerrainAction action = firstMutation(plan);
+		return action != null && action.type() == ActionType.PLACE_STEP
+				&& plan.start().equals(action.sourcePos())
+				&& CrossedTerrainCoordinator.independentCertifiedStairStep(this.mob, action.sourcePos(),
+						action.blockPos(), action.standPos(), next.position(), next.token());
+	}
+
 	private void planTerrain(ServerWorld world, long now) {
+		planTerrain(world, now, null);
+	}
+
+	private void planTerrain(ServerWorld world, long now, TerrainPlan frontWallPlan) {
 		boolean constructionAllowed = allowsConstruction(this.objective)
 				|| allowsRecentSearchConstruction(this.objective, this.mob.getArchetype(),
 						this.mob.getLastKnownTargetPos(),
@@ -1612,10 +3119,10 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		this.worldModificationRestricted = !modificationAllowed;
 		if (now < this.nextTerrainPlanAt || !modificationAllowed || !PressureSettings.isTerrainTraversalEnabled()
-				|| !constructionAllowed && !allowsBreaching(this.objective)) {
+				|| !constructionAllowed && !mayBreach(this.objective)) {
 			return;
 		}
-		if (!tryAcquirePlannerSlot(world)) { return; }
+		if (frontWallPlan == null && !tryAcquirePlannerSlot(world, PlannerSite.TERRAIN)) { return; }
 		this.nextTerrainPlanAt = now + PressureSettings.getTerrainReplanCooldownTicks();
 		var failures = new HashSet<TerrainActionKey>(this.construction.failedActions(now));
 		failures.addAll(this.breach.failedActions(now));
@@ -1630,21 +3137,37 @@ public final class CrossedTraversalGoal extends Goal {
 		// Construction/opening outrank breaching. Ordinary DoorBlock OPEN remains owned
 		// by CrossedOpenDoorGoal; exact OPEN handles other planner-proven openables and
 		// OPEN_AND_DROP handles only the atomic safe trapdoor descent.
-		TerrainPlan plan = CrossedTerrainPlanner.findExactMutationPlan(this.mob, this.objective.position(),
-				constructionAllowed, false, allowsExactOpening(this.objective), failures,
+		boolean exactOpeningAllowed = allowsExactOpening(this.objective);
+		String p43TerrainSnapshot = p43GameTestSnapshot(world, "TERRAIN_EXACT",
+				constructionAllowed, false, exactOpeningAllowed, failures,
+				exactGoalRangeSquared, committedPillarBaseY);
+		long p43TerrainStarted = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
+		TerrainPlan plan = frontWallPlan != null ? frontWallPlan : CrossedTerrainPlanner.findExactMutationPlan(this.mob, this.objective.position(),
+				constructionAllowed, false, exactOpeningAllowed, failures,
 				exactGoalRangeSquared, 1, committedPillarBaseY).orElse(null);
+		long p43TerrainElapsed = this.p43GameTestTelemetryEnabled
+				? System.nanoTime() - p43TerrainStarted : 0L;
 		if (!hasSupportedConstructionContinuation(plan, world)) {
 			plan = null;
 		}
 		TerrainAction action = firstMutation(plan);
+		p43GameTestResult(world, "TERRAIN_EXACT", p43TerrainSnapshot,
+				plan, action != null, p43TerrainElapsed);
 		if (shouldRetryWithBreaking(plan, risesPastObjective(action))
 				&& (action == null || CrossedConstructionService.isConstruction(action.type()))
-				&& allowsBreaching(this.objective)
+				&& mayBreach(this.objective)
 				&& !this.mob.isTerrainBreakRecoveryActive()) {
-			if (!tryAcquirePlannerSlot(world)) { return; }
+			if (!tryAcquirePlannerSlot(world, PlannerSite.TERRAIN_BREAK)) { return; }
+			String p43BreakSnapshot = p43GameTestSnapshot(world, "TERRAIN_BREAK",
+					constructionAllowed, true, false, failures,
+					exactGoalRangeSquared, committedPillarBaseY);
+			long p43BreakStarted = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
 			TerrainPlan alternative = CrossedTerrainPlanner.findExactMutationPlan(this.mob, this.objective.position(),
 					constructionAllowed, true, false, failures, exactGoalRangeSquared, 1,
 					committedPillarBaseY).orElse(null);
+			p43GameTestResult(world, "TERRAIN_BREAK", p43BreakSnapshot,
+					alternative, firstMutation(alternative) != null,
+					this.p43GameTestTelemetryEnabled ? System.nanoTime() - p43BreakStarted : 0L);
 			if (shouldUseBreakingAlternative(plan, alternative)) {
 				plan = alternative;
 				action = firstMutation(plan);
@@ -1685,6 +3208,8 @@ public final class CrossedTraversalGoal extends Goal {
 				}
 				this.plannedRouteReserved = true;
 				this.pendingAction = action;
+				this.pendingActionPlannedAt = now;
+				rememberFrontWallStair(plan == frontWallPlan ? plan : null, action, now);
 				clearConstructionContinuation();
 				clearTerminalEdgeHold();
 					this.pendingConstructionObjective = CrossedConstructionService.isConstruction(action.type())
@@ -1753,6 +3278,31 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		return this.retainedPillarBaseY;
+	}
+
+	/**
+	 * A grounded Named pursuing a player at least two blocks higher, standing on
+	 * cobblestone it placed itself for this same pursuit, must not descend along
+	 * a lower partial path while it still has material. Bounded by
+	 * {@link CrossedPaidAscent#HOLD_TICKS} without new construction.
+	 */
+	private boolean holdsPaidAscent(ServerWorld world, TraversalObjective next, int partialEndY,
+			int partialMaxY, long now) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW || world == null
+				|| next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !this.mob.hasConstructionMaterial()) {
+			return false;
+		}
+		BlockPos support = this.mob.getBlockPos().down();
+		return this.paidAscent.holds(support, next, now)
+				&& world.isChunkLoaded(new ChunkPos(support).toLong())
+				&& world.getBlockState(support).isOf(Blocks.COBBLESTONE)
+				&& player.getBlockY() >= this.mob.getBlockY() + 2
+				&& partialEndY < this.mob.getBlockY()
+				&& partialMaxY <= this.mob.getBlockY();
 	}
 
 	private void rememberCompletedPillar(TerrainAction action) {
@@ -1847,6 +3397,9 @@ public final class CrossedTraversalGoal extends Goal {
 		return plan == null ? null : plan.actions().stream().filter(TerrainAction::modifiesWorld).findFirst().orElse(null);
 	}
 
+	/** Raiders share one limit, and when it is spent nobody of them digs any further. */
+	private boolean mayBreach(TraversalObjective objective) { return allowsBreaching(objective) && RaidDestruction.mayBreach(this.mob, this.mob.getBlockPos()); }
+
 	static boolean allowsBreaching(TraversalObjective objective) {
 		return objective != null && objective.destructiveEntryAllowed();
 	}
@@ -1891,12 +3444,239 @@ public final class CrossedTraversalGoal extends Goal {
 				&& planned.dimension().equals(next.dimension())
 				&& planned.destructiveEntryAllowed() && next.destructiveEntryAllowed()
 				&& java.util.Objects.equals(planned.advisoryActionPos(), next.advisoryActionPos())
-					// A started exact break may outlive *distance* drift only when the actor
-					// remains inside its certified enclosure and the target remains outside.
-					// An arbitrary started wall break is not a license to mine after relocation.
+					// Wall breaches keep their original bounded/enclosure rules. A single
+					// initialized overhead pillar clearance has its own exact live witness.
 					&& (locallyRelevantBreachDestination(planned.position(), next.position(), this.pendingAction)
+							|| canRetainActiveOverheadBreach(planned, next)
 							|| this.breach.activeBreakWindupTicks() > 0 && this.breachEnclosure != null
 									&& this.breachEnclosure.remainsRelevant(this.mob, next.position()));
+	}
+
+	/**
+	 * An initialized one-block pillar clearance is not a horizontal wall breach.
+	 * Preserve its paid windup only for the same bounded elevated runner while
+	 * the actor is still on the exact source and owns the live action claim.
+	 * The ordinary terrain-context snapshot, live FAILED permit, expected state,
+	 * work reach and commit policy checks still run before every mutation.
+	 */
+	private boolean canRetainActiveOverheadBreach(TraversalObjective planned, TraversalObjective next) {
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !player.getBlockPos().equals(next.position())
+				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !this.mob.getBlockPos().equals(this.pendingAction.sourcePos())
+				|| !this.breach.atSource(this.pendingAction)
+				|| !this.breach.isValid(this.mob.getWorld().getTime())) {
+			return false;
+		}
+		if (locallyRelevantOverheadBreachDestination(planned.position(), next.position(), this.pendingAction)) {
+			return true;
+		}
+		if (!overheadBreachDestinationCompatible(planned.position(), next.position(), this.pendingAction)) {
+			return canRetainSupportedZeroVectorOverhead(planned, next);
+		}
+		// A medium block needs 118-140 base break ticks; the W11 runner crosses
+		// the original four-cell allowance in ~18 ticks. Extend only the live
+		// relevance witness, never the reservation's original objective or expiry.
+		// A sequence of one-cell supported updates on the same elevated course
+		// is not a large teleport or a replacement target. The executor still
+		// needs a fresh FAILED permit and its original expected state to commit.
+		TraversalObjective previous = this.objective;
+		return sameRetainedPillarObjective(planned, previous)
+				&& (continuouslyRelevantOverheadBreachDestination(planned.position(), previous.position(),
+						next.position(), this.pendingAction)
+					|| isAdjacentOverheadDiagonalTransition(planned.position(), previous.position(),
+						next.position(), this.pendingAction)
+						&& supportedAdjacentOverheadDiagonal(planned, previous, next))
+				&& player.isOnGround() && !player.isInFluid() && !player.hasVehicle()
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& CrossedNavigationHelper.isValidGroundPos(world, previous.position())
+				&& CrossedNavigationHelper.isValidGroundPos(world, next.position());
+	}
+
+	/**
+	 * Only the one-cell seam of two adjacent octants in the original
+	 * nonzero quadrant. Do not roll the reservation or accept further
+	 * off-sector drift. A previously accepted seam cell may remain occupied
+	 * while the same initialized overhead work finishes.
+	 */
+	static boolean isAdjacentOverheadDiagonalTransition(BlockPos planned, BlockPos previous,
+			BlockPos current, TerrainAction action) {
+		if (!overheadBreachDestinationCompatible(planned, previous, action)
+				|| !overheadBreachDestinationCompatible(planned, current, action)
+				|| previous.getSquaredDistance(current) != 1.0D
+				|| planned.getSquaredDistance(current) <= 16.0D) {
+			return false;
+		}
+		BlockPos source = action.sourcePos();
+		return sameNonzeroQuadrantNearDiagonal(source, planned, previous)
+				&& sameNonzeroQuadrantNearDiagonal(source, planned, current)
+				&& sameOverheadAscentSector(source, planned, previous)
+						!= sameOverheadAscentSector(source, planned, current);
+	}
+
+	private static boolean sameNonzeroQuadrantNearDiagonal(BlockPos source, BlockPos planned, BlockPos cell) {
+		long px = (long) planned.getX() - source.getX(), pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) cell.getX() - source.getX(), cz = (long) cell.getZ() - source.getZ();
+		return px != 0 && pz != 0 && Long.signum(px) == Long.signum(cx)
+				&& Long.signum(pz) == Long.signum(cz)
+				&& Math.abs(Math.abs(cx) - Math.abs(cz)) <= 1L;
+	}
+
+	private static boolean isRetainedOverheadDiagonalCell(TraversalObjective planned,
+			TraversalObjective current, TerrainAction action) {
+		return planned != null && current != null
+				&& overheadBreachDestinationCompatible(planned.position(), current.position(), action)
+				&& planned.position().getSquaredDistance(current.position()) > 16.0D
+				&& sameNonzeroQuadrantNearDiagonal(action.sourcePos(), planned.position(), current.position())
+				&& !sameOverheadAscentSector(action.sourcePos(), planned.position(), current.position());
+	}
+
+	private boolean supportedAdjacentOverheadDiagonal(TraversalObjective planned,
+			TraversalObjective previous, TraversalObjective next) {
+		TerrainAction action = this.pendingAction;
+		if (action == null || planned == null || previous == null || next == null
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(planned, previous) || !sameRetainedPillarObjective(planned, next)
+				|| !planned.destructiveEntryAllowed() || !next.destructiveEntryAllowed()
+				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !this.mob.getBlockPos().equals(action.sourcePos()) || !this.breach.atSource(action)
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !player.isOnGround() || player.isInFluid() || player.hasVehicle()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !CrossedNavigationHelper.isValidGroundPos(world, previous.position())
+				|| !CrossedNavigationHelper.isValidGroundPos(world, next.position())
+				|| !overlapsOriginalTerminalSupport(world, action.sourcePos())) {
+			return false;
+		}
+		BlockPos support = next.position().down();
+		if (support.getY() <= action.blockPos().getY()
+				|| !world.isChunkLoaded(new ChunkPos(support).toLong())) { return false; }
+		BlockState floor = world.getBlockState(support);
+		if (!floor.isFullCube(world, support) || !floor.getFluidState().isEmpty()
+				|| floor.getBlock() instanceof net.minecraft.block.FallingBlock
+				|| CrossedTerrainGeometry.isHazardous(floor)
+				|| Math.abs(player.getY() - next.position().getY()) > 0.05D
+				|| world.getBlockCollisions(player, player.getBoundingBox().contract(0.01D)).iterator().hasNext()
+				|| world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)).iterator().hasNext()) {
+			return false;
+		}
+		return floor.getCollisionShape(world, support).getBoundingBoxes().stream()
+				.anyMatch(box -> hasFootprintOverlapWithSupport(player.getBoundingBox(), support, box));
+	}
+
+	/**
+	 * Only a local arrival at the source column can have a zero horizontal
+	 * vector without being a reversal. Do not change the immutable planned
+	 * target or permit a new action from this exception. In particular, a
+	 * ceiling that is the player's floor must never qualify.
+	 */
+	private boolean canRetainSupportedZeroVectorOverhead(TraversalObjective planned, TraversalObjective next) {
+		TerrainAction action = this.pendingAction;
+		if (!isZeroVectorOverheadDestination(planned, next, action)
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(planned, next)
+				|| !planned.destructiveEntryAllowed() || !next.destructiveEntryAllowed()
+				|| !sameRetainedPillarObjective(planned, this.objective)
+				|| this.objective.position().getSquaredDistance(next.position()) > 1.0D
+				|| this.breach.activeBreakWindupTicks() <= 0 || !this.plannedRouteReserved
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| !this.mob.getBlockPos().equals(action.sourcePos()) || !this.breach.atSource(action)
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !this.breach.isValid(world.getTime())
+				|| !player.isOnGround() || player.isInFluid() || player.hasVehicle()
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !CrossedNavigationHelper.isValidGroundPos(world, this.objective.position())
+				|| !CrossedNavigationHelper.isValidGroundPos(world, next.position())
+				|| !overlapsOriginalTerminalSupport(world, action.sourcePos())) {
+			return false;
+		}
+		BlockPos support = next.position().down();
+		// A separate, non-falling full support above the break, not the
+		// proposed break cell itself or gravity-dependent replacement.
+		if (support.getY() <= action.blockPos().getY()
+				|| !world.isChunkLoaded(new ChunkPos(support).toLong())) { return false; }
+		BlockState floor = world.getBlockState(support);
+		if (!floor.isFullCube(world, support) || !floor.getFluidState().isEmpty()
+				|| floor.getBlock() instanceof net.minecraft.block.FallingBlock
+				|| CrossedTerrainGeometry.isHazardous(floor)
+				|| Math.abs(player.getY() - next.position().getY()) > 0.05D
+				|| world.getBlockCollisions(player, player.getBoundingBox().contract(0.01D)).iterator().hasNext()
+				|| world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)).iterator().hasNext()) {
+			return false;
+		}
+		return floor.getCollisionShape(world, support).getBoundingBoxes().stream()
+				.anyMatch(box -> hasFootprintOverlapWithSupport(player.getBoundingBox(), support, box));
+	}
+
+	private static boolean isZeroVectorOverheadDestination(TraversalObjective planned,
+			TraversalObjective next, TerrainAction action) {
+		if (planned == null || next == null || action == null || action.type() != ActionType.BREAK
+				|| action.sourcePos() == null || !action.sourcePos().up(2).equals(action.blockPos())
+				|| !action.sourcePos().up().equals(action.standPos())
+				|| planned.position().getY() != next.position().getY()
+				|| next.position().getY() <= action.blockPos().getY() + 1
+				|| planned.position().getSquaredDistance(next.position()) > 16.0D) { return false; }
+		BlockPos source = action.sourcePos();
+		// The immutable original vector must be nonzero. A negative or
+		// perpendicular nonzero vector still follows the original rejection.
+		return next.position().getX() == source.getX() && next.position().getZ() == source.getZ()
+				&& (planned.position().getX() != source.getX() || planned.position().getZ() != source.getZ());
+	}
+
+	static boolean locallyRelevantOverheadBreachDestination(BlockPos planned, BlockPos current,
+			TerrainAction action) {
+		return overheadBreachDestinationCompatible(planned, current, action)
+				&& planned.getSquaredDistance(current) <= 16.0D;
+	}
+
+	static boolean continuouslyRelevantOverheadBreachDestination(BlockPos planned, BlockPos previous,
+			BlockPos current, TerrainAction action) {
+		if (!overheadBreachDestinationCompatible(planned, previous, action)
+				|| !overheadBreachDestinationCompatible(planned, current, action)
+				|| previous.getSquaredDistance(current) > 1.0D) {
+			return false;
+		}
+		// Same original horizontal octant, not a rolling license to clear an
+		// unrelated hillside. The previous objective is the last live accepted
+		// update of this still-owned action; its immutable reservation stays put.
+		BlockPos source = action.sourcePos();
+		return sameOverheadAscentSector(source, planned, previous)
+				&& sameOverheadAscentSector(source, planned, current);
+	}
+
+	private static boolean sameOverheadAscentSector(BlockPos source, BlockPos planned, BlockPos current) {
+		long px = (long) planned.getX() - source.getX();
+		long pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) current.getX() - source.getX();
+		long cz = (long) current.getZ() - source.getZ();
+		return Long.signum(px) == Long.signum(cx) && Long.signum(pz) == Long.signum(cz)
+				&& (Math.abs(px) >= Math.abs(pz)) == (Math.abs(cx) >= Math.abs(cz));
+	}
+
+	private static boolean overheadBreachDestinationCompatible(BlockPos planned, BlockPos current,
+			TerrainAction action) {
+		if (planned == null || current == null || action == null || action.type() != ActionType.BREAK
+				|| action.sourcePos() == null || action.blockPos() == null || action.standPos() == null
+				|| !action.blockPos().equals(action.sourcePos().up(2))
+				|| !action.standPos().equals(action.sourcePos().up())
+				|| planned.getY() != current.getY() || current.getY() <= action.blockPos().getY()) {
+			return false;
+		}
+		// Keep the same local ascent relevant; a runner returning across the
+		// source is not permission to finish an obsolete overhead break.
+		BlockPos source = action.sourcePos();
+		long px = (long) planned.getX() - source.getX();
+		long pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) current.getX() - source.getX();
+		long cz = (long) current.getZ() - source.getZ();
+		return px * cx + pz * cz > 0L;
 	}
 
 		static boolean locallyRelevantBreachDestination(BlockPos planned, BlockPos current, TerrainAction action) {
@@ -1929,14 +3709,56 @@ public final class CrossedTraversalGoal extends Goal {
 								|| this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 										&& next.target() instanceof PlayerEntity
 										&& this.mob.getTarget() == next.target()
-									&& ((this.construction.isActiveExactPillar()
+									&& (canRetainDistantVerifiedPillar(next)
+										|| canRetainCertifiedFrontWallStep(next)
+										|| (this.construction.isActiveExactPillar()
 											|| canRetainVerifiedConstructionSourceApproach())
 											&& locallyRelevantMovingPlayerPillarDestination(
 													planned.position(), next.position(), this.pendingAction)
 										|| (this.construction.isActiveExactStep()
+											|| this.construction.isClaimedStepAwaitingClearance(this.mob.getWorld().getTime())
 											|| canRetainVerifiedConstructionSourceApproach())
-											&& locallyRelevantMovingPlayerStepDestination(
-													planned.position(), next.position(), this.pendingAction)));
+											&& (locallyRelevantMovingPlayerStepDestination(
+													planned.position(), next.position(), this.pendingAction)
+												|| this.mob.getWorld() instanceof ServerWorld stairWorld
+													&& sharedWallStairStepStillRelevant(stairWorld, planned.position(),
+															next.position(), this.pendingAction)
+													&& hasNearbyNamedPursuitCrowd(stairWorld, next))));
+		}
+
+		/**
+		 * A distant runner can cross two cells during the windup of the first
+		 * certified front-wall stair step. Keep only this already reserved local
+		 * mutation under the original stair witness, never a generic remote step.
+		 * Fresh objective probes, lease refresh, snapshot and exact executor
+		 * checks still decide whether the placement may actually commit.
+		 */
+		private boolean canRetainCertifiedFrontWallStep(TraversalObjective next) {
+			FrontWallStairWitness w = this.frontWallStair;
+			long now = this.mob.getWorld().getTime();
+			if (w == null || w.completed() || w.face() == null || w.side() == null
+					|| this.pendingAction == null || this.pendingAction.type() != ActionType.PLACE_STEP
+					|| !this.plannedRouteReserved || !this.mob.isOnGround()
+					|| !liveFrontWallStair(next, now)
+						|| !this.construction.atSource(w.action())
+							&& !(w.needsSourceRecertification()
+								&& horizontalDistanceSquared(this.mob.getBlockPos(), w.action().sourcePos()) <= 4.0D
+								&& canRetainVerifiedConstructionSourceApproach())) {
+				return false;
+			}
+			BlockPos source = w.action().sourcePos();
+			BlockPos target = next.position();
+			int rise = target.getY() - source.getY();
+			long sideDistance = ((long) target.getX() - source.getX()) * w.side().getOffsetX()
+					+ ((long) target.getZ() - source.getZ()) * w.side().getOffsetZ();
+			return rise >= 2 && frontWallStepProjectionStillRelevant(source,
+					w.objective().position(), target, w.side(), rise)
+					// Below the legacy projection floor, only continuously observed
+					// supported crown movement may retain this already certified action.
+					&& (sideDistance >= rise - 1L || this.frontWallStairObservedAt == now
+							&& target.equals(this.frontWallStairObservedTarget))
+					&& CrossedTerrainPlanner.crossesFrontWallPlane(source, target, w.face())
+					&& terrainContextValid(now);
 		}
 
 		/**
@@ -1955,6 +3777,15 @@ public final class CrossedTraversalGoal extends Goal {
 				return false;
 			}
 			if (this.construction.atSource(this.pendingAction)) {
+				return true;
+			}
+			// A freshly reserved route waits one admitted fresh probe before its
+			// exact source path is installed. Same-target drift in that bounded
+			// gap is not evidence against the step; later checks still decide.
+			long now = this.mob.getWorld().getTime();
+			if (!hasTaskApproach() && this.pendingActionPlannedAt != Long.MIN_VALUE
+					&& now >= this.pendingActionPlannedAt
+					&& now - this.pendingActionPlannedAt <= SOURCE_APPROACH_ADMISSION_GRACE_TICKS) {
 				return true;
 			}
 			return this.ownedTaskApproach && hasTaskApproach()
@@ -1998,6 +3829,42 @@ public final class CrossedTraversalGoal extends Goal {
 		 * that same elevated target. The exact executor separately rechecks the
 		 * live claim, world state, support, expiry and mutation permission.
 		 */
+		/**
+		 * A crowd's shared wall stair serves every same-target follower reaching
+		 * the elevated deck, wherever the runner walks across it. One already
+		 * claimed real step beside a solid wall therefore stays relevant while the
+		 * same player remains on that deck level within a bounded source radius,
+		 * even after it reverses laterally. All placement checks still apply.
+		 */
+		static boolean sharedWallStairStepStillRelevant(
+				ServerWorld world, BlockPos planned, BlockPos current, TerrainAction action) {
+			if (world == null || planned == null || current == null || action == null
+					|| action.type() != ActionType.PLACE_STEP || action.sourcePos() == null
+					|| action.standPos() == null || action.blockPos() == null
+					|| !action.standPos().equals(action.blockPos().up())
+					|| action.sourcePos().getY() != action.blockPos().getY()
+					|| Math.abs(action.sourcePos().getX() - action.blockPos().getX())
+							+ Math.abs(action.sourcePos().getZ() - action.blockPos().getZ()) != 1
+					|| planned.getY() < action.standPos().getY() + 2
+					|| current.getY() < action.standPos().getY() + 2
+					|| Math.abs(current.getY() - planned.getY()) > 1
+					|| horizontalDistanceSquared(action.sourcePos(), current) > 144.0D) {
+				return false;
+			}
+			Direction along = Direction.fromVector(action.blockPos().getX() - action.sourcePos().getX(), 0,
+					action.blockPos().getZ() - action.sourcePos().getZ());
+			if (along == null) { return false; }
+			for (Direction face : new Direction[] {along.rotateYClockwise(), along.rotateYCounterclockwise()}) {
+				BlockPos wall = action.blockPos().offset(face);
+				if (world.isChunkLoaded(new ChunkPos(wall).toLong())
+						&& world.getBlockState(wall).isSolidBlock(world, wall)
+						&& world.getBlockState(wall.up()).isSolidBlock(world, wall.up())) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		static boolean locallyRelevantMovingPlayerStepDestination(
 				BlockPos planned, BlockPos current, TerrainAction action) {
 			if (planned == null || current == null || action == null
@@ -2056,6 +3923,57 @@ public final class CrossedTraversalGoal extends Goal {
 				|| pos.equals(action.standPos().down());
 	}
 
+	/**
+	 * The natural-cliff trace shows a short complete owned approach to a local
+	 * pillar canceled when the same distant elevated runner moves two blocks.
+	 * The near-crown radius is not a measure of source reachability. Preserve
+	 * one independently authorized exact pillar, never a remote mining task.
+	 * The original task snapshot, lease, expiry and live mutation permit still
+	 * govern approachOrExecute and tickExactTask.
+	 */
+	private boolean canRetainDistantVerifiedPillar(TraversalObjective next) {
+		TraversalObjective planned = this.pendingConstructionObjective;
+		if (planned == null || this.pendingAction == null
+				|| !distantPillarDestinationCompatible(planned.position(), next.position(), this.pendingAction)
+				|| !this.plannedRouteReserved
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				|| !PressureSettings.isTerrainTraversalEnabled()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()) {
+			return false;
+		}
+		long now = world.getTime();
+		if (this.construction.isActiveExactPillar()) {
+			return this.construction.isValid(now);
+		}
+		return now <= this.taskExpiresAt
+				&& this.mob.getBlockPos().getSquaredDistance(this.pendingAction.sourcePos()) <= 16.0D
+				&& canRetainVerifiedConstructionSourceApproach()
+				&& terrainContextValid(now);
+	}
+
+	static boolean distantPillarDestinationCompatible(BlockPos planned, BlockPos current, TerrainAction action) {
+		if (planned == null || current == null || action == null
+				|| action.type() != ActionType.PILLAR_UP
+				|| action.sourcePos() == null || action.standPos() == null || action.blockPos() == null
+				|| !action.standPos().equals(action.sourcePos().up())
+				|| !action.blockPos().equals(action.sourcePos())
+				|| planned.getY() < action.standPos().getY() + 2
+				|| current.getY() < action.standPos().getY() + 2
+				|| Math.abs(current.getY() - planned.getY()) > 2
+				|| horizontalDistanceSquared(planned, current) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED) {
+			return false;
+		}
+		// Do not keep a distant ascent after a reversal across its source.
+		long px = (long) planned.getX() - action.sourcePos().getX();
+		long pz = (long) planned.getZ() - action.sourcePos().getZ();
+		long cx = (long) current.getX() - action.sourcePos().getX();
+		long cz = (long) current.getZ() - action.sourcePos().getZ();
+		return (double) px * cx + (double) pz * cz > 0.0D
+				&& action.standPos().getSquaredDistance(current)
+					< action.sourcePos().getSquaredDistance(current);
+	}
+
 	static boolean allowsConstruction(TraversalObjective objective) {
 		return objective != null && switch (objective.kind()) {
 			case PURSUIT, RAID, HUNT, GROUP_REJOIN -> true;
@@ -2083,10 +4001,24 @@ public final class CrossedTraversalGoal extends Goal {
 		// The existing budget-wait service supplies its own bounded expiry extension.
 		if (!service().isActive() && now > this.taskExpiresAt) { return false; }
 		if (this.construction.isLanding() || this.breach.isSettling() || this.opening.isCommittedFall()) { return true; }
+		// The exceptional source-column retention must not outlive its
+		// independent support or collision witness, even without target drift.
+		if (this.breach.activeBreakWindupTicks() > 0
+				&& isZeroVectorOverheadDestination(this.pendingBreachObjective, this.objective, this.pendingAction)
+				&& !canRetainSupportedZeroVectorOverhead(this.pendingBreachObjective, this.objective)) {
+			return false;
+		}
+		// A retained off-octant seam cell is not permission to keep mining
+		// after that live independent support or target disappears.
+		if (this.breach.activeBreakWindupTicks() > 0
+				&& isRetainedOverheadDiagonalCell(this.pendingBreachObjective, this.objective, this.pendingAction)
+				&& !supportedAdjacentOverheadDiagonal(this.pendingBreachObjective, this.objective, this.objective)) {
+			return false;
+		}
 		// While an inactive exact task is only approaching its source, no mutation can
 		// occur. Defer the expensive local snapshot scan until the next scheduled probe
 		// (or immediately on source arrival). Active windups still validate every tick.
-		if (!service().isActive() && !service().atSource(this.pendingAction)
+		if (!service().isActive() && !atPendingActionSource()
 				&& (now < this.nextProbeAt || now < this.probeDeniedUntil)) {
 			if (!(this.mob.getWorld() instanceof ServerWorld world)) { return false; }
 			for (BlockPos pos : this.taskTerrain.keySet()) {
@@ -2104,7 +4036,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		if (this.pendingAction.type() == ActionType.BREAK
-				&& (!allowsBreaching(this.objective) || CrossedBlockBreakHelper.getBreakTier(this.mob.getWorld(),
+				&& (!mayBreach(this.objective) || CrossedBlockBreakHelper.getBreakTier(this.mob.getWorld(),
 						this.pendingAction.blockPos(), this.mob.getMaxBreakTier(), this.mob) == BreakTier.NONE)) {
 			return false;
 		}
@@ -2116,16 +4048,28 @@ public final class CrossedTraversalGoal extends Goal {
 			tickExactTask(now);
 			return;
 		}
-		if (service().atSource(this.pendingAction)) {
+		if (atPendingActionSource()) {
 			if (!refreshPlannedRouteReservation()) {
 				cancelTerrainTask("source-route-lease-lost");
 				deferTerrainContentionRetry(now);
 				this.nextProbeAt = 0L;
 				return;
 			}
+			if (!recertifyPendingFrontWallSource(world, now)) { return; }
 			stopOwnedPath();
 				TraversalObjective work = this.pendingBreachObjective == null ? this.objective : this.pendingBreachObjective;
-				if (service().start(work, this.pendingAction, this::mutationPermitted)) {
+				boolean breaking = this.pendingAction.type() == ActionType.BREAK;
+				if (breaking && !this.breach.decidesToBreak(work, now < this.breachUnwillingUntil)) {
+					// Nothing is claimed or begun, and a player shifting a block does not make it ask again any sooner.
+					if (now >= this.breachUnwillingUntil) {
+						this.breachUnwillingUntil = now + PressureSettings.getTerrainReplanCooldownTicks();
+					}
+					cancelTerrainTask("breaker-not-yet-willing");
+					this.nextTerrainPlanAt = Math.max(this.nextTerrainPlanAt, this.breachUnwillingUntil);
+					return;
+				}
+				if (breaking ? this.breach.startDecided(work, this.pendingAction, this::mutationPermitted)
+						: service().start(work, this.pendingAction, this::mutationPermitted)) {
 					if (this.pendingAction.type() == ActionType.BREAK) { this.breachStarts++; }
 					else if (CrossedOpeningService.isOpening(this.pendingAction.type())) { this.openingStarts++; }
 					else { this.constructionStarts++; }
@@ -2148,9 +4092,49 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 	}
 
+	/** A nearby source is not an arrived alternate staircase source. Keep the
+	 * existing complete safe source approach until the actor enters that cell. */
+	private boolean atPendingActionSource() {
+		if (this.pendingAction == null || !service().atSource(this.pendingAction)) { return false; }
+		FrontWallStairWitness w = this.frontWallStair;
+		return w == null || !w.needsSourceRecertification() || !w.action().equals(this.pendingAction)
+				|| this.mob.isOnGround() && this.mob.getBlockPos().equals(w.action().sourcePos());
+	}
+
+	/** The alternate-source proof only authorizes an approach. Re-run the
+	 * exact staircase proof at the arrived source, under a fresh FAILED probe
+	 * and the unchanged planner allowance, before starting its first action. */
+	private boolean recertifyPendingFrontWallSource(ServerWorld world, long now) {
+		FrontWallStairWitness w = this.frontWallStair;
+		if (w == null || !w.needsSourceRecertification() || !w.action().equals(this.pendingAction)) { return true; }
+		if (!liveFrontWallStair(this.objective, now) || !terrainContextValid(now)) {
+			cancelTerrainTask("front-wall-source-witness-invalid");
+			return false;
+		}
+		if (!mutationPermitted()) { return false; }
+		FrontWallCertification certification = admitFrontWallCertification(world, this.objective,
+				w.detourEnd(), now, w.face(), w.side(), w.raisedSourceApproach());
+		if (!certification.admitted()) { return false; }
+		TerrainPlan plan = certification.plan();
+		Direction side = stairSide(plan);
+		if (side != w.side() || stairFace(plan, side) != w.face()
+				|| !plan.start().equals(w.action().sourcePos()) || !w.action().equals(firstMutation(plan))) {
+			cancelTerrainTask("front-wall-source-recertification-failed");
+			this.nextProbeAt = 0L;
+			return false;
+		}
+		this.frontWallStair = new FrontWallStairWitness(w.objective(), w.detourEnd(), w.face(), w.side(),
+				w.action(), w.expiresAt(), false, false, false);
+		return true;
+	}
+
 	private boolean hasTaskApproach() {
 		Path live = this.mob.getNavigation().getCurrentPath();
-		return this.pendingAction != null && live != null && !live.isFinished()
+		return this.pendingAction != null && this.ownedTaskApproach
+				&& this.ownedPath != null
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == this.ownedRequest
+				&& live == this.ownedPath && !live.isFinished()
 				&& live.reachesTarget() && live.getEnd() != null
 				&& live.getEnd().getBlockPos().equals(this.pendingAction.sourcePos()) && isSafe(live);
 	}
@@ -2166,10 +4150,18 @@ public final class CrossedTraversalGoal extends Goal {
 		exact.tick();
 		if (!exact.isActive()) {
 			boolean completed = exact.completedExactly();
+			FrontWallStairWitness w = this.frontWallStair;
+			if (w != null && !w.completed() && w.action().equals(finishedAction)) {
+				this.frontWallStair = completed ? new FrontWallStairWitness(w.objective(), w.detourEnd(),
+						w.face(), w.side(), w.action(), now + COMPLETED_STEP_CONTINUATION_TICKS, true, false, false) : null;
+			}
 			long nextAttempt = exact.nextAttemptAt();
 				this.constructionContinuationStand = completed && finishedAction != null
 						&& (finishedAction.type() == ActionType.PLACE_BRIDGE || finishedAction.type() == ActionType.PLACE_STEP)
 						? finishedAction.standPos().toImmutable() : null;
+					this.constructionContinuationSource = completed && finishedAction != null
+							&& finishedAction.type() == ActionType.PLACE_STEP
+							? finishedAction.sourcePos().toImmutable() : null;
 				this.followingConstructionContinuation = false;
 				this.constructionContinuationObjective = completed && finishedAction != null
 						&& finishedAction.type() == ActionType.PLACE_STEP ? this.objective : null;
@@ -2181,6 +4173,10 @@ public final class CrossedTraversalGoal extends Goal {
 						this.recentlyGainedStand = finishedAction.standPos().toImmutable();
 						this.recentlyGainedObjective = this.objective;
 						this.recentlyGainedAt = now;
+					}
+					if (finishedAction.type() == ActionType.PLACE_STEP
+							|| finishedAction.type() == ActionType.PILLAR_UP) {
+						this.paidAscent.recordSupport(finishedAction.blockPos(), this.objective, now);
 					}
 					if (finishedAction.type() == ActionType.PILLAR_UP) {
 						rememberCompletedPillar(finishedAction);
@@ -2206,6 +4202,7 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	private void cancelTerrainTask(String reason) {
+		if (this.frontWallStair != null && !this.frontWallStair.completed()) { this.frontWallStair = null; }
 		if (this.pendingAction != null) {
 			long now = this.mob.getWorld().getTime();
 			this.lastTerrainCancellation = reason;
@@ -2239,6 +4236,7 @@ public final class CrossedTraversalGoal extends Goal {
 		CrossedTerrainCoordinator.releaseActiveRoute(this.mob);
 			this.plannedRouteReserved = false;
 			this.pendingAction = null;
+			this.pendingActionPlannedAt = Long.MIN_VALUE;
 			this.pendingConstructionObjective = null;
 			this.pendingBreachObjective = null;
 		this.breachEnclosure = null;
@@ -2286,6 +4284,215 @@ public final class CrossedTraversalGoal extends Goal {
 	public int getBreachStarts() { return this.breachStarts; }
 	public int getActiveBreakWindupTicks() { return this.breach.activeBreakWindupTicks(); }
 	public boolean isConstructionActive() { return this.construction.isActive(); }
+	/** Called only with a live indexed action claim; a planned corridor is insufficient. */
+	public boolean ownsLivePillarClearance(BlockPos base, UUID token) {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.pendingAction != null
+				&& (this.pendingAction.type() == ActionType.PILLAR_UP && this.construction.isActiveExactPillar()
+						|| this.pendingAction.type() == ActionType.PLACE_STEP
+								&& this.construction.isClaimedStepAwaitingClearance(this.mob.getWorld().getTime()))
+				&& this.pendingAction.blockPos().equals(base) && this.objective != null
+				&& token.equals(this.objective.token()) && this.objective.target() == this.mob.getTarget()
+				&& this.mob.isValidLiveTarget(this.mob.getTarget());
+	}
+
+	private void clearPillarClearance() {
+		if (this.pillarClearance != null) {
+			CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+		}
+		this.pillarClearance = null;
+		this.pillarClearanceDestination = null;
+		this.pillarClearanceRouteEnd = null;
+	}
+
+	/** Only this Goal commands the follower's own grounded MoveControl. */
+	private boolean tickPillarClearance(ServerWorld world, TraversalObjective next, long now) {
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next.kind() != TraversalObjective.Kind.PURSUIT || next.target() != this.mob.getTarget()
+				|| next.target() == null || !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.pendingAction != null || this.waterExit.isActive() || this.v3Route != null
+				|| this.parkourReplay.isActive() || this.movementKit.isActive()
+				|| this.ownedTaskApproach || this.ownedRangedReposition
+				|| (live != null && !live.isFinished() && (this.ownedPath == null
+					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+					|| request.crossedNomad$getRequestRevision() != this.ownedRequest
+					|| live.reachesTarget()))) {
+			clearPillarClearance();
+			return false;
+		}
+		if (!CrossedTerrainCoordinator.isLivePillarClearance(this.mob, this.pillarClearance)) {
+			clearPillarClearance();
+			this.pillarClearance = CrossedTerrainCoordinator.findPillarClearance(this.mob);
+			if (this.pillarClearance == null) { return false; }
+			this.pillarClearanceUntil = now + 45L;
+		}
+		if (now >= this.pillarClearanceUntil) {
+			if (this.pillarClearanceDestination != null || this.pillarClearanceRouteEnd != null) {
+				CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+				this.pillarClearanceDestination = null;
+				this.pillarClearanceRouteEnd = null;
+			}
+			return false;
+		}
+		BlockPos base = this.pillarClearance.base();
+		if (this.pillarClearanceDestination == null
+				|| !certifyPillarClearance(world, this.pillarClearanceDestination, base)) {
+			this.pillarClearanceDestination = null;
+			// Spread equally blocked followers across the four cardinal exits.
+			Direction[] directions = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+			int offset = Math.floorMod(this.mob.getUuid().hashCode(), directions.length);
+			double bestDistance = Double.POSITIVE_INFINITY;
+			for (int i = 0; i < directions.length; i++) {
+				BlockPos candidate = base.offset(directions[(i + offset) % directions.length]);
+				double distance = this.mob.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(candidate));
+				if (distance < bestDistance && certifyPillarClearance(world, candidate, base)) {
+					this.pillarClearanceDestination = candidate;
+					bestDistance = distance;
+				}
+			}
+		}
+		BlockPos waypoint = this.pillarClearanceDestination;
+		if (waypoint == null && this.pillarClearanceRouteEnd != null
+				&& this.mob.getBlockPos().equals(this.pillarClearanceRouteEnd)
+				&& !this.mob.getBoundingBox().intersects(new Box(base).stretch(0.0D, 1.0D, 0.0D).expand(0.10D))) {
+			// Already standing on the reserved empty endpoint: hold it for the lease.
+			waypoint = this.pillarClearanceRouteEnd;
+		} else if (waypoint == null) {
+			// Every adjacent exit is a wall or another body. Walk a short certified
+			// same-level route through the soft crowd to a genuinely empty stand.
+			CrossedPillarClearanceSearch.Route route = CrossedPillarClearanceSearch.find(
+					new ClearanceGrid(world, base, now), this.mob.getBlockPos(),
+					Math.floorMod(this.mob.getUuid().hashCode(), 4), this.pillarClearanceRouteEnd);
+			if (route == null) {
+				CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+				this.pillarClearanceRouteEnd = null;
+				return false;
+			}
+			this.pillarClearanceRouteEnd = route.destination();
+			waypoint = route.firstStep();
+		} else {
+			this.pillarClearanceRouteEnd = null;
+		}
+		// Direct and multi-step exits must reserve the same exclusive resource.
+		// Otherwise two followers can select the same empty stand before either arrives.
+		BlockPos endpoint = this.pillarClearanceRouteEnd != null ? this.pillarClearanceRouteEnd : waypoint;
+		if (!CrossedTerrainCoordinator.reserveClearanceDestination(this.mob, endpoint, now)) {
+			CrossedTerrainCoordinator.releaseClearanceDestination(this.mob);
+			this.pillarClearanceDestination = null;
+			this.pillarClearanceRouteEnd = null;
+			return false;
+		}
+		stopOwnedPath();
+		this.objective = next;
+		Vec3d center = Vec3d.ofBottomCenter(waypoint);
+		double dx = center.x - this.mob.getX(), dz = center.z - this.mob.getZ();
+		// Hold only this specific cleared actor until the lease ends or the bounded
+		// window expires; an unrelated pursuit never inherits the old destination.
+		this.mob.getMoveControl().moveTo(center.x, center.y, center.z,
+				dx * dx + dz * dz < 0.0025D
+						&& !this.mob.getBoundingBox().intersects(new Box(base).expand(0.10D)) ? 0.0D : 0.8D);
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
+	/** World-backed block/body proofs for {@link CrossedPillarClearanceSearch}. */
+	private final class ClearanceGrid implements CrossedPillarClearanceSearch.Grid {
+		private final ServerWorld world;
+		private final BlockPos base;
+		private final long now;
+		private final Box column;
+
+		ClearanceGrid(ServerWorld world, BlockPos base, long now) {
+			this.world = world;
+			this.base = base;
+			this.now = now;
+			this.column = new Box(base).stretch(0.0D, 1.0D, 0.0D).expand(0.02D);
+		}
+
+		private Box bodyAt(BlockPos cell) {
+			if (cell.equals(CrossedTraversalGoal.this.mob.getBlockPos())) {
+				return CrossedTraversalGoal.this.mob.getBoundingBox().contract(0.001D);
+			}
+			Box body = CrossedTraversalGoal.this.mob.getBoundingBox().contract(0.001D);
+			Vec3d center = Vec3d.ofBottomCenter(cell);
+			return body.offset(center.x - CrossedTraversalGoal.this.mob.getX(),
+					center.y - CrossedTraversalGoal.this.mob.getY(), center.z - CrossedTraversalGoal.this.mob.getZ());
+		}
+
+		@Override
+		public boolean canStep(BlockPos from, BlockPos to) {
+			int level = CrossedTraversalGoal.this.mob.getBlockY();
+			if (to.getY() != level || from.getY() != level) { return false; }
+			Box swept = bodyAt(from).union(bodyAt(to));
+			for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
+				for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
+					BlockPos floor = new BlockPos(x, to.getY() - 1, z);
+					if (!this.world.isChunkLoaded(new ChunkPos(floor).toLong())
+							|| !this.world.isInBuildLimit(floor) || !this.world.getWorldBorder().contains(floor)) { return false; }
+					BlockState support = this.world.getBlockState(floor);
+					if (!support.isFullCube(this.world, floor) || CrossedTerrainGeometry.isHazardous(support)
+							|| !support.getFluidState().isEmpty()) { return false; }
+					for (int y = to.getY(); y <= MathHelper.floor(swept.maxY); y++) {
+						BlockPos cell = new BlockPos(x, y, z);
+						if (!this.world.isInBuildLimit(cell) || !this.world.getWorldBorder().contains(cell)) { return false; }
+						BlockState state = this.world.getBlockState(cell);
+						if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
+					}
+				}
+			}
+			return !this.world.getBlockCollisions(CrossedTraversalGoal.this.mob, swept).iterator().hasNext();
+		}
+
+		@Override
+		public boolean isEmptyEndpoint(BlockPos cell) {
+			Box end = bodyAt(cell);
+			if (end.intersects(this.column)
+					|| CrossedTerrainCoordinator.isClearanceDestinationReservedByOther(CrossedTraversalGoal.this.mob, cell, this.now)
+					|| CrossedTerrainCoordinator.intersectsLiveClaimColumn(this.world, end)) { return false; }
+			return this.world.doesNotIntersectEntities(CrossedTraversalGoal.this.mob,
+					net.minecraft.util.shape.VoxelShapes.cuboid(end));
+		}
+
+		@Override
+		public boolean isClaimedColumn(BlockPos cell) {
+			return cell.getX() == this.base.getX() && cell.getZ() == this.base.getZ();
+		}
+	}
+
+	private boolean certifyPillarClearance(ServerWorld world, BlockPos destination, BlockPos base) {
+		if (destination.getY() != base.getY() || Math.abs(this.mob.getY() - destination.getY()) > 0.05D) {
+			return false;
+		}
+		Vec3d center = Vec3d.ofBottomCenter(destination);
+		Box body = this.mob.getBoundingBox().contract(0.001D);
+		Box end = body.offset(center.x - this.mob.getX(), center.y - this.mob.getY(),
+				center.z - this.mob.getZ());
+		if (end.intersects(new Box(base).expand(0.02D))
+				|| CrossedTerrainCoordinator.isClearanceDestinationReservedByOther(this.mob, destination, world.getTime())
+				|| CrossedTerrainCoordinator.intersectsLiveClaimColumn(world, end)) { return false; }
+		Box swept = body.union(end);
+		// Conservative full-footprint support and empty swept body, including
+		// the starting footprint. No diagonal void shortcuts or unloaded reads.
+		for (int x = MathHelper.floor(swept.minX); x <= MathHelper.floor(swept.maxX); x++) {
+			for (int z = MathHelper.floor(swept.minZ); z <= MathHelper.floor(swept.maxZ); z++) {
+				BlockPos floor = new BlockPos(x, destination.getY() - 1, z);
+				if (!world.isChunkLoaded(new ChunkPos(floor).toLong())
+						|| !world.isInBuildLimit(floor) || !world.getWorldBorder().contains(floor)) { return false; }
+				BlockState support = world.getBlockState(floor);
+				if (!support.isFullCube(world, floor) || CrossedTerrainGeometry.isHazardous(support)
+						|| !support.getFluidState().isEmpty()) { return false; }
+				for (int y = destination.getY(); y <= MathHelper.floor(swept.maxY); y++) {
+					BlockPos cell = new BlockPos(x, y, z);
+					if (!world.isInBuildLimit(cell) || !world.getWorldBorder().contains(cell)) { return false; }
+					BlockState state = world.getBlockState(cell);
+					if (CrossedTerrainGeometry.isHazardous(state) || !state.getFluidState().isEmpty()) { return false; }
+				}
+			}
+		}
+		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext()
+				&& world.doesNotIntersectEntities(this.mob, net.minecraft.util.shape.VoxelShapes.cuboid(end));
+	}
 	public int getConstructionStarts() { return this.constructionStarts; }
 	public int getAutonomousParkourStarts() { return this.autonomousParkourStarts; }
 	/**
@@ -2327,6 +4534,24 @@ public final class CrossedTraversalGoal extends Goal {
 		return live != null && live == this.ownedPath && !live.isFinished()
 				&& live.reachesTarget() && !this.ownedTaskApproach;
 	}
+
+		/**
+		 * A direct flat-ground heading may replace only MoveControl's transient
+		 * waypoint bearing, never a real navigation command or owned Path. This
+		 * deliberately excludes V3, parkour, task approaches and foreign requests.
+		 * The MoveControl must independently verify every live-world collision,
+		 * full-footprint support and loaded chunk along the short straight line.
+		 */
+		public boolean isPhase3ADirectPlayerBearingAllowed() {
+			if (!isPhase3AGroundTravel() || this.v3Route != null
+					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+					|| request.crossedNomad$getRequestRevision() != this.ownedRequest) {
+				return false;
+			}
+			Path live = this.mob.getNavigation().getCurrentPath();
+			return live != null && live == this.ownedPath && !live.isFinished()
+					&& live.reachesTarget() && !this.ownedTaskApproach;
+		}
 	public int getV3Searches() { return this.v3Searches; }
 	public int getStalledPursuitRecoveries() { return this.stalledPursuitRecoveries; }
 	public int getV3TwoJumpRouteStarts() { return this.v3TwoJumpRouteStarts; }
@@ -2361,9 +4586,9 @@ public final class CrossedTraversalGoal extends Goal {
 				BlockPos action = candidate.advisoryActionPos();
 				if (candidate.dimension().equals(world.getRegistryKey())
 						&& world.isInBuildLimit(pos) && world.getWorldBorder().contains(pos)
-						&& world.isChunkLoaded(new ChunkPos(pos).toLong())
+						&& CrossedNavigationHelper.isTerrainLoaded(world, pos.getX() >> 4, pos.getZ() >> 4)
 						&& (action == null || world.isInBuildLimit(action) && world.getWorldBorder().contains(action)
-								&& world.isChunkLoaded(new ChunkPos(action).toLong()))) {
+								&& CrossedNavigationHelper.isTerrainLoaded(world, action.getX() >> 4, action.getZ() >> 4))) {
 					CrossedObjectiveProviders.retireWarningActivityAfterEarlierWinner(this.providers, this.mob, provider);
 					rememberGuidanceRawObjective(candidate, world);
 					return candidate;
@@ -2592,8 +4817,20 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		private boolean isSafe(Path path) {
-		if (path == null || !CrossedNavigationHelper.isImmediateTerrainSafePath(
-				this.mob, path, this.mob.getMaximumPlannedDrop())) {
+		boolean namedPursuit = path != null && path.reachesTarget()
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.objective != null && this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player);
+		boolean steered = this.pursuitSteering.certifies(path);
+		int maximumDrop = this.mob.getMaximumPlannedDrop();
+		boolean immediate = steered
+				? CrossedNavigationHelper.isTerrainSafePathFromCertifiedNode(
+						this.mob, path, maximumDrop, false, namedPursuit)
+				: namedPursuit
+				? CrossedNavigationHelper.isImmediateTerrainSafeNamedPursuitPath(this.mob, path, maximumDrop)
+				: CrossedNavigationHelper.isImmediateTerrainSafePath(this.mob, path, maximumDrop);
+		if (path == null || !immediate) {
 			if (path == this.certifiedSafePath) { clearPathSafetyCertification(); }
 			return false;
 		}
@@ -2606,8 +4843,12 @@ public final class CrossedTraversalGoal extends Goal {
 			return true;
 		}
 		this.fullSafetyScanCount++;
-		boolean safe = CrossedNavigationHelper.isEntireTerrainSafePath(
-				this.mob, path, this.mob.getMaximumPlannedDrop());
+		boolean safe = steered
+				? CrossedNavigationHelper.isTerrainSafePathFromCertifiedNode(
+						this.mob, path, maximumDrop, true, namedPursuit)
+				: namedPursuit
+				? CrossedNavigationHelper.isEntireTerrainSafeNamedPursuitPath(this.mob, path, maximumDrop)
+				: CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, path, maximumDrop);
 		if (safe) {
 			this.certifiedSafePath = path;
 			this.certifiedSafeObjective = this.objective;
@@ -2663,35 +4904,53 @@ public final class CrossedTraversalGoal extends Goal {
 		if (path == null || path.getEnd() == null || path.isFinished() || !isSafe(path)) {
 			return false;
 		}
-		// Dark canopy replay: a Named climber completed a real PILLAR_UP,
-		// then the very next vanilla partial led DOWN and it abandoned the
-		// newly gained support. This incomplete route cannot reach the high
-		// player and has no higher node in its remaining suffix. Reject it
-		// only while the same player still circles the nearby crown, with a
-		// short expiry and the actual support still present. Complete safe
-		// vanilla paths and genuinely ascending partials remain authoritative.
+			if (!path.reachesTarget() && rejectsCenteredDistantBuiltStepDescent(path, destination)) {
+				return false;
+			}
+		// A lower-only partial must not pull a climber off a fresh physical
+		// perch. The same rule applies after a separately owned upper spur has
+		// actually landed: its endpoint/support and landing tick outlive the
+		// short Goal-owned Path, but only for this same nearby live player.
+		// Reject strictly down-first incomplete suffixes whose terminal and
+		// every remaining node stay at/below the current height. A complete
+		// route, a level-first route, or any suffix with real upward progress
+		// keeps normal vanilla precedence.
 		if (!path.reachesTarget()
 				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
 				&& destination != null && destination.kind() == TraversalObjective.Kind.PURSUIT
 				&& destination.target() instanceof PlayerEntity player
 				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
-				&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
 				&& this.mob.isOnGround() && !this.mob.isInFluid()
-				&& this.recentlyGainedStand != null
-				&& this.mob.getWorld() instanceof ServerWorld world
-				&& world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
-				&& world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE)
-				&& lowerPartialAbandonsFreshAscent(this.recentlyGainedStand,
-						this.mob.getBlockPos(), destination.position(), path.getEnd().getBlockPos(),
-						highestRemainingPathNodeY(path), this.recentlyGainedAt,
-						this.mob.getWorld().getTime())) {
-			if (groundPursuitDebugEnabled(destination)) {
-				CrossedNomad.LOGGER.info(
-						"[GroundPursuitDebug] event=REJECT_DESCENT_FROM_NEW_STEP tick={} mob={} gained={} actor={} pathEnd={} target={}",
-						this.mob.getWorld().getTime(), this.mob.getId(), this.recentlyGainedStand,
-						this.mob.getBlockPos(), path.getEnd().getBlockPos(), destination.position());
+				&& this.mob.getWorld() instanceof ServerWorld world) {
+			BlockPos actor = this.mob.getBlockPos();
+			BlockPos terminal = path.getEnd().getBlockPos();
+			int firstRemainingY = firstRemainingPathNodeY(path, actor);
+			int maxRemainingY = highestRemainingPathNodeY(path);
+			boolean abandonsBuiltStep = this.recentlyGainedStand != null
+					&& sameRetainedPillarObjective(this.recentlyGainedObjective, destination)
+					&& world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
+					&& world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE)
+					&& lowerPartialAbandonsFreshAscent(this.recentlyGainedStand, actor,
+							destination.position(), terminal, maxRemainingY,
+							this.recentlyGainedAt, this.mob.getWorld().getTime());
+			boolean abandonsOwnedUpperSpur = hasFreshOwnedPostStepSpurLanding(world, destination,
+					this.mob.getWorld().getTime())
+					&& lowerPartialAbandonsFreshUpperSpur(this.postStepSpurLandedStand, actor,
+							destination.position(), terminal, firstRemainingY, maxRemainingY,
+							this.postStepSpurLandedAt, this.mob.getWorld().getTime());
+			if (abandonsBuiltStep || abandonsOwnedUpperSpur) {
+				BlockPos gained = abandonsOwnedUpperSpur
+						? this.postStepSpurLandedStand : this.recentlyGainedStand;
+				long gainedAt = abandonsOwnedUpperSpur
+						? this.postStepSpurLandedAt : this.recentlyGainedAt;
+				if (groundPursuitDebugEnabled(destination)) {
+					CrossedNomad.LOGGER.info(
+							"[GroundPursuitDebug] event=REJECT_DESCENT_FROM_NEW_STEP tick={} mob={} gained={} gainedAt={} actor={} firstY={} maxY={} pathEnd={} target={}",
+							this.mob.getWorld().getTime(), this.mob.getId(), gained, gainedAt,
+							actor, firstRemainingY, maxRemainingY, terminal, destination.position());
+				}
+				return false;
 			}
-			return false;
 		}
 		// Vanilla can return a one-node non-reaching path whose endpoint is the
 		// actor's CURRENT block. Its node center may be >0.5 away from the actor,
@@ -2710,18 +4969,48 @@ public final class CrossedTraversalGoal extends Goal {
 				&& end.squaredDistanceTo(goal) + 1.0D < this.mob.getPos().squaredDistanceTo(goal);
 	}
 
-	/** Only the near-term path frontier is relevant to a bounded plateau witness. */
+	/**
+	 * A lower suffix is evidence only after full terrain certification and
+	 * repeated physical stagnation near its actual terminal. Keep the original
+	 * complete/live-complete and exact-task precedence even for long suffixes.
+	 */
+	private boolean observeExhaustedFrontier(Path fresh, TraversalObjective next,
+			boolean complete, boolean liveComplete, long now) {
+		if (complete || liveComplete || this.arrived || this.pendingAction != null
+				|| fresh == null || fresh.getEnd() == null || fresh.reachesTarget()
+				|| !isSafe(fresh) || this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity frontierPlayer)
+				|| this.mob.getTarget() != frontierPlayer || !this.mob.isValidLiveTarget(frontierPlayer)
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()) {
+			this.exhaustedFrontierWatch.clear();
+			return false;
+		}
+		return this.exhaustedFrontierWatch.observeCertifiedSuffix(frontierPlayer.getUuid(),
+				this.mob.getPos(), frontierPlayer.getPos(), fresh.getEnd().getBlockPos(),
+				fresh.getLength() - Math.max(0, fresh.getCurrentNodeIndex()),
+				highestRemainingPathNodeY(fresh), now);
+	}
+
+	/** Real maximum of the complete remaining suffix; length is not height. */
 	private static int highestRemainingPathNodeY(Path path) {
 		if (path == null) { return Integer.MIN_VALUE; }
 		int index = Math.max(0, path.getCurrentNodeIndex());
-		if (path.getLength() - index > CrossedElevatedPartialStallWatch.MAX_NEAR_PARTIAL_NODES) {
-			return Integer.MAX_VALUE;
-		}
 		int highest = Integer.MIN_VALUE;
 		for (int i = index; i < path.getLength(); i++) {
 			highest = Math.max(highest, path.getNode(i).y);
 		}
 		return highest;
+	}
+
+	/** First actual movement node after vanilla's root/current actor cell. */
+	private static int firstRemainingPathNodeY(Path path, BlockPos actor) {
+		if (path == null || actor == null) { return Integer.MAX_VALUE; }
+		for (int i = Math.max(0, path.getCurrentNodeIndex()); i < path.getLength(); i++) {
+			var node = path.getNode(i);
+			if (!node.getBlockPos().equals(actor)) { return node.y; }
+		}
+		return Integer.MAX_VALUE;
 	}
 
 	static boolean partialHasDisplacedEndpoint(BlockPos current, BlockPos terminal) {
@@ -2868,6 +5157,17 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private boolean observeProgress(long now, Path live) {
 		Vec3d pos = this.mob.getPos();
+		if (this.objective != null
+				&& this.objective.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.objective.target() instanceof PlayerEntity frontierPlayer
+				&& this.mob.getTarget() == frontierPlayer
+				&& this.mob.isValidLiveTarget(frontierPlayer)
+				&& this.pendingAction == null && !this.mob.isInFluid() && !this.mob.hasVehicle()) {
+			this.exhaustedFrontierWatch.observePhysicalTick(frontierPlayer.getUuid(), pos,
+					frontierPlayer.getPos(), this.mob.isOnGround(), now);
+		} else {
+			this.exhaustedFrontierWatch.clear();
+		}
 		Vec3d direction = live != null && !live.isFinished()
 				? Vec3d.ofBottomCenter(live.getCurrentNodePos()).subtract(pos)
 				: Vec3d.ofBottomCenter(this.objective.position()).subtract(pos);
@@ -2879,8 +5179,10 @@ public final class CrossedTraversalGoal extends Goal {
 					&& this.pendingAction == null
 					&& this.objective.target() instanceof PlayerEntity player
 					&& this.mob.getTarget() == player
-					&& this.elevatedPartialStallWatch.suppressesHorizontalProgress(
-							player.getUuid(), pos, player.getPos(), this.mob.isOnGround(), now);
+					&& (this.elevatedPartialStallWatch.suppressesHorizontalProgress(
+							player.getUuid(), pos, player.getPos(), this.mob.isOnGround(), now)
+						|| this.exhaustedFrontierWatch.suppressesHorizontalProgress(
+							player.getUuid(), pos, player.getPos(), this.mob.isOnGround(), now));
 		if (progressed || this.progressPosition == null) {
 			this.progressPosition = pos;
 		}
@@ -2912,7 +5214,23 @@ public final class CrossedTraversalGoal extends Goal {
 				&& actor.getY() == gained.getY() && target.getY() >= gained.getY() + 3
 				&& horizontalDistanceSquared(gained, actor) <= 2.0D
 				&& horizontalDistanceSquared(gained, target) <= 100.0D
-				&& terminal.getY() < actor.getY() && maxRemainingNodeY <= actor.getY();
+				&& terminal.getY() < actor.getY()
+				&& maxRemainingNodeY <= actor.getY();
+	}
+
+	/** An owned upper-spur landing rejects only a genuinely down-first suffix with no higher node. */
+	static boolean lowerPartialAbandonsFreshUpperSpur(BlockPos gained, BlockPos actor,
+			BlockPos target, BlockPos terminal, int firstRemainingNodeY,
+			int maxRemainingNodeY, long landedAt, long now) {
+		return gained != null && actor != null && target != null && terminal != null
+				&& landedAt != Long.MIN_VALUE && now >= landedAt
+				&& now - landedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& actor.getY() == gained.getY() && target.getY() >= gained.getY() + 3
+				&& horizontalDistanceSquared(gained, actor) <= 2.0D
+				&& horizontalDistanceSquared(gained, target) <= 100.0D
+				&& firstRemainingNodeY < actor.getY()
+				&& terminal.getY() <= actor.getY()
+				&& maxRemainingNodeY <= actor.getY();
 	}
 
 	/** A placed uphill step is real progress only while its player remains above that local crown. */
@@ -2927,6 +5245,34 @@ public final class CrossedTraversalGoal extends Goal {
 				&& player.getY() >= stand.getY() + 2
 				&& horizontalDistanceSquared(actor, stand) <= 36.0D
 				&& horizontalDistanceSquared(player, stand) <= 100.0D;
+	}
+
+	/**
+	 * A distant elevated runner can still justify walking onto an already paid-for
+	 * adjacent step. The target's range says nothing about this one-block route.
+	 * Unlike a new construction claim, a step can face away from the target to
+	 * ascend a wall. Never recover it from below the original source or after
+	 * leaving the adjacent source/stand cells.
+	 */
+	static boolean distantCompletedStepStillUseful(BlockPos source, BlockPos stand, BlockPos actor,
+			BlockPos planned, BlockPos player, long builtAt, long now) {
+		if (source == null || stand == null || actor == null || planned == null || player == null
+				|| stand.getY() != source.getY() + 1
+				|| horizontalDistanceSquared(source, stand) != 1.0D
+				|| builtAt == Long.MIN_VALUE || now < builtAt
+				|| now - builtAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| actor.getY() != source.getY() && actor.getY() != stand.getY()
+				|| actor.equals(stand)
+				|| horizontalDistanceSquared(source, actor) > 2.0D
+				|| horizontalDistanceSquared(stand, actor) > 2.0D
+				|| planned.getY() < stand.getY() + 2 || player.getY() < stand.getY() + 2
+				|| horizontalDistanceSquared(planned, player) > RETAINED_NAMED_PILLAR_TARGET_DRIFT_SQUARED
+				|| Math.abs(planned.getY() - player.getY()) > 2) {
+			return false;
+		}
+		long px = (long) planned.getX() - source.getX(), pz = (long) planned.getZ() - source.getZ();
+		long cx = (long) player.getX() - source.getX(), cz = (long) player.getZ() - source.getZ();
+		return (double) px * cx + (double) pz * cz > 0.0D;
 	}
 
 	private boolean completedStepTargetValid(TraversalObjective next, long now) {
@@ -2951,7 +5297,12 @@ public final class CrossedTraversalGoal extends Goal {
 			actor = new BlockPos(actor.getX(), this.constructionContinuationStand.getY() - 1, actor.getZ());
 		}
 		return completedStepStillUseful(this.constructionContinuationStand, actor, next.position(),
-				this.constructionContinuationBuiltAt, now);
+				this.constructionContinuationBuiltAt, now)
+				|| distantCompletedStepStillUseful(this.constructionContinuationSource,
+						this.constructionContinuationStand, actor, this.constructionContinuationObjective.position(),
+						next.position(), this.constructionContinuationBuiltAt, now)
+						&& world.isChunkLoaded(new ChunkPos(this.constructionContinuationSource.down()).toLong())
+						&& isSafeParkourStand(world, this.constructionContinuationSource);
 	}
 
 	/** Follow the already-built ascent with the same safe, owned vanilla path contract. */
@@ -2973,22 +5324,612 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean hasInstalledSafeStepPath(Path path, BlockPos stand) {
 		return path != null && stand != null && !path.isFinished() && path.reachesTarget()
 				&& stand.equals(path.getTarget())
-				&& isConstructionContinuation(path, stand) && isSafe(path);
+				&& isConstructionContinuation(path, stand) && isSafe(path)
+				&& completedStepRoutePreservesLocalHeight(path);
+	}
+
+	private boolean completedStepRoutePreservesLocalHeight(Path path) {
+		if (this.constructionContinuationSource == null || this.constructionContinuationObjective == null
+				|| this.constructionContinuationStand == null
+				|| horizontalDistanceSquared(this.constructionContinuationStand,
+						this.constructionContinuationObjective.position()) <= 100.0D) { return true; }
+		for (int i = path.getCurrentNodeIndex(); i < path.getLength(); i++) {
+			BlockPos node = path.getNode(i).getBlockPos();
+			if (node.getY() < this.constructionContinuationSource.getY()
+					|| horizontalDistanceSquared(node, this.constructionContinuationSource) > 2.0D) { return false; }
+		}
+		return true;
+	}
+
+	/**
+	 * Physically supported post-step route, independent from the player's unreachable
+	 * partial. The goal remains the sole MOVE issuer; this retains the exact owned
+	 * live Path/revision only while its world geometry and same-target lease hold.
+	 */
+	private boolean eligibleCompletedStairApproach(TraversalObjective next) {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next != null
+				&& next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.isValidLiveTarget(player) && player.getBlockPos().equals(next.position())
+				&& player.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.pendingAction == null && !this.plannedRouteReserved
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive()
+				&& !this.movementKit.isActive() && this.v3Route == null
+				&& next.position().getY() >= this.mob.getBlockY();
+	}
+
+	private boolean completedStairSupportLive(ServerWorld world, CrossedTerrainCoordinator.CompletedStairTop top) {
+		return world.isChunkLoaded(new ChunkPos(top.support()).toLong())
+				&& world.getBlockState(top.support()).isOf(Blocks.COBBLESTONE)
+				&& world.isChunkLoaded(new ChunkPos(top.stand()).toLong())
+				&& isSafeParkourStand(world, top.stand());
+	}
+
+	private boolean canRetainCompletedStairApproach(TraversalObjective next, long now) {
+		CompletedStairApproach w = this.completedStairApproach;
+		if (w == null || !eligibleCompletedStairApproach(next)
+				|| !sameRetainedPillarObjective(w.objective(), next)
+				|| next.position().getY() != w.top().stand().getY()
+				|| now > w.expiresAt() || now - w.proofAt() > 24L
+				|| horizontalDistanceSquared(w.proofTarget(), next.position()) > 49.0D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !completedStairSupportLive(world, w.top())
+				|| !blockedCadenceRegionLoaded(world, w.proofMin(), w.proofMax())
+				|| ParkourTerrainRevision.revision(world, w.proofMin(), w.proofMax()) != w.proofRevision()
+				|| this.ownedPath != w.path() || this.ownedRequest != w.request()
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| request.crossedNomad$getRequestRevision() != w.request()
+				|| this.mob.getNavigation().getCurrentPath() != w.path()
+				|| w.path().isFinished() || !w.path().reachesTarget()
+				|| w.path().getEnd() == null || !w.path().getEnd().getBlockPos().equals(w.top().stand())
+				|| !isSafe(w.path())
+				|| !CrossedNavigationHelper.isImmediateTerrainSafePath(this.mob, w.path(),
+						this.mob.getMaximumPlannedDrop())) { return false; }
+		// Never keep an obsolete approach after physical arrival.
+		if (this.mob.isOnGround() && this.mob.getBlockPos().equals(w.top().stand())) { return false; }
+		if (this.mob.getPos().squaredDistanceTo(w.progressPos()) >= .0225D) {
+			this.completedStairApproach = new CompletedStairApproach(w.top(), w.objective(), w.path(), w.request(),
+					w.expiresAt(), w.proofAt(), w.proofTarget(), w.proofMin(), w.proofMax(), w.proofRevision(),
+					now, this.mob.getPos());
+			return true;
+		}
+		return now - w.progressAt() <= 18L;
+	}
+
+	private void retireCompletedStairApproach() {
+		CompletedStairApproach w = this.completedStairApproach;
+		this.completedStairApproach = null;
+		if (w != null && this.ownedPath == w.path() && this.ownedRequest == w.request()
+				&& this.mob.getNavigation().getCurrentPath() == w.path()
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == w.request()) {
+			stopOwnedPath();
+		}
+	}
+
+	/** One native coordinate probe, atomically charged with the primary player
+	 * probe, and a normal admitted bounded natural crown proof. No additional
+	 * probe is used for retaining a still-safe owned approach. */
+	private boolean tryCompletedStairApproach(ServerWorld world, TraversalObjective next, Path fresh,
+			CrossedTerrainCoordinator.CompletedStairTop candidate, long now) {
+		if (!eligibleCompletedStairApproach(next)) { return false; }
+		CompletedStairApproach w = this.completedStairApproach;
+		if (w != null && !canRetainCompletedStairApproach(next, now)) {
+			retireCompletedStairApproach();
+			return false;
+		}
+		if (w == null && (candidate == null || !this.mob.isOnGround()
+				|| fresh == null || fresh.reachesTarget() || fresh.getEnd() == null
+				|| highestRemainingPathNodeY(fresh) >= next.position().getY()
+				|| !CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, fresh, this.mob.getMaximumPlannedDrop())
+				|| !completedStairSupportLive(world, candidate))) { return false; }
+		if (!(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) { return false; }
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (live != null && !live.isFinished()
+				&& (live != this.ownedPath || request.crossedNomad$getRequestRevision() != this.ownedRequest)) {
+			return false;
+		}
+		// A route hint is not a permit. Verify the current runner's real
+		// reachable crown with the original global planner cap.
+		var top = w == null ? candidate : w.top();
+		if (!tryAcquirePlannerSlot(world, PlannerSite.FRONT_WALL)) { return w != null; }
+		String snapshot = p43GameTestSnapshot(world, "FRONT_WALL", false, false, false, Set.of(),
+				next.arrivalDistanceSquared(), Integer.MIN_VALUE);
+		long started = this.p43GameTestTelemetryEnabled ? System.nanoTime() : 0L;
+		boolean crown = CrossedTerrainPlanner.certifyCompletedStairCrown(this.mob, top.stand(),
+				next.position(), next.arrivalDistanceSquared());
+		p43GameTestResult(world, "FRONT_WALL", snapshot, null, false,
+				this.p43GameTestTelemetryEnabled ? System.nanoTime() - started : 0L);
+		if (!crown) {
+			retireCompletedStairApproach();
+			return false;
+		}
+		BlockPos target = next.position();
+		BlockPos min = new BlockPos(Math.min(top.stand().getX(), target.getX()) - 1, target.getY() - 1,
+				Math.min(top.stand().getZ(), target.getZ()) - 1);
+		BlockPos max = new BlockPos(Math.max(top.stand().getX(), target.getX()) + 1, target.getY() + 2,
+				Math.max(top.stand().getZ(), target.getZ()) + 1);
+		if (!blockedCadenceRegionLoaded(world, min, max)) { retireCompletedStairApproach(); return false; }
+		long revision = ParkourTerrainRevision.revision(world, min, max);
+		if (w != null) {
+			if (!CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, w.path(), this.mob.getMaximumPlannedDrop())) {
+				retireCompletedStairApproach(); return false;
+			}
+			this.completedStairApproach = new CompletedStairApproach(top, w.objective(), w.path(), w.request(),
+					w.expiresAt(), now, target, min, max, revision, w.progressAt(), w.progressPos());
+			return true;
+		}
+		// This call was reserved in probeCost, not a new same-tick acquisition.
+		this.freshProbeCount++;
+		Path approach = CrossedNaturalPathProbe.findFreshPathTo(this.mob, top.stand(), 0);
+		if (approach == null || !approach.reachesTarget() || approach.isFinished()
+				|| approach.getEnd() == null || !approach.getEnd().getBlockPos().equals(top.stand())
+				|| !top.stand().equals(approach.getTarget())
+				|| approach.getLength() < 2
+				|| !approach.getNode(approach.getLength() - 2).getBlockPos().equals(top.support().up())
+				|| !CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, approach, this.mob.getMaximumPlannedDrop())) {
+			return false;
+		}
+		long previousRequest = request.crossedNomad$getRequestRevision();
+		if (!this.mob.getNavigation().startMovingAlong(approach, next.speed())) { return false; }
+		Path issued = this.mob.getNavigation().getCurrentPath();
+		if (issued == null || issued.isFinished() || !issued.reachesTarget() || issued.getEnd() == null
+				|| !issued.getEnd().getBlockPos().equals(top.stand()) || !top.stand().equals(issued.getTarget())
+				|| !CrossedNavigationHelper.isEntireTerrainSafePath(this.mob, issued, this.mob.getMaximumPlannedDrop())) {
+			if (issued != null && request.crossedNomad$getRequestRevision() != previousRequest) {
+				this.mob.getNavigation().stop();
+			}
+			return false;
+		}
+		rememberOwnedPath(0, false);
+		this.completedStairApproach = new CompletedStairApproach(top, next, issued, this.ownedRequest,
+				now + Math.min(240L, Math.max(40L, issued.getLength() * 8L)), now, target, min, max,
+				revision, now, this.mob.getPos());
+		if (groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info("[GroundPursuitDebug] event=COMPLETED_STAIR_APPROACH tick={} mob={} support={} exit={} nodes={} request={} target={} charged=true",
+					now, this.mob.getId(), top.support(), top.stand(), issued.getLength(), this.ownedRequest, target);
+		}
+		return true;
+	}
+
+	private boolean canRetainPostStepSpur(TraversalObjective next, long now) {
+		if (this.postStepSpurStand == null) { return false; }
+		if (next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(this.postStepSpurObjective, next)
+				|| horizontalDistanceSquared(this.postStepSpurObjective.position(), next.position()) > 9.0D
+				|| Math.abs(this.postStepSpurObjective.position().getY() - next.position().getY()) > 1
+				|| !this.mob.getWorld().getRegistryKey().equals(next.dimension())
+				|| CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+						this.mob, next.position(), next.token())
+				|| this.pendingAction != null || this.plannedRouteReserved
+				|| service().isActive() || this.v3Route != null || this.parkourReplay.isActive()
+				|| this.parkourRoute.isActive() || this.movementKit.isActive()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| now < this.postStepSpurStartedAt || now - this.postStepSpurStartedAt > 20L
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !world.isChunkLoaded(new ChunkPos(this.postStepSpurStand.down()).toLong())
+				|| !isSafeParkourStand(world, this.postStepSpurStand)
+				|| this.ownedPath == null || this.ownedTaskApproach || this.ownedRangedReposition
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) { return false; }
+		// Vanilla may clear a just-finished Path and increment its request once
+		// for stop(). Accept only that exact stop revision, with the same stored
+		// finished Path and no replacement MOVE, so touchdown evidence is not
+		// lost when completion and the Goal tick coincide.
+		boolean vanillaFinishedStop = request.crossedNomad$getRequestRevision()
+				== this.postStepSpurOwnedRequest + 1L
+				&& this.mob.getNavigation().getCurrentPath() == null
+				&& this.ownedPath == this.postStepSpurOwnedPath
+				&& this.ownedRequest == this.postStepSpurOwnedRequest
+				&& this.postStepSpurOwnedPath != null && this.postStepSpurOwnedPath.isFinished()
+				&& this.postStepSpurOwnedPath.reachesTarget()
+				&& this.postStepSpurOwnedPath.getEnd() != null
+				&& this.postStepSpurOwnedPath.getEnd().getBlockPos().equals(this.postStepSpurStand);
+		if (vanillaFinishedStop) {
+			rememberPostStepSpurLanding(world, next, now);
+			return false;
+		}
+		if (request.crossedNomad$getRequestRevision() != this.ownedRequest
+				|| (!stillOwnsPostStepSpurRequest() && !tryRebindNativePostStepSpur())) { return false; }
+		Path live = this.mob.getNavigation().getCurrentPath();
+		// Vanilla may mark the exact owned Path finished on the same tick as
+		// physical touchdown. Capture the supported landing before retiring its
+		// short-lived route metadata.
+		if (live == this.ownedPath && live != null && live.isFinished()
+				&& live.reachesTarget() && live.getEnd() != null
+				&& live.getEnd().getBlockPos().equals(this.postStepSpurStand)) {
+			rememberPostStepSpurLanding(world, next, now);
+			return false;
+		}
+		if (live != this.ownedPath || live == null || live.isFinished()
+				|| !live.reachesTarget() || live.getEnd() == null
+				|| !live.getEnd().getBlockPos().equals(this.postStepSpurStand)
+				|| !isSafe(live)
+				// The spur contains at most four nodes. Do not rely solely on
+				// the cached safety certificate / two-node dynamic lookahead
+				// when a real supporting block may have changed this tick.
+				|| !CrossedNavigationHelper.isEntireTerrainSafePath(
+						this.mob, live, this.mob.getMaximumPlannedDrop())) { return false; }
+			rememberPostStepSpurLanding(world, next, now);
+		// The original cobblestone is required while the actor is still
+		// physically standing on the newly built step. It is not required
+		// after reaching a separately supported upper stand.
+		if (this.recentlyGainedStand != null && this.mob.isOnGround()
+				&& this.mob.getBlockPos().equals(this.recentlyGainedStand)
+				&& (!world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
+						|| !world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE)
+						|| !overlapsOriginalTerminalSupport(world, this.recentlyGainedStand))) {
+			return false;
+		}
+		if (this.postStepSpurLastProgressPos == null
+				|| this.mob.getPos().squaredDistanceTo(this.postStepSpurLastProgressPos) >= 0.0225D) {
+			this.postStepSpurLastProgressPos = this.mob.getPos();
+			this.postStepSpurLastProgressAt = now;
+		}
+		return now - this.postStepSpurLastProgressAt <= 7L;
+	}
+
+	/** Record only a real, supported landing while the exact upper-spur MOVE is still owned. */
+	private void rememberPostStepSpurLanding(ServerWorld world, TraversalObjective next, long now) {
+		if (this.postStepSpurLandedStand != null) {
+			boolean fresh = now >= this.postStepSpurLandedAt
+					&& now - this.postStepSpurLandedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+					&& sameRetainedPillarObjective(this.postStepSpurLandedObjective, next);
+			if (!fresh || this.mob.isOnGround()
+					&& !isGroundedOnSafeStand(world, this.postStepSpurLandedStand)) {
+				clearPostStepSpurLanding();
+			}
+		}
+		if (this.postStepSpurLandedStand == null
+				&& isGroundedOnSafeStand(world, this.postStepSpurStand)) {
+			this.postStepSpurLandedStand = this.postStepSpurStand.toImmutable();
+			this.postStepSpurLandedObjective = next;
+			this.postStepSpurLandedAt = now;
+			if (groundPursuitDebugEnabled(next)) {
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=POST_STEP_SPUR_PHYSICAL_LANDING tick={} stand={} actor={} request={} target={}",
+						now, this.postStepSpurLandedStand, this.mob.getBlockPos(),
+						this.postStepSpurOwnedRequest, next.position());
+			}
+		}
+	}
+
+	/** The witness expires, changes with target identity, or leaves its actual support. */
+	private boolean hasFreshOwnedPostStepSpurLanding(
+			ServerWorld world, TraversalObjective destination, long now) {
+		BlockPos stand = this.postStepSpurLandedStand;
+		if (stand == null) { return false; }
+		if (now < this.postStepSpurLandedAt
+				|| now - this.postStepSpurLandedAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| destination == null || destination.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(destination.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(destination.position())
+				|| !sameRetainedPillarObjective(this.postStepSpurLandedObjective, destination)
+				|| !world.getRegistryKey().equals(destination.dimension())
+				|| destination.position().getY() < stand.getY() + 3
+				|| horizontalDistanceSquared(stand, destination.position()) > 100.0D) {
+			clearPostStepSpurLanding();
+			return false;
+		}
+		if (!this.mob.isOnGround()) { return false; }
+		if (this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.mob.getBlockPos().getSquaredDistance(stand) > 2.0D
+				|| !isGroundedOnSafeStand(world, stand)) {
+			clearPostStepSpurLanding();
+			return false;
+		}
+		return true;
+	}
+
+	private boolean isGroundedOnSafeStand(ServerWorld world, BlockPos stand) {
+		return stand != null && this.mob.isOnGround() && !this.mob.isInFluid()
+				&& !this.mob.hasVehicle() && this.mob.getBlockY() == stand.getY()
+				&& this.mob.getBoundingBox().intersects(new Box(stand))
+				&& world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				&& isSafeParkourStand(world, stand)
+				&& overlapsOriginalTerminalSupport(world, stand);
+	}
+
+	private void clearPostStepSpurLanding() {
+		this.postStepSpurLandedStand = null;
+		this.postStepSpurLandedObjective = null;
+		this.postStepSpurLandedAt = Long.MIN_VALUE;
+	}
+
+	/** Exact path object and command revision, never only an equal endpoint. */
+	private boolean stillOwnsPostStepSpurRequest() {
+		return this.postStepSpurStand != null && this.postStepSpurOwnedPath != null
+				&& this.ownedPath == this.postStepSpurOwnedPath
+				&& this.ownedRequest == this.postStepSpurOwnedRequest
+				&& this.mob.getNavigation().getCurrentPath() == this.postStepSpurOwnedPath
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == this.postStepSpurOwnedRequest
+				&& this.postStepSpurOwnedPath.getEnd() != null
+				&& this.postStepSpurStand.equals(
+						this.postStepSpurOwnedPath.getEnd().getBlockPos());
+	}
+
+	/**
+	 * Vanilla recalculatePath replaces currentPath internally without issuing
+	 * a new MOVE command. The original Goal-issued command is still ours only
+	 * while both original ownership snapshots, its revision and the navigator's
+	 * original destination agree. This must not claim a newer complete route.
+	 */
+	private boolean stillOwnsPostStepSpurCommand() {
+			if (this.postStepSpurStand == null || this.postStepSpurOwnedPath == null
+					|| this.ownedPath != this.postStepSpurOwnedPath
+					|| this.ownedRequest != this.postStepSpurOwnedRequest
+					|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+					|| request.crossedNomad$getRequestRevision() != this.postStepSpurOwnedRequest
+					|| !(this.mob.getNavigation() instanceof EntityNavigationAccessor accessor)
+						|| !this.postStepSpurStand.equals(accessor.crossedNomad$getCurrentTarget())
+					|| this.postStepSpurOwnedPath.getEnd() == null
+					|| !this.postStepSpurStand.equals(
+								this.postStepSpurOwnedPath.getEnd().getBlockPos())
+						|| !request.crossedNomad$isNativeRecalculationOf(
+								this.postStepSpurOwnedPath,
+								this.mob.getNavigation().getCurrentPath(), this.postStepSpurOwnedRequest)) { return false; }
+			return true;
+		}
+
+	/**
+	 * Rebind only a physically safe, complete, short native recalculation of
+	 * the exact existing MOVE. No startMovingAlong, new probe or revision bump.
+	 * Every objective, task, lease, permission and support gate in
+	 * canRetainPostStepSpur runs before this call and again after rebinding.
+	 */
+	private boolean tryRebindNativePostStepSpur() {
+			if (!stillOwnsPostStepSpurCommand() || this.recentlyGainedStand == null
+					|| !(this.mob.getWorld() instanceof ServerWorld world)
+					|| !world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
+					|| !isSafeParkourStand(world, this.recentlyGainedStand)
+					|| this.mob.isOnGround() && this.mob.getBlockPos().equals(this.recentlyGainedStand)
+							&& (!world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE)
+									|| !overlapsOriginalTerminalSupport(world, this.recentlyGainedStand))) {
+				return false;
+			}
+			Path live = this.mob.getNavigation().getCurrentPath();
+			if (live == null || live == this.postStepSpurOwnedPath || live.isFinished()
+					|| !live.reachesTarget() || live.getEnd() == null
+					|| !this.postStepSpurStand.equals(live.getTarget())
+					|| !this.postStepSpurStand.equals(live.getEnd().getBlockPos())
+					|| live.getLength() < 2 || live.getLength() > 4 || !isSafe(live)
+					|| !CrossedNavigationHelper.isEntireTerrainSafePath(
+							this.mob, live, this.mob.getMaximumPlannedDrop())) { return false; }
+			for (int i = Math.max(0, live.getCurrentNodeIndex()); i < live.getLength(); i++) {
+				if (live.getNode(i).y < this.recentlyGainedStand.getY()) { return false; }
+			}
+			this.ownedPath = live;
+			this.postStepSpurOwnedPath = live;
+			return true;
+		}
+
+	/** Forget old route metadata without issuing MOVE stop or clearing its successor. */
+	private void clearPostStepSpurMetadataOnly() {
+		this.postStepSpurStand = null;
+		this.postStepSpurObjective = null;
+		this.postStepSpurOwnedPath = null;
+		this.postStepSpurOwnedRequest = -1L;
+		this.postStepSpurStartedAt = Long.MIN_VALUE;
+		this.postStepSpurLastProgressAt = Long.MIN_VALUE;
+		this.postStepSpurLastProgressPos = null;
+	}
+
+	/** Read-only eligibility for reserving exactly one additional vanilla path probe. */
+	private boolean canReservePostStepSpurProbe(TraversalObjective next, long now) {
+		return next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& player.getBlockPos().equals(next.position())
+				&& sameRetainedPillarObjective(this.recentlyGainedObjective, next)
+				&& this.recentlyGainedStand != null && this.recentlyGainedAt != Long.MIN_VALUE
+				&& now >= this.recentlyGainedAt + 3L
+				&& now - this.recentlyGainedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& this.postStepSpurAttemptedBuiltAt != this.recentlyGainedAt
+				&& this.postStepSpurStand == null && this.pendingAction == null
+				&& !this.plannedRouteReserved && !service().isActive()
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.mob.getBlockPos().equals(this.recentlyGainedStand)
+				&& next.position().getY() >= this.recentlyGainedStand.getY() + 3
+				&& !CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+						this.mob, next.position(), next.token())
+				&& horizontalDistanceSquared(this.recentlyGainedStand, next.position()) <= 100.0D
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& world.isChunkLoaded(new ChunkPos(this.recentlyGainedStand.down()).toLong())
+				&& world.getBlockState(this.recentlyGainedStand.down()).isOf(Blocks.COBBLESTONE);
+	}
+
+	/**
+	 * One bounded *additional admitted vanilla probe per real completed build*.
+	 * Only a supported +1Y neighbor whose full, collision-safe native walking path
+	 * reaches it is admitted. No fabricated path, mutation permission, planner
+	 * bypass or source-to-stand teleport is involved. Missing support is a normal
+	 * no-op, leaving the useful descending partial available.
+	 */
+	private boolean tryStartPostStepSpur(ServerWorld world, TraversalObjective next, Path fresh, long now) {
+		if (this.recentlyGainedAt != Long.MIN_VALUE && now >= this.recentlyGainedAt
+				&& now - this.recentlyGainedAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info(
+					"[GroundPursuitDebug] event=POST_STEP_SPUR_CHECK phase=enter tick={} actor={} built={} age={} grounded={} task={} reserved={} v3={} freshNodes={} freshTop={} chosenBefore={}",
+					now, this.mob.getBlockPos(), this.recentlyGainedStand,
+					now - this.recentlyGainedAt, this.mob.isOnGround(),
+					this.pendingAction, this.plannedRouteReserved, this.v3Route != null,
+					fresh == null ? -1 : fresh.getLength(),
+					highestRemainingPathNodeY(fresh), this.postStepSpurAttemptedBuiltAt);
+		}
+		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| next == null || next.kind() != TraversalObjective.Kind.PURSUIT
+				|| !(next.target() instanceof PlayerEntity player)
+				|| this.mob.getTarget() != player || !this.mob.isValidLiveTarget(player)
+				|| !player.getBlockPos().equals(next.position())
+				|| !this.mob.getWorld().getRegistryKey().equals(next.dimension())
+				|| CrossedTerrainCoordinator.shouldYieldToSharedRoute(
+						this.mob, next.position(), next.token())
+				|| this.recentlyGainedStand == null || this.recentlyGainedAt == Long.MIN_VALUE
+				|| !sameRetainedPillarObjective(this.recentlyGainedObjective, next)
+				|| now < this.recentlyGainedAt
+				|| now - this.recentlyGainedAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| this.postStepSpurAttemptedBuiltAt == this.recentlyGainedAt
+				|| this.postStepSpurStand != null || this.pendingAction != null
+				|| this.plannedRouteReserved || service().isActive() || this.v3Route != null
+				|| this.parkourReplay.isActive() || this.parkourRoute.isActive()
+				|| this.movementKit.isActive() || !this.mob.isOnGround()
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| fresh == null || fresh.getEnd() == null || fresh.reachesTarget()
+				|| fresh.isFinished() || !isSafe(fresh)
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) {
+			return false;
+		}
+		BlockPos built = this.recentlyGainedStand;
+		if (!this.mob.getBlockPos().equals(built)
+				|| next.position().getY() < built.getY() + 3
+				|| horizontalDistanceSquared(built, next.position()) > 100.0D
+				|| !world.isChunkLoaded(new ChunkPos(built.down()).toLong())
+				|| !world.getBlockState(built.down()).isOf(Blocks.COBBLESTONE)
+				|| !overlapsOriginalTerminalSupport(world, built)
+				|| !isSafeParkourStand(world, built)
+				|| highestRemainingPathNodeY(fresh) > built.getY() + 1) {
+			if (groundPursuitDebugEnabled(next)) {
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=POST_STEP_SPUR_CHECK phase=physical-rejected tick={} actorSame={} playerHigh={} supportCobble={} footprint={} safeStand={} maxSuffixY={} builtY={}",
+						now, this.mob.getBlockPos().equals(built), next.position().getY() >= built.getY() + 3,
+						world.getBlockState(built.down()).isOf(Blocks.COBBLESTONE),
+						overlapsOriginalTerminalSupport(world, built), isSafeParkourStand(world, built),
+						highestRemainingPathNodeY(fresh), built.getY());
+			}
+			return false;
+		}
+		BlockPos first = null;
+		for (int i = Math.max(0, fresh.getCurrentNodeIndex()); i < fresh.getLength(); i++) {
+			BlockPos node = fresh.getNode(i).getBlockPos();
+			if (!node.equals(this.mob.getBlockPos())) { first = node; break; }
+		}
+		if (first == null || first.getY() >= built.getY()) {
+			if (groundPursuitDebugEnabled(next)) {
+				CrossedNomad.LOGGER.info(
+						"[GroundPursuitDebug] event=POST_STEP_SPUR_CHECK phase=first-not-down tick={} first={} built={}",
+						now, first, built);
+			}
+			return false;
+		}
+		// Exact current owner: a foreign navigation request is NEVER appropriated.
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (live != null
+				&& (live != this.ownedPath
+					|| request.crossedNomad$getRequestRevision() != this.ownedRequest)) { return false; }
+		// A single candidate is chosen by real support and 3D approach cost from
+		// at most eight adjoining cells. No repeated unbudgeted pathfinding.
+		BlockPos chosen = null;
+		double best = Double.POSITIVE_INFINITY;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dz = -1; dz <= 1; dz++) {
+				if (dx == 0 && dz == 0) { continue; }
+				BlockPos candidate = built.add(dx, 1, dz);
+				if (!world.isChunkLoaded(new ChunkPos(candidate.down()).toLong())
+						|| !isSafeParkourStand(world, candidate)) { continue; }
+				double distance = candidate.getSquaredDistance(next.position());
+				if (distance >= built.getSquaredDistance(next.position())) { continue; }
+				double score = distance + 2.0D * (dx * dx + dz * dz);
+				if (score < best) { best = score; chosen = candidate; }
+			}
+		}
+		if (groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info(
+					"[GroundPursuitDebug] event=POST_STEP_SPUR_CHECK phase=candidate tick={} built={} firstDown={} chosen={} budgetReserved={}",
+					now, built, first, chosen, this.postStepSpurProbeReservedAt == now);
+		}
+		if (chosen == null) {
+			this.postStepSpurAttemptedBuiltAt = this.recentlyGainedAt;
+			return false;
+		}
+		// No second same-tick acquire: the shared global probe budget already
+		// admitted both units atomically before the ordinary player probe above.
+		if (this.postStepSpurProbeReservedAt != now) { return false; }
+		this.postStepSpurAttemptedBuiltAt = this.recentlyGainedAt;
+		Path spur = CrossedNaturalPathProbe.findFreshPathTo(this.mob, chosen, 0);
+		if (groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info(
+					"[GroundPursuitDebug] event=POST_STEP_SPUR_CHECK phase=path tick={} chosen={} nodes={} complete={} end={} safe={}",
+					now, chosen, spur == null ? -1 : spur.getLength(),
+					spur != null && spur.reachesTarget(),
+					spur == null || spur.getEnd() == null ? null : spur.getEnd().getBlockPos(), isSafe(spur));
+		}
+		if (spur == null || !spur.reachesTarget() || spur.isFinished()
+				|| spur.getEnd() == null || !spur.getEnd().getBlockPos().equals(chosen)
+				|| !chosen.equals(spur.getTarget())
+				|| spur.getLength() < 2 || spur.getLength() > 4 || !isSafe(spur)) { return false; }
+		for (int i = Math.max(0, spur.getCurrentNodeIndex()); i < spur.getLength(); i++) {
+			if (spur.getNode(i).y < built.getY()) { return false; }
+		}
+		long requestBefore = request.crossedNomad$getRequestRevision();
+		if (!this.mob.getNavigation().startMovingAlong(spur, next.speed())) { return false; }
+		Path issued = this.mob.getNavigation().getCurrentPath();
+		if (issued == null || issued.isFinished() || !issued.reachesTarget()
+				|| issued.getEnd() == null || !issued.getEnd().getBlockPos().equals(chosen)
+				|| !chosen.equals(issued.getTarget()) || !isSafe(issued)) {
+			// The only new request here was issued by this Goal; if the exact
+			// newly issued navigation is still current, retire it immediately
+			// rather than leaving an uncertified MOVEMENT request unowned.
+			if (issued != null && this.mob.getNavigation().getCurrentPath() == issued
+					&& request.crossedNomad$getRequestRevision() != requestBefore) {
+				this.mob.getNavigation().stop();
+			}
+			return false;
+		}
+		rememberOwnedPath(0, false);
+		this.postStepSpurStand = chosen.toImmutable();
+		this.postStepSpurObjective = next;
+		this.postStepSpurOwnedPath = issued;
+		this.postStepSpurOwnedRequest = this.ownedRequest;
+		this.postStepSpurStartedAt = now;
+		this.postStepSpurLastProgressAt = now;
+		this.postStepSpurLastProgressPos = this.mob.getPos();
+		resetEscalationEvidence();
+		if (groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info(
+					"[GroundPursuitDebug] event=POST_STEP_SUPPORTED_UPWARD_SPUR tick={} mob={} from={} to={} nodes={} request={} player={}",
+					now, this.mob.getId(), built, chosen, issued.getLength(),
+					this.ownedRequest, next.position());
+		}
+		return true;
+	}
+
+	private boolean canReserveCompletedStepContinuationProbe(TraversalObjective next, long now) {
+		return this.constructionContinuationBuiltAt != Long.MIN_VALUE
+				&& this.pendingAction == null && !this.parkourReplay.isActive()
+				&& !this.parkourRoute.isActive() && !this.movementKit.isActive()
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& completedStepTargetValid(next, now);
 	}
 
 	private boolean tryStartCompletedStepContinuation(ServerWorld world, TraversalObjective next, long now) {
-		if (this.constructionContinuationBuiltAt == Long.MIN_VALUE
-				|| this.pendingAction != null || this.parkourReplay.isActive()
-				|| this.parkourRoute.isActive() || this.movementKit.isActive()
-				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
-				|| !completedStepTargetValid(next, now)) {
+		// The caller already reserved the extra probe before searching for the
+		// player. Recheck the original live prerequisites before spending it.
+		if (!canReserveCompletedStepContinuationProbe(next, now)) {
 			return false;
 		}
 		Path step = CrossedNaturalPathProbe.findFreshPathTo(this.mob, this.constructionContinuationStand, 0);
 		if (step == null || step.getEnd() == null || !step.reachesTarget()
 				|| !isConstructionContinuation(step, this.constructionContinuationStand)
 				|| !this.constructionContinuationStand.equals(step.getTarget())
-				|| !isSafe(step) || !this.mob.getNavigation().startMovingAlong(step, next.speed())) {
+				|| !completedStepRoutePreservesLocalHeight(step)
+				|| !isSafe(step)) {
+			clearConstructionContinuation();
+			return false;
+		}
+		// The distant cliff's exact native step path was owned, but vanilla jumped
+		// while turning sideways (t72) and missed the one-block support (t93).
+		// For this already-built adjacent ascent, reuse the physical replay's
+		// live collision prediction, bounded heading alignment and JumpControl.
+		// No new terrain action or mutation permit is granted by this transfer.
+		if (tryStartDistantBuiltStepReplay(world, next, now)) { return true; }
+		if (!this.mob.getNavigation().startMovingAlong(step, next.speed())) {
 			clearConstructionContinuation();
 			return false;
 		}
@@ -3022,17 +5963,297 @@ public final class CrossedTraversalGoal extends Goal {
 		return true;
 	}
 
+	private boolean tryStartDistantBuiltStepReplay(ServerWorld world, TraversalObjective next, long now) {
+		BlockPos source = this.constructionContinuationSource;
+		BlockPos stand = this.constructionContinuationStand;
+		if (source == null || stand == null || !this.mob.getBlockPos().equals(source)
+				|| horizontalDistanceSquared(stand, next.position()) <= 100.0D
+				|| !distantCompletedStepStillUseful(source, stand, source,
+						this.constructionContinuationObjective.position(), next.position(),
+						this.constructionContinuationBuiltAt, now)
+				|| !isSafeParkourStand(world, source) || !isSafeParkourStand(world, stand)
+				|| !overlapsOriginalTerminalSupport(world, source)) { return false; }
+		PlayerParkourTrail.Link link = syntheticParkourLink(source, stand, now);
+		// Stop only our existing MOVE request. Face the landing without a jump or
+		// horizontal displacement before asking the model to predict that takeoff.
+		if (!CrossedMotionModel.canMoveControlFaceTargetThisTick(this.mob.getYaw(),
+				stand.getX() + 0.5D, stand.getZ() + 0.5D, this.mob.getX(), this.mob.getZ())) {
+			stopOwnedPath();
+			alignParkourTakeoffHeading(link);
+			return true;
+		}
+		if (!commitParkourReplay(world, link, now, true)) { return false; }
+		this.activeCompletedStepReplay = true;
+		return true;
+	}
+
+	/**
+	 * A native reaching route can start on a dry BLOCKED tread while the actor's
+	 * floored feet cell is unsupported. The normal safety rejection is correct:
+	 * first physically settle on the already-overlapped support, then search
+	 * again from the actual centered stand. No rejected Path is ever installed.
+	 */
+	private boolean tryStartSupportedTreadCenter(ServerWorld world, TraversalObjective next,
+			Path fresh, long now) {
+		if (now < this.nextSupportedTreadCenterAt || this.lastFreshProbeAt != now
+				|| fresh == null || fresh.getLength() < 2 || fresh.isFinished()
+				|| fresh.getCurrentNodeIndex() != 0
+				|| this.mob.getNavigation().getCurrentPath() != null
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)
+				|| this.ownedPath != null && request.crossedNomad$getRequestRevision() != this.ownedRequest) {
+			return false;
+		}
+		BlockPos stand = fresh.getNode(0).getBlockPos();
+		BlockPos feet = this.mob.getBlockPos();
+		if (stand.equals(feet) || stand.getY() != feet.getY()
+				|| Math.abs(stand.getX() - feet.getX()) + Math.abs(stand.getZ() - feet.getZ()) != 1
+				|| !world.isChunkLoaded(new ChunkPos(feet).toLong())
+				|| !world.getBlockState(feet.down()).isAir()
+				|| !supportedTreadCenterEligible(next)) {
+			return false;
+		}
+		Direction apronFace = null;
+		BlockPos apronDetour = null;
+		if (fresh.reachesTarget()) {
+			// Preserve the existing rejected complete paid-tread contract.
+			if (fresh.getNode(0).type != PathNodeType.BLOCKED
+					|| !certifySupportedTreadCenter(world, stand, false)) { return false; }
+		} else {
+			// A natural one-rise apron landing can be physically supported while
+			// its floored center still occupies the unsupported neighbouring cell.
+			// The admitted lower partial starts on the real apron, but the wall
+			// planner correctly refuses to build from that unsupported cell.
+			// Settle on this exact support before another ordinary fresh probe;
+			// no synthetic route, extra search, or mutation authorization.
+			if (fresh.getEnd() == null || this.mob.getBuildBlocksAvailable() == 0
+					|| !this.mob.canPillarToReach() || !this.mob.canBuildToReach()
+					|| !PressureSettings.isTerrainTraversalEnabled()
+					|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+					|| highestRemainingPathNodeY(fresh) >= next.position().getY()
+					|| fresh.getEnd().y >= stand.getY()) { return false; }
+			for (Direction face : Direction.Type.HORIZONTAL) {
+				if (feet.offset(face).equals(stand)) { apronFace = face; break; }
+			}
+			apronDetour = fresh.getEnd().getBlockPos().toImmutable();
+			if (!naturalApronCenterGeometry(world, stand, apronFace, apronDetour, next.position())
+					|| !certifySupportedTreadCenter(world, stand, true) || !isSafe(fresh)) { return false; }
+		}
+		stopOwnedPath();
+		this.supportedTreadCenter = new SupportedTreadCenter(next, stand.toImmutable(),
+				request.crossedNomad$getRequestRevision(), now + 16L, apronFace, apronDetour);
+		this.nextSupportedTreadCenterAt = now + 40L;
+		// The admitted search remains counted but is not a mutation authorization.
+		this.lastProbe = TraversalEscalation.Probe.UNKNOWN;
+		resetEscalationEvidence();
+		clearBlockedProbeCadence();
+		if (apronFace != null && groundPursuitDebugEnabled(next)) {
+			CrossedNomad.LOGGER.info("[GroundPursuitDebug] event=NATURAL_APRON_CENTER tick={} mob={} actor={} feet={} stand={} face={} detour={} request={}",
+					now, this.mob.getId(), this.mob.getPos(), feet, stand, apronFace, apronDetour,
+					request.crossedNomad$getRequestRevision());
+		}
+		return tickSupportedTreadCenter(next, now);
+	}
+
+	/** Actual one-rise natural apron, adjacent two-high real wall, and admitted
+	 * lower detour crossing its plane. Recheck while issuing the bounded center. */
+	private boolean naturalApronCenterGeometry(ServerWorld world, BlockPos stand,
+			Direction face, BlockPos detour, BlockPos target) {
+		if (face == null || detour == null || target == null || target.getY() - stand.getY() < 3
+				|| target.getY() - stand.getY() > PressureSettings.getTerrainVerticalPlanRange()
+				|| !CrossedTerrainPlanner.crossesFrontWallPlane(stand, target, face)
+				|| !CrossedTerrainPlanner.crossesFrontWallPlane(stand, detour, face)) { return false; }
+		BlockPos wall = stand.offset(face);
+		BlockPos lower = stand.offset(face.getOpposite()).down(2);
+		for (BlockPos pos : List.of(stand, wall, lower)) {
+			if (!world.isChunkLoaded(new ChunkPos(pos).toLong())) { return false; }
+		}
+		return world.getBlockState(lower).isFullCube(world, lower)
+				&& world.getBlockState(lower.up()).isAir()
+				&& world.getBlockState(stand.down(2)).isFullCube(world, stand.down(2))
+				&& world.getBlockState(wall).isSolidBlock(world, wall)
+				&& world.getBlockState(wall.up()).isSolidBlock(world, wall.up());
+	}
+
+	private boolean supportedTreadCenterEligible(TraversalObjective next) {
+		return next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next.target() instanceof PlayerEntity player && this.mob.getTarget() == player
+				&& this.mob.isValidLiveTarget(player) && player.getBlockPos().equals(next.position())
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.mob.hurtTime == 0 && this.pendingAction == null
+				&& !this.construction.isActive() && !this.breach.isActive() && !this.opening.isActive()
+				&& !this.waterExit.isActive() && !this.villageDisruption.isActive()
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive()
+				&& !this.movementKit.isActive() && this.v3Route == null && this.pillarClearance == null
+				&& this.terminalEdgeHoldStand == null && !this.ownedTaskApproach
+				&& !this.ownedRangedReposition;
+	}
+
+	private boolean certifySupportedTreadCenter(ServerWorld world, BlockPos stand, boolean naturalApron) {
+		Vec3d center = Vec3d.ofBottomCenter(stand);
+		Box footprint = this.mob.getBoundingBox();
+		if (Math.abs(this.mob.getY() - center.y) > 0.05D
+				|| this.mob.getPos().squaredDistanceTo(center) > 1.0D
+				|| !world.isChunkLoaded(new ChunkPos(stand).toLong())
+				|| world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE) == naturalApron
+				|| !world.getBlockState(stand.down()).isFullCube(world, stand.down())
+				|| !isSafeParkourStand(world, stand) || !overlapsOriginalTerminalSupport(world, stand)) {
+			return false;
+		}
+		// The full-cube top already intersects the real footprint; a straight
+		// segment into its own center can only increase that overlap. Check the
+		// entire swept body and its loaded columns, not the nominal feet cell.
+		Box swept = footprint.contract(0.01D).stretch(center.x - this.mob.getX(),
+				0.0D, center.z - this.mob.getZ());
+		for (int cx = MathHelper.floor(swept.minX) >> 4; cx <= MathHelper.floor(swept.maxX) >> 4; cx++) {
+			for (int cz = MathHelper.floor(swept.minZ) >> 4; cz <= MathHelper.floor(swept.maxZ) >> 4; cz++) {
+				if (!world.isChunkLoaded(ChunkPos.toLong(cx, cz))) { return false; }
+			}
+		}
+		return !world.getBlockCollisions(this.mob, swept).iterator().hasNext();
+	}
+
+	private boolean ownsSupportedTreadCenter(SupportedTreadCenter center) {
+		return center != null && this.mob.getNavigation().getCurrentPath() == null
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == center.request();
+	}
+
+	private void clearSupportedTreadCenter() {
+		SupportedTreadCenter center = this.supportedTreadCenter;
+		this.supportedTreadCenter = null;
+		if (ownsSupportedTreadCenter(center)
+				&& this.mob.getMoveControl() instanceof MoveControlAccessor move) {
+			Vec3d aim = Vec3d.ofBottomCenter(center.stand());
+			if (move.crossedNomad$getTargetX() == aim.x && move.crossedNomad$getTargetY() == aim.y
+					&& move.crossedNomad$getTargetZ() == aim.z) {
+				stopParkourRunUpMotion();
+			}
+		}
+	}
+
+	private boolean tickSupportedTreadCenter(TraversalObjective next, long now) {
+		SupportedTreadCenter center = this.supportedTreadCenter;
+		if (center == null) { return false; }
+		if (!ownsSupportedTreadCenter(center) || now >= center.deadline()
+				|| !supportedTreadCenterEligible(next)
+				|| !sameRetainedPillarObjective(center.objective(), next)
+				|| center.objective().position().getSquaredDistance(next.position()) > 4.0D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !certifySupportedTreadCenter(world, center.stand(), center.apronFace() != null)
+				|| center.apronFace() != null && !naturalApronCenterGeometry(world, center.stand(),
+						center.apronFace(), center.apronDetour(), next.position())) {
+			clearSupportedTreadCenter();
+			return false;
+		}
+		this.objective = next;
+		Vec3d aim = Vec3d.ofBottomCenter(center.stand());
+		if (this.mob.getBlockPos().equals(center.stand())
+				&& this.mob.getPos().squaredDistanceTo(aim) <= 0.25D * 0.25D) {
+			clearSupportedTreadCenter();
+			this.nextProbeAt = 0L;
+			return true;
+		}
+		// Use the ordinary collision-limited MOVE controller, including its
+		// existing last-chance physical edge fence. No position writes.
+		stopParkourRunUpMotion();
+		this.mob.getMoveControl().moveTo(aim.x, aim.y, aim.z, 0.8D);
+		return true;
+	}
+
+	/** A physical landing owns just enough steering to settle on the paid-for support. */
+	private boolean tickDistantBuiltStepCenter(TraversalObjective next, long now) {
+		BlockPos stand = this.constructionContinuationStand;
+		BlockPos source = this.constructionContinuationSource;
+		if (stand == null || source == null || this.constructionContinuationObjective == null
+				|| this.constructionContinuationBuiltAt == Long.MIN_VALUE
+				|| now < this.constructionContinuationBuiltAt
+				|| now - this.constructionContinuationBuiltAt > COMPLETED_STEP_CONTINUATION_TICKS
+				|| !this.followingConstructionContinuation || this.pendingAction != null
+				|| this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
+				|| !(next.target() instanceof PlayerEntity player) || this.mob.getTarget() != player
+				|| !this.mob.isValidLiveTarget(player) || !player.getBlockPos().equals(next.position())
+				|| !sameRetainedPillarObjective(this.constructionContinuationObjective, next)
+				|| horizontalDistanceSquared(stand, next.position()) <= 100.0D
+				|| horizontalDistanceSquared(this.constructionContinuationObjective.position(), next.position()) > 49.0D
+				|| next.position().getY() < stand.getY() + 1
+				|| Math.abs(this.constructionContinuationObjective.position().getY() - next.position().getY()) > 2
+				|| !this.mob.isOnGround() || this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.mob.hurtTime > 0 || Math.abs(this.mob.getY() - stand.getY()) > 0.05D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				|| !world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				|| !isSafeParkourStand(world, stand) || !overlapsOriginalTerminalSupport(world, stand)
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) {
+			return false;
+		}
+		Path live = this.mob.getNavigation().getCurrentPath();
+		long revision = request.crossedNomad$getRequestRevision();
+		Vec3d center = Vec3d.ofBottomCenter(stand);
+		// Certify the short grounded slide into the same support, not a new route.
+		if (world.getBlockCollisions(this.mob, this.mob.getBoundingBox().contract(0.01D)
+				.stretch(center.x - this.mob.getX(), 0.0D, center.z - this.mob.getZ())).iterator().hasNext()) {
+			return false;
+		}
+		if (this.completedStepCenterRequest == Long.MIN_VALUE) {
+			if (this.ownedPath == null || live != this.ownedPath || revision != this.ownedRequest
+					|| this.ownedTaskApproach || this.ownedRangedReposition
+					|| !live.reachesTarget() || !isConstructionContinuation(live, stand)) { return false; }
+			stopOwnedPath();
+			this.completedStepCenterRequest = request.crossedNomad$getRequestRevision();
+		} else if (revision != this.completedStepCenterRequest || live != null) { return false; }
+		this.objective = next;
+		Vec3d velocity = this.mob.getVelocity();
+		// Keep gravity and collision untouched; no positional writes or second MOVE goal.
+		this.mob.setVelocity(0.0D, velocity.y, 0.0D);
+		if (this.mob.getPos().squaredDistanceTo(center) > 0.30D * 0.30D) {
+			this.mob.getMoveControl().moveTo(center.x, center.y, center.z, 0.8D);
+			return true;
+		}
+		this.mob.getMoveControl().moveTo(this.mob.getX(), this.mob.getY(), this.mob.getZ(), 0.0D);
+		this.mob.setMovementSpeed(0.0F);
+		this.centeredDistantBuiltStep = stand.toImmutable();
+		this.centeredDistantBuiltObjective = next;
+		this.centeredDistantBuiltAt = now;
+		clearConstructionContinuation();
+		this.nextProbeAt = 0L;
+		return true;
+	}
+
+	/** Only the physically centered, constructed distant step may refuse a dead-end descent. */
+	private boolean rejectsCenteredDistantBuiltStepDescent(Path path, TraversalObjective next) {
+		BlockPos stand = this.centeredDistantBuiltStep;
+		long now = this.mob.getWorld().getTime();
+		return stand != null && next != null && next.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& sameRetainedPillarObjective(this.centeredDistantBuiltObjective, next)
+				&& now >= this.centeredDistantBuiltAt && now - this.centeredDistantBuiltAt <= COMPLETED_STEP_CONTINUATION_TICKS
+				&& next.position().getY() > stand.getY()
+				&& horizontalDistanceSquared(this.centeredDistantBuiltObjective.position(), next.position()) <= 49.0D
+				&& this.mob.isOnGround() && this.mob.getBlockPos().equals(stand)
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& world.isChunkLoaded(new ChunkPos(stand.down()).toLong())
+				&& world.getBlockState(stand.down()).isOf(Blocks.COBBLESTONE)
+				&& overlapsOriginalTerminalSupport(world, stand)
+				&& path.getEnd().y < stand.getY() && highestRemainingPathNodeY(path) <= stand.getY();
+	}
+
 	/**
 	 * Construction continuation exists only to preserve failure evidence across the step onto a
 	 * just-built support, so it can never outlive that evidence: every reset retires it too.
 	 */
 	private void resetEscalationEvidence() {
+		this.frontWallWitnessStand = null;
+		this.frontWallWitnessObjective = null;
+		this.frontWallWitnessEnd = null;
 		clearConstructionContinuation();
 		this.escalation.reset();
 	}
 
 	private void clearConstructionContinuation() {
 		this.constructionContinuationStand = null;
+		this.constructionContinuationSource = null;
+		this.completedStepCenterRequest = Long.MIN_VALUE;
 		this.followingConstructionContinuation = false;
 		this.constructionContinuationObjective = null;
 		this.constructionContinuationBuiltAt = Long.MIN_VALUE;
@@ -3163,20 +6384,22 @@ public final class CrossedTraversalGoal extends Goal {
 				feet -> isSafeParkourStand(world, feet),
 				feet -> CrossedTerrainGeometry.findStandY(world, feet, this.mob.getWidth()));
 		if (launch == null || isRecentFailedParkourPlan(world, launch, currentTarget, now)
-				|| !tryAcquirePlannerSlot(world)) {
+				|| !tryAcquirePlannerSlot(world, PlannerSite.PARKOUR)) {
 			return false;
 		}
 		ParkourProbeBounds probed = new ParkourProbeBounds(launch);
 		AutonomousParkourPlanner.View view = createAutonomousParkourView(world, now, probed);
 		this.autonomousParkourRoutePlans++;
+		// Only one jump straight onto the player's stand can qualify, so longer routes are not searched for here.
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, currentTarget, now)
+				.withMaxHops(1)
 				.withRejected(link -> isRejectedAutonomousParkour(link, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
 				.withDemonstratedStands(demonstratedParkourStands(now));
 		AutonomousParkourPlanner.Route route = AutonomousParkourPlanner.planRouteOrdinaryFirst(view, request)
 				.orElse(null);
 		if (route == null) {
-			noteFailedParkourPlan(world, launch, currentTarget, now, probed);
+			// Not a failed plan: a longer route may still exist for the search that is allowed to use one.
 			return false;
 		}
 		// A bounded search's best progress frontier is NOT evidence of reaching the player.
@@ -3255,7 +6478,26 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 	}
 
-	private boolean tryStartParkourReplay(ServerWorld world, TraversalObjective next, long now) {
+	/**
+	 * A walk cannot end in the air, so every hop or step of the player makes a perfectly good one look
+	 * incomplete. When it ends on or beside the ground right below them there is nothing for a jump to add.
+	 */
+	private boolean walksToGroundUnder(ServerWorld world, Path walk, PlayerEntity player) {
+		if (walk == null || walk.getEnd() == null || player.isOnGround() || player.isInFluid() || player.isClimbing()) {
+			return false;
+		}
+		BlockPos end = walk.getEnd().getBlockPos();
+		BlockPos feet = player.getBlockPos();
+		if (Math.abs(end.getX() - feet.getX()) > 1 || Math.abs(end.getZ() - feet.getZ()) > 1) { return false; }
+		for (int drop = 0; drop <= MAX_HOP_ABOVE_GROUND; drop++) {
+			if (isSafeParkourStand(world, feet.down(drop))) {
+				return Math.abs(end.getY() - (feet.getY() - drop)) <= 1;
+			}
+		}
+		return false;
+	}
+
+	private boolean tryStartParkourReplay(ServerWorld world, TraversalObjective next, Path walk, long now) {
 		if (this.mob.getArchetype() != CrossedArchetype.NAMED_CREW
 					|| next.kind() != TraversalObjective.Kind.PURSUIT
 					|| !(next.target() instanceof PlayerEntity)
@@ -3268,6 +6510,8 @@ public final class CrossedTraversalGoal extends Goal {
 		if (this.parkourRoute.isActive() && tryStartAutonomousParkour(world, next, now, false)) {
 			return true;
 		}
+
+		if (walksToGroundUnder(world, walk, (PlayerEntity) next.target())) { return false; }
 
 		// V2 demonstrations are route-planning evidence, not player-input replay.
 		// Named must find and execute its own physically certified route. Recorded
@@ -3428,6 +6672,7 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		this.autonomousParkourRoutePlans++;
 		AutonomousParkourPlanner.Request request = AutonomousParkourPlanner.Request.of(launch, pursuitTarget, now)
+				.withMaxHops(this.mob.getParkourPlanHops())
 				.withRejected(link -> isRejectedAutonomousParkour(link, now)
 						|| this.parkourCycleGuard.rejects(link, pursuitTargetId, pursuitTarget, now))
 				.withDiscouraged(link -> isImmediateAutonomousParkourReverse(this.lastCompletedAutonomousParkour, link))
@@ -3935,7 +7180,7 @@ public final class CrossedTraversalGoal extends Goal {
 			ServerWorld world, BlockPos launch, BlockPos target, long now, ParkourProbeBounds probed) {
 		this.failedParkourPlanLaunch = launch.toImmutable();
 		this.failedParkourPlanTarget = target.toImmutable();
-		this.failedParkourPlanUntil = now + FAILED_PARKOUR_PLAN_RETRY_TICKS;
+		this.failedParkourPlanUntil = now + this.mob.getParkourReplanTicks();
 		// Stand probes read the floor below; jump arcs and run-up bodies reach about three blocks above.
 		this.failedParkourPlanRegionMin = probed.min().add(-2, -1, -2);
 		this.failedParkourPlanRegionMax = probed.max().add(2, 4, 2);
@@ -4049,6 +7294,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		this.activeParkourAutonomous = autonomous;
+		this.activeCompletedStepReplay = false;
 		this.activeParkourValidationOrigin = validationOrigin;
 		syncParkourSprint();
 		if (autonomous) {
@@ -4096,6 +7342,7 @@ public final class CrossedTraversalGoal extends Goal {
 				stopParkourRunUpMotion();
 			}
 			this.parkourReplay.reset();
+			this.activeCompletedStepReplay = false;
 			this.activeParkourAutonomous = false;
 			this.activeParkourValidationOrigin = null;
 			this.parkourRoute.clear();
@@ -4107,6 +7354,22 @@ public final class CrossedTraversalGoal extends Goal {
 		boolean autonomous = this.activeParkourAutonomous;
 		boolean runningUp = this.parkourReplay.isRunningUp();
 		long now = world.getTime();
+		// Replay runs before tickV3Route and V3 does not own a legacy parkourRoute.
+		// RUN_UP can cross a fractional step. TAKEOFF may be a grounded heading
+		// adjustment or an already issued jump, even before the first AIRBORNE tick.
+		boolean staleV3 = this.v3RoutePhysicalActionStarted && !hasV3TargetAuthority(world, player, now);
+		if (staleV3 && !this.v3JumpArmed && (runningUp
+				|| this.mob.isOnGround() && this.parkourReplay.phase() == PlayerParkourReplay.Phase.TAKEOFF)) {
+			stopParkourRunUpMotion();
+			this.parkourReplay.reset();
+			this.activeParkourAutonomous = false;
+			this.activeParkourValidationOrigin = null;
+			clearV3Route();
+			resetEscalationEvidence();
+			this.nextProbeAt = 0L;
+			this.arrived = false;
+			return false;
+		}
 		if (autonomous && runningUp) {
 			BlockPos predictedTarget = this.parkourTargetMotion.predict(this.mob.getPos(), now);
 			if (predictedTarget == null) {
@@ -4174,7 +7437,23 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 			case COMPLETE -> {
 				logParkourReplay("COMPLETE", link, world.getTime());
-			if (autonomous) {
+			boolean stairCenter = false;
+				if (this.activeCompletedStepReplay) {
+					this.activeCompletedStepReplay = false;
+				stairCenter = armFrontWallStairReplayCenter(world, link, actualGroundedStand, player, now);
+					// A real supported touchdown retires the jump before residual
+					// horizontal momentum can carry the actor off this narrow step.
+					if (this.mob.isOnGround() && this.mob.getBlockPos().equals(link.landing())
+							&& overlapsOriginalTerminalSupport(world, link.landing())) {
+						stopParkourRunUpMotion();
+						this.recentlyGainedStand = link.landing().toImmutable();
+						this.recentlyGainedObjective = this.objective;
+						this.recentlyGainedAt = now;
+					}
+				}
+			// A stale flight still lands under live geometry/timeout checks, but
+			// that old hop is not a visit made in pursuit of the replacement player.
+			if (autonomous && !staleV3) {
 				this.lastCompletedAutonomousParkour = link;
 				if (player instanceof PlayerEntity) {
 					BlockPos pursuit = this.parkourTargetMotion.predict(this.mob.getPos(), world.getTime());
@@ -4193,9 +7472,10 @@ public final class CrossedTraversalGoal extends Goal {
 				this.nextProbeAt = 0L;
 				this.arrived = false;
 				resetEscalationEvidence();
-				return false;
+				return stairCenter;
 			}
 			case ABORT -> {
+				this.activeCompletedStepReplay = false;
 				logParkourReplay("ABORT", link, world.getTime());
 				if (runningUp) {
 					stopParkourRunUpMotion();
@@ -4317,6 +7597,8 @@ public final class CrossedTraversalGoal extends Goal {
 					this.mob.setVelocity(jump.preJumpVelocity());
 				}
 				this.mob.getJumpControl().setActive();
+				// A direct takeoff can arm inside commitAutonomousHop, before it returns.
+				if (this.v3Route != null) { this.v3JumpArmed = true; }
 			}
 			return true;
 		}
@@ -4842,45 +8124,148 @@ public final class CrossedTraversalGoal extends Goal {
 				&& supportedNow && !safeLandingAhead && horizontalSpeedSquared >= 0.0001D;
 	}
 
+	/** Crowd evidence never acquires a terrain task or a foreign movement request. */
+	private boolean crowdPassageEligible(LivingEntity target) {
+		if (target == null || target != this.mob.getTarget() || !this.mob.isValidLiveTarget(target)
+				|| this.mob.isInFluid() || this.mob.hasVehicle()
+				|| this.pendingAction != null || this.plannedRouteReserved || isTerrainServiceSteering()
+				|| this.waterExit.isActive() || this.villageDisruption.isActive()
+				|| this.parkourReplay.isActive() || this.parkourRoute.isActive() || this.movementKit.isActive()
+				|| this.v3Route != null || this.ownedTaskApproach || this.ownedRangedReposition
+				|| this.followingConstructionContinuation || this.pillarClearance != null
+				|| this.supportedTreadCenter != null || this.frontWallStairReplayCenterRequest != Long.MIN_VALUE
+				|| !(this.mob.getNavigation() instanceof CrossedNavigationRequest request)) {
+			return false;
+		}
+		long revision = request.crossedNomad$getRequestRevision();
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (!this.mob.isOnGround() && !hasStationaryCrowdSupport(live)) {
+			return false;
+		}
+		if (this.crowdYieldUntil > 0L && (revision != this.crowdYieldRequest
+				|| live != this.crowdYieldPath || live != null && !live.isFinished()
+				|| this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+						&& control.movementCommandRevision() != this.crowdYieldMoveRevision)) {
+			return false;
+		}
+		// Only an unfinished path exercises MOVE authority. Vanilla can retain
+		// an inert finished Path even after a request has ended; it is not ours
+		// to claim or stop. For an active Path require the exact issued object
+		// or the mixin's witnessed same-revision native replacement.
+		if (live != null && !live.isFinished() && (this.ownedPath == null || revision != this.ownedRequest
+				|| live != this.ownedPath && !request.crossedNomad$isNativeRecalculationOf(
+						this.ownedPath, live, this.ownedRequest))) {
+			return false;
+		}
+		// A pathless command can be issued directly through MoveControl; it
+		// must not inherit a navigation-based lease. The Named command epoch
+		// above also detects such commands after vanilla consumes their intent.
+		if (live == null || live.isFinished()) {
+			if (this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+					? control.hasPendingMovementIntent() : this.mob.getMoveControl().isMoving()) {
+				return false;
+			}
+		}
+		return this.mob.isInConstrictedPassageToward(target);
+	}
+
+	/**
+	 * A stationary idle legacy controller can have a stale grounded flag
+	 * despite its entire footprint resting exactly on a solid collision top.
+	 * Only admit that narrow physical case to crowd accounting, never to path
+	 * search, terrain mutation or airborne/committed movement.
+	 */
+	private boolean hasStationaryCrowdSupport(Path live) {
+		if (this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				|| live != null && !live.isFinished()
+				|| this.mob.getMoveControl().isMoving()
+				|| this.mob.getVelocity().lengthSquared() != 0.0D
+				|| !(this.mob.getWorld() instanceof ServerWorld world)) {
+			return false;
+		}
+		Box body = this.mob.getBoundingBox();
+		BlockPos floor = this.mob.getBlockPos().down();
+		if (body.minY != floor.getY() + 1.0D
+				|| body.minX < floor.getX() || body.maxX > floor.getX() + 1.0D
+				|| body.minZ < floor.getZ() || body.maxZ > floor.getZ() + 1.0D
+				|| !world.isChunkLoaded(new ChunkPos(floor).toLong())) {
+			return false;
+		}
+		BlockState support = world.getBlockState(floor);
+		return !CrossedTerrainGeometry.isHazardous(support)
+				&& support.getFluidState().isEmpty()
+				&& support.getCollisionShape(world, floor) == net.minecraft.util.shape.VoxelShapes.fullCube();
+	}
+
+	private boolean isLiveCrowdBlocker(Crossed other, LivingEntity target) {
+		return other != null && other != this.mob && other.isAlive() && !other.isRemoved()
+				&& other.getWorld() == this.mob.getWorld() && other.getTarget() == target
+				&& this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D).intersects(other.getBoundingBox())
+				&& other.squaredDistanceTo(this.mob) <= CROWD_BLOCKER_RADIUS_SQUARED
+				&& other.isInConstrictedPassageToward(target)
+				&& isPassageBlockerAhead(this.mob, other, target)
+				&& shouldYieldPassage(this.mob.getId(), this.mob.squaredDistanceTo(target),
+						other.getId(), other.squaredDistanceTo(target), other.isTerrainModificationActive());
+	}
+
 	private boolean handleCrowdPassageYield(TraversalObjective destination, long now, boolean progressed,
 			CrossedObjectiveProviders.TargetSnapshot targetSnapshot) {
 		LivingEntity target = destination.kind() == TraversalObjective.Kind.PURSUIT ? destination.target() : null;
+		if (targetSnapshot == null || !targetSnapshot.matches(target)
+				|| !crowdPassageEligible(target) || isArrived(destination)) {
+			resetCrowdPassageState();
+			return false;
+		}
+		if (this.crowdObservedTarget != target) {
+			resetCrowdPassageState();
+			this.crowdObservedTarget = target;
+		}
 		if (this.crowdYieldUntil > 0L) {
-			if (target == this.crowdYieldTarget && targetSnapshot != null && targetSnapshot.matches(target)
-					&& now < this.crowdYieldUntil) {
-				stopOwnedPath();
+			if (target == this.crowdYieldTarget && now < this.crowdYieldUntil
+					&& isLiveCrowdBlocker(this.crowdYieldBlocker, target)) {
+				// Acquisition stopped only an active owned command. A retained
+				// inert Path stays untouched; never stop a newer MOVE owner.
 				this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
 				resetEscalationEvidence();
 				return true;
 			}
 			clearCrowdPassageYield();
 		}
-		if (target == null || isArrived(destination)) {
-			this.crowdStalledTicks = 0;
+		// The general progress anchor resets on objective drift for path and
+		// escalation accounting. A separate physical sample keeps real movement
+		// from being mistaken for a stall while the crowd's target moves.
+		Vec3d pos = this.mob.getPos();
+		Vec3d delta = this.crowdProgressPosition == null ? Vec3d.ZERO : pos.subtract(this.crowdProgressPosition);
+		Path live = this.mob.getNavigation().getCurrentPath();
+		Vec3d direction = live != null && !live.isFinished()
+				? Vec3d.ofBottomCenter(live.getCurrentNodePos()).subtract(pos)
+				: Vec3d.ofBottomCenter(destination.position()).subtract(pos);
+		boolean crowdProgressed = progressed || delta.horizontalLengthSquared() >= 0.04D
+				&& delta.x * direction.x + delta.z * direction.z > 0.0D;
+		if (crowdProgressed || this.crowdProgressPosition == null) {
+			this.crowdProgressPosition = pos;
+		}
+		this.crowdStalledTicks = crowdProgressed ? 0 : Math.min(CROWD_PASSAGE_STALL_TICKS, this.crowdStalledTicks + 1);
+		if (!shouldSeekCrowdPassageBlocker(true, this.crowdStalledTicks, now, this.nextCrowdPassageAttemptAt)) {
 			return false;
 		}
-		this.crowdStalledTicks = progressed ? 0 : Math.min(CROWD_PASSAGE_STALL_TICKS, this.crowdStalledTicks + 1);
-		if (!shouldSeekCrowdPassageBlocker(this.mob.isInConstrictedPassageToward(target), this.crowdStalledTicks,
-				now, this.nextCrowdPassageAttemptAt)) {
-			return false;
-		}
-		double selfDistance = this.mob.squaredDistanceTo(target);
 		for (Crossed other : this.mob.getWorld().getEntitiesByClass(
-				Crossed.class,
-				this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D),
-				other -> other != this.mob && other.isAlive() && !other.isRemoved()
-						&& other.getTarget() == target
-						&& other.squaredDistanceTo(this.mob) <= CROWD_BLOCKER_RADIUS_SQUARED
-						&& other.isInConstrictedPassageToward(target)
-						&& isPassageBlockerAhead(this.mob, other, target)
-						&& shouldYieldPassage(
-								this.mob.getId(), selfDistance, other.getId(), other.squaredDistanceTo(target),
-								other.isTerrainModificationActive()))) {
+				Crossed.class, this.mob.getBoundingBox().expand(1.25D, 0.75D, 1.25D),
+				other -> isLiveCrowdBlocker(other, target))) {
 			this.crowdYieldTarget = target;
+			this.crowdYieldBlocker = other;
 			this.crowdYieldUntil = now + CROWD_PASSAGE_YIELD_TICKS;
 			this.nextCrowdPassageAttemptAt = now + CROWD_PASSAGE_COOLDOWN_TICKS;
 			this.crowdStalledTicks = 0;
+			// The eligibility check proved active path ownership, or observed
+			// an idle controller and a null/finished Path. In the latter case
+			// drop only stale Goal metadata, without issuing navigation.stop().
+			if (live == null || live.isFinished()) { this.ownedPath = null; }
 			stopOwnedPath();
+			this.crowdYieldPath = this.mob.getNavigation().getCurrentPath();
+			this.crowdYieldRequest = ((CrossedNavigationRequest) this.mob.getNavigation()).crossedNomad$getRequestRevision();
+			this.crowdYieldMoveRevision = this.mob.getMoveControl() instanceof CrossedGroundMoveControl control
+					? control.movementCommandRevision() : Long.MIN_VALUE;
 			resetEscalationEvidence();
 			return true;
 		}
@@ -4906,16 +8291,24 @@ public final class CrossedTraversalGoal extends Goal {
 
 	private void clearCrowdPassageYield() {
 		this.crowdYieldTarget = null;
+		this.crowdYieldBlocker = null;
+		this.crowdYieldPath = null;
+		this.crowdYieldRequest = Long.MIN_VALUE;
+		this.crowdYieldMoveRevision = Long.MIN_VALUE;
 		this.crowdYieldUntil = 0L;
 		this.crowdStalledTicks = 0;
+		this.crowdProgressPosition = null;
 	}
 
 	private void resetCrowdPassageState() {
 		clearCrowdPassageYield();
+		this.crowdObservedTarget = null;
 		this.nextCrowdPassageAttemptAt = 0L;
 	}
 
 	private void stopOwnedPath() {
+		this.completedStairApproach = null;
+		this.partialWalkCadence = null;
 		this.pursuitWalkRoute.clear();
 		if (this.ownedPath != null && this.mob.getNavigation() instanceof CrossedNavigationRequest request
 				&& request.crossedNomad$getRequestRevision() == this.ownedRequest) {
@@ -4925,12 +8318,20 @@ public final class CrossedTraversalGoal extends Goal {
 			}
 		}
 		this.ownedPath = null;
+		clearPostStepSpurMetadataOnly();
 		this.ownedTaskApproach = false;
 		this.ownedRangedReposition = false;
 		clearPathSafetyCertification();
 	}
 
 	private void rememberOwnedPath(int distance, boolean taskApproach) {
+		this.completedStairApproach = null;
+		this.partialWalkCadence = null;
+		// Every successfully issued replacement has a new owner snapshot. A
+		// newly certified complete player route must NEVER inherit stale spur
+		// metadata that could stop it on the next tick. Starting a new spur
+		// records its own metadata AFTER this method returns.
+		clearPostStepSpurMetadataOnly();
 		this.ownedPath = this.mob.getNavigation().getCurrentPath();
 		this.ownedTaskApproach = taskApproach;
 		this.ownedRangedReposition = false;
@@ -5024,6 +8425,248 @@ public final class CrossedTraversalGoal extends Goal {
 						live.getLength() - live.getCurrentNodeIndex());
 	}
 
+
+	/**
+	 * Retain only a freshly admitted, useful, level lower suffix which is
+	 * actually moving under this Goal's exact navigation request. The next
+	 * probe remains due at its original deadline, irrespective of cell drift.
+	 * Terrain revisions are conservative wakeups, not cached path authority.
+	 */
+	private boolean eligibleProgressingPartial(TraversalObjective next, Path live) {
+		return eligibleBlockedProbeCadence(next) && this.mob.isOnGround()
+				&& this.lastProbe == TraversalEscalation.Probe.USABLE
+				&& this.pendingAction == null && this.terminalEdgeHoldStand == null
+				&& !this.followingConstructionContinuation && this.postStepSpurStand == null
+				&& this.frontWallStair == null && !this.pursuitRecoveryPending
+				&& !this.ownedTaskApproach && !this.ownedRangedReposition
+				&& live != null && live == this.ownedPath && !live.reachesTarget()
+				&& !live.isFinished() && live.getEnd() != null
+				&& live.getLength() - live.getCurrentNodeIndex() >= 3
+				&& next.position().getY() >= this.mob.getBlockPos().getY() + 3
+				&& highestRemainingPathNodeY(live) == this.mob.getBlockPos().getY()
+				&& firstRemainingPathNodeY(live, this.mob.getBlockPos()) == this.mob.getBlockPos().getY()
+				&& this.mob.getNavigation() instanceof CrossedNavigationRequest request
+				&& request.crossedNomad$getRequestRevision() == this.ownedRequest;
+	}
+
+	private void rememberProgressingPartialCadence(ServerWorld world, TraversalObjective next, long now) {
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (this.lastFreshProbeAt != now || !eligibleProgressingPartial(next, live) || !isSafe(live)) {
+			return;
+		}
+		// Include the entire remaining physical corridor and the bounded target
+		// region. New remote access as well as changed immediate support wakes
+		// the clock. Large/unloaded regions use the original fresh cadence.
+		BlockPos actor = this.mob.getBlockPos(), target = next.position();
+		int minX = Math.min(actor.getX(), target.getX()), maxX = Math.max(actor.getX(), target.getX());
+		int minY = Math.min(actor.getY(), target.getY()), maxY = Math.max(actor.getY(), target.getY());
+		int minZ = Math.min(actor.getZ(), target.getZ()), maxZ = Math.max(actor.getZ(), target.getZ());
+		for (int i = live.getCurrentNodeIndex(); i < live.getLength(); i++) {
+			var node = live.getNode(i);
+			if (node.y != actor.getY()) { return; }
+			minX = Math.min(minX,node.x); maxX = Math.max(maxX,node.x);
+			minZ = Math.min(minZ,node.z); maxZ = Math.max(maxZ,node.z);
+		}
+		if ((long)maxX-minX > 64L || (long)maxZ-minZ > 64L || (long)maxY-minY > 16L) { return; }
+		BlockPos min = new BlockPos(minX-4,minY-2,minZ-4);
+		BlockPos max = new BlockPos(maxX+4,maxY+3,maxZ+4);
+		if (!blockedCadenceRegionLoaded(world,min,max)) { return; }
+		this.partialWalkCadence = new PartialWalkCadence(next, live, this.ownedRequest,
+				this.mob.getTraversalTargetRevision(), next.target().getPos(), min, max,
+				ParkourTerrainRevision.revision(world,min,max), this.nextProbeAt);
+		this.partialWalkPreviousPosition = this.mob.getPos();
+		this.partialWalkPreviousNode = live.getCurrentNodeIndex();
+		this.partialWalkProgressAt = now;
+	}
+
+	private boolean observeProgressingPartialCadence(TraversalObjective next, long now) {
+		PartialWalkCadence held = this.partialWalkCadence;
+		if (held == null) { return false; }
+		if (now >= held.deadline() || now >= this.nextProbeAt) {
+			this.partialWalkCadence = null;
+			return false;
+		}
+		Path live = this.mob.getNavigation().getCurrentPath();
+		boolean valid = eligibleProgressingPartial(next,live)
+				&& live == held.path() && this.ownedRequest == held.request()
+				&& sameCadenceAuthority(held.objective(),next)
+				&& this.mob.getTraversalTargetRevision() == held.targetRevision()
+				&& sameCadenceAuthority(this.cadenceObservedObjective,next)
+				&& this.cadenceObservedAt == now-1L && this.cadenceObservedPosition != null
+				&& next.position().getY() == held.objective().position().getY()
+				&& next.target().getPos().squaredDistanceTo(held.targetPosition()) <= 16.0D
+				&& this.mob.getWorld() instanceof ServerWorld world
+				&& blockedCadenceRegionLoaded(world,held.min(),held.max())
+				&& ParkourTerrainRevision.revision(world,held.min(),held.max()) == held.terrainRevision()
+				&& isSafe(live);
+		if (valid) {
+			Vec3d position = next.target().getPos();
+			Vec3d motion = position.subtract(this.cadenceObservedPosition);
+			double length = motion.horizontalLengthSquared();
+			double course = this.cadenceCourseX*this.cadenceCourseX + this.cadenceCourseZ*this.cadenceCourseZ;
+			valid = length <= 1.0D && Math.abs(motion.y) <= 0.25D
+					&& !(length >= 0.0009D && course >= 0.0009D
+							&& motion.x*this.cadenceCourseX + motion.z*this.cadenceCourseZ < 0.0D);
+			Vec3d actor = this.mob.getPos();
+			Vec3d delta = actor.subtract(this.partialWalkPreviousPosition);
+			Vec3d toward = Vec3d.ofBottomCenter(live.getCurrentNodePos()).subtract(this.partialWalkPreviousPosition);
+			if (live.getCurrentNodeIndex() > this.partialWalkPreviousNode
+					|| delta.horizontalLengthSquared() >= 0.0025D && delta.x*toward.x + delta.z*toward.z > 0.0D) {
+				this.partialWalkProgressAt = now;
+			}
+			valid = valid && delta.squaredDistanceTo(Vec3d.ZERO) <= 1.3225D
+					&& live.getCurrentNodeIndex() >= this.partialWalkPreviousNode
+					&& now-this.partialWalkProgressAt <= 2L;
+			this.partialWalkPreviousPosition = actor;
+			this.partialWalkPreviousNode = live.getCurrentNodeIndex();
+		}
+		if (!valid) {
+			this.partialWalkCadence = null;
+			this.nextProbeAt = 0L;
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * A bounded scheduling-only commitment for stationary Named with no active
+	 * unfinished navigation. Ordinary same-height runner motion does not make
+	 * the already scheduled vanilla probe due earlier. All task, route, safety
+	 * and fresh mutation-evidence decisions remain in their existing owners.
+	 */
+	private boolean observeBlockedProbeCadence(TraversalObjective next, long now) {
+		if (!eligibleBlockedProbeCadence(next) || !(this.mob.getWorld() instanceof ServerWorld world)) {
+			clearBlockedProbeCadence();
+			return false;
+		}
+		Vec3d position = next.target().getPos();
+		long revision = this.mob.getTraversalTargetRevision();
+		boolean sameObservation = sameCadenceAuthority(this.cadenceObservedObjective, next)
+				&& this.cadenceObservedTargetRevision == revision
+				&& this.cadenceObservedPosition != null;
+		boolean contiguous = sameObservation && this.cadenceObservedAt == now - 1L;
+		boolean abrupt = !contiguous;
+		if (contiguous) {
+			double dx = position.x - this.cadenceObservedPosition.x;
+			double dz = position.z - this.cadenceObservedPosition.z;
+			double lengthSquared = dx * dx + dz * dz;
+			double courseLengthSquared = this.cadenceCourseX * this.cadenceCourseX
+					+ this.cadenceCourseZ * this.cadenceCourseZ;
+			abrupt = lengthSquared > 1.0D
+					|| Math.abs(position.y - this.cadenceObservedPosition.y) > 0.25D
+					|| lengthSquared >= 0.0009D && courseLengthSquared >= 0.0009D
+							&& dx * this.cadenceCourseX + dz * this.cadenceCourseZ < 0.0D;
+			if (lengthSquared >= 0.0009D) {
+				this.cadenceCourseX = dx;
+				this.cadenceCourseZ = dz;
+			}
+		} else {
+			this.cadenceCourseX = this.cadenceCourseZ = 0.0D;
+		}
+		this.cadenceObservedObjective = next;
+		this.cadenceObservedPosition = position;
+		this.cadenceObservedAt = now;
+		this.cadenceObservedTargetRevision = revision;
+
+		if (this.cadenceProbeObjective == null || now >= this.nextProbeAt) { return false; }
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (!this.mob.getBlockPos().equals(this.cadenceProbeStand)
+				|| live != null && !live.isFinished()) {
+			// A path may have been installed after the observation. Do not
+			// change its schedule, even on a turn, outside the blocked scope.
+			this.cadenceProbeObjective = null;
+			return false;
+		}
+		if (!sameCadenceAuthority(this.cadenceProbeObjective, next)
+				|| abrupt || this.cadenceProbeObjective.position().getY() != next.position().getY()
+				|| position.squaredDistanceTo(this.cadenceProbeTargetPosition) > 16.0D) {
+			this.nextProbeAt = 0L;
+			this.cadenceProbeObjective = null;
+			return false;
+		}
+		if (blockedCadenceGeometryChanged(world)) {
+			this.nextProbeAt = 0L;
+			this.cadenceProbeObjective = null;
+			return false;
+		}
+		return true;
+	}
+
+	private boolean eligibleBlockedProbeCadence(TraversalObjective next) {
+		return this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next != null && next.kind() == TraversalObjective.Kind.PURSUIT
+				&& next.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& next.position().equals(player.getBlockPos())
+				&& this.pendingAction == null && !this.waterExit.isActive()
+				&& !this.parkourReplay.isActive() && !this.parkourRoute.isActive()
+				&& !this.movementKit.isActive() && this.v3Route == null
+				&& !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& !this.arrived;
+	}
+
+	private static boolean sameCadenceAuthority(TraversalObjective previous, TraversalObjective next) {
+		return sameRetainedPillarObjective(previous, next)
+				&& Double.compare(previous.speed(), next.speed()) == 0
+				&& Double.compare(previous.arrivalDistanceSquared(), next.arrivalDistanceSquared()) == 0;
+	}
+
+	private void rememberBlockedProbeCadence(ServerWorld world, TraversalObjective next, boolean complete) {
+		this.cadenceProbeObjective = null;
+		Path live = this.mob.getNavigation().getCurrentPath();
+		if (this.lastProbe != TraversalEscalation.Probe.FAILED || complete
+				|| !eligibleBlockedProbeCadence(next) || live != null && !live.isFinished()) {
+			return;
+		}
+		BlockPos stand = this.mob.getBlockPos().toImmutable();
+		BlockPos min = stand.add(-1, -1, -1);
+		BlockPos max = stand.add(1, 2, 1);
+		if (!blockedCadenceRegionLoaded(world, min, max)) { return; }
+		if (this.cadenceTerrainStates == null) { this.cadenceTerrainStates = new BlockState[36]; }
+		int i = 0;
+		for (BlockPos pos : BlockPos.iterate(min, max)) {
+			this.cadenceTerrainStates[i++] = world.getBlockState(pos);
+		}
+		this.cadenceProbeStand = stand;
+		this.cadenceTerrainMin = min;
+		this.cadenceTerrainMax = max;
+		this.cadenceTerrainRevision = ParkourTerrainRevision.revision(world, min, max);
+		this.cadenceProbeTargetPosition = next.target().getPos();
+		this.cadenceProbeObjective = next;
+	}
+
+	private boolean blockedCadenceGeometryChanged(ServerWorld world) {
+		BlockPos min = this.cadenceTerrainMin, max = this.cadenceTerrainMax;
+		if (!blockedCadenceRegionLoaded(world, min, max)) { return true; }
+		long revision = ParkourTerrainRevision.revision(world, min, max);
+		if (revision == this.cadenceTerrainRevision) { return false; }
+		// The existing revision tracker is section-granular. Compare only the
+		// actual local body/support cells when it changes, so unrelated block
+		// edits elsewhere in a section do not spuriously restart this clock.
+		int i = 0;
+		for (BlockPos pos : BlockPos.iterate(min, max)) {
+			if (!this.cadenceTerrainStates[i++].equals(world.getBlockState(pos))) { return true; }
+		}
+		this.cadenceTerrainRevision = revision;
+		return false;
+	}
+
+	private static boolean blockedCadenceRegionLoaded(ServerWorld world, BlockPos min, BlockPos max) {
+		for (int x = min.getX() >> 4; x <= max.getX() >> 4; x++) {
+			for (int z = min.getZ() >> 4; z <= max.getZ() >> 4; z++) {
+				if (!world.isChunkLoaded(ChunkPos.toLong(x, z))) { return false; }
+			}
+		}
+		return true;
+	}
+
+	private void clearBlockedProbeCadence() {
+		this.cadenceObservedObjective = this.cadenceProbeObjective = null;
+		this.cadenceObservedPosition = this.cadenceProbeTargetPosition = null;
+		this.cadenceObservedAt = this.cadenceObservedTargetRevision = Long.MIN_VALUE;
+		this.cadenceCourseX = this.cadenceCourseZ = 0.0D;
+	}
+
 	private boolean acquireProbe(ServerWorld world, long now, int cost, boolean invalidated) {
 		long sharedServerTick = world.getServer().getOverworld().getTime();
 		return acquireProbe(
@@ -5052,6 +8695,19 @@ public final class CrossedTraversalGoal extends Goal {
 			boolean arrivalCandidateProbe,
 			boolean liveComplete) {
 		return sourceProbeReserved || structureSearch && !arrivalCandidateProbe && !liveComplete ? 2 : 1;
+	}
+
+	/** Remaining real vanilla nodes for the already certified fresh partial. */
+	private static List<BlockPos> remainingNaturalRouteCells(Path path) {
+		if (path == null || path.isFinished() || path.getEnd() == null) {
+			return List.of();
+		}
+		List<BlockPos> cells = new java.util.ArrayList<>(
+				Math.max(0, path.getLength() - path.getCurrentNodeIndex()));
+		for (int i = path.getCurrentNodeIndex(); i < path.getLength(); i++) {
+			cells.add(path.getNode(i).getBlockPos().toImmutable());
+		}
+		return cells;
 	}
 
 	static boolean sharedRoutePreemptsUsefulPartial(
@@ -5214,7 +8870,11 @@ public final class CrossedTraversalGoal extends Goal {
 	}
 
 	public boolean isEscalationConfirmed() { return this.escalation.isConfirmed(); }
-	public boolean isCrowdPassageYielding() { return this.crowdYieldUntil > this.mob.getWorld().getTime(); }
+	public boolean isCrowdPassageYielding() {
+		return this.crowdYieldUntil > this.mob.getWorld().getTime()
+				&& crowdPassageEligible(this.crowdYieldTarget)
+				&& isLiveCrowdBlocker(this.crowdYieldBlocker, this.crowdYieldTarget);
+	}
 	public boolean hasArrived() { return this.arrived; }
 	public long getFreshProbeCount() { return this.freshProbeCount; }
 	public int getFullSafetyScanCount() { return this.fullSafetyScanCount; }
@@ -5248,6 +8908,7 @@ public final class CrossedTraversalGoal extends Goal {
 					+ "|pillarSupports=" + this.retainedPillarSupports.size();
 		}
 		public String getDebugSummary() {
+		if (isSwimPursuing()) { return this.swimSteering.debug(); }
 		if (this.waterExit.isActive()) { return this.waterExit.debug(); }
 		if (this.pendingAction != null && service().isActive()) { return service().debug(); }
 		return "traversal " + (this.objective == null ? "idle" : this.objective.kind())
@@ -5279,30 +8940,196 @@ public final class CrossedTraversalGoal extends Goal {
 										&& otherId < selfId);
 	}
 
-	static synchronized boolean tryAcquirePlannerSlot(ServerWorld world) {
+	private enum PlannerSite { V3, CLIMB, WATER, TERRAIN, TERRAIN_BREAK, PARKOUR, FRONT_WALL }
+
+	private record PlannerAuthority(TraversalObjective.Kind kind, UUID token,
+			net.minecraft.registry.RegistryKey<net.minecraft.world.World> dimension,
+			UUID targetId, boolean destructive, BlockPos advisory) {
+		static PlannerAuthority of(TraversalObjective objective) {
+			if (objective == null) return null;
+			return new PlannerAuthority(objective.kind(), objective.token(),
+					objective.dimension(),
+					objective.target() == null ? null : objective.target().getUuid(),
+					objective.destructiveEntryAllowed(), objective.advisoryActionPos());
+		}
+	}
+
+	/** Existing identities and flags only. Reading this cannot grant a lease or replan. */
+	private String p43SchedulerTraceContext(PlannerSite site) {
+		TraversalObjective task = this.objective;
+		return "site=" + site
+				+ "|taskKind=" + (task == null ? "none" : task.kind())
+				+ "|taskToken=" + (task == null ? "none" : task.token())
+				+ "|taskPosition=" + (task == null ? "none" : task.position())
+				+ "|targetRevision=" + this.mob.getTraversalTargetRevision()
+				+ "|evidenceRevision=" + this.mob.getTraversalEvidenceRevision()
+				+ "|navigationRevision=" + groundPursuitDebugRequestRevision()
+				+ "|ownedRequest=" + this.ownedRequest
+				+ "|ownsPath=" + (this.ownedPath != null)
+				+ "|plannedRouteReserved=" + this.plannedRouteReserved
+				+ "|sourceProbeReserved=" + this.sourceProbeReserved
+				+ "|pendingAction=" + (this.pendingAction == null ? "none" : this.pendingAction.type())
+				+ "|constructionTaskToken=" + (this.pendingConstructionObjective == null
+						? "none" : this.pendingConstructionObjective.token())
+				+ "|breachTaskToken=" + (this.pendingBreachObjective == null
+						? "none" : this.pendingBreachObjective.token());
+	}
+
+	private boolean preferDeniedTerrainAdmission(ServerWorld world, TraversalObjective next, long now) {
+		return this.pendingAction == null && this.mob.getArchetype() == CrossedArchetype.NAMED_CREW
+				&& next.kind() == TraversalObjective.Kind.PURSUIT && next.target() instanceof PlayerEntity player
+				&& this.mob.getTarget() == player && this.mob.isValidLiveTarget(player)
+				&& this.mob.isOnGround() && !this.mob.isInFluid() && !this.mob.hasVehicle()
+				&& this.escalation.isConfirmed() && now >= this.nextTerrainPlanAt
+				&& PressureSettings.isTerrainTraversalEnabled()
+				&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+				&& (allowsConstruction(next) || mayBreach(next))
+				&& this.terrainAdmissionPreference.consume(PlannerAuthority.of(next), this.mob.getBlockPos(), now);
+	}
+
+	private synchronized boolean tryAcquirePlannerSlot(ServerWorld world, PlannerSite site) {
+		// Diagnostic-only side channel. All six real scheduler call sites are
+		// visible, so a V3/CLIMB/PARKOUR grant clears an actor's test-side
+		// pending demand just as it clears the scheduler's actor-wide ticket.
+		String observedSite = this.p43GameTestTelemetryEnabled
+				? p43GameTestObservedSite(site) : null;
+		String eventKey = p43GameTestBeforeFairAdmission(world, observedSite);
+		// Use the same shared overworld clock as the approved R4c planner cap,
+		// including deterministic tick-sprint where the outer server counter stops.
 		MinecraftServer server = world.getServer();
-		// The dedicated/integrated tick command advances world time while the
-		// server's outer-loop counter can remain frozen. Overworld time is shared by
-		// the server's dimensions and keeps the global budget fair in both ordinary
-		// gameplay and deterministic tick-sprint tests.
 		long serverTick = server.getOverworld().getTime();
-		if (server != plannerBudgetServer || serverTick != plannerBudgetTick) {
-			plannerBudgetServer = server;
-			plannerBudgetTick = serverTick;
-			plannerBudgetUsed = 0;
+		PlannerAuthority authority = PlannerAuthority.of(this.objective);
+		var key = new CrossedFairPlannerBudget.ActorKey(this.mob.getId(), this.mob.getUuid());
+		WeakReference<CrossedTraversalGoal> owner = new WeakReference<>(this);
+		CrossedFairPlannerBudget.Eligibility eligibility = tick -> {
+			CrossedTraversalGoal goal = owner.get();
+			return goal == null
+					? CrossedFairPlannerBudget.Readiness.REVOKED
+					: goal.plannerTicketReadiness(site, authority);
+		};
+		String traceContext = this.p43SchedulerTraceEnabled
+				? p43SchedulerTraceContext(site) : null;
+		CrossedFairPlannerBudget.TraceSink traceSink = this.p43SchedulerTraceEnabled
+				? this::p43RecordSchedulerTrace : null;
+		final boolean admitted;
+		synchronized (CrossedTraversalGoal.class) {
+			admitted = PLANNER_BUDGETS
+					.computeIfAbsent(server, unused -> new CrossedFairPlannerBudget(MAX_PLANS_PER_SERVER_TICK))
+					.acquire(key, serverTick, authority, eligibility,
+							site.name(), traceContext, traceSink);
 		}
-
-		if (plannerBudgetUsed >= MAX_PLANS_PER_SERVER_TICK) {
-			return false;
+		if (site == PlannerSite.TERRAIN || site == PlannerSite.FRONT_WALL) {
+			if (admitted) this.terrainAdmissionPreference.clear();
+			else if (this.pendingAction == null) this.terrainAdmissionPreference.noteDenied(
+					authority, this.mob.getBlockPos(), world.getTime());
 		}
+		p43GameTestAfterFairAdmission(world, observedSite, eventKey, admitted);
+		return admitted;
+	}
 
-		plannerBudgetUsed++;
-		return true;
+	/**
+	 * A cheap and side-effect-free forecast for existing denied requests.
+	 * A dormant actor holds its ticket but never reserves a planner slot.
+	 * The real Goal caller still performs every original safety check.
+	 */
+	private CrossedFairPlannerBudget.Readiness plannerTicketReadiness(
+			PlannerSite site, PlannerAuthority expected) {
+		if (!this.mob.isAlive() || this.mob.isRemoved()
+				|| !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !java.util.Objects.equals(expected, PlannerAuthority.of(this.objective))
+				|| this.objective == null
+				|| this.objective.target() != null && (!this.objective.target().isAlive()
+						|| this.objective.target().isRemoved()
+						|| this.objective.target().getWorld() != this.mob.getWorld())) {
+			return CrossedFairPlannerBudget.Readiness.REVOKED;
+		}
+		if (site == PlannerSite.TERRAIN_BREAK) {
+			// A second pass only exists immediately after the first terrain call.
+			// A historical second-pass denial must never reserve next tick's slots.
+			return CrossedFairPlannerBudget.Readiness.REVOKED;
+		}
+		long now = this.mob.getWorld().getTime();
+		if (this.objective.target() instanceof PlayerEntity swimmer
+				&& CrossedSwimPursuit.isWaterTarget(this.mob, swimmer)
+				&& (site == PlannerSite.WATER
+				|| isSwimPursuing())) {
+			// A wet target cannot justify a dry-bank exit. A recent certified swim
+			// also makes prior land/terrain planner reservations obsolete.
+			return CrossedFairPlannerBudget.Readiness.REVOKED;
+		}
+		if (site == PlannerSite.WATER) {
+			if (!this.waterExit.isAtWaterSource()) {
+				return CrossedFairPlannerBudget.Readiness.REVOKED;
+			}
+			return now >= this.nextTerrainPlanAt && PressureSettings.isTerrainTraversalEnabled()
+					? CrossedFairPlannerBudget.Readiness.READY
+					: CrossedFairPlannerBudget.Readiness.DORMANT;
+		}
+		// A reserved alternate stair source is a real FRONT_WALL caller even
+		// though pendingAction is set. Its tick resets nextProbeAt on arrival.
+		// Forecast only the arrived, unexpired source; actual mutation permission,
+		// lease refresh and the fresh failed probe still belong to the real caller.
+		if (site == PlannerSite.FRONT_WALL && this.pendingAction != null) {
+			FrontWallStairWitness w = this.frontWallStair;
+			if (w != null && w.needsSourceRecertification() && w.action().equals(this.pendingAction)
+					&& !service().isActive() && this.plannedRouteReserved && now <= this.taskExpiresAt
+					&& now <= w.expiresAt() && sameRetainedPillarObjective(w.objective(), this.objective)
+					&& PressureSettings.isTerrainTraversalEnabled()
+					&& CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)) {
+				return now >= this.probeDeniedUntil && atPendingActionSource()
+						&& !this.parkourReplay.isActive() && !this.movementKit.isActive()
+						? CrossedFairPlannerBudget.Readiness.READY : CrossedFairPlannerBudget.Readiness.DORMANT;
+			}
+			return CrossedFairPlannerBudget.Readiness.DORMANT;
+		}
+		if (now < this.nextProbeAt || now < this.probeDeniedUntil
+				|| this.pendingAction != null || this.parkourReplay.isActive()
+				|| this.movementKit.isActive()) {
+			return CrossedFairPlannerBudget.Readiness.DORMANT;
+		}
+		if (site == PlannerSite.TERRAIN) {
+			if (!PressureSettings.isTerrainTraversalEnabled()
+					|| !CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world)
+					|| !this.escalation.isConfirmed()) {
+				return CrossedFairPlannerBudget.Readiness.DORMANT;
+			}
+			return now >= this.nextTerrainPlanAt
+					? CrossedFairPlannerBudget.Readiness.READY
+					: CrossedFairPlannerBudget.Readiness.DORMANT;
+		}
+		// These optional V3/climb/parkour paths can be attempted only after a
+		// fresh admitted probe. The real path-dependent preconditions still
+		// decide whether the actor actually reaches its admission site.
+		return this.mob.isOnGround() || this.mob.isInFluid()
+				? CrossedFairPlannerBudget.Readiness.READY
+				: CrossedFairPlannerBudget.Readiness.DORMANT;
+	}
+
+	private void revokePlannerTicket() {
+		this.terrainAdmissionPreference.clear();
+		if (this.p43GameTestDeniedKey != null
+				&& this.mob.getWorld() instanceof ServerWorld p43World) {
+			p43GameTestEvent(p43World, "WITHDRAWN", "GOAL_STOP",
+					this.p43GameTestDeniedKey, "", "", 0L, 0L);
+			this.p43GameTestDeniedKey = null;
+		}
+		if (!(this.mob.getWorld() instanceof ServerWorld world)) return;
+		synchronized (CrossedTraversalGoal.class) {
+			CrossedFairPlannerBudget budget = PLANNER_BUDGETS.get(world.getServer());
+			if (budget != null) {
+				var actor = new CrossedFairPlannerBudget.ActorKey(this.mob.getId(), this.mob.getUuid());
+				if (this.p43SchedulerTraceEnabled) {
+					budget.revoke(actor, world.getServer().getOverworld().getTime(), "GOAL_STOP",
+							p43SchedulerTraceContext(null),
+							this::p43RecordSchedulerTrace);
+				} else {
+					budget.revoke(actor);
+				}
+			}
+		}
 	}
 
 	public static synchronized void clearPlannerBudget() {
-		plannerBudgetServer = null;
-		plannerBudgetTick = Long.MIN_VALUE;
-		plannerBudgetUsed = 0;
+		PLANNER_BUDGETS.clear();
 	}
 }

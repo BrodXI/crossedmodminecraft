@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "crossed_nomad:camp_part",
+    "crossed_nomad:camp_crate",
+    "crossed_nomad:camp_ladder",
+    "crossed_nomad:camp_fire"
+  ]
+}

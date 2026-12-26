@@ -8,6 +8,31 @@ on:
         required: false
         type: string
         default: ''
+      staircase_focus:
+        description: 'Run only the new staircase physical fixture (not full qualification)'
+        required: false
+        type: boolean
+        default: false
+      w11_focus:
+        description: 'Run only the physical W11 lower-ring failure (diagnostic, not full qualification)'
+        required: false
+        type: boolean
+        default: false
+      crown_focus:
+        description: 'Run only the supported-crown certificate regressions (not full qualification)'
+        required: false
+        type: boolean
+        default: false
+      target_cadence_focus:
+        description: 'Run only owned partial and moving-target probe cadence physical fixtures'
+        required: false
+        type: boolean
+        default: false
+      water_focus:
+        description: 'Run the Named water physical fixtures only'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,7 +64,24 @@ jobs:
           chmod +x gradlew
           ./gradlew test --no-daemon --console=plain --stacktrace
       - name: Launch complete Fabric headless GameTests (Java 21)
-        run: ./gradlew runGameTest --no-daemon --console=plain --stacktrace
+        run: |
+          if [ "${{ inputs.staircase_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewReusableStaircaseGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED staircase only; not a full suite'
+          elif [ "${{ inputs.w11_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewW11LowerRingRecoveryGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED W11 lower-ring physical regression only; not a full suite'
+          elif [ "${{ inputs.crown_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.entity.ai.NamedCrewSupportedCrownCertificateGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED supported wall crown only; not a full suite'
+          elif [ "${{ inputs.target_cadence_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewOwnedPartialContinuityGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED owned partial and target cadence only; not a full suite'
+          elif [ "${{ inputs.water_focus }}" = true ]; then
+            python3 -c 'import json,pathlib; p=pathlib.Path("src/gametest/resources/fabric.mod.json"); d=json.loads(p.read_text()); d["entrypoints"]["fabric-gametest"]=["com.branrod.crossednomad.gametest.NamedCrewWaterPursuitGameTests"]; p.write_text(json.dumps(d))'
+            echo 'FOCUSED water only; not a full suite'
+          fi
+          ./gradlew runGameTest --no-daemon --console=plain --stacktrace
       - name: Keep GameTest reports, metadata, and logs
         if: always()
         uses: actions/upload-artifact@v4

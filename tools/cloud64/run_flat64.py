@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Flat 64-Named 480-tick observer, ephemeral cloud-only; no production AI changes."""
+import argparse
+import csv
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import statistics
+import struct
+import subprocess
+import sys
+import uuid
+
+import run_cloud64 as cloud
+
+ROOT = cloud.ROOT
+ASSETS = Path(__file__).parent / "flat64"
+EVIDENCE = cloud.EVIDENCE
+LOCKS = {
+    "historical_fixture.py.gz": "8ec9c675cbbf2663bf1ae13ff2872936a55c7755cb81597c778e46054cdbaabf",
+    "fixture.py": "2789ac4cb91a096fc7f2fce9a08a6976bc4d4fb0c10478b21a0a05f5bff5ce5c",
+    "W11PerfTelemetry.java": "e7588af6cd50e7b1b1f02b1bd89b7c9ead141e963a73780db2bb18d32e2cada8",
+    "W11PerfTickMixin.java": "164d5fdcdfe01b281d2a46dab36ea7cff8746317541bbe7b8656c86ed7d68e49",
+}
+AI = ROOT / "src/main/java/com/branrod/crossednomad/entity/ai"
+GOAL = AI / "CrossedTraversalGoal.java"
+FAIR = AI / "CrossedFairPlannerBudget.java"
+MIXINS = ROOT / "src/main/resources/crossed_nomad.mixins.json"
+NAMES = ("w11-ticks.csv", "w11-actors.csv", "w11-identity.csv", "w11-closed.ack")
+TICKS = 480
+RECORDING = "CrossedFlat64"
+SERVER_MARKER = b"-Dcrossed_nomad.w11_perf=true"
+
+
+def check(value, why):
+    if not value:
+        raise RuntimeError(why)
+
+
+def once(text, old, new):
+    check(text.count(old) == 1, "Unexpected instrumentation anchor: " + old)
+    return text.replace(old, new, 1)
+
+
+def verify_assets():
+    for name, digest in LOCKS.items():
+        check(cloud.sha((ASSETS / name).read_bytes()) == digest, "W11 asset lock mismatch: " + name)
+
+
+def stage_telemetry(source):
+    # Same in-JVM lifecycle as e53dbf9 W11: snapshot after CSV closure,
+    # before atomic ack and the fixture's unchanged stop command.
+    return once(source, '            Path pending = Path.of("w11-closed.ack.tmp");',
+        '''            var recordings = jdk.jfr.FlightRecorder.getFlightRecorder().getRecordings().stream()
+                    .filter(recording -> recording.getName().equals("CrossedFlat64")).toList();
+            Path measuredProfile = Path.of("w11-measured.jfr");
+            if (recordings.size() != 1 || Files.exists(measuredProfile))
+                throw new IOException("Expected unique fresh flat64 measurement recording");
+            recordings.get(0).dump(measuredProfile);
+            if (Files.size(measuredProfile) == 0) throw new IOException("Empty flat64 measurement recording");
+            Path pending = Path.of("w11-closed.ack.tmp");''')
+
+
+def retain_measured_profile(runtime, evidence):
+    profile = runtime / "w11-measured.jfr"
+    check(profile.is_file() and profile.stat().st_size > 0, "Missing in-JVM measurement recording")
+    shutil.copy2(profile, evidence / "server.jfr")
+
+
+def server_jvm_pid(group, proc_root=Path("/proc"), getpgid=getattr(os, "getpgid", None)):
+    """Only the unique measured JVM in this private process group."""
+    matches = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdecimal(): continue
+        pid = int(entry.name)
+        try:
+            if getpgid(pid) == group and SERVER_MARKER in (entry/"cmdline").read_bytes().split(b"\0"):
+                matches.append(pid)
+        except OSError:
+            continue
+    check(len(matches) == 1, "Expected one marked server JVM in private process group")
+    return matches[0]
+
+
+def teardown_dump(proc, evidence):
+    # Diagnostic only; attach failure never substitutes for or weakens shutdown.
+    path = evidence / "teardown-thread-dump.txt"
+    try:
+        pid = server_jvm_pid(proc.pid)
+        result = subprocess.run(["jcmd", str(pid), "Thread.print", "-l"],
+                                capture_output=True, text=True, timeout=15)
+        path.write_text(f"pid={pid} returncode={result.returncode}\n"+result.stdout+result.stderr, encoding="utf8")
+    except Exception as exc:
+        path.write_text("Thread dump unavailable: "+repr(exc)+"\n", encoding="utf8")
+
+
+def require_clean_shutdown(proc, evidence):
+    try:
+        code = proc.wait(timeout=90)
+    except subprocess.TimeoutExpired:
+        teardown_dump(proc, evidence)
+        (evidence/"shutdown-status.json").write_text(json.dumps({"clean_shutdown":False,"reason":"timeout"})+"\n",encoding="utf8")
+        raise
+    (evidence/"shutdown-status.json").write_text(json.dumps({"clean_shutdown":code==0,"returncode":code})+"\n",encoding="utf8")
+    check(code==0,"Server did not stop cleanly")
+
+
+def patches():
+    verify_assets()
+    goal = GOAL.read_text(encoding="utf8")
+    check(re.search(r"MAX_PLANS_PER_SERVER_TICK\s*=\s*4\s*;", goal) and
+          re.search(r"MAX_PROBES_PER_SERVER_TICK\s*=\s*32\s*;", goal), "4/32 cap mismatch")
+    plan = r"tryAcquirePlannerSlot\(world(?:,\s*PlannerSite\.[A-Z0-9_]+)?\)"
+    probe = r"acquireProbe\(world,\s*now,\s*([A-Za-z0-9_]+|\d+),\s*(?:invalidated|false)\)"
+    goal, np = re.subn(plan, lambda m: "W11PerfTelemetry.plan(this.mob, world.getServer().getOverworld().getTime(), " + m[0] + ")", goal)
+    goal, nq = re.subn(probe, lambda m: "W11PerfTelemetry.probe(this.mob, " + m[1] + ", " + m[0] + ")", goal)
+    check(np == len(re.findall(r"tryAcquirePlannerSlot\(world\b", goal)) and np >= 6 and
+          nq == len(re.findall(r"acquireProbe\(world\b", goal)) and nq >= 2, "Unobserved Goal acquisition site")
+    fair = FAIR.read_text(encoding="utf8")
+    # firstDeniedTick is already final and marks actual ticket creation in a5.
+    check("this.firstDeniedTick = lastRequestTick;" in fair, "Unexpected scheduler age semantics")
+    fair = once(fair, "                Ticket ticket = entry.getValue();", "                Ticket ticket = entry.getValue();\n                W11PerfTelemetry.ticket(entry.getKey().uuid(), now - ticket.firstDeniedTick, false);")
+    fair = once(fair, "        this.used++;\n        pending.remove(caller);", "        this.used++;\n        if (existing != null) W11PerfTelemetry.ticket(caller.uuid(), now - existing.firstDeniedTick, true);\n        pending.remove(caller);")
+    mixins = json.loads(MIXINS.read_text(encoding="utf8"))
+    check("W11PerfTickMixin" not in mixins["mixins"], "Observer already installed")
+    mixins["mixins"].append("W11PerfTickMixin")
+    gradle = (ROOT / "build.gradle").read_text(encoding="utf8")
+    gradle += '\nloom { runs { server {\n    vmArg "-Dcrossed_nomad.w11_perf=true"\n    vmArg "-XX:StartFlightRecording=name=CrossedFlat64,filename=server.jfr,settings=profile,dumponexit=true"\n} } }\n'
+    paths = {GOAL: goal, FAIR: fair, MIXINS: json.dumps(mixins, indent=2) + "\n",
+             ROOT / "build.gradle": gradle,
+             AI / "W11PerfTelemetry.java": stage_telemetry((ASSETS / "W11PerfTelemetry.java").read_text(encoding="utf8")),
+             ROOT / "src/main/java/com/branrod/crossednomad/mixin/W11PerfTickMixin.java": (ASSETS / "W11PerfTickMixin.java").read_text(encoding="utf8")}
+    for p in paths:
+        if p.name.startswith("W11Perf"):
+            check(not p.exists(), "Existing staged observer: " + str(p))
+    return paths, {"planner_callsites": np, "probe_callsites": nq}
+
+
+def closed(runtime):
+    ack = runtime / NAMES[-1]
+    check(ack.is_file(), "Missing atomic post-close acknowledgment")
+    sizes = [int(x) for x in ack.read_text(encoding="utf8").strip().split(",")]
+    check(len(sizes) == 4 and sizes[0] >= TICKS and all(x > 0 for x in sizes[1:]), "Malformed close acknowledgment")
+    paths = [runtime / n for n in NAMES[:-1]]
+    check([p.stat().st_size for p in paths] == sizes[1:], "Closed CSV sizes differ")
+    rows = []
+    for path in paths:
+        with path.open(encoding="utf8", newline="") as f:
+            rows.append(list(csv.DictReader(f)))
+    check([len(r) for r in rows] == [sizes[0], sizes[0]*64, 64], "Closed CSV row counts differ")
+    return rows
+
+
+def rcon_uuid(raw):
+    parts = re.findall(r"-?\d+", raw)
+    check(len(parts) == 4, "Malformed RCON UUID")
+    return str(uuid.UUID(bytes=struct.pack(">iiii", *(int(p) for p in parts))))
+
+
+def pct(values, p):
+    return sorted(values)[max(0, math.ceil(len(values)*p)-1)]
+
+
+def cpu_metrics(raw, first_ms, last_ms):
+    """JFR sampled CPU-load fractions within the actual tick exposure."""
+    events = raw["recording"]["events"]
+    samples = []
+    for event in events:
+        if event["type"] != "jdk.CPULoad": continue
+        v = event["values"]
+        when = datetime.fromisoformat(v["startTime"].replace("Z", "+00:00")).timestamp()*1000
+        if first_ms <= when <= last_ms:
+            samples.append((float(v["jvmUser"])+float(v["jvmSystem"]),float(v["machineTotal"])))
+    check(samples, "No JFR CPU load samples inside measured chase")
+    return {"cpu_sample_count":len(samples),"mean_jvm_cpu_load_fraction":statistics.mean(s[0] for s in samples),"p95_jvm_cpu_load_fraction":pct([s[0] for s in samples],.95),"mean_machine_cpu_load_fraction":statistics.mean(s[1] for s in samples)}
+
+
+def summarize(runtime, fixture_dir):
+    ticks, actors, ids = closed(runtime)
+    summary = {s["case"]: s for s in json.loads((fixture_dir / "summary-unprofiled-post.json").read_text(encoding="utf8"))}
+    main = summary["flat_fixed_sixty_four_named_ONE_player_pursuit"]
+    final = summary["all_64_final_check"]
+    witness = summary["w11_original_uuid_witness"]
+    check(witness["initial"] == witness["final"] and len(set(witness["initial"])) == 64, "RCON original UUID lifecycle mismatch")
+    check([r["uuid"] for r in ids] == [rcon_uuid(x) for x in witness["initial"]] and [int(r["slot"]) for r in ids] == list(range(64)), "Observer UUID mismatch")
+    check(main["server_ticks"] >= TICKS and main["w7_long_player_path_length"] >= 48 and main["w7_long_player_reversals"] >= 1 and main["w7_long_uuid_masks_passed"] >= 10 and final["all64_present"] and final["all64_safe_y"], "RCON physical fixture failed")
+    check(all(int(r["named_count"]) == 64 and int(r["bad_identity"]) == 0 and r["survival"] == "true" for r in ticks), "Per-tick original actors/Survival continuity failed")
+    ix = [int(r["tick"]) for r in ticks]
+    check(ix == list(range(ix[0], ix[0]+len(ix))), "Nonconsecutive tick frames")
+    check(all(0 <= int(r["planner_admits"]) <= 4 and 0 <= int(r["probe_units"]) <= 32 for r in ticks), "Global budget violation")
+    check(all(int(r["requests"]) == int(r["admitted"])+int(r["denied"]) for r in ids), "Actor admissions inconsistent")
+    check(all(abs(float(r["initial_x"])-(0.5+(i%8)*1.1))<=.25 and abs(float(r["initial_y"])-77)<=.2 and abs(float(r["initial_z"])-(-4.5+(i//8)*1.1))<=.25 for i,r in enumerate(ids)), "Spawn positions changed")
+    xyz = lambda r, pre="": tuple(float(r[pre+s]) for s in ("x","y","z"))
+    t = ticks[:TICKS]
+    players = [xyz(r, "player_") for r in t]
+    travel = sum(math.dist(x,y) for x,y in zip(players,players[1:]))
+    dx = [y[0]-x[0] for x,y in zip(players,players[1:])]
+    grounded = sum(r["player_ground"] == "true" for r in t)
+    check(all(-7<=x<=139 and 76.5<=y<=79 and -41<=z<=41 for x,y,z in players), "Runner left flat floor")
+    check(travel>=48 and grounded>=math.ceil(.60*TICKS) and sum(v for v in dx if v>0)>=12 and sum(-v for v in dx if v<0)>=12 and int(t[-1]["runner_reversals"])>=1, "Insufficient actual runner motion")
+    near6=near10=upper6=upper=0
+    per_actor=[{"slot":i,"uuid":r["uuid"],"near6_ticks":0,"near10_ticks":0,"first_near6_tick":None,"first_near10_tick":None} for i,r in enumerate(ids)]
+    per_tick=[{"tick":int(r["tick"]),"near6":0,"near10":0,"flat_ground":0,"flat_ground_near6":0} for r in t]
+    for j,r in enumerate(actors):
+        f,i=divmod(j,64)
+        check(int(r["slot"])==i and int(r["tick"])==ix[f], "Missing/misordered actor frame")
+        x,y,z=xyz(r); d=float(r["dist"])
+        check(math.isfinite(d) and abs(math.dist((x,y,z),xyz(ticks[f],"player_"))-d)<1e-6 and y>=75, "Invalid actor distance/fall")
+        if f>=TICKS: continue
+        up=r["ground"]=="true" and 76.9<=y<=77.1 and -8<=x<=140 and -42<=z<=42
+        upper+=up; upper6+=up and d<=6
+        per_tick[f]["flat_ground"]+=up
+        per_tick[f]["flat_ground_near6"]+=up and d<=6
+        for radius in (6,10):
+            if d<=radius:
+                per_tick[f][f"near{radius}"]+=1
+                a=per_actor[i]; a[f"near{radius}_ticks"]+=1
+                if a[f"first_near{radius}_tick"] is None: a[f"first_near{radius}_tick"]=f
+        near6+=d<=6; near10+=d<=10
+    work=[int(r["work_ns"])/1e6 for r in t]; heap=[int(r["heap_used"]) for r in t]; alloc=[int(r["server_thread_alloc_bytes"]) for r in t]
+    elapsed=int(t[-1]["elapsed_ns"])/1e9
+    check(elapsed>0 and all(v>0 for v in work) and min(heap)>=0 and min(alloc)>=0, "Unavailable timing/heap/allocation measurements")
+    return {"fixture_qualified":True,"pursuit_success_claim":False,"pursuit_gate":{"all_actors_reached_near10":all(a["near10_ticks"]>0 for a in per_actor),"near10_at_least_80_percent":near10 >= .8*64*TICKS},"ticks":TICKS,"retained_frames":len(ticks),"actor_tick_denominator":64*TICKS,"near6_pairs":near6,"near10_pairs":near10,"near6_fraction":near6/(64*TICKS),"near10_fraction":near10/(64*TICKS),"flat_ground_pairs":upper,"flat_ground_near6_pairs":upper6,"per_actor":per_actor,"per_tick":per_tick,"runner_travel":travel,"runner_grounded_ticks":grounded,"elapsed_s":elapsed,"tps":TICKS/elapsed,"mean_mspt":statistics.mean(work),"median_mspt":statistics.median(work),"p95_mspt":pct(work,.95),"p99_mspt":pct(work,.99),"mean_heap_bytes":statistics.mean(heap),"peak_heap_bytes":max(heap),"p95_heap_bytes":pct(heap,.95),"mean_server_thread_alloc_bytes_per_tick":statistics.mean(alloc),"gc_count_delta":int(t[-1]["gc_count"])-int(t[0]["gc_count"]),"gc_ms_delta":int(t[-1]["gc_ms"])-int(t[0]["gc_ms"]),"planner_peak":max(int(r["planner_admits"]) for r in t),"probe_peak":max(int(r["probe_units"]) for r in t),"ticket_max_age":max(int(r["ticket_max_age"]) for r in t),"ticket_admit_max_age":max(int(r["ticket_admit_max_age"]) for r in t),"identity_census":ids,"timing_scope":"first 480 consecutive MinecraftServer.tick frames; observer and RCON exposure included; no matched A/B claim"}
+
+
+def run():
+    # Reuse cloud helper guard before any source or world mutation.
+    check(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and sys.platform=="linux" and Path(os.environ.get("GITHUB_WORKSPACE", "")).resolve()==ROOT.resolve(), "Cloud-only execution")
+    check(not EVIDENCE.exists(), "Existing evidence directory")
+    paths, sites = patches()
+    source=cloud.active_source_receipt(); source["commit"]=cloud.git_sha()
+    EVIDENCE.mkdir(parents=True)
+    fixture_dir=EVIDENCE/"fixture"; fixture_dir.mkdir()
+    fixture=once((ASSETS/"fixture.py").read_text(encoding="utf8"), "import json\n", "import json\nimport os\n")
+    fixture=once(fixture,"closed=wait_closed(HERE.parent)","closed=wait_closed(pathlib.Path(os.environ['CROSSED64_RUNTIME']))")
+    fixture_path=fixture_dir/"fixture.py"; fixture_path.write_text(fixture,encoding="utf8")
+    shutil.copy2(ROOT/"tools/cloud64/rcon_client.py",fixture_dir/"rcon_client.py")
+    for path, data in paths.items(): path.write_text(data,encoding="utf8")
+    receipt={"unmodified_source":source,"staged_source":cloud.active_source_receipt(),"asset_locks":LOCKS,"actual_fixture_sha256":cloud.sha(fixture_path.read_bytes()),"staged_files":{p.relative_to(ROOT).as_posix():cloud.sha(p.read_bytes()) for p in paths},**sites,"carpet_sha256":cloud.CARPET_SHA256}
+    (EVIDENCE/"source-lock.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf8")
+    runtime,password=cloud.setup_ephemeral_server()
+    env=dict(os.environ,CROSSED64_RCON_HOST="127.0.0.1",CROSSED64_RCON_PORT="25673",CROSSED64_RCON_PASSWORD=password,CROSSED64_EVIDENCE_DIR=str(fixture_dir),CROSSED64_RUNTIME=str(runtime))
+    proc=None
+    with (EVIDENCE/"server-console.log").open("w",encoding="utf8") as log:
+        try:
+            proc=subprocess.Popen([str(ROOT/"gradlew"),"runServer","--no-daemon","--max-workers=2","--console=plain"],cwd=ROOT,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+            cloud.wait_for_rcon(proc,env)
+            with (EVIDENCE/"fixture-console.log").open("w",encoding="utf8") as out:
+                result=subprocess.run([sys.executable,"-u",str(fixture_path)],cwd=fixture_dir,env=env,stdout=out,stderr=subprocess.STDOUT,timeout=600)
+            check(result.returncode==0,"W11 physical fixture failed; inspect fixture-console.log")
+            check("W11_OBSERVER_ARTIFACTS_COMPLETE" in (EVIDENCE/"fixture-console.log").read_text(encoding="utf8"),"Missing fixture close witness")
+            metrics=summarize(runtime,fixture_dir)
+            retain_measured_profile(runtime,EVIDENCE)
+            jfr=subprocess.run(["jfr","summary",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
+            (EVIDENCE/"jfr-summary.txt").write_text(jfr.stdout,encoding="utf8")
+            cpu=subprocess.run(["jfr","print","--json","--events","jdk.CPULoad",str(EVIDENCE/"server.jfr")],capture_output=True,text=True,check=True)
+            (EVIDENCE/"jfr-cpu-load.json").write_text(cpu.stdout,encoding="utf8")
+            with (runtime/"w11-ticks.csv").open(encoding="utf8",newline="") as f: window=list(csv.DictReader(f))[:TICKS]
+            metrics.update(cpu_metrics(json.loads(cpu.stdout),int(window[0]["epoch_ms"])-round(int(window[0]["work_ns"])/1e6),int(window[-1]["epoch_ms"])))
+            metrics["jfr_sha256"]=cloud.sha((EVIDENCE/"server.jfr").read_bytes())
+            metrics["cpu_scope"]="JFR sampled JVM and machine CPU load fractions within exact tick window; raw execution samples retained; no matched CPU gain claim"
+            metrics["raw_sha256"]={n:cloud.sha((runtime/n).read_bytes()) for n in NAMES}
+            metrics["source_lock"]=receipt
+            metrics["profile_lifecycle"]="measured JVM dump after CSV closure and before atomic ack"
+            # Preserve complete physical/profile evidence even if teardown fails.
+            metrics["clean_shutdown"]=False
+            (EVIDENCE/"flat64-preclose-metrics.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            require_clean_shutdown(proc,EVIDENCE)
+            metrics["clean_shutdown"]=True
+            (EVIDENCE/"flat64-verdict.json").write_text(json.dumps(metrics,indent=2)+"\n",encoding="utf8")
+            print("FLAT64_CLOUD_QUALIFIED",json.dumps({k:v for k,v in metrics.items() if k not in ("per_actor","per_tick","identity_census","source_lock")}),flush=True)
+        finally:
+            if proc and proc.poll() is None:
+                os.killpg(proc.pid,signal.SIGTERM)
+                try: proc.wait(timeout=25)
+                except subprocess.TimeoutExpired: os.killpg(proc.pid,signal.SIGKILL); proc.wait()
+            for n in NAMES:
+                if (runtime/n).is_file(): shutil.copy2(runtime/n,EVIDENCE/n)
+            # Never label a shutdown recording as measured evidence.
+            profile=runtime/"w11-measured.jfr"
+            if profile.is_file() and profile.stat().st_size>0 and not (EVIDENCE/"server.jfr").exists():
+                shutil.copy2(profile,EVIDENCE/"server.jfr")
+            exit_profile=runtime/"server.jfr"
+            if exit_profile.is_file() and exit_profile.stat().st_size>0:
+                shutil.copy2(exit_profile,EVIDENCE/"server-exit.jfr")
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser(); p.add_argument("--verify-only",action="store_true"); p.add_argument("--analyze-only",type=Path,help="Read downloaded cloud artifact directory without launching Minecraft"); a=p.parse_args()
+    if a.verify_only:
+        _,sites=patches(); print("W11_ASSETS_AND_SITES_OK",json.dumps(sites),cloud.git_sha())
+    elif a.analyze_only:
+        root=a.analyze_only.resolve()
+        verdict=json.loads((root/"flat64-verdict.json").read_text(encoding="utf8"))
+        check(all(cloud.sha((root/n).read_bytes())==verdict["raw_sha256"][n] for n in NAMES),"Downloaded raw evidence hash mismatch")
+        result=summarize(root,root/"fixture")
+        print(json.dumps(result,indent=2))
+    else: run()

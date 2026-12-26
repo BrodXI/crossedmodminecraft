@@ -31,6 +31,61 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 
 final class CrossedTerrainPlannerTest {
+	@Test
+	void physicallyCompleteCrowdedSevenRiseStairMayOverrunThreeSideCellsOnly() {
+		assertEquals(3L, CrossedTerrainPlanner.minimumSharedStairProgress(6));
+		assertEquals(2L, CrossedTerrainPlanner.minimumSharedStairProgress(5));
+		assertEquals(1L, CrossedTerrainPlanner.minimumSharedStairProgress(4));
+		assertEquals(1L, CrossedTerrainPlanner.minimumSharedStairProgress(3));
+		assertEquals(0L, CrossedTerrainPlanner.minimumSharedStairProgress(2));
+		assertEquals(-1L, CrossedTerrainPlanner.minimumSharedStairProgress(1));
+		// This is ONLY a necessary geometric bound. The real planner still
+		// requires nearby original same-target Named bodies or existing paid
+		// cobble, loaded physical support, free placement and a certified
+		// upper approach before authorizing any terrain action.
+		assertTrue(3 >= CrossedTerrainPlanner.minimumSharedStairProgress(6));
+		assertFalse(2 >= CrossedTerrainPlanner.minimumSharedStairProgress(6));
+	}
+
+	@Test
+	void mixedFrontWallStairRecognizesOnlyRealPaidMovesAndMonotonicPlacement() {
+		BlockPos start = new BlockPos(5, 2, 6);
+		BlockPos first = start.south().up(), second = first.south().up(), crown = second.east().up();
+		TerrainAction reuse = new TerrainAction(ActionType.MOVE, first, start, first, BreakTier.NONE);
+		TerrainAction place = new TerrainAction(ActionType.PLACE_STEP, second.down(), first, second, BreakTier.NONE);
+		TerrainAction climb = new TerrainAction(ActionType.MOVE, second, first, second, BreakTier.NONE);
+		TerrainAction exit = new TerrainAction(ActionType.MOVE, crown, second, crown, BreakTier.NONE);
+		assertTrue(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(reuse), true));
+		assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(reuse), false));
+		assertTrue(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(place, climb), false));
+		assertFalse(CrossedTerrainPlanner.isCertifiedFrontWallStairStep(List.of(place), true));
+		TerrainPlan mixed = new TerrainPlan(start, crown, crown, List.of(reuse, place, climb, exit), 1, 1, 1, 0, false);
+		assertEquals(Direction.SOUTH, CrossedTraversalGoal.stairSide(mixed));
+		TerrainPlan disconnected = new TerrainPlan(start, crown, crown, List.of(place, reuse, climb, exit), 1, 1, 1, 0, false);
+		assertEquals(null, CrossedTraversalGoal.stairSide(disconnected));
+		TerrainPlan noMutation = new TerrainPlan(start, crown, crown, List.of(reuse, climb, exit), 1, 1, 0, 0, false);
+		assertEquals(null, CrossedTraversalGoal.stairSide(noMutation));
+	}
+
+	@Test
+	void immutableOverlayFastPathsPreserveMembershipAndSource() throws Exception {
+		var add = CrossedTerrainPlanner.class.getDeclaredMethod("copyAndAdd", Set.class, long.class);
+		add.setAccessible(true);
+		Set<Long> empty = Set.of();
+		@SuppressWarnings("unchecked")
+		Set<Long> one = (Set<Long>) add.invoke(null, empty, 12345L);
+		assertEquals(Set.of(12345L), one);
+		assertTrue(empty.isEmpty());
+		assertSame(one, add.invoke(null, one, 12345L));
+		@SuppressWarnings("unchecked")
+		Set<Long> two = (Set<Long>) add.invoke(null, one, -67890L);
+		assertEquals(Set.of(12345L, -67890L), two);
+		assertEquals(Set.of(12345L), one);
+		assertEquals(Set.of(12345L, -67890L, 99L), add.invoke(null, two, 99L));
+		org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class,
+				() -> two.add(42L));
+	}
+
 	private static final Cell AIR = new Cell(true, true, false, true, false, false, BreakTier.NONE);
 	private static final Cell FLOOR = new Cell(true, false, true, false, false, false, BreakTier.NONE);
 	private static final Cell UNBREAKABLE = new Cell(true, false, true, false, false, false, BreakTier.NONE);
@@ -2693,6 +2748,35 @@ final class CrossedTerrainPlannerTest {
 		assertEquals(pos(1, 1, 0), stage.endpoint());
 		assertEquals(2, stage.breaks());
 		assertFalse(stage.reachesGoal());
+	}
+
+	@Test
+	void sameLevelTurningTunnelRequiresCompleteAuthorizedContinuation() {
+		GridTerrain terrain = new GridTerrain();
+		BlockPos start = pos(0, 1, 0);
+		BlockPos objective = pos(12, 1, 4);
+		terrain.flatArea(0, 6, 0, 0, 1);
+		terrain.flatArea(6, 6, 0, 4, 1);
+		terrain.flatArea(6, 12, 4, 4, 1);
+		for (int x = 1; x <= 5; x++) {
+			terrain.put(pos(x, 2, 0), WEAK);
+			terrain.put(pos(x, 3, 0), UNBREAKABLE);
+		}
+		// Production radius is at least four. With radius three the entire
+		// remaining Manhattan distance exceeds the rolling proof horizon,
+		// so even a correctly implemented turning proof cannot succeed.
+		assertTrue(CrossedTerrainPlanner.findPlan(terrain, start, objective,
+				breachOnly(16, 3, 512, 48)).isEmpty(),
+				"the same turn outside the unchanged proof horizon must remain rejected");
+		Capabilities caps = breachOnly(16, 4, 512, 48);
+		TerrainPlan stage = requirePlan(terrain, start, objective, caps);
+		assertTrue(stage.breaks() > 0 && !stage.reachesGoal());
+		assertTrue(stage.actions().stream().filter(action -> action.type() == ActionType.BREAK)
+				.allMatch(action -> action.blockPos().getY() == 2 && action.blockPos().getZ() == 0),
+				"only necessary head clearance can authorize the local stage");
+		terrain.wall(pos(6, 1, 2), UNBREAKABLE);
+		assertTrue(CrossedTerrainPlanner.findPlan(terrain, start, objective, caps).isEmpty(),
+				"protected continuation must reject every upstream facade mutation");
 	}
 
 	@Test
