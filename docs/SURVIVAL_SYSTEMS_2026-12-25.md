@@ -7,7 +7,8 @@ Four systems on top of the living population (`LIVING_POPULATION_2026-12-24.md`)
 Code: `raid/RaidOperation` (rules, no world), `raid/RaidDestruction` (live), `raid/RaidFireBlock`.
 
 - **One operation per attack** holds the budget, the boundary, who is busy with what, and the fires. It is saved. A raid that pauses because nobody is near resumes with what is left. A village keeps its operation for three days, whoever attacks.
-- **What they go for:** fences, walls and bars, then doors, windows, lights, furnishings, crops, and last planks, wooden stairs and slabs. Distance counts too, and they avoid crowding.
+- **Order of a raid** (defenders, one way in, wrecking, leaving): `RAID_TACTICS_2026-12-26.md`.
+- **What they go for:** doors, windows, lights, furnishings, crops, and last planks, wooden stairs and slabs. Distance counts too, and they avoid crowding. Fences, walls and bars are only opened to get through.
 - **What they never touch:** ground, stone, trees, anything with a block entity (chests, furnaces, beds), blocks next to those, anything `CrossedWorldModificationPolicy` protects, anything outside the boundary.
 - **How:** they walk there through `CrossedTraversalGoal`, swing, crack the block and break it. Broken parts drop, except crops, which feed the group. At most 60% wreck at once, the others keep hunting.
 - **Budget:** (12 + 2.5 per raider) x temper, at most 56. Three quarters are for wrecking, walls at most 35%. The rest is kept for breaking through to somebody. Breaking through inside the boundary counts; outside it the older rules apply.

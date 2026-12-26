@@ -22,6 +22,7 @@ import com.branrod.crossednomad.entity.ai.CrossedPlayerTargetGoal;
 import com.branrod.crossednomad.entity.ai.CrossedRangedAttackGoal;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
+import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.util.CrossedBlockBreakHelper.BreakTier;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 import com.branrod.crossednomad.util.CrossedTerrainCoordinator;
@@ -1532,7 +1533,7 @@ import net.minecraft.util.math.MathHelper;
 			}
 			return false;
 		}
-		if (this.withdrawing && !isCorneredBy(target)) {
+		if (this.withdrawing && !isCorneredBy(target) || RaidDestruction.leftToOthers(this, target)) {
 			return false;
 		}
 		if (this.traversalGoal != null && this.traversalGoal.isCertifiedConfinedBreachFor(target)) {
@@ -1881,6 +1882,7 @@ import net.minecraft.util.math.MathHelper;
 
 		return this.getAttacker() == player
 				|| this.squaredDistanceTo(player) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED
+				|| RaidDestruction.defending(this, player)
 				|| isDirectHuntingPathBlocker(player);
 	}
 
@@ -3421,7 +3423,7 @@ import net.minecraft.util.math.MathHelper;
 			return this.squaredDistanceTo(target) <= distractedDistance;
 		}
 
-		if (this.marching) { return this.squaredDistanceTo(target) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED; }
+		if (this.marching || RaidDestruction.fighting(this)) { return this.squaredDistanceTo(target) <= HUNTING_DIRECT_THREAT_DISTANCE_SQUARED; }
 
 		if (!this.isTravelingToHuntingGoal()) {
 			return true;

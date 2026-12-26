@@ -1,5 +1,18 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-26 - RAIDS FIGHT FIRST, OPEN ONE WAY IN, WRECK TOGETHER, LEAVE; NOT INSTALLED
+
+Reported: a village raid spent five minutes breaking fences one by one. Cause, rules, measurements: `docs/RAID_TACTICS_2026-12-26.md`.
+
+- **Cause:** fences were the cheapest target in `RaidOperation.pick`, and nothing decided for the group whether to fight or to wreck.
+- **Now:** defenders first, one opening, spread-out wrecking with guards, paced fire, a real ending for raids and village attacks.
+- **Measured, same closed fence:** 21 fences and 4 other blocks before, 1 and 23 after.
+- **Unchanged:** budgets, breaking speed, protected blocks, eligibility, population, scouting. Furnaces stay protected; targeting them awaits approval.
+- **Tests:** JUnit 801/801, all 693 GameTests on the final code (six shards), 7 of them new. The village and closed-fence tests failed before the change.
+- **Not checked:** live world, several players, real villages with many pens.
+- **Known limit:** two healthy golems often beat ten Hunters.
+- **Install:** not installed. JAR SHA-256 `7270d55cd61c9a91794cb0501a01fa42b23e350fb692978756c24919da4a3b0f`, built in the cloud.
+
 ## 2026-12-26 - RAID DAMAGE, FOOD, WORLD AGE, NAMED CREWS, NOT INSTALLED
 
 Four systems on the existing population records. Rules, settings, measurements, pictures: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.

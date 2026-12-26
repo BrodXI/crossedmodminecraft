@@ -2376,11 +2376,24 @@ public final class PopulationEngine {
 			group.homeVillage = village.id();
 			group.assign(GroupObjective.OCCUPY, village.x(), village.z(), now() + DAY);
 		} else if (group.size() * 5 < startedWith * 3 || now() >= group.objectiveUntil) {
-			for (PopulationMemory memory : group.leader().memories()) {
+			leaveVillage(group, village);
+		}
+	}
+
+	/** They have done what they could and it still stands. */
+	public void leaveVillage(PopulationGroup group, PopulationVillage village) {
+		PopulationMember leader = group.leader();
+		if (leader != null) {
+			for (PopulationMemory memory : leader.memories()) {
 				if (memory.discovery().equals(village.id())) { memory.recordFailedAttack(); }
 			}
-			group.recoveringUntil = now() + 3L * DAY;
-			head(group, GroupObjective.RETREAT, village.x(), village.z(), this.random.nextDouble() * Math.PI * 2.0D, 320.0D, DAY);
+		}
+		group.recoveringUntil = now() + 3L * DAY;
+		head(group, GroupObjective.RETREAT, village.x(), village.z(), this.random.nextDouble() * Math.PI * 2.0D, 320.0D, DAY);
+		// Hemmed in or not, nobody lies down in the middle of the village while somebody is watching.
+		if (group.physical() && group.objective != GroupObjective.RETREAT) {
+			double angle = this.random.nextDouble() * Math.PI * 2.0D;
+			group.assign(GroupObjective.RETREAT, village.x() + Math.cos(angle) * 96.0D, village.z() + Math.sin(angle) * 96.0D, now() + 2400L);
 		}
 	}
 

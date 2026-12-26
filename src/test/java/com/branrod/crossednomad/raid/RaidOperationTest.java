@@ -37,6 +37,7 @@ final class RaidOperationTest {
 			}
 			this.blocks.put(MIDDLE.add(0, 1, half), Want.DOOR);
 			for (int x = -40; x <= 40; x++) { this.blocks.put(MIDDLE.add(x, 0, half + 4), Want.BARRICADE); }
+			for (int x = -9; x <= 9; x++) { this.blocks.put(MIDDLE.add(x, 0, half + 2), Want.CROPS); }
 		}
 
 		@Override
@@ -67,6 +68,7 @@ final class RaidOperationTest {
 					BlockPos target = operation.pick(raider, MIDDLE.getX(), 64.0D, MIDDLE.getZ() + 12.0D, house, now);
 					if (target == null) { continue; }
 					assertTrue(claimed.add(target), "two of them at the same block");
+					assertTrue(house.want(target) != Want.BARRICADE, "a fence is not what they came for");
 					assertTrue(operation.mayBreak(raider, target, now));
 				}
 				for (UUID raider : who) {
@@ -165,5 +167,48 @@ final class RaidOperationTest {
 		RaidOperation other = new RaidOperation(UUID.randomUUID(), MIDDLE, 6, new Temper(1.0D, 100.0D), config, 0L, new SplittableRandom(2L));
 		while (other.maySpread(MIDDLE)) { other.recordSpread(); }
 		assertTrue(!other.mayLight());
+	}
+
+	@Test
+	void aFenceIsOpenedByOneOfThemAndNeverNextToAGap() {
+		RaidOperation operation = new RaidOperation(UUID.randomUUID(), MIDDLE, 8, Temper.AVERAGE, new CrossedNomadConfig.RaidDestruction(), 0L, new SplittableRandom(2L));
+		House house = new House(5);
+		house.blocks.forEach(operation::found);
+		UUID one = new UUID(1L, 1L);
+		UUID other = new UUID(1L, 2L);
+		BlockPos fence = MIDDLE.add(0, 0, 9);
+		assertTrue(!operation.mayOpen(one, fence, 0L), "not without having said so");
+		assertTrue(operation.claimBreach(one, fence, house, 0L) && operation.breaching(0L));
+		assertTrue(!operation.claimBreach(other, MIDDLE.add(12, 0, 9), house, 0L), "one at a time");
+		assertTrue(operation.mayOpen(one, fence, 10L) && !operation.mayOpen(other, fence, 10L));
+		house.blocks.remove(fence);
+		operation.release(one);
+		operation.opened(fence, true);
+		assertTrue(!operation.claimBreach(other, MIDDLE.add(1, 0, 9), house, 20L), "there is a gap right beside it");
+		assertTrue(operation.claimBreach(other, MIDDLE.add(12, 0, 9), house, 20L));
+		operation.release(other);
+		house.blocks.put(fence, Want.BARRICADE);
+		assertTrue(operation.claimBreach(other, MIDDLE.add(1, 0, 9), house, 30L), "somebody has closed it again");
+	}
+
+	@Test
+	void whatNobodyReachesIsLeftUntilThereIsANewWayIn() {
+		RaidOperation operation = new RaidOperation(UUID.randomUUID(), MIDDLE, 8, Temper.AVERAGE, new CrossedNomadConfig.RaidDestruction(), 0L, new SplittableRandom(2L));
+		House house = new House(5);
+		house.blocks.values().removeIf(want -> want != Want.DOOR);
+		house.blocks.forEach(operation::found);
+		UUID who = new UUID(1L, 1L);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			BlockPos door = operation.pick(who, MIDDLE.getX(), 64.0D, MIDDLE.getZ() + 9.0D, house, 0L);
+			assertEquals(Want.DOOR, house.want(door));
+			operation.giveUp(who, door);
+			assertNull(operation.pick(who, MIDDLE.getX(), 64.0D, MIDDLE.getZ() + 9.0D, house, 0L));
+			operation.reconsider();
+			house.blocks.forEach(operation::found);
+		}
+		assertNull(operation.pick(who, MIDDLE.getX(), 64.0D, MIDDLE.getZ() + 9.0D, house, 0L));
+		operation.opened(MIDDLE.add(0, 0, 9), true);
+		house.blocks.forEach(operation::found);
+		assertEquals(Want.DOOR, house.want(operation.pick(who, MIDDLE.getX(), 64.0D, MIDDLE.getZ() + 9.0D, house, 0L)));
 	}
 }

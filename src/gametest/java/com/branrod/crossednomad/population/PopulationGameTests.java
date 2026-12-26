@@ -192,6 +192,43 @@ public final class PopulationGameTests implements FabricGameTest {
 		});
 	}
 
+	/** The one villager left sits where nobody gets at them. They used to hang about for two days. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_village_left", required = true, tickLimit = 1500)
+	public void aVillageWithNothingMoreToBeHadIsLeft(TestContext context) {
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 5);
+		for (int x = 0; x < 8; x++) {
+			for (int z = 0; z < 8; z++) {
+				if (x == 0 || z == 0 || x == 7 || z == 7 || x == 5 && z >= 5 || z == 5 && x >= 5) { for (int y = 2; y < 6; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.BARRIER); } }
+			}
+		}
+		context.setBlockState(new BlockPos(6, 4, 6), Blocks.BARRIER);
+		var villager = context.spawnMob(net.minecraft.entity.EntityType.VILLAGER, new BlockPos(6, 2, 6));
+		villager.setAiDisabled(true);
+		villager.setInvulnerable(true);
+		BlockPos centre = context.getAbsolutePos(new BlockPos(4, 2, 4));
+		PopulationVillage village = new PopulationVillage(UUID.randomUUID(), centre.getX(), centre.getY(), centre.getZ(), 16, 3, false, PopulationVillage.State.PEACEFUL, context.getWorld().getTime());
+		village.villagers = 1;
+		fixture.state.villages.put(village.id(), village);
+		fixture.group.assign(GroupObjective.INVADE_VILLAGE, village.x(), village.z(), Long.MAX_VALUE / 2L);
+		fixture.group.subjectDiscovery = village.id();
+		PopulationDirector.attach(fixture.director);
+		List<Crossed> bodies = embody(context, fixture);
+		bodies.forEach(body -> body.setAiDisabled(false));
+		boolean[] still = new boolean[1];
+		context.runAtTick(600L, () -> still[0] = fixture.group.objective() == GroupObjective.INVADE_VILLAGE);
+		context.runAtTick(1400L, () -> {
+			PopulationDirector.detach(fixture.director);
+			boolean leaving = bodies.stream().filter(Crossed::isAlive).allMatch(Crossed::isWithdrawing);
+			GroupObjective now = fixture.group.objective();
+			bodies.forEach(Crossed::discard);
+			villager.discard();
+			context.assertTrue(still[0], "they have a good look around first");
+			context.assertEquals(now, GroupObjective.RETREAT, "then they go");
+			context.assertTrue(leaving, "all of them");
+			context.complete();
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_base_evidence", required = true)
 	public void aBaseIsOnlyFoundByLookingAtIt(TestContext context) {
 		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 1);
