@@ -47,7 +47,8 @@ public final class PopulationSoak implements ModInitializer {
 	private ServerPlayerEntity player;
 	private EmbeddedChannel channel;
 	private int tick;
-	private long tickStarted;
+	private volatile long tickStarted;
+	private volatile boolean ticking;
 	private long busy;
 	private long worst;
 	private int maxBodies;
@@ -62,11 +63,15 @@ public final class PopulationSoak implements ModInitializer {
 	private double raidClosest = Double.MAX_VALUE;
 	private final Set<UUID> raiders = new HashSet<>();
 	private int visited;
-	private Approach approach;
+	private volatile Approach approach;
 	private int approaches = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
 	private int arrived;
 	private boolean placed;
 	private int approachTicks;
+	/** "x,z,bearing in degrees[,least number of them]": one chosen place and the side they come from, instead of the row of places. */
+	private static final String AT = System.getProperty("crossed.soak.at", "");
+	private final java.util.Map<String, Integer> slowIn = new java.util.concurrent.ConcurrentHashMap<>();
+	private final java.util.List<Long> slowTicks = new java.util.ArrayList<>();
 	private final java.util.SplittableRandom places = new java.util.SplittableRandom(11L);
 
 	/** One band on its way to one place, set down 190 blocks from it. */
@@ -75,6 +80,9 @@ public final class PopulationSoak implements ModInitializer {
 		UUID group;
 		int since;
 		int entered;
+		int vanished;
+		int mapped;
+		final java.util.Map<UUID, net.minecraft.util.math.Vec3d> bodies = new java.util.HashMap<>();
 		double closest = Double.MAX_VALUE;
 		String last = "";
 	}
@@ -83,7 +91,10 @@ public final class PopulationSoak implements ModInitializer {
 	public void onInitialize() {
 		if (SCENARIO == null) { return; }
 		ServerLifecycleEvents.SERVER_STARTED.register(this::begin);
-		ServerTickEvents.START_SERVER_TICK.register(server -> this.tickStarted = System.nanoTime());
+		ServerTickEvents.START_SERVER_TICK.register(server -> {
+			this.tickStarted = System.nanoTime();
+			this.ticking = true;
+		});
 		ServerTickEvents.END_SERVER_TICK.register(this::tick);
 		net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			if (entity instanceof Crossed crossed && this.player != null) {
@@ -114,7 +125,40 @@ public final class PopulationSoak implements ModInitializer {
 		// A new world has hardly a band able to raid.
 		if (SCENARIO.contains("approach")) { ConfigManager.get().progression.worldAgeOffsetDays = 90.0D; }
 		server.getTickManager().startSprint(TICKS + 200);
+		if (SCENARIO.contains("approach")) { watchSlowTicks(server.getThread()); }
 		CrossedNomad.LOGGER.info("[Soak] {} begins with population {}", SCENARIO, this.startPopulation);
+	}
+
+	/** The surface round somebody who is falling, ~ for water. */
+	private static void map(ServerWorld world, BlockPos middle) {
+		for (int dz = -8; dz <= 8; dz++) {
+			StringBuilder row = new StringBuilder();
+			for (int dx = -12; dx <= 12; dx++) {
+				BlockPos top = world.getTopPosition(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, middle.add(dx, 0, dz)).down();
+				row.append(String.format(Locale.ROOT, "%4d%s", top.getY(), world.getFluidState(top).isEmpty() ? " " : "~"));
+			}
+			CrossedNomad.LOGGER.info("[Soak] MAP {} {}", middle.getZ() + dz, row);
+		}
+	}
+
+	/** Looks at what the server is doing whenever a tick takes longer than it should. */
+	private void watchSlowTicks(Thread server) {
+		Thread watcher = new Thread(() -> {
+			while (server.isAlive()) {
+				try { Thread.sleep(3L); } catch (InterruptedException exception) { return; }
+				if (!this.ticking || this.approach == null || this.approach.entered == 0 || System.nanoTime() - this.tickStarted < 30_000_000L) { continue; }
+				StringBuilder where = new StringBuilder();
+				int named = 0;
+				for (StackTraceElement frame : server.getStackTrace()) {
+					if (!frame.getClassName().startsWith("com.branrod") || named >= 5) { continue; }
+					where.append(frame.getFileName().replace(".java", "")).append('.').append(frame.getMethodName()).append(':').append(frame.getLineNumber()).append(" < ");
+					named++;
+				}
+				this.slowIn.merge(named == 0 ? "not ours" : where.toString(), 1, Integer::sum);
+			}
+		}, "soak-watcher");
+		watcher.setDaemon(true);
+		watcher.start();
 	}
 
 	private void buildCamp(ServerWorld world) {
@@ -150,6 +194,8 @@ public final class PopulationSoak implements ModInitializer {
 		ServerWorld world = server.getOverworld();
 		PopulationDirector director = PopulationDirector.get();
 		this.tick++;
+		this.ticking = false;
+		if (this.approach != null && this.approach.entered > 0) { this.slowTicks.add(took); }
 		if (this.tick > 400) {
 			this.busy += took;
 			this.worst = Math.max(this.worst, took);
@@ -287,6 +333,18 @@ public final class PopulationSoak implements ModInitializer {
 			Crossed lead = director.body(group.leaderId());
 			// The way starts where they come in. How long the land takes to load is not their doing.
 			if (now.entered == 0 && lead != null) { now.entered = took; }
+			for (PopulationMember member : group.members()) {
+				Crossed body = director.body(member.id());
+				net.minecraft.util.math.Vec3d before = body == null ? now.bodies.remove(member.id()) : now.bodies.put(member.id(), body.getPos());
+				if (body == null && before != null) {
+					now.vanished++;
+					CrossedNomad.LOGGER.info("[Soak] band {} at {}: {} out of the world at {}", this.approaches, took, member.tier(), BlockPos.ofFloored(before).toShortString());
+				}
+				if (body != null && before != null && before.y - body.getY() > 0.6D) {
+					if (now.mapped++ % 40 == 0) { map(world, body.getBlockPos()); }
+					CrossedNomad.LOGGER.info("[Soak] band {} at {}: {} falls at {} water {}", this.approaches, took, member.tier(), body.getBlockPos().toShortString(), body.isTouchingWater());
+				}
+			}
 			if (took % 100 == 0) {
 				now.last += String.format(Locale.ROOT, " %d:%d%s", took, (int) distance, lead == null ? "r" : lead.isTouchingWater() ? "w" : "");
 				if (lead != null && took >= 600 && took % 200 == 0) {
@@ -298,6 +356,12 @@ public final class PopulationSoak implements ModInitializer {
 					}
 					CrossedNomad.LOGGER.info("[Soak] band {} at {}: {}/{} blocks from the leader/cohesion{} | {}", this.approaches, took, with.size(), group.size(), band,
 							com.branrod.crossednomad.cohesion.CrewCohesionManager.getNearestDebugLines(this.player, 200).stream().filter(line -> line.startsWith("Last change")).findFirst().orElse(""));
+				}
+				if (!AT.isEmpty() && lead != null) {
+					var path = lead.getNavigation().getCurrentPath();
+					CrossedNomad.LOGGER.info("[Soak] lead at {}: {} ground {} wet {} to {} path {} {} velocity {} | {}", took, lead.getPos(), lead.isOnGround(), lead.isTouchingWater(),
+							lead.getRoamDestination(), path == null ? "none" : path.getCurrentNodeIndex() + "/" + path.getLength() + " to " + path.getEnd().getBlockPos().toShortString(),
+							path != null && !path.isFinished() ? path.getCurrentNodePos().toShortString() : "", lead.getVelocity(), lead.getTerrainDebugSummary());
 				}
 				if (lead != null && took >= 800 && took % 400 == 0) {
 					CrossedNomad.LOGGER.info("[Soak] slow approach {}: {} on {} to {} target {} idle {} | {}", this.approaches, lead.getBlockPos().toShortString(),
@@ -314,6 +378,16 @@ public final class PopulationSoak implements ModInitializer {
 		}
 		CrossedNomad.LOGGER.info("[Soak] APPROACH {} to {} {} after {} closest {} |{}", this.approaches, this.player.getBlockPos().toShortString(),
 				there ? "arrived" : over ? "GAVE UP" : "TOO SLOW", took - now.entered, (int) now.closest, now.last);
+		java.util.List<Long> times = this.slowTicks.stream().sorted().toList();
+		if (!times.isEmpty()) {
+			CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] WAY %d left the world %d members now %d ticks mean %.1f p99 %.1f worst %.1f ms over50 %d", this.approaches, now.vanished,
+					group == null ? 0 : group.size(), times.stream().mapToLong(Long::longValue).average().orElse(0.0D) / 1.0e6D, times.get(times.size() * 99 / 100) / 1.0e6D,
+					times.get(times.size() - 1) / 1.0e6D, times.stream().filter(time -> time > 50_000_000L).count()));
+		}
+		this.slowIn.entrySet().stream().sorted((one, other) -> other.getValue() - one.getValue()).limit(12)
+				.forEach(entry -> CrossedNomad.LOGGER.info("[Soak] SLOW {} {}", entry.getValue(), entry.getKey()));
+		this.slowIn.clear();
+		this.slowTicks.clear();
 		if (!over) { director.engine().finishRaid(now.raid, PopulationRaid.Outcome.ABORTED); }
 		if (Integer.getInteger("crossed.soak.from", -1) >= 0) { this.tick = Math.max(this.tick, TICKS - 1); }
 		this.approach = null;
@@ -324,6 +398,10 @@ public final class PopulationSoak implements ModInitializer {
 		double out = 250.0D * Math.sqrt(this.approaches);
 		double x = this.home.getX() + Math.cos(angle) * out;
 		double z = this.home.getZ() + Math.sin(angle) * out;
+		if (!AT.isEmpty()) {
+			x = Double.parseDouble(AT.split(",")[0]);
+			z = Double.parseDouble(AT.split(",")[1]);
+		}
 		this.approaches++;
 		if (new OverworldTerrain(world).suitability((int) x, (int) z) <= 0.0D) { return false; }
 		put(world, x, z);
@@ -336,10 +414,13 @@ public final class PopulationSoak implements ModInitializer {
 		double x = this.player.getX();
 		double z = this.player.getZ();
 		PopulationGroup band = director.state().groups().stream().filter(group -> group.intelligent() && !group.physical() && group.raidId() == null
-				&& !group.foraging() && group.size() >= 5 && group.size() <= 16).min(java.util.Comparator.comparing(PopulationGroup::id)).orElse(null);
-		if (band == null) { return null; }
-		for (int attempt = 0; attempt < 12; attempt++) {
-			double from = this.places.nextDouble() * Math.PI * 2.0D;
+				&& !group.foraging() && group.size() >= (AT.split(",").length > 3 ? Integer.parseInt(AT.split(",")[3]) : 5) && group.size() <= 16).min(java.util.Comparator.comparing(PopulationGroup::id)).orElse(null);
+		if (band == null) {
+			CrossedNomad.LOGGER.info("[Soak] no band for this");
+			return null;
+		}
+		for (int attempt = 0; attempt < (AT.isEmpty() ? 12 : 60); attempt++) {
+			double from = AT.isEmpty() ? this.places.nextDouble() * Math.PI * 2.0D : Math.toRadians(Double.parseDouble(AT.split(",")[2]) + attempt * 3);
 			int startX = (int) (x + Math.cos(from) * 190.0D);
 			int startZ = (int) (z + Math.sin(from) * 190.0D);
 			if (land.suitability(startX, startZ) <= 0.0D) { continue; }
