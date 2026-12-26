@@ -26,6 +26,7 @@ import com.branrod.crossednomad.raid.RaidDestruction;
 import com.branrod.crossednomad.raid.RaidOperation;
 import com.branrod.crossednomad.raid.CrossedRaidTarget;
 import com.branrod.crossednomad.registry.ModEntities;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -67,6 +68,7 @@ public final class PopulationDirector {
 	private static final double RAID_RANGE = 160.0D;
 	/** A live raid asks for one path to its target, which only works over a distance the ground can be searched for. */
 	private static final double RAID_HANDOVER_RANGE = 64.0D;
+	private static final double RAID_CLOSE_RANGE = 32.0D;
 	private static final double STRAGGLER_RANGE = 72.0D;
 	private static final long HOMECOMING_TICKS = 2400L;
 	private static final int OPEN_WAY_PROBES = 10;
@@ -129,6 +131,7 @@ public final class PopulationDirector {
 		int blocked;
 		OverlandRoute route;
 		long routedAt = Long.MIN_VALUE / 2;
+		int refused;
 		/** Where they got stuck before. The next way leads somewhere else. */
 		final List<BlockPos> trouble = new ArrayList<>();
 	}
@@ -838,7 +841,7 @@ public final class PopulationDirector {
 		boolean live = CrossedRaidManager.isRaidActive(raid.id());
 		if (!live && (group.distanceSquared(raid.x(), raid.z()) > RAID_HANDOVER_RANGE * RAID_HANDOVER_RANGE
 				|| this.terrain.nearestSurvivorSquared(raid.x(), raid.z()) > RAID_RANGE * RAID_RANGE
-				|| !this.terrain.ticking(raid.x(), raid.z()))) {
+				|| !this.terrain.ticking(raid.x(), raid.z()) || !closeEnough(group, raid, here, lead))) {
 			return false;
 		}
 		if (!live) {
@@ -850,6 +853,15 @@ public final class PopulationDirector {
 			if (!raid.id().equals(body.getActiveRaidId())) { CrossedRaidManager.join(this.world, raid.id(), body, lead); }
 		}
 		return true;
+	}
+
+	/** A raid heads straight for its target. Until that is a way they can walk, they are better off on the one they know. */
+	private boolean closeEnough(PopulationGroup group, PopulationRaid raid, List<Crossed> here, Crossed lead) {
+		if (group.distanceSquared(raid.x(), raid.z()) <= RAID_CLOSE_RANGE * RAID_CLOSE_RANGE) { return true; }
+		Travel travel = this.travels.get(group.id());
+		return travel != null && travel.blocked >= 3
+				|| here.stream().anyMatch(body -> body.getTarget() instanceof ServerPlayerEntity)
+				|| this.camps.reachable(lead, new BlockPos(raid.x(), raid.y(), raid.z()));
 	}
 
 	/** Violent leaders and old scores make for more broken doors. Some crews are known for fire. */
@@ -1060,22 +1072,47 @@ public final class PopulationDirector {
 		if (changedMind) { travel.trouble.clear(); }
 		if (stuck && travel.route != null) {
 			// What holds them up is right in front of them, not where they were heading.
-			OverlandRoute.Step held = travel.route.next(lead.getX(), lead.getZ(), 4);
-			if (travel.trouble.size() >= 8) { travel.trouble.remove(0); }
-			travel.trouble.add(new BlockPos(held.x(), held.y(), held.z()));
+			avoid(travel, travel.route.next(lead.getX(), lead.getZ(), 4));
 		}
 		if (changedMind || stuck || travel.route != null && (travel.route.finished() || travel.route.lost(lead.getX(), lead.getZ()))) {
 			travel.route = null;
 			travel.routedAt = Long.MIN_VALUE / 2;
 		}
-		if (travel.route == null && this.searching != travel && this.searching == null && this.ticks - travel.routedAt >= ROUTE_RETRY_TICKS) {
+		if (travel.route != null) {
+			BlockPos spot = onRoute(travel.route, lead);
+			// From the surface a bank or a ledge can look better than it is. Whoever stands in front of it knows, and says so three times at most.
+			if (spot == null || !lead.isOnGround() && !lead.isTouchingWater()) { return spot; }
+			if (travel.refused >= 3) {
+				travel.refused = 0;
+				return spot;
+			}
+			var path = CrossedNaturalPathProbe.findFreshPathTo(lead, spot, 0);
+			if (path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(lead, path, lead.getMaximumPlannedDrop())) {
+				travel.refused = 0;
+				return spot;
+			}
+			travel.refused++;
+			BlockPos end = path == null || path.getEnd() == null || path.reachesTarget() ? lead.getBlockPos() : path.getEnd().getBlockPos();
+			avoid(travel, travel.route.past(end.getX() + 0.5D, end.getZ() + 0.5D));
+			travel.route = null;
+			travel.routedAt = Long.MIN_VALUE / 2;
+		}
+		if (this.searching == null && this.ticks - travel.routedAt >= ROUTE_RETRY_TICKS) {
 			this.searching = travel;
 			this.search = new OverlandRoute.Search(new LoadedSurface(this.world, this.camps, List.copyOf(travel.trouble)), lead.getBlockX(), lead.getBlockZ(),
 					(int) Math.floor(goalX), (int) Math.floor(goalZ));
 		}
-		if (travel.route == null) { return null; }
+		return null;
+	}
+
+	private static void avoid(Travel travel, OverlandRoute.Step step) {
+		if (travel.trouble.size() >= 8) { travel.trouble.remove(0); }
+		travel.trouble.add(new BlockPos(step.x(), step.y(), step.z()));
+	}
+
+	private BlockPos onRoute(OverlandRoute route, Crossed lead) {
 		for (int ahead = ROUTE_STRIDE; ahead <= ROUTE_STRIDE * 3; ahead += 3) {
-			OverlandRoute.Step step = travel.route.next(lead.getX(), lead.getZ(), ahead);
+			OverlandRoute.Step step = route.next(lead.getX(), lead.getZ(), ahead);
 			BlockPos spot = ground(step.x(), step.y(), step.z());
 			// Too wide to see across: they head for the open water first.
 			if (spot == null) {

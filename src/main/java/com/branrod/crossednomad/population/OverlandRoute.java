@@ -184,6 +184,15 @@ final class OverlandRoute {
 		return this.steps.get(Math.min(this.steps.size() - 1, best + ahead));
 	}
 
+	/** The place on it just past where they could get to. */
+	Step past(double x, double z) {
+		int best = this.reached;
+		for (int i = this.reached; i < Math.min(this.steps.size(), this.reached + 48); i++) {
+			if (this.steps.get(i).distanceSquared(x, z) <= this.steps.get(best).distanceSquared(x, z)) { best = i; }
+		}
+		return this.steps.get(Math.min(this.steps.size() - 1, best + 2));
+	}
+
 	/** Too far off it for it to be of any use. */
 	boolean lost(double x, double z) { return next(x, z, 0).distanceSquared(x, z) > 14.0D * 14.0D; }
 

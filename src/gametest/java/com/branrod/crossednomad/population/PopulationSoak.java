@@ -306,7 +306,7 @@ public final class PopulationSoak implements ModInitializer {
 				}
 			}
 		}
-		boolean there = now.closest <= 32.0D;
+		boolean there = now.closest <= 20.0D;
 		if (!there && !over && took < (now.entered == 0 ? 6000 : now.entered + 4000)) { return; }
 		if (there) {
 			this.arrived++;
