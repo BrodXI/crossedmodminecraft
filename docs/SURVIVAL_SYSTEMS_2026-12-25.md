@@ -119,11 +119,19 @@ RTX 3070, natural ground, one player, commit `65de636`: request and result `surv
 - An ordinary raid with fire: 6 of 12 blocks burned, everything out after 16 seconds.
 - Restart in the middle of a raid: damage went on from 3 of 32, the same seven raiders, nobody twice.
 - 30 frames a second throughout (capped at 30), ticks 3 to 6 ms on average.
-- Not reached: a raid with arson at 100% (one was still 996 blocks away after 250 s, one gave up 87 blocks short) and an attack on a village. The young world was watched for a tenth of a day only: 94.9% tier 1, no crew.
+- `survival-2`, commit `4da9e99`, flat world: 16 raiders attacked a village, 8 of 56 blocks, all within 22 blocks, houses intact, no digging.
+- Four raids with arson at 100% never arrived, two of them on flat ground. Cause and repair below.
+- The young world was watched for a tenth of a day only: 94.9% tier 1, no crew.
+
+## Raids that never arrived
+
+A band on its way to a raid went after every sheep and villager it saw; only once the raid had begun, within 64 blocks, did it ignore them. On land full of animals it milled about 70 to 130 blocks out until the raid was called off. Raids did this before these systems too. Now the rule holds from the start (`Crossed.setMarching`); whoever attacks them is still fought.
+
+Same flat world (seed 642031), three places: the way from 150 to 65 blocks took 3, 56 and 37 s before (animals in the way in two of them) and 9, 7 and 9 s after. Test: `onTheWayToARaidNobodyStopsForASheep`.
 
 ## Limits
 
-- A raid in hilly land stopped about 100 blocks away at water and a ravine, and one of Dot's gave up 87 blocks short. Raids could already fail this way before.
+- A raid in hilly land stopped about 100 blocks away at water and a ravine. That one was not repeated after the repair above.
 - Not seen live: a crew hunting a player over days, succession, elimination, starvation, a village being wrecked. These rest on JUnit, GameTests and simulation.
 - Not checked: several players, a real graphics card, Sodium, shaders, hand play, the user's own worlds.
 - Most crews do not raid within 100 days; few worlds see one lose and find a trail again.

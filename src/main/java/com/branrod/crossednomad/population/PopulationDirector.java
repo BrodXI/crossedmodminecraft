@@ -643,7 +643,9 @@ public final class PopulationDirector {
 			here.add(body);
 		}
 		if (here.isEmpty()) { return; }
-		if (group.raidId() != null && raidAtHand(group, here, lead)) {
+		boolean raiding = group.raidId() != null && raidAtHand(group, here, lead);
+		for (Crossed body : here) { body.setMarching(group.raidId() != null && !raiding); }
+		if (raiding) {
 			for (Crossed body : here) {
 				this.camps.release(body);
 				body.setRoamDestination(null, 1.0D);

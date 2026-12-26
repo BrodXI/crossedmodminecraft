@@ -11,12 +11,13 @@ Four systems on the existing population records. Rules, settings, measurements, 
 - **Review:** an independent review found 12 faults, all fixed. The largest: a resumed raid could break without limit.
 - **Switches off** equals the version before, number for number (simulation, six habits, 3 seeds, 60 days).
 - **Tests:** JUnit 799/799 and the four raid GameTests on the final code. All GameTests green on GitHub for `a45010d` (run 51864710498).
-- **Dot, RTX 3070 (`survival-1`, BLOCKED, no failure):** house raid, fire and restart in the middle of a raid worked. Village attack and 100% arson were not reached. Found: spreading fire was counted as lit; now counted apart, same total limit.
+- **Dot, RTX 3070 (`survival-1`, BLOCKED, no failure):** house raid, fire and restart in the middle of a raid worked. A village attack passed in `survival-2`; 100% arson was not reached. Found: spreading fire was counted as lit; now counted apart, same total limit.
 - **Changed test setup:** in `CampLifeGameTests` the scripted party now really collects before walking home. What it checks is unchanged.
 - **Real Minecraft (Xvfb, software rendering, dedicated server):** a raid with fire, a party leaving and one returning, a founded crew before and after a restart, one world from day 0 to 106.
 - **Not checked:** several players, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
-- **Known limit:** a raid in hilly land can stop at water or a ravine, as before.
-- **Install:** not installed. JAR SHA-256 `a7b89d053e3889a48492b36768f676758ae1f905acfb2743c5999c10c2c9998f`, built in the cloud.
+- **Raids that never arrived, fixed:** bands on their way chased every animal until the raid was called off (found by Dot in `survival-2`). Older than these systems. Five of five raids arrived afterwards in a real server.
+- **Known limit:** a raid in hilly land can still stop at water or a ravine.
+- **Install:** not installed. JAR SHA-256 `cbc9398da2ff77922c470adb29bff4b614b2cea7f38ec1b1b593e731cbc71b70`, built in the cloud.
 
 ## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
 

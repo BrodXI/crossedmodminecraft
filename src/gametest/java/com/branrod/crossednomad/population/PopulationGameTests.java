@@ -155,6 +155,43 @@ public final class PopulationGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	/** A band on its way to a raid used to stop for every flock, often until the raid was called off. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_raid_flock", required = true, tickLimit = 300)
+	public void onTheWayToARaidNobodyStopsForASheep(TestContext context) { flock(context, true); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_idle_flock", required = true, tickLimit = 300)
+	public void withNowhereToBeTheyDoGoForTheSheep(TestContext context) { flock(context, false); }
+
+	private static void flock(TestContext context, boolean raid) {
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 6);
+		for (int x = 0; x < 8; x++) {
+			for (int z = 0; z < 8; z++) {
+				if (x == 0 || z == 0 || x == 7 || z == 7) { for (int y = 2; y < 5; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.BARRIER); } }
+			}
+		}
+		if (raid) {
+			BlockPos far = context.getAbsolutePos(new BlockPos(300, 2, 4));
+			context.assertTrue(fixture.director.engine().orderRaid(fixture.group, UUID.randomUUID(), far.getX(), far.getY(), far.getZ()) != null, "the raid must start");
+		}
+		PopulationDirector.attach(fixture.director);
+		List<Crossed> bodies = embody(context, fixture);
+		var sheep = context.spawnMob(net.minecraft.entity.EntityType.SHEEP, new BlockPos(5, 2, 5));
+		sheep.setAiDisabled(true);
+		boolean[] tempted = new boolean[1];
+		// The band has to know where it is going before anybody looks around.
+		context.runAtTick(25L, () -> bodies.forEach(body -> body.setAiDisabled(false)));
+		for (long tick = 26L; tick < 200L; tick++) {
+			context.runAtTick(tick, () -> tempted[0] |= bodies.stream().anyMatch(body -> body.getTarget() == sheep));
+		}
+		context.runAtTick(201L, () -> {
+			PopulationDirector.detach(fixture.director);
+			bodies.forEach(Crossed::discard);
+			sheep.discard();
+			context.assertEquals(tempted[0], !raid, "somebody went for the sheep");
+			context.complete();
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_base_evidence", required = true)
 	public void aBaseIsOnlyFoundByLookingAtIt(TestContext context) {
 		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 1);
