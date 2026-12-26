@@ -129,6 +129,17 @@ public final class PopulationSoak implements ModInitializer {
 		CrossedNomad.LOGGER.info("[Soak] {} begins with population {}", SCENARIO, this.startPopulation);
 	}
 
+	/** Whether the player could have seen that: how far off, how far from where they look, and with nothing in between. */
+	private void sight(String what, ServerWorld world, net.minecraft.util.math.Vec3d feet) {
+		net.minecraft.util.math.Vec3d head = feet.add(0.0D, 1.8D, 0.0D);
+		net.minecraft.util.math.Vec3d eyes = this.player.getEyePos();
+		double angle = Math.toDegrees(Math.acos(Math.max(-1.0D, Math.min(1.0D, this.player.getRotationVec(1.0F).dotProduct(head.subtract(eyes).normalize())))));
+		boolean clear = HiddenGround.clear(world, this.player, eyes, head);
+		double distance = head.distanceTo(eyes);
+		CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] SIGHT %s %.0f blocks off, %.0f degrees from the view, %s%s", what, distance, angle,
+				clear ? "clear" : "covered", clear && distance < 128.0D && angle < 60.0D ? " IN VIEW" : ""));
+	}
+
 	/** The surface round somebody who is falling, ~ for water. */
 	private static void map(ServerWorld world, BlockPos middle) {
 		for (int dz = -8; dz <= 8; dz++) {
@@ -333,11 +344,18 @@ public final class PopulationSoak implements ModInitializer {
 			Crossed lead = director.body(group.leaderId());
 			// The way starts where they come in. How long the land takes to load is not their doing.
 			if (now.entered == 0 && lead != null) { now.entered = took; }
+			if (!AT.isEmpty()) {
+				// They look the way the band comes from, all the time.
+				this.player.setYaw(Float.parseFloat(AT.split(",")[2]) - 90.0F);
+				this.player.setHeadYaw(this.player.getYaw());
+			}
 			for (PopulationMember member : group.members()) {
 				Crossed body = director.body(member.id());
+				if (body != null && !now.bodies.containsKey(member.id())) { sight("comes in", world, body.getPos()); }
 				net.minecraft.util.math.Vec3d before = body == null ? now.bodies.remove(member.id()) : now.bodies.put(member.id(), body.getPos());
 				if (body == null && before != null) {
 					now.vanished++;
+					sight("goes out", world, before);
 					CrossedNomad.LOGGER.info("[Soak] band {} at {}: {} out of the world at {}", this.approaches, took, member.tier(), BlockPos.ofFloored(before).toShortString());
 				}
 				if (body != null && before != null && before.y - body.getY() > 0.6D) {

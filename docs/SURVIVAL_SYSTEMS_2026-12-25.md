@@ -146,7 +146,7 @@ Hunters and Named also use their proper swimming while travelling, not only in c
 
 **Slow ticks.** Single ticks of about 100 ms come up while a band travels. In samples of ticks over 30 ms the time went to the older terrain planner (46%), Minecraft itself (31%) and ordinary path searches (15%); the route search was under 1%.
 
-`-Psoak.at=x,z,bearing[,least number]` with `-Psoak.from=0` runs one chosen place and logs falls, vanished bodies and what slow ticks were spent on.
+`-Psoak.at=x,z,bearing[,least number]` with `-Psoak.from=0` runs one chosen place and logs falls, vanished bodies and what slow ticks were spent on. The player looks the way the band comes from, and every body that comes in or goes out is logged with its distance, its angle to that view and whether anything is in between.
 
 Raids on natural land, same places for both versions, set down 190 blocks out, arrived = within 20 blocks inside 4000 ticks:
 
