@@ -349,11 +349,12 @@ final class CampPoser {
 				set(v, Value.TILT, 0.2F * check);
 			}
 			case DIG -> {
-				// Both hands on the handle, down into it and up over the shoulder.
+				// Both hands on the handle, down into it and up with a load.
 				float heave = smooth(0.5F + 0.5F * wave(t, 32.0F, a));
-				main(v, MathHelper.lerp(heave, -0.75F, -1.6F), 0.35F, 0.0F, -0.35F, 1.0F);
-				off(v, MathHelper.lerp(heave, -0.95F, -1.75F), 0.45F, 0.0F, -0.5F, 1.0F);
-				add(v, Value.LEAN, MathHelper.lerp(heave, 0.62F, 0.12F));
+				// The blade points away from the forearm, so the hand that leads it stays low and behind.
+				main(v, MathHelper.lerp(heave, 0.15F, -0.6F), 0.2F, 0.0F, -0.05F, 1.0F);
+				off(v, MathHelper.lerp(heave, -0.55F, -1.15F), 0.5F, 0.0F, -0.3F, 1.0F);
+				add(v, Value.LEAN, MathHelper.lerp(heave, 0.55F, 0.15F));
 				add(v, Value.TWIST, 0.4F * heave);
 				set(v, Value.NOD, MathHelper.lerp(heave, 0.3F, 0.1F));
 				set(v, Value.RIGHT_LEG, -0.3F);

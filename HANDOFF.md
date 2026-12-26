@@ -1,5 +1,21 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-26 - HALF-BUILT CAMPS, NOT INSTALLED
+
+Branch `claude/half-built-camps`, on top of `1cd9540` (pull request 4). Camps are put up bit by bit by the people who live in them. Rules, settings, numbers, picture: `docs/CAMP_LIFE.md`, "Building it".
+
+- **Old saves:** camps from before stay complete. `camps.constructionEnabled=false` brings back the old way.
+- **Finished at first sight:** 72% of 255 camps in the simulation (three habits, 24 worlds, 100 days each); 55 to 60% for somebody settled, 84% for a traveller. A model, not real play.
+- **Tests:** `CampConstructionTest` (9) and `CampConstructionGameTests` (4), all new. They came after the code; to show that they catch something, five faults were put in on purpose (material for free, appearing in view, building over a chest, both limits on digging) and each turned a test red.
+- **Full GameTests on GitHub:** green on `7666835` (run 51934700927). The run before, on `93b105a`, had `theyPutItUpWithTheirOwnHands` red.
+- **What that test found:** builders stood on half-built walls or inside the shelter and were walled in; one place that could not be reached held up everything. They now work from outside and remember such places. Part of the red was the test itself: its chunks were only held for 6000 ticks. `Site.hold()` renews that; what the older camp tests check is unchanged.
+- **Natural land:** 14 hillside camps on two seeds, 153 to 347 blocks dug, nothing changed outside. One band built on natural ground up to the stores; the run ended there.
+- **Client (Xvfb, software rendering, flat world):** one camp from bare ground to most of the fence; digging, hammering, fetching from close up. Found there: they dug with their sword, blade up.
+- **Also changed:** held items of all but the Brute were drawn twice (once by vanilla, once by us); now once.
+- **Not checked:** real graphics card, several players, hand play, the user's worlds, a camp finished by hand up to the tower, a raid on a half-built camp in a real client.
+- **Known limits:** nobody climbs, tall parts are put up from the ground; a band chasing animals leaves its building until it is back; by night it is slow.
+- **Overlap:** pull request 6 changes the same population files. Merging will need care in `PopulationEngine`, `PopulationDirector` and `CampLife`.
+
 ## 2026-12-26 - RAID DAMAGE, FOOD, WORLD AGE, NAMED CREWS, NOT INSTALLED
 
 Four systems on the existing population records. Rules, settings, measurements, pictures: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.

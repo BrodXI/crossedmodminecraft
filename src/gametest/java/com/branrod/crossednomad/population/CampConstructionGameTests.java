@@ -205,6 +205,12 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	public void aHiddenCampIsCutIntoTheHill(TestContext context) {
 		Site site = new Site(context, 0);
 		BlockPos middle = site.middle;
+		// A bank six blocks high is more earth than anybody moves.
+		for (BlockPos pos : BlockPos.iterate(middle.add(-20, 0, -20), middle.add(20, 5, -1))) { site.world.setBlockState(pos, Blocks.DIRT.getDefaultState(), 18); }
+		boolean tooMuch = CampSite.findHillside(site.world, middle.getX(), middle.getZ(), 0) != null;
+		for (BlockPos pos : BlockPos.iterate(middle.add(-20, 0, -20), middle.add(20, 5, -1))) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); }
+		if (tooMuch) { site.clear(); }
+		context.assertTrue(!tooMuch, "nobody moves a whole hill");
 		// Level in front, and a bank to the north with more hill behind it.
 		for (BlockPos pos : BlockPos.iterate(middle.add(-20, 0, -20), middle.add(20, 8, 20))) {
 			int north = middle.getZ() - pos.getZ();
