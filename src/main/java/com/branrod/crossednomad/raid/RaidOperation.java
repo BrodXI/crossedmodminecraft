@@ -61,6 +61,7 @@ public final class RaidOperation {
 	int breached;
 	int maxFires;
 	int lit;
+	int spread;
 	int maxBurned;
 	int burned;
 	boolean closed;
@@ -103,6 +104,7 @@ public final class RaidOperation {
 		this.lit = counts[6];
 		this.maxBurned = counts[7];
 		this.burned = counts[8];
+		this.spread = counts.length > 9 ? counts[9] : 0;
 		this.closed = nbt.getBoolean("Closed");
 		this.closedAt = nbt.getLong("ClosedAt");
 	}
@@ -116,6 +118,7 @@ public final class RaidOperation {
 	public int breached() { return this.breached; }
 	public int maxFires() { return this.maxFires; }
 	public int lit() { return this.lit; }
+	public int spread() { return this.spread; }
 	public int maxBurned() { return this.maxBurned; }
 	public int burned() { return this.burned; }
 	public boolean closed() { return this.closed; }
@@ -219,11 +222,13 @@ public final class RaidOperation {
 
 	// ---------------------------------------------------------------- fire
 
-	public boolean mayLight() { return !this.closed && this.lit < this.maxFires && this.burned < this.maxBurned; }
+	public boolean mayLight() { return !this.closed && this.lit < this.maxFires && fires() && this.burned < this.maxBurned; }
 	public boolean mayBurn(BlockPos pos) { return this.burned < this.maxBurned && inside(pos); }
-	/** Spreading counts as lighting, so a fire that moves on uses up what is left for others. */
-	public boolean maySpread(BlockPos pos) { return this.lit < this.maxFires * 2 && this.burned < this.maxBurned && inside(pos); }
+	/** Lit and spread together stay below twice what may be lit, so a fire that moves on uses up what is left for others. */
+	private boolean fires() { return this.lit + this.spread < this.maxFires * 2; }
+	public boolean maySpread(BlockPos pos) { return fires() && this.burned < this.maxBurned && inside(pos); }
 	void recordFire() { this.lit++; }
+	void recordSpread() { this.spread++; }
 
 	void recordBurned(BlockPos pos) {
 		this.burned++;
@@ -249,13 +254,13 @@ public final class RaidOperation {
 		nbt.putInt("Radius", this.radius);
 		nbt.putLong("Opened", this.openedAt);
 		nbt.putDouble("Share", this.wreckerShare);
-		nbt.putIntArray("Counts", new int[] {this.raiders, this.maxBlocks, this.broken, this.walls, this.breached, this.maxFires, this.lit, this.maxBurned, this.burned});
+		nbt.putIntArray("Counts", new int[] {this.raiders, this.maxBlocks, this.broken, this.walls, this.breached, this.maxFires, this.lit, this.maxBurned, this.burned, this.spread});
 		nbt.putBoolean("Closed", this.closed);
 		nbt.putLong("ClosedAt", this.closedAt);
 		return nbt;
 	}
 
 	static RaidOperation fromNbt(NbtCompound nbt) {
-		return nbt.containsUuid("Id") && nbt.getIntArray("Counts").length == 9 ? new RaidOperation(nbt) : null;
+		return nbt.containsUuid("Id") && nbt.getIntArray("Counts").length >= 9 ? new RaidOperation(nbt) : null;
 	}
 }

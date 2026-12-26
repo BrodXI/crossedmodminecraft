@@ -10,12 +10,13 @@ Four systems on the existing population records. Rules, settings, measurements, 
 - **Named crews are founded, not placed:** 1.6 per 100 simulated days, never more than 4.
 - **Review:** an independent review found 12 faults, all fixed. The largest: a resumed raid could break without limit.
 - **Switches off** equals the version before, number for number (simulation, six habits, 3 seeds, 60 days).
-- **Tests:** JUnit 798/798, GameTests green on GitHub (run 51864710498, code of `a45010d`; only docs after it).
+- **Tests:** JUnit 799/799 and the four raid GameTests on the final code. All GameTests green on GitHub for `a45010d` (run 51864710498).
+- **Dot, RTX 3070 (`survival-1`, BLOCKED, no failure):** house raid, fire and restart in the middle of a raid worked. Village attack and 100% arson were not reached. Found: spreading fire was counted as lit; now counted apart, same total limit.
 - **Changed test setup:** in `CampLifeGameTests` the scripted party now really collects before walking home. What it checks is unchanged.
 - **Real Minecraft (Xvfb, software rendering, dedicated server):** a raid with fire, a party leaving and one returning, a founded crew before and after a restart, one world from day 0 to 106.
-- **Not checked:** several players, real graphics card, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
+- **Not checked:** several players, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
 - **Known limit:** a raid in hilly land can stop at water or a ravine, as before.
-- **Install:** not installed. JAR SHA-256 `8a666b3186fad3fbbd2c2f69716cf27d1f112800653d51a11dc20e40c6ff61a7`, built in the cloud.
+- **Install:** not installed. JAR SHA-256 `a7b89d053e3889a48492b36768f676758ae1f905acfb2743c5999c10c2c9998f`, built in the cloud.
 
 ## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
 

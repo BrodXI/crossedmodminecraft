@@ -350,7 +350,7 @@ public final class RaidDestruction {
 		operation.recordBurned(eaten);
 		if (operation.maySpread(eaten) && world.getRandom().nextDouble() < settings().fireSpreadChance
 				&& ModBlocks.RAID_FIRE.getDefaultState().canPlaceAt(world, eaten)) {
-			operation.recordFire();
+			operation.recordSpread();
 			world.setBlockState(eaten, ModBlocks.RAID_FIRE.getDefaultState());
 		}
 		Damage.of(world).markDirty();

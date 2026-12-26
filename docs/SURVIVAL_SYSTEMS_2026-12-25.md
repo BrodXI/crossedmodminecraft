@@ -11,7 +11,7 @@ Code: `raid/RaidOperation` (rules, no world), `raid/RaidDestruction` (live), `ra
 - **What they never touch:** ground, stone, trees, anything with a block entity (chests, furnaces, beds), blocks next to those, anything `CrossedWorldModificationPolicy` protects, anything outside the boundary.
 - **How:** they walk there through `CrossedTraversalGoal`, swing, crack the block and break it. Broken parts drop, except crops, which feed the group. At most 60% wreck at once, the others keep hunting.
 - **Budget:** (12 + 2.5 per raider) x temper, at most 56. Three quarters are for wrecking, walls at most 35%. The rest is kept for breaking through to somebody. Breaking through inside the boundary counts; outside it the older rules apply.
-- **Fire:** 30% of average raids bring any. `raid_fire` eats only what is on the list above, inside the boundary, at most 12 blocks, and dies within about a minute, in rain, or without `doFireTick` or `mobGriefing`. It never becomes vanilla fire. It does hurt whoever stands in it, raiders included.
+- **Fire:** 30% of average raids bring any: one per three raiders and one more, at most 5. Fires can spread, but lit and spread together never exceed twice what may be lit. `raid_fire` eats only what is on the list above, inside the boundary, at most 12 blocks, and dies within about a minute, in rain, or without `doFireTick` or `mobGriefing`. It never becomes vanilla fire. It does hurt whoever stands in it, raiders included.
 - **Raids nobody is near to see destroy nothing.**
 
 ## Food and supplies
@@ -111,9 +111,19 @@ Dedicated server and client in the cloud, software rendering, one creative playe
 
 - **World age** (default settings, one world from day 0 to 106): tiers in % 94.7 / 5.3 / 0 / 0 on day 0, 88.8 / 10.7 / 0.5 on day 22, 75.0 / 23.4 / 1.6 on day 42, 65.6 / 31.9 / 2.5 on day 54, 54.7 / 41.9 / 3.4 on day 106. 645 people at the end, no crew formed. No consistency errors.
 
+## Checked by Dot on a real graphics card
+
+RTX 3070, natural ground, one player, commit `65de636`: request and result `survival-1` on pull request 2.
+
+- Seven raiders walked to a house and damaged fence, gate and planks (5 of 32 blocks, all within 8 blocks of it). Chest, furnace, trees and ground were unharmed.
+- An ordinary raid with fire: 6 of 12 blocks burned, everything out after 16 seconds.
+- Restart in the middle of a raid: damage went on from 3 of 32, the same seven raiders, nobody twice.
+- 30 frames a second throughout (capped at 30), ticks 3 to 6 ms on average.
+- Not reached: a raid with arson at 100% (one was still 996 blocks away after 250 s, one gave up 87 blocks short) and an attack on a village. The young world was watched for a tenth of a day only: 94.9% tier 1, no crew.
+
 ## Limits
 
-- A raid in hilly land stopped about 100 blocks away at water and a ravine. Raids could already fail this way before.
+- A raid in hilly land stopped about 100 blocks away at water and a ravine, and one of Dot's gave up 87 blocks short. Raids could already fail this way before.
 - Not seen live: a crew hunting a player over days, succession, elimination, starvation, a village being wrecked. These rest on JUnit, GameTests and simulation.
 - Not checked: several players, a real graphics card, Sodium, shaders, hand play, the user's own worlds.
 - Most crews do not raid within 100 days; few worlds see one lose and find a trail again.

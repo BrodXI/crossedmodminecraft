@@ -144,4 +144,26 @@ final class RaidOperationTest {
 		assertEquals(spent, operation.broken());
 		assertTrue(!operation.mayBreach() && !operation.wrecking());
 	}
+
+	@Test
+	void fireThatSpreadsIsNotCountedAsLit() {
+		CrossedNomadConfig.RaidDestruction config = new CrossedNomadConfig.RaidDestruction();
+		RaidOperation operation = new RaidOperation(UUID.randomUUID(), MIDDLE, 6, new Temper(1.0D, 100.0D), config, 0L, new SplittableRandom(2L));
+		assertEquals(3, operation.maxFires());
+		operation.recordFire();
+		operation.recordSpread();
+		operation.recordSpread();
+		assertEquals(1, operation.lit());
+		operation = RaidOperation.fromNbt(operation.writeNbt());
+		assertEquals(2, operation.spread());
+		while (operation.mayLight()) { operation.recordFire(); }
+		while (operation.maySpread(MIDDLE)) { operation.recordSpread(); }
+		assertEquals(operation.maxFires(), operation.lit());
+		assertEquals(operation.maxFires() * 2, operation.lit() + operation.spread());
+
+		// Spreading first leaves less to light.
+		RaidOperation other = new RaidOperation(UUID.randomUUID(), MIDDLE, 6, new Temper(1.0D, 100.0D), config, 0L, new SplittableRandom(2L));
+		while (other.maySpread(MIDDLE)) { other.recordSpread(); }
+		assertTrue(!other.mayLight());
+	}
 }

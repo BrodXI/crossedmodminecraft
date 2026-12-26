@@ -234,7 +234,7 @@ public final class CrossedRaidManager {
 		RaidOperation damage = RaidDestruction.operation(raid.getId());
 		if (damage != null) {
 			lines.add("Damage: " + damage.broken() + "/" + damage.maxBlocks() + " blocks (" + damage.breached() + " to get in) | Fires lit " + damage.lit() + "/" + damage.maxFires()
-					+ ", burned " + damage.burned() + "/" + damage.maxBurned());
+					+ ", spread " + damage.spread() + ", burned " + damage.burned() + "/" + damage.maxBurned());
 		}
 		lines.add("Age: " + formatTicks(player.getWorld().getTime() - raid.getStartedTick()));
 		lines.add("Last end reason: " + raid.getEndReason());
