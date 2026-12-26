@@ -124,6 +124,7 @@ RTX 3070, natural ground, one player, commit `65de636`: request and result `surv
 - The young world was watched for a tenth of a day only: 94.9% tier 1, no crew.
 - `survival-3`, commit `c46a62f`, flat world, arson at 100%: four of four raids arrived. In the two valid fire runs 9 of 10 and 2 of 4 fires were lit or spread, 12 and 3 of 12 blocks burned, everything was out after 46 and 14 seconds.
 - `survival-4`, commit `dfdccbf`, natural land, real client: four of four raids arrived, 83 to 190 seconds from about 170 blocks out, 5.1 to 6.1 ms per tick on average. Hunters were seen swimming. Not cleared: whether bodies come and go in view at a wide lake. Three members were lost there, one of them down a chasm.
+- `survival-4b`, commit `1cd9540`, the same lake with the camera on it: PASS. Nine bodies came or went, all beyond 128 blocks and behind terrain; none of the five was lost or below y 61; there in 60 seconds. 4.9 ms per tick on average, 135 ms at worst.
 
 ## Raids that never arrived
 
