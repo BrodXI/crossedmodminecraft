@@ -70,6 +70,10 @@ public final class PopulationDirector {
 	private static final double RAID_HANDOVER_RANGE = 64.0D;
 	private static final double RAID_CLOSE_RANGE = 32.0D;
 	private static final double STRAGGLER_RANGE = 72.0D;
+	private static final long NO_NEARER_TICKS = 400L;
+	private static final double IN_SIGHT = 24.0D;
+	private static final double GATE_RANGE = 18.0D;
+	private static final double FAR_BEHIND = 32.0D;
 	private static final long HOMECOMING_TICKS = 2400L;
 	private static final int OPEN_WAY_PROBES = 10;
 	/** Slower than any of them walks. */
@@ -118,6 +122,8 @@ public final class PopulationDirector {
 		double closest = Double.MAX_VALUE;
 		long since;
 		int blocked;
+		/** Held up for longer: the way, looked for as a band does it. */
+		Travel route;
 	}
 
 	private static final class Travel {
@@ -132,6 +138,9 @@ public final class PopulationDirector {
 		OverlandRoute route;
 		long routedAt = Long.MIN_VALUE / 2;
 		int refused;
+		/** As near to the goal as they have got, and when that was. */
+		double nearest = Double.MAX_VALUE;
+		long nearestAt;
 		/** Where they got stuck before. The next way leads somewhere else. */
 		final List<BlockPos> trouble = new ArrayList<>();
 	}
@@ -828,9 +837,31 @@ public final class PopulationDirector {
 			fold(group.member(body.getUuid()), body);
 			return;
 		}
+		if (way.blocked >= 2 && way.route == null) { way.route = new Travel(); }
+		if (way.route != null) {
+			// The way round leads away at first. Held up is only who does not move.
+			if (way.route.at == null || !way.route.at.isInRange(body.getPos(), 3.0D) || body.getTarget() != null) {
+				way.route.at = body.getPos();
+				way.route.standing = this.ticks;
+			}
+			blocked = this.ticks - way.route.standing > 160L;
+			if (blocked) { way.route.standing = this.ticks; }
+		}
 		BlockPos next = this.camps.gate(body);
 		BlockPos now = body.getRoamDestination();
-		if (next == null && (blocked || now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L)) {
+		boolean onward = blocked || now == null || body.getBlockPos().isWithinDistance(now, 5.0D) || body.getNavigation().isIdle() && this.ticks % 100L == 0L;
+		// Nearly there, they see where to go. Looking for a way of a few steps again and again would only keep others from looking.
+		if (next == null && onward && way.route != null && (blocked || left > IN_SIGHT)) {
+			BlockPos front = this.camps.front(x, z);
+			boolean elsewhere = Math.hypot(way.route.goalX - x, way.route.goalZ - z) > 24.0D;
+			if (elsewhere) {
+				way.route.goalX = x;
+				way.route.goalZ = z;
+			}
+			next = alongRoute(way.route, body, front == null ? x : front.getX(), front == null ? z : front.getZ(), elsewhere, blocked);
+			if (next == null && this.searching == way.route) { return; }
+		}
+		if (next == null && onward) {
 			// One stretch aside, wider each time, and then towards them again: ever wider for good would lead away.
 			next = nextWaypoint(body, x, z, blocked ? 1 + (way.blocked - 1) % 4 : 0, true);
 		}
@@ -968,6 +999,26 @@ public final class PopulationDirector {
 		return true;
 	}
 
+	private boolean lookingForWay(Crossed body) {
+		Straggler way = this.stragglers.get(body.getUuid());
+		return way != null && way.route != null;
+	}
+
+	/** Trying their luck did not get them home. From now on each of them looks for the way, until they are in. */
+	private void findWayHome(PopulationGroup party, List<Crossed> here) {
+		this.travels.remove(party.id());
+		Crossed first = null;
+		for (Crossed body : here) {
+			Straggler way = this.stragglers.computeIfAbsent(body.getUuid(), ignored -> new Straggler());
+			if (way.route == null) { way.route = new Travel(); }
+			catchUp(party, body, party.targetX(), party.targetZ());
+			// Nobody waits at the gate for a leader who comes last.
+			double left = Math.hypot(party.targetX() - body.getX(), party.targetZ() - body.getZ());
+			if (first == null && left <= GATE_RANGE) { first = body; }
+		}
+		if (first != null) { party.leader = first.getUuid(); }
+	}
+
 	private void walk(PopulationGroup group, Crossed lead, List<Crossed> here) {
 		double goalX = group.targetX();
 		double goalZ = group.targetZ();
@@ -978,6 +1029,11 @@ public final class PopulationDirector {
 				boolean strayed = body != lead && body.squaredDistanceTo(lead) > 28.0D * 28.0D;
 				body.setRoamDestination(strayed ? ground(lead.getX(), lead.getY(), lead.getZ()) : null, 0.95D);
 			}
+			return;
+		}
+		boolean homeward = group.foraging() && group.objective() == GroupObjective.HAUL;
+		if (homeward && lookingForWay(lead)) {
+			findWayHome(group, here);
 			return;
 		}
 		Travel travel = this.travels.computeIfAbsent(group.id(), ignored -> new Travel());
@@ -1011,6 +1067,18 @@ public final class PopulationDirector {
 			this.engine.giveUpErrand(group);
 			return;
 		}
+		if (homeward) {
+			// Up and down in front of a cliff nobody is ever held up, and nobody gets home either.
+			double left = Math.sqrt(group.distanceSquared(goalX, goalZ));
+			if (changedMind || left < travel.nearest - 4.0D) {
+				travel.nearest = left;
+				travel.nearestAt = this.ticks;
+			}
+			if (stuck || this.ticks - travel.nearestAt > NO_NEARER_TICKS) {
+				findWayHome(group, here);
+				return;
+			}
+		}
 		// One good step does not mean the obstacle is behind them.
 		if (reached && travel.blocked > 0) { travel.blocked--; }
 		if (travel.waypoint == null || changedMind || reached || stuck || this.ticks - travel.since > 600L) {
@@ -1037,6 +1105,12 @@ public final class PopulationDirector {
 		int index = 0;
 		LoadedSurface land = travel.route == null ? null : new LoadedSurface(this.world, this.camps, List.of());
 		for (Crossed body : here) {
+			if (group.foraging() && body != lead && (homeward && lookingForWay(body) || body.squaredDistanceTo(lead) > FAR_BEHIND * FAR_BEHIND)) {
+				// Where the leader is heading is farther than anybody can see from here.
+				catchUp(group, body, homeward ? goalX : lead.getX(), homeward ? goalZ : lead.getZ());
+				continue;
+			}
+			this.stragglers.remove(body.getUuid());
 			BlockPos own = travel.waypoint;
 			if (own != null && body != lead) {
 				double angle = index * 2.4D;

@@ -93,6 +93,14 @@ public final class CampLifeGameTests implements FabricGameTest {
 			}
 		}
 
+		/** Whether the animals and people around the site have been loaded too. The land itself always is. */
+		boolean settledIn() {
+			for (int dx = -32; dx <= 32; dx += 16) {
+				for (int dz = -32; dz <= 32; dz += 16) { if (!this.world.isChunkLoaded(ChunkPos.toLong(this.middle.add(dx, 0, dz)))) { return false; } }
+			}
+			return true;
+		}
+
 		void ground(java.util.function.Consumer<BlockPos> each) {
 			for (BlockPos pos : BlockPos.iterate(this.middle.add(-HALF, -1, -HALF), this.middle.add(HALF, -1, HALF))) { each.accept(pos); }
 			if (this.road > 0) {

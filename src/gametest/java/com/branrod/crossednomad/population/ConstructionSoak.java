@@ -54,7 +54,10 @@ final class ConstructionSoak {
 	private long time;
 	private final Map<java.util.UUID, net.minecraft.util.math.Vec3d> last = new HashMap<>();
 
-	/** "x,y,z,yaw,watch x,watch y,watch z": the command given there, by day, and somebody in creative who only looks on. */
+	/**
+	 * "x,y,z,yaw,watch x,watch y,watch z": the command given there, by day, and somebody in creative who only looks on.
+	 * Places after that, ",x,z" each, are where four of them set out for home, the last one from the last place.
+	 */
 	private static final String AT = System.getProperty("crossed.soak.at", "");
 
 	void tick(ServerWorld world, PopulationDirector director, ServerPlayerEntity player, int tick) {
@@ -137,6 +140,8 @@ final class ConstructionSoak {
 		if (this.camp != null) {
 			watch(director, tick);
 			blocks(world, tick);
+			if (at.length > 8 && tick - this.since == 200) { sendOut(world, director, at); }
+			parties(director, tick);
 			return;
 		}
 		if (tick == 1) {
@@ -161,6 +166,61 @@ final class ConstructionSoak {
 			BlockPos wall = middle.add(CampLayout.turn(CampPlan.of(part).get(1).pieces().get(0).at(), this.camp.facing));
 			world.setBlockState(wall, net.minecraft.block.Blocks.OAK_PLANKS.getDefaultState());
 			this.planks.add(wall);
+		}
+	}
+
+	private PopulationGroup out;
+
+	private void sendOut(ServerWorld world, PopulationDirector director, double[] at) {
+		this.camp.nextPartyAt = Long.MAX_VALUE;
+		this.out = director.engine().sendParty(this.crew, this.camp, 4);
+		if (this.out == null) {
+			CrossedNomad.LOGGER.info("[Soak] PARTY nobody could be sent");
+			return;
+		}
+		this.out.assign(GroupObjective.HAUL, this.camp.x, this.camp.z, Long.MAX_VALUE);
+		int places = (at.length - 7) / 2;
+		int i = 0;
+		for (PopulationMember member : this.out.members()) {
+			Crossed body = director.body(member.id());
+			if (body == null) { continue; }
+			int place = i == this.out.size() - 1 ? places - 1 : Math.min(i, Math.max(0, places - 2));
+			int x = (int) at[7 + 2 * place] + i % 2;
+			int z = (int) at[8 + 2 * place] + i / 2;
+			body.refreshPositionAndAngles(x + 0.5D, world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z), z + 0.5D, 0.0F, 0.0F);
+			i++;
+		}
+	}
+
+	private final Map<java.util.UUID, net.minecraft.util.math.Vec3d> rested = new HashMap<>();
+	private final Map<java.util.UUID, Integer> restedSince = new HashMap<>();
+
+	/** Those who are out: where they are, and since when they have not got anywhere. */
+	private void parties(PopulationDirector director, int tick) {
+		if (this.out != null && director.state().group(this.out.id()) == null) {
+			CrossedNomad.LOGGER.info("[Soak] PARTY home after {} ticks", tick - this.since - 200);
+			this.out = null;
+		}
+		if (tick % 100 != 0) { return; }
+		for (PopulationGroup party : director.state().groups()) {
+			if (!this.crew.id().equals(party.parent)) { continue; }
+			StringBuilder all = new StringBuilder();
+			for (PopulationMember member : party.members()) {
+				Crossed body = director.body(member.id());
+				if (body == null) {
+					this.rested.remove(member.id());
+					all.append(" record");
+					continue;
+				}
+				var was = this.rested.get(member.id());
+				if (was == null || was.squaredDistanceTo(body.getPos()) > 4.0D) {
+					this.rested.put(member.id(), body.getPos());
+					this.restedSince.put(member.id(), tick);
+				}
+				all.append(String.format(Locale.ROOT, " %s%s@%s still %d to %s%s%s", member.id().toString().substring(0, 4), body.getUuid().equals(party.leaderId()) ? "/leader" : "", body.getBlockPos().toShortString(), tick - this.restedSince.get(member.id()),
+						body.getRoamDestination() == null ? "-" : body.getRoamDestination().toShortString(), body.isTouchingWater() ? " wet" : "", body.getTarget() == null ? "" : " after " + body.getTarget().getType().getUntranslatedName()));
+			}
+			if (tick % 1000 == 0) { CrossedNomad.LOGGER.info("[Soak] PARTY {} {} {} at {},{}:{}", tick - this.since, party.id().toString().substring(0, 4), party.objective(), (int) party.x, (int) party.z, all); }
 		}
 	}
 

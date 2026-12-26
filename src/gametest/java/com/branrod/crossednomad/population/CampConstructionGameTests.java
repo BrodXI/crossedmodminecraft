@@ -375,6 +375,63 @@ public final class CampConstructionGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Seen on natural land: ten thousand ticks up and down a river bed below a steep bank, and the camp right above them. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_cliff", tickLimit = 5000, required = true)
+	public void aPartyFindsTheWayHomeRoundACliff(TestContext context) {
+		Site site = new Site(context, 64);
+		site.inhabit(8, false);
+		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.expansionChancePerDay = 0.0D;
+		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
+		deliver(site, 40.0D);
+		found(site, Direction.SOUTH);
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 20, 0)), GameMode.CREATIVE);
+		// Land all round it, which the road alone is not. Open only on the side away from the camp.
+		List<BlockPos> land = new ArrayList<>();
+		for (BlockPos pos : BlockPos.iterate(site.middle.add(-20, -1, -32), site.middle.add(64, -1, 32))) { if (site.world.getBlockState(pos).isAir()) { land.add(pos.toImmutable()); } }
+		land.forEach(pos -> site.world.setBlockState(pos, net.minecraft.block.Blocks.GRASS_BLOCK.getDefaultState(), 18));
+		List<BlockPos> cliff = new ArrayList<>();
+		for (int up = 0; up < 6; up++) {
+			for (int z = -20; z <= 20; z++) { cliff.add(site.middle.add(26, up, z)); }
+			for (int x = 27; x <= 50; x++) {
+				cliff.add(site.middle.add(x, up, -20));
+				cliff.add(site.middle.add(x, up, 20));
+			}
+		}
+		cliff.forEach(pos -> site.world.setBlockState(pos, net.minecraft.block.Blocks.BEDROCK.getDefaultState()));
+		PopulationGroup[] party = new PopulationGroup[1];
+		List<Crossed> out = new ArrayList<>();
+		Set<UUID> home = new HashSet<>();
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 2999) { site.hold(); }
+			if (tick == 100) {
+				party[0] = site.director.engine().sendParty(site.crew, site.camp, 4);
+				party[0].assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
+				for (Crossed body : site.bodies) {
+					if (party[0].member(body.getUuid()) == null) { continue; }
+					body.refreshPositionAndAngles(site.middle.add(32, 0, -3 + 2 * out.size()), 0.0F, 0.0F);
+					out.add(body);
+				}
+			}
+			if (tick < 101) { return; }
+			for (Crossed body : out) { if (!body.isRemoved() && site.camp.distanceSquared(body.getX(), body.getZ()) < 20.0D * 20.0D) { home.add(body.getUuid()); } }
+			if (tick < 4900 && home.size() < 4) { return; }
+			CrossedNomad.LOGGER.info("[Construction] cliff: {} of 4 home after {} ticks", home.size(), tick - 100);
+			String books = site.director.checkConsistency();
+			cliff.addAll(land);
+			cliff.forEach(pos -> site.world.setBlockState(pos, net.minecraft.block.Blocks.AIR.getDefaultState(), 18));
+			watcher.leave();
+			site.clear();
+			site.world.setTimeOfDay(clock + tick);
+			context.assertEquals(home.size(), 4, "of the party who walked home");
+			context.assertTrue(books == null, "" + books);
+			context.complete();
+		});
+	}
+
 	/** No wood, no walls. With wood it goes on where it stopped, after a restart too. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_pause", tickLimit = 8000, required = true)
 	public void withoutMaterialItStaysHalfBuiltUntilThereIsSome(TestContext context) {
@@ -451,6 +508,16 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_hillside", tickLimit = 200, required = true)
 	public void aHiddenCampIsCutIntoTheHill(TestContext context) {
 		Site site = new Site(context, 0);
+		boolean[] done = new boolean[1];
+		context.runAtEveryTick(() -> {
+			// The land is there at once, but whoever lives on it comes from the disk a little later, and before that nobody looks for a place.
+			if (done[0] || context.getTick() < 80 && !site.settledIn()) { return; }
+			done[0] = true;
+			cutIntoTheHill(context, site);
+		});
+	}
+
+	private static void cutIntoTheHill(TestContext context, Site site) {
 		BlockPos middle = site.middle;
 		// A bank six blocks high is more earth than anybody moves.
 		for (BlockPos pos : BlockPos.iterate(middle.add(-20, 0, -20), middle.add(20, 5, -1))) { site.world.setBlockState(pos, Blocks.DIRT.getDefaultState(), 18); }

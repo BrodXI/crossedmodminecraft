@@ -35,7 +35,7 @@ By night only few go on building. Tall parts are put up from the ground; nobody 
 
 ### How fast by hand
 
-With somebody watching, the setting only says how fast work is *earned*; hands may be slower. At the default of 2 days they easily keep up. At an extreme setting they are the limit: with `constructionDays` 0.12, a band of eight had its shelter up after 7000 to 7500 ticks on natural land (three runs, one place) and after about 9000 at another, whatever the number says. Dot measured 14,200 ticks there on `20aaea6`, when hunters still wandered off after old traces.
+With somebody watching, the setting only says how fast work is *earned*; hands may be slower. At the default of 2 days they easily keep up. At an extreme setting they are the limit: with `constructionDays` 0.12, a band of eight had its shelter up after 7000 to 7500 ticks on natural land (three runs, one place) and after about 9000 at another, whatever the number says. Dot measured 14,200 ticks there on `20aaea6`, when hunters still wandered off after old traces, and 5830 on `69b05d1`; the whole plan (113 steps) stood after 19,650.
 
 ### How many are finished
 
@@ -74,6 +74,10 @@ Who stays in one place notices new camps being started around them, who travels 
 `CampRole.shuffle` does the last steps onto a seat or bed with `Entity.move`, collisions included, 3.2 blocks at most. The same steps bring somebody out of a corner or out of the flames (`CampRole.stepOut`) when no path to the gate starts where they stand and they have no target.
 
 A fence surrounds the camp, so whoever leaves goes to the gate first (`CampLife.gate`). Stragglers walk after the others instead of straight to their leader (`catchUp`).
+
+A party on its way home first goes by eye. Once held up, or no nearer for 20 seconds, each of them looks for the way over land as raiders do (`OverlandRoute`, one search at a time for everybody) and keeps to it until they are in (`findWayHome`). The first at the gate leads the others in.
+
+An animal that nobody gets any nearer to for 20 seconds, and that has not been hurt either, is left alone for five minutes (`Crossed.tickPrey`). Players, villagers and golems are hunted as before.
 
 ## Stray arrows
 

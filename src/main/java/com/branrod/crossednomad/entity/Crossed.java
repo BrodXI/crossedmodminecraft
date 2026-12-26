@@ -174,6 +174,7 @@ import net.minecraft.util.math.MathHelper;
 	private boolean settled;
 	private UUID prey;
 	private double preyClosest;
+	private float preyHealth;
 	private int preySince;
 	/** Animals out of reach, and until when they are left alone. */
 	private final Map<UUID, Integer> forgonePrey = new HashMap<>();
@@ -1408,7 +1409,7 @@ import net.minecraft.util.math.MathHelper;
 	}
 
 	/**
-	 * Some animal on a ledge or across a gorge. Whoever has got no nearer to it for a while, and has not hit it either,
+	 * Some animal on a ledge or across a gorge. Whoever has got no nearer to it for a while, and it has not been hurt either,
 	 * leaves it alone for some minutes. Players, villagers and golems are hunted as always.
 	 */
 	private void tickPrey() {
@@ -1418,8 +1419,9 @@ import net.minecraft.util.math.MathHelper;
 			return;
 		}
 		double distance = Math.sqrt(this.squaredDistanceTo(prey));
-		boolean hit = this.getAttacking() == prey && this.age - this.getLastAttackTime() < 40;
-		if (!prey.getUuid().equals(this.prey) || hit || distance < this.preyClosest - 1.0D) {
+		boolean hurt = prey.getHealth() < this.preyHealth;
+		this.preyHealth = prey.getHealth();
+		if (!prey.getUuid().equals(this.prey) || hurt || distance < this.preyClosest - 1.0D) {
 			this.prey = prey.getUuid();
 			this.preyClosest = distance;
 			this.preySince = this.age;
