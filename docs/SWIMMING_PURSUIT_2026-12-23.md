@@ -77,3 +77,5 @@ and a pause. That one has no GameTest of its own; the crowd benchmark covers it.
 - The client ran at 8 ticks per second on a software renderer and the recording is sped up to normal speed. It was not
   played by a person, on Prism or in multiplayer.
 - The crossbow member holds its distance on land, so it usually enters the water last.
+
+Since 2026-12-26 Hunters and Named swim this way on their travels too, not only in chases.

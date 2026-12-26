@@ -78,7 +78,7 @@ Measured before food, world age and founded crews. Current numbers: `docs/SURVIV
 ## Known limits
 
 - A group boxed in by terrain with no player near and nobody looking continues as a record for 40 blocks, taking longer than walking would, and then becomes physical again. It is the same rule distant groups follow.
-- If even that fails, the errand is dropped. A raid on a player atop steep mountains can turn back.
+- If even that fails, the errand is dropped. A raid on a player atop steep mountains can turn back. Raids now plan their way round water and ravines, see `SURVIVAL_SYSTEMS_2026-12-25.md`.
 - Outside the Overworld no population is kept.
 
 ## Villages

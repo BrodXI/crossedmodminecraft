@@ -122,6 +122,7 @@ RTX 3070, natural ground, one player, commit `65de636`: request and result `surv
 - `survival-2`, commit `4da9e99`, flat world: 16 raiders attacked a village, 8 of 56 blocks, all within 22 blocks, houses intact, no digging.
 - Four raids with arson at 100% never arrived, two of them on flat ground. Cause and repair below.
 - The young world was watched for a tenth of a day only: 94.9% tier 1, no crew.
+- `survival-3`, commit `c46a62f`, flat world, arson at 100%: four of four raids arrived. In the two valid fire runs 9 of 10 and 2 of 4 fires were lit or spread, 12 and 3 of 12 blocks burned, everything was out after 46 and 14 seconds.
 
 ## Raids that never arrived
 
@@ -129,9 +130,30 @@ A band on its way to a raid went after every sheep and villager it saw; only onc
 
 Same flat world (seed 642031), three places: the way from 150 to 65 blocks took 3, 56 and 37 s before (animals in the way in two of them) and 9, 7 and 9 s after. Test: `onTheWayToARaidNobodyStopsForASheep`.
 
+## Raids stopped by water and ravines
+
+Three causes, all older than these systems:
+
+- **Put back on the bank.** Whoever stepped into water on the way got the "leave the water" move of `CrossedTraversalGoal`, back to the bank they came from, over and over. It now stays out of the way while the last path search found a way on, as it already did in chases.
+- **Too short a view.** A band looked at most about 20 blocks around itself. Raids and village attacks now plan a way over the loaded surface (`OverlandRoute`, `LoadedSurface`): round lakes, cliffs and ravines, swimming only where it is shorter, away from sheer edges, and round places that held them up before. Before anybody sets out for the next waypoint, a real path search has to reach it. It never loads a chunk, runs for one band at a time and looks at 500 places per tick at most. It only picks waypoints; the traversal goal still checks and walks every step.
+- **The way dropped too soon.** At 64 blocks the raid took over and everybody went straight for the target. Down to 32 blocks they now stay on their way until somebody sees a player, the straight way is open, or they are held up.
+
+Hunters and Named also use their proper swimming while travelling, not only in chases.
+
+Raids on natural land, same places for both versions, set down 190 blocks out, arrived = within 20 blocks inside 4000 ticks:
+
+| 12 places in two worlds, two rounds | Arrived | Called off | Out of time |
+|---|---:|---:|---:|
+| Before (`c46a62f`) | 17 of 24 | 5 | 2 |
+| After (`6d6de89`) | 23 of 24 | 0 | 1 |
+
+The first round of "before" counted 32 blocks as arrived, which flatters it. The same place can go either way from run to run, so these are rates, not certainties.
+
+`runPopulationSoak -Psoak=approach -Psoak.from=<0-5> -Psoak.ticks=9000 -Psoak.seed=<642031|20261>`; headless server, scripted player who takes no part. Tests: `aRiverOnTheWayIsSwumAcross`, `aRavineOnTheWayIsWalkedRound` (both fail on the version before) and `OverlandRouteTest`.
+
 ## Limits
 
-- A raid in hilly land stopped about 100 blocks away at water and a ravine. That one was not repeated after the repair above.
+- Raids over rough land can take minutes. One of 24 wandered between ways for the whole 200 seconds. Pack and Scattered still paddle slowly through water.
 - Not seen live: a crew hunting a player over days, succession, elimination, starvation, a village being wrecked. These rest on JUnit, GameTests and simulation.
 - Not checked: several players, a real graphics card, Sodium, shaders, hand play, the user's own worlds.
 - Most crews do not raid within 100 days; few worlds see one lose and find a trail again.
