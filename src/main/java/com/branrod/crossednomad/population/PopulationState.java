@@ -33,7 +33,8 @@ public final class PopulationState extends PersistentState {
 		PARTIES_EMPTY, PARTIES_LOST, STARVED, HUNGER_SPLITS, HUNGER_MOVES, CAMPS_FAILED, CAMPS_LEFT_HUNGRY,
 		HARDENED_PACK, HARDENED_HUNTER,
 		CREWS_FOUNDED, CREWS_ELIMINATED, CREWS_DISBANDED, CREW_SUCCESSIONS, CREW_RECRUITS, CREW_CASUALTIES, CREW_SPLINTERS,
-		LEADS_FOUND, LEADS_FOLLOWED, TRAILS_LOST, TRAILS_REGAINED
+		LEADS_FOUND, LEADS_FOLLOWED, TRAILS_LOST, TRAILS_REGAINED,
+		CAMPS_FINISHED, CAMPS_EXTENDED
 	}
 
 	/** 512-block square. */
@@ -53,6 +54,8 @@ public final class PopulationState extends PersistentState {
 	/** Where food and supplies come from and where they end up. What goes in less what goes out is what they have. */
 	enum Flow {
 		BROUGHT(1), GATHERED(1), PLUNDERED(1), EATEN(-1), WORN(-1), LOST(-1), STASHED(-1),
+		/** Has become a camp. */
+		BUILT(-1),
 		/** Land growing back. Not theirs until somebody gathers it. */
 		GROWN(0);
 

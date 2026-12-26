@@ -22,6 +22,17 @@ public final class CampSpots {
 
 	/** @param posture how it is used, or null for whatever suits the activity */
 	public record Spot(double x, double y, double z, double lookX, double lookY, double lookZ, CampPosture posture, Set<CampActivity> uses) {
+		/** What has to stand before anybody can be here for this, or null for bare ground. */
+		public CampPlan.Part needs() {
+			if (this.posture == CampPosture.SEAT || this.uses.contains(TEND_FIRE)) { return CampPlan.Part.HEARTH; }
+			if (this.uses.contains(SLEEP)) { return CampPlan.Part.SHELTER; }
+			if (this.uses.contains(RUMMAGE) || this.uses.contains(STASH)) { return CampPlan.Part.STORES; }
+			if (this.uses.contains(WORSHIP) || this.uses.contains(TORMENT) && this.z < 0.0D) { return CampPlan.Part.CROSS; }
+			if (this.uses.contains(PLAN) || this.uses.contains(LISTEN)) { return CampPlan.Part.BOARD; }
+			if (this.uses.contains(SORT)) { return this.x < 0.0D ? CampPlan.Part.TOWER : CampPlan.Part.SHELTER; }
+			if (this.uses.contains(TORMENT) || this.uses.contains(CARVE) || this.uses.contains(SLOUCH) && this.posture == CampPosture.STAND && this.z > 5.0D) { return CampPlan.Part.FENCE; }
+			return null;
+		}
 	}
 
 	private static final List<Spot> ALL = new ArrayList<>();

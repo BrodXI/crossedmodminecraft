@@ -71,7 +71,7 @@ python3 tools/pursuit_bench/analyze.py before=/dir/a after=/dir/b
 bash gradlew runPopulationSoak -Psoak=raid -Psoak.ticks=9000 -Psoak.seed=11
 ```
 
-Scenarios: `walk`, `villages`, `raid`, and `off-walk` (population disabled, for tick-time comparison). The run's world under `build/run/soak-<name>` is deleted and regenerated each time unless `-Psoak.keep` is given, which also makes it a restart check.
+Scenarios: `walk`, `villages`, `raid`, `construction` and `construction-live` (camps on natural land, `docs/CAMP_LIFE.md`), and `off-walk` (population disabled, for tick-time comparison). The run's world under `build/run/soak-<name>` is deleted and regenerated each time unless `-Psoak.keep` is given, which also makes it a restart check.
 
 ## Parkour acceptance evidence
 

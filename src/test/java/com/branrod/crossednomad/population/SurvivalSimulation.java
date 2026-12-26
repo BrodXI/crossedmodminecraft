@@ -103,6 +103,8 @@ final class SurvivalSimulation implements PopulationWorld {
 
 	/** Called once a day with the day that has just begun, for measuring over time. */
 	java.util.function.LongConsumer daily = day -> { };
+	/** Called after every step. */
+	Runnable often = () -> { };
 
 	/** The world as it was before food, world age and founded crews. Runs of this must equal those of the version before them. */
 	SurvivalSimulation legacy() {
@@ -165,6 +167,7 @@ final class SurvivalSimulation implements PopulationWorld {
 			movePlayer(100);
 			explore();
 			for (PopulationGroup group : new ArrayList<>(this.state.groups())) { liveGroup(group, 100); }
+			this.often.run();
 			for (int i = signsBefore; i < this.state.metric(Metric.WATCH_SIGNS); i++) {
 				this.signs.add(this.state.clock());
 				PopulationState.Marked site = this.state.marked.get(this.state.marked.size() - 1);

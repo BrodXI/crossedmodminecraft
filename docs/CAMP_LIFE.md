@@ -7,7 +7,54 @@ Bands that live in one place now put up a raider camp there and live in it. Nobo
 - The approved Blockbench model is baked into real blocks by `research/models/raider_camp/tools/bake_camp.py` (544 pieces, 42 of them without collision). Run it again after changing the model.
 - `CampSite` only builds on level natural ground, never where players have spent much time, near a village, or in anybody's sight.
 - The ladder can be climbed, crates hold loot, and the fire burns, can be put out with water and lit again. Crossed do not use the tower.
-- `PopulationCamp` keeps place, facing, mood and unsorted finds. A camp is built once; a deserted one stays and may be taken over.
+- `PopulationCamp` keeps place, facing, mood and unsorted finds. A deserted one stays and may be taken over.
+
+## Building it
+
+Camps are not simply there any more. The people who are going to live in one put it up.
+
+- **Plan** (`CampPlan`): ground, fireplace, shelter and stores always; fence, board, cross and tower depend on the size of the band and on a seed. The 544 pieces are cut into steps of at most six blocks (16 columns for the ground). Bands before an attack only put up a shelter and a board.
+- **Pace and material** (`PopulationEngine.construct`): work costs time and supplies from the camp's own store. No supplies, no progress; it goes on when a party brings some. Upkeep for one day is never built with. All of it is in the books (`Flow.BUILT`).
+- **Nobody near:** progress is a number that is saved. What was worked for appears only while nobody can see it, never more than was paid for.
+- **Somebody near:** nothing appears by itself. Up to three people at a time fetch material, walk to the place, dig or hammer, and set one block a second at most, each. Ground that is level already is only trodden down, up to four patches a second. Watching neither speeds a camp up nor holds it back.
+- **They stay with it:** while there is material and something to build, nobody runs after animals, no idle outing takes the whole band away, and at least half of them stay when a party goes out. A leader who strays does not take the camp along; the others go on and the leader comes home. Traces of old fights and killed animals, mostly their own, do not draw anybody away; explosions, alarm bells and players still do. Nobody goes to sleep by day, and whoever is up on a hill or more than 20 blocks off comes back before they get work.
+- **First sight:** bands in land nobody has seen have lived there for up to 12 days, so most of their camps are finished. The state is worked out once and saved, not rolled when a player comes near.
+- **Later:** a band with plenty now and then adds a part it does not have yet.
+- **Hillsides:** about a quarter of the bands look for a slope first and cut a level place into it: at most 450 blocks, nothing outside of the terrace, no fence, cross or tower, bushes in front.
+- **Never:** in or beside blocks that people make, in land players have lived in, or into water. A column that has changed since the site was marked out is left alone. In front of people `mobGriefing` counts as well.
+- **Damage:** a broken block is not given back.
+- **Old saves:** camps without a plan stay complete.
+
+![One camp at four stages](images/camps/building.jpg)
+
+![Digging](images/camps/digging.jpg)
+
+At work they are drawn with a shovel or an axe (`CampTools`, picture only). They keep their own weapon and fight with it at once. With the game rule `doMobSpawning` off the whole population stands still, builders included.
+
+By night only few go on building. Tall parts are put up from the ground; nobody climbs. Crates that appear out of sight hold loot; crates built in front of somebody start empty.
+
+### How fast by hand
+
+With somebody watching, the setting only says how fast work is *earned*; hands may be slower. At the default of 2 days they easily keep up. At an extreme setting they are the limit: with `constructionDays` 0.12, a band of eight had its shelter up after 7000 to 7500 ticks on natural land (three runs, one place) and after about 9000 at another, whatever the number says. Dot measured 14,200 ticks there on `20aaea6`, when hunters still wandered off after old traces.
+
+### How many are finished
+
+`ConstructionSimulation <seeds> <days> <EXPOSED|ORDINARY|NOMADIC> [camps.key=value ...]` on the test classpath. 24 worlds, 100 days, a modelled player; this is a model, not a measurement of real play.
+
+| Player | Camps seen | Finished at first sight | Finished, all homes on any day |
+| --- | --- | --- | --- |
+| Settled in the open | 73 | 58% | 84% |
+| Settled, careful | 54 | 56% | 83% |
+| Travelling | 110 | 90% | 89% |
+| Together | 237 | 72% | |
+
+Who stays in one place notices new camps being started around them, who travels finds old ones. With construction off, raids and starvation were in the same range (raids per world 1.29 and 0.38 off, 1.38 and 0.96 on, for the two settled players).
+
+`constructionDays` is the main setting: 1.5 days gave 55, 72 and 93 percent instead, 2.5 days 49, 55 and 82.
+
+### On natural land
+
+`runPopulationSoak -Psoak=construction` puts camps on one natural place after another and compares the land before and after; `construction-live` watches one band build. On two seeds, 14 hillside camps: 153 to 347 blocks dug, 92 to 110 pieces, nothing changed outside, 4 to 28 ms to put one up at once, at most 59 ms to look for a slope (once per camp and try).
 
 ## What they do
 
@@ -36,9 +83,12 @@ Crossed no longer take revenge on each other. A companion's arrow still hurts, b
 
 `camps` in `config/crossed_nomad.json`: `campsEnabled`, `structuresEnabled`, `scavengingEnabled`, `minGroupSize` 5, `maxGroupSize` 16.
 
+For building: `constructionEnabled` (off: camps stand complete, as before), `constructionDays` 2 (for eight people), `constructionSupplies` 10, `constructionReserveDays` 1, `settledDays` 12, `maxBuilders` 3, `hiddenShare` 0.25, `expansionChancePerDay` 0.15.
+
 - `/crossednomad camp spawn [size]` puts a camp with a crew about 40 blocks ahead, for testing.
-- `/crossednomad camp info` lists the nearest camps, who is at home and how long the food lasts. What parties bring home is real: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
+- `/crossednomad camp build [size]` puts a band there that has only just marked out its site and has material for all of it.
+- `/crossednomad camp info` lists the nearest camps, who is at home and how long the food lasts, and how far they have got with building. What parties bring home is real: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
 
 ## Tests
 
-`CampLifeGameTests` (building, places, a day, alarm, reload, scavenging, building out of sight, relighting the fire, corners, flames, stray arrows) and `CampEngineTest`.
+`CampLifeGameTests` (building, places, a day, alarm, reload, scavenging, building out of sight, relighting the fire, corners, flames, stray arrows) and `CampEngineTest`. Building: `CampConstructionTest` (plan, pace, books, saves) and `CampConstructionGameTests` (by hand in front of a player, without material, out of sight, hillside).
