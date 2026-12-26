@@ -8879,6 +8879,8 @@ public final class CrossedTraversalGoal extends Goal {
 	public long getFreshProbeCount() { return this.freshProbeCount; }
 	public int getFullSafetyScanCount() { return this.fullSafetyScanCount; }
 		public TraversalObjective getObjective() { return this.objective; }
+	/** Whether the last look at it found a way on from here. */
+	public boolean knowsWay() { return this.lastProbe == TraversalEscalation.Probe.USABLE; }
 		public String getDebugStateKey() {
 			LivingEntity target = this.objective == null ? null : this.objective.target();
 			String objectiveKey = this.objective == null

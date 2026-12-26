@@ -49,7 +49,7 @@ public final class StalledPursuitGameTests implements FabricGameTest {
 			if (inSight) {
 				context.assertTrue(lost[0] < 0L, "whoever is in plain sight is not forgotten: " + lost[0]);
 			} else {
-				context.assertTrue(lost[0] > 200L, "neither at once nor never: " + lost[0]);
+				context.assertTrue(lost[0] > 600L, "neither at once nor never: " + lost[0]);
 			}
 			context.complete();
 		});
@@ -70,9 +70,9 @@ public final class StalledPursuitGameTests implements FabricGameTest {
 		}
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pursuit_stalled", tickLimit = 1000, required = true)
-	public void nobodyStandsForeverAfterAPlayerOutOfSightAndReach(TestContext context) { run(context, false, 900); }
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pursuit_stalled", tickLimit = 1800, required = true)
+	public void nobodyStandsForeverAfterAPlayerOutOfSightAndReach(TestContext context) { run(context, false, 1700); }
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pursuit_in_sight", tickLimit = 1000, required = true)
-	public void whoeverIsInSightIsNotForgotten(TestContext context) { run(context, true, 900); }
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pursuit_in_sight", tickLimit = 1800, required = true)
+	public void whoeverIsInSightIsNotForgotten(TestContext context) { run(context, true, 1700); }
 }

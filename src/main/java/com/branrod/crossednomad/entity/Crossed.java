@@ -98,8 +98,8 @@ import net.minecraft.util.math.MathHelper;
 	private static final double GOLEM_RETALIATION_RADIUS = 18.0D;
 	private static final double GOLEM_RETALIATION_RADIUS_SQUARED = GOLEM_RETALIATION_RADIUS * GOLEM_RETALIATION_RADIUS;
 	private static final double LOST_TARGET_FORGET_DISTANCE_MULTIPLIER = 2.0D;
-	/** How long somebody stands still over a player they do not see before that pursuit is over. */
-	private static final int PURSUIT_PATIENCE_TICKS = 400;
+	/** How long somebody stands still, without a way to a player they do not see, before that pursuit is over. */
+	private static final int PURSUIT_PATIENCE_TICKS = 1200;
 	private static final double PURSUIT_STAND_RADIUS = 3.0D;
 	private static final int LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS = 40;
 	private static final int PRIORITY_TARGET_RECHECK_TICKS = 10;
@@ -3269,7 +3269,7 @@ import net.minecraft.util.math.MathHelper;
 
 	/** Out of sight, with no way there and nothing to do about it: after a while they go and look where they saw them last instead of standing there. */
 	private boolean hasLostPursuit(PlayerEntity player, boolean observed) {
-		if (observed || isTerrainAccessActive() || !player.getUuid().equals(this.pursuedPlayerUuid)
+		if (observed || isTerrainAccessActive() || this.traversalGoal != null && this.traversalGoal.knowsWay() || !player.getUuid().equals(this.pursuedPlayerUuid)
 				|| this.pursuitStand == null || !this.pursuitStand.isInRange(this.getPos(), PURSUIT_STAND_RADIUS)) {
 			this.pursuedPlayerUuid = player.getUuid();
 			this.pursuitStand = this.getPos();
