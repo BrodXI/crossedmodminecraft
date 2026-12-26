@@ -77,9 +77,13 @@ public final class CrossedNomadCommands {
 				.then(CommandManager.literal("camp")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("spawn")
-								.executes(context -> executeCampSpawn(context.getSource(), 9))
+								.executes(context -> executeCampSpawn(context.getSource(), 9, false))
 								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 16))
-										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size")))))
+										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), false))))
+						.then(CommandManager.literal("build")
+								.executes(context -> executeCampSpawn(context.getSource(), 9, true))
+								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 16))
+										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), true))))
 						.then(CommandManager.literal("info")
 								.executes(context -> executeCampInfo(context.getSource()))))
 				.then(CommandManager.literal("raid")
@@ -153,11 +157,11 @@ public final class CrossedNomadCommands {
 		return crew.size();
 	}
 
-	private static int executeCampSpawn(ServerCommandSource source, int size) throws CommandSyntaxException {
+	private static int executeCampSpawn(ServerCommandSource source, int size, boolean building) throws CommandSyntaxException {
 		ServerPlayerEntity player = source.getPlayerOrThrow();
 		if (!PressureSettings.areDebugHuntCommandsEnabled()) { return commandDisabled(source, "Hunt debug commands"); }
 		BlockPos at = PopulationDirector.get() == null || player.getServerWorld() != player.getServer().getOverworld() ? null
-				: PopulationDirector.get().settleInFrontOf(player, size);
+				: PopulationDirector.get().settleInFrontOf(player, size, building);
 		source.sendFeedback(() -> Text.literal(at == null ? "No level natural ground for a camp ahead of you. Turn around or go on a little."
 				: "A crew of " + size + " camps at " + at.toShortString() + "."), at != null);
 		return at == null ? 0 : size;

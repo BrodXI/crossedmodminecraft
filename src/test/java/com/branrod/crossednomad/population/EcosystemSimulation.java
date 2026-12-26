@@ -60,7 +60,7 @@ final class EcosystemSimulation {
 	/** Settings to try, as {@code economy.landFood=20} after the other arguments. */
 	private static final java.util.Map<String, String> OVERRIDES = new java.util.LinkedHashMap<>();
 
-	private static void set(Object config, String path, String value) {
+	static void set(Object config, String path, String value) {
 		try {
 			String[] parts = path.split("\\.");
 			Object section = config.getClass().getField(parts[0]).get(config);

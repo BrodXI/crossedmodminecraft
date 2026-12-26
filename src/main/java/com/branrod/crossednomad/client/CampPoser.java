@@ -335,7 +335,32 @@ final class CampPoser {
 				set(v, Value.NOD, MathHelper.lerp(check, 0.36F, 0.0F));
 				set(v, Value.TILT, 0.1F * stroke * (1.0F - check));
 			}
-			case RUMMAGE, STASH -> {
+			case BUILD -> {
+				// Holds it in place with one hand and hammers it home with the other; now and then a look at the whole of it.
+				float blow = jab(t, 17.0F, a);
+				float check = now(t, 260.0F, b, 0.14F);
+				off(v, -1.45F, 0.25F, 0.0F, -0.35F, 1.0F);
+				main(v, -2.1F + 1.05F * blow, 0.12F, 0.05F, -0.9F + 0.7F * blow, 1.0F);
+				main(v, -0.35F, 0.0F, 0.1F, -0.3F, check);
+				off(v, -0.5F, 0.0F, 0.1F, -0.4F, check);
+				add(v, Value.LEAN, (0.08F + 0.12F * blow) * (1.0F - check));
+				add(v, Value.TWIST, 0.14F * blow * (1.0F - check));
+				set(v, Value.NOD, MathHelper.lerp(check, 0.12F + 0.08F * blow, -0.2F));
+				set(v, Value.TILT, 0.2F * check);
+			}
+			case DIG -> {
+				// Both hands on the handle, down into it and up over the shoulder.
+				float heave = smooth(0.5F + 0.5F * wave(t, 32.0F, a));
+				main(v, MathHelper.lerp(heave, -0.75F, -1.6F), 0.35F, 0.0F, -0.35F, 1.0F);
+				off(v, MathHelper.lerp(heave, -0.95F, -1.75F), 0.45F, 0.0F, -0.5F, 1.0F);
+				add(v, Value.LEAN, MathHelper.lerp(heave, 0.62F, 0.12F));
+				add(v, Value.TWIST, 0.4F * heave);
+				set(v, Value.NOD, MathHelper.lerp(heave, 0.3F, 0.1F));
+				set(v, Value.RIGHT_LEG, -0.3F);
+				set(v, Value.RIGHT_KNEE, 0.35F);
+				set(v, Value.LEFT_LEG, 0.28F);
+			}
+			case RUMMAGE, STASH, FETCH -> {
 				float dig = wave(t, 19.0F, a);
 				main(v, -1.15F + 0.28F * dig, 0.16F, 0.0F, -0.25F, 1.0F);
 				off(v, -1.15F - 0.28F * dig, 0.16F, 0.0F, -0.25F, 1.0F);

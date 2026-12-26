@@ -55,6 +55,8 @@ public final class PopulationGroup {
 	/** What they carry with them. Negative: from before anybody kept count. */
 	double food = -1.0D;
 	double supplies;
+	/** Days they had been living around here already when this land was first seen, until they have a camp to show for it. */
+	double settled;
 	/** Days they have gone without, 0 while they eat. */
 	double hunger;
 	/** For a party: patches of land already picked clean on this outing, and how often it has moved on. */
@@ -236,6 +238,7 @@ public final class PopulationGroup {
 		nbt.putDouble("Food", this.food);
 		nbt.putDouble("Supplies", this.supplies);
 		nbt.putDouble("Hunger", this.hunger);
+		if (this.settled > 0.0D) { nbt.putDouble("Settled", this.settled); }
 		if (this.barren != null) { nbt.putLong("Barren", this.barren); }
 		nbt.putByte("Stops", (byte) this.stops);
 		putUuid(nbt, "CrewId", this.crewId);
@@ -277,6 +280,7 @@ public final class PopulationGroup {
 		if (nbt.contains("Food")) { group.food = nbt.getDouble("Food"); }
 		group.supplies = nbt.getDouble("Supplies");
 		group.hunger = nbt.getDouble("Hunger");
+		group.settled = nbt.getDouble("Settled");
 		if (nbt.contains("Barren")) { group.barren = nbt.getLong("Barren"); }
 		group.stops = nbt.getByte("Stops");
 		group.crewId = getUuid(nbt, "CrewId");

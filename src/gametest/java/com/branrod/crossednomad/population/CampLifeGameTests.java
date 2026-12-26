@@ -57,7 +57,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 	private static final int HALF = 22;
 
 	/** Open grassland high above the other tests, with a road leading east. */
-	private static final class Site {
+	static final class Site {
 		final ServerWorld world;
 		final BlockPos middle;
 		final PopulationState state = new PopulationState();
@@ -150,7 +150,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 		}
 	}
 
-	private record Guest(ServerPlayerEntity player, EmbeddedChannel channel) {
+	record Guest(ServerPlayerEntity player, EmbeddedChannel channel) {
 		static Guest join(ServerWorld world, Vec3d at, GameMode mode) {
 			var client = ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(), "camp-guest"), false);
 			var player = new ServerPlayerEntity(world.getServer(), world, client.gameProfile(), client.syncedOptions());

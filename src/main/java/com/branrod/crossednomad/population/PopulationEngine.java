@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.random.RandomGenerator;
 
+import com.branrod.crossednomad.camp.CampPlan;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.population.PopulationState.Metric;
@@ -47,6 +48,8 @@ public final class PopulationEngine {
 	/** Two bands do not put up camps next door to each other. */
 	private static final double NEIGHBOURS = 200.0D;
 	private static final int MAX_CAMPS = 256;
+	/** Work a camp can fall behind with while nobody has the material or a hand free. More than that is lost time. */
+	private static final double MOST_LABOUR = 0.04D;
 	private static final int MAX_PENDING_MARKS = 32;
 	private static final int MAX_REMAINS = 256;
 	private static final long REMAINS_LIFETIME = 4L * DAY;
@@ -57,6 +60,7 @@ public final class PopulationEngine {
 	private final RandomGenerator random;
 	private Listener listener = new Listener() { };
 	private java.util.function.BiPredicate<PopulationGroup, PopulationCamp> cameIn = (party, camp) -> true;
+	private java.util.function.BiPredicate<PopulationGroup, PopulationCamp> byHand = (group, camp) -> false;
 	private long nextRegionPass;
 	private long nextVillagePass;
 	private int cursor;
@@ -93,6 +97,8 @@ public final class PopulationEngine {
 	public void setListener(Listener listener) { this.listener = listener; }
 	/** Whether those of a party who have bodies have walked into the camp. Records need no gate. */
 	void setCameIn(java.util.function.BiPredicate<PopulationGroup, PopulationCamp> cameIn) { this.cameIn = cameIn; }
+	/** Whether those at a camp have bodies there that do the building themselves. */
+	void setByHand(java.util.function.BiPredicate<PopulationGroup, PopulationCamp> byHand) { this.byHand = byHand; }
 	private CrossedNomadConfig.Population settings() { return this.config.get().population; }
 	private long now() { return this.state.clock; }
 
@@ -159,6 +165,7 @@ public final class PopulationEngine {
 		PopulationCamp home = campOf(group);
 		this.economy.live(group, athome(group, home) ? home : null, arrived, elapsed);
 		if (!this.economy.enabled()) { for (PopulationMember member : group.members()) { member.live(elapsed / (double) DAY); } }
+		if (athome(group, home)) { construct(group, home, elapsed); }
 		if (endure(group, home, elapsed)) { return; }
 		act(group, arrived, elapsed);
 		if (this.state.groups.get(group.id()) == group && !group.physical() && now() >= group.nextSocialAt) {
@@ -296,7 +303,13 @@ public final class PopulationEngine {
 		double target = region.capacity * (0.6D + this.random.nextDouble() * 0.8D)
 				* PopulationSeeder.bandsPerBand(settings, this.progression.maturity());
 		int count = (int) target + (this.random.nextDouble() < target - Math.floor(target) ? 1 : 0);
-		for (int i = 0; i < count; i++) { place(key, settings.minStartDistance, settings); }
+		for (int i = 0; i < count; i++) { atHomeHere(place(key, settings.minStartDistance, settings)); }
+	}
+
+	/** They were here long before anybody came to look. Worked out from who they are, so that it takes nothing from the dice. */
+	private void atHomeHere(PopulationGroup group) {
+		if (group == null || !this.config.get().camps.constructionEnabled) { return; }
+		group.settled = new java.util.SplittableRandom(group.id().getMostSignificantBits()).nextDouble() * this.config.get().camps.settledDays;
 	}
 
 	private PopulationGroup place(long key, int minimumPlayerDistance, CrossedNomadConfig.Population settings) {
@@ -1120,11 +1133,14 @@ public final class PopulationEngine {
 			if (base.distanceSquared(raid.x(), raid.z()) < 256.0D * 256.0D) { return null; }
 		}
 		CrossedNomadConfig.Warnings warnings = this.config.get().warnings;
+		PopulationCamp home = campOf(group);
+		if (!athome(group, home)) { home = null; }
 		group.warning = new PopulationWarning(base.copy(), group.highestTier() == CrossedArchetype.NAMED_CREW
 				? warnings.namedMarkingNights : warnings.hunterMarkingNights, now());
 		group.watch = null;
 		group.scoutAttempts = 0;
 		group.recruitAttempts = 0;
+		if (this.config.get().camps.constructionEnabled && home != null) { this.economy.takeMaterial(group, home, CampPlan.bivouac(0).total()); }
 		double angle = Math.atan2(group.z - base.z(), group.x - base.x());
 		double x = group.x;
 		double z = group.z;
@@ -1528,6 +1544,7 @@ public final class PopulationEngine {
 				camp.abandoned = false;
 				camp.owner = group.id();
 				camp.siege = siege;
+				if (camp.plan != null && !siege) { camp.plan = camp.plan.with(CampPlan.home(camp.plan.seed(), group.size()).parts()); }
 				moveIn(group, camp);
 				return camp;
 			}
@@ -1544,9 +1561,88 @@ public final class PopulationEngine {
 		}
 		PopulationCamp camp = new PopulationCamp(group.id(), siege, x, z);
 		camp.nextPartyAt = now() + this.random.nextInt(5000);
+		draft(camp, group);
 		this.state.camps.add(camp);
 		this.state.count(Metric.CAMPS_PITCHED);
 		return camp;
+	}
+
+	/** Decides what the camp is to be. Those who have lived here for a while already have something to show for it. */
+	private void draft(PopulationCamp camp, PopulationGroup group) {
+		CrossedNomadConfig.Camps settings = this.config.get().camps;
+		if (!settings.constructionEnabled) { return; }
+		long seed = group.id().getLeastSignificantBits() * 31L + Math.round(camp.x) * 8191L + Math.round(camp.z);
+		var dice = new java.util.SplittableRandom(seed);
+		camp.plan = camp.siege ? CampPlan.bivouac(dice.nextInt()) : CampPlan.home(dice.nextInt(), group.size());
+		if (camp.siege) { return; }
+		// Nobody works all day every day.
+		camp.work = Math.min(camp.plan.total(), group.settled / settings.constructionDays * pace(group) * (0.35D + 0.45D * dice.nextDouble()));
+		group.settled = 0.0D;
+	}
+
+	/** How fast this many get on, against eight. Beyond a dozen they are in each other's way. */
+	private static double pace(PopulationGroup group) { return Math.min(1.5D, group.size() / 8.0D); }
+
+	/** Whether this camp would rather not be found. */
+	boolean secretive(PopulationCamp camp) {
+		return camp.plan != null && new java.util.SplittableRandom(camp.plan.seed() * 0x9E3779B97F4A7C15L).nextDouble() < this.config.get().camps.hiddenShare * (camp.siege ? 2.0D : 1.0D);
+	}
+
+	/**
+	 * Time passes at a camp that is not finished. It goes on at the same pace whether anybody looks or not, and only for
+	 * as long as there is something to build with; with bodies at the camp the time is left for their hands to use.
+	 */
+	private void construct(PopulationGroup group, PopulationCamp camp, long elapsed) {
+		if (camp.plan == null || group.foraging) { return; }
+		CrossedNomadConfig.Camps settings = this.config.get().camps;
+		if (!camp.finished()) {
+			double done = elapsed / (double) DAY / settings.constructionDays * pace(group);
+			camp.labour = Math.min(MOST_LABOUR + done, camp.labour + done);
+			if (!this.byHand.test(group, camp)) {
+				boolean before = camp.finished();
+				camp.labour -= this.economy.build(group, camp, Math.min(camp.labour, camp.plan.total() - camp.work));
+				finishedNow(camp, before);
+			}
+			camp.labour = Math.min(MOST_LABOUR, camp.labour);
+			return;
+		}
+		if (camp.siege || !settings.constructionEnabled || group.size() < 7 || !this.economy.prosperous(group, camp) || this.economy.spare(group, camp) < 1.0D
+				|| this.random.nextDouble() >= settings.expansionChancePerDay * elapsed / (double) DAY) { return; }
+		CampPlan.Part more = camp.plan.next();
+		if (more == null) { return; }
+		camp.plan = camp.plan.with(java.util.Set.of(more));
+		this.state.count(Metric.CAMPS_EXTENDED);
+	}
+
+	/** Somebody means to do this step with their own hands now. Returns false if it has to wait for time or material. */
+	boolean begin(PopulationGroup group, PopulationCamp camp, CampPlan.Step step) {
+		if (camp.placed.get(step.id())) { return false; }
+		if (camp.begun.containsKey(step.id())) { return true; }
+		double missing = step.share() - Math.max(0.0D, camp.credit());
+		if (missing > 1.0E-9D) {
+			if (camp.labour < missing || !affordable(group, camp, missing)) { return false; }
+			boolean before = camp.finished();
+			camp.labour -= this.economy.build(group, camp, missing);
+			finishedNow(camp, before);
+		}
+		camp.begun.put(step.id(), 0);
+		this.state.markDirty();
+		return true;
+	}
+
+	/** Whether that step could be begun now, without beginning it. */
+	boolean ready(PopulationGroup group, PopulationCamp camp, CampPlan.Step step) {
+		if (camp.begun.containsKey(step.id())) { return true; }
+		double missing = step.share() - Math.max(0.0D, camp.credit());
+		return missing <= 1.0E-9D || camp.labour >= missing && affordable(group, camp, missing);
+	}
+
+	private boolean affordable(PopulationGroup group, PopulationCamp camp, double work) {
+		return !this.economy.enabled() || this.economy.spare(group, camp) >= work * this.config.get().camps.constructionSupplies;
+	}
+
+	private void finishedNow(PopulationCamp camp, boolean before) {
+		if (!before && camp.finished()) { this.state.count(Metric.CAMPS_FINISHED); }
 	}
 
 	/** The camp stands, or has been found standing. This is where they are from now on. */
