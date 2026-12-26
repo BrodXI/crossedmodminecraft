@@ -17,7 +17,7 @@ Camps are not simply there any more. The people who are going to live in one put
 - **Pace and material** (`PopulationEngine.construct`): work costs time and supplies from the camp's own store. No supplies, no progress; it goes on when a party brings some. Upkeep for one day is never built with. All of it is in the books (`Flow.BUILT`).
 - **Nobody near:** progress is a number that is saved. What was worked for appears only while nobody can see it, never more than was paid for.
 - **Somebody near:** nothing appears by itself. Up to three people at a time fetch material, walk to the place, dig or hammer, and set one block a second at most, each. Ground that is level already is only trodden down, up to four patches a second. Watching neither speeds a camp up nor holds it back.
-- **They stay with it:** while there is material and something to build, nobody runs after animals, no idle outing takes the whole band away, and at least half of them stay when a party goes out. A leader who strays does not take the camp along; the others go on and the leader comes home. After a player they all still go. Nobody goes to sleep by day, and whoever is up on a hill or more than 20 blocks off comes back before they get work.
+- **They stay with it:** while there is material and something to build, nobody runs after animals, no idle outing takes the whole band away, and at least half of them stay when a party goes out. A leader who strays does not take the camp along; the others go on and the leader comes home. Traces of old fights and killed animals, mostly their own, do not draw anybody away; explosions, alarm bells and players still do. Nobody goes to sleep by day, and whoever is up on a hill or more than 20 blocks off comes back before they get work.
 - **First sight:** bands in land nobody has seen have lived there for up to 12 days, so most of their camps are finished. The state is worked out once and saved, not rolled when a player comes near.
 - **Later:** a band with plenty now and then adds a part it does not have yet.
 - **Hillsides:** about a quarter of the bands look for a slope first and cut a level place into it: at most 450 blocks, nothing outside of the terrace, no fence, cross or tower, bushes in front.
@@ -32,6 +32,10 @@ Camps are not simply there any more. The people who are going to live in one put
 At work they are drawn with a shovel or an axe (`CampTools`, picture only). They keep their own weapon and fight with it at once. With the game rule `doMobSpawning` off the whole population stands still, builders included.
 
 By night only few go on building. Tall parts are put up from the ground; nobody climbs. Crates that appear out of sight hold loot; crates built in front of somebody start empty.
+
+### How fast by hand
+
+With somebody watching, the setting only says how fast work is *earned*; hands may be slower. At the default of 2 days they easily keep up. At an extreme setting they are the limit: with `constructionDays` 0.12, a band of eight had its shelter up after 7000 to 7500 ticks on natural land (three runs, one place) and after about 9000 at another, whatever the number says. Dot measured 14,200 ticks there on `20aaea6`, when hunters still wandered off after old traces.
 
 ### How many are finished
 

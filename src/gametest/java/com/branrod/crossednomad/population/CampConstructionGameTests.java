@@ -21,6 +21,8 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.population.CampLifeGameTests.Guest;
 import com.branrod.crossednomad.population.CampLifeGameTests.Site;
 import com.branrod.crossednomad.population.PopulationState.Flow;
+import com.branrod.crossednomad.pressure.ActivitySign;
+import com.branrod.crossednomad.pressure.ActivitySignManager;
 
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.BlockState;
@@ -191,6 +193,102 @@ public final class CampConstructionGameTests implements FabricGameTest {
 			context.assertEquals(hunting[0], 0, "ticks somebody left the work for a sheep");
 			context.assertTrue(done >= 12, "the work goes on: " + done);
 			context.assertTrue(back, "the leader comes home");
+			context.complete();
+		});
+	}
+
+	/** Every fight and every killed sheep leaves a sign that hunters look into for minutes. Not next to their own unfinished camp. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_signs", tickLimit = 2400, required = true)
+	public void onlyALoudNoiseDrawsBuildersAway(TestContext context) {
+		Site site = begin(context, 8, 0.0D, 40.0D);
+		found(site, Direction.SOUTH);
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 8, 21)), GameMode.CREATIVE);
+		BlockPos fight = site.middle.add(-19, 0, 4);
+		BlockPos blast = site.middle.add(19, 0, -4);
+		int[] near = new int[2];
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 1200 && tick % 200 == 60) { ActivitySignManager.recordSign(site.world, fight, ActivitySign.Type.COMBAT, 10.0D); }
+			if (tick == 1200) { ActivitySignManager.recordSign(site.world, blast, ActivitySign.Type.EXPLOSION, 18.0D); }
+			for (Crossed body : site.bodies) {
+				if (body.isRemoved()) { continue; }
+				if (tick < 1200 && body.getBlockPos().isWithinDistance(fight, 7.0D)) { near[0]++; }
+				if (tick > 1200 && body.getBlockPos().isWithinDistance(blast, 7.0D)) { near[1]++; }
+			}
+			if (tick < 2300 && near[1] == 0) { return; }
+			CrossedNomad.LOGGER.info("[Construction] signs: {} ticks at the old fight, {} at the explosion", near[0], near[1]);
+			for (ActivitySign sign : ActivitySignManager.getNearbySigns(site.world, site.middle, 48, 16)) { ActivitySignManager.discardSign(site.world, sign); }
+			watcher.leave();
+			site.clear();
+			site.world.setTimeOfDay(clock + tick);
+			context.assertTrue(near[0] == 0, "nobody leaves the work for the traces of an old fight: " + near[0]);
+			context.assertTrue(near[1] > 0, "somebody goes and sees about an explosion");
+			context.complete();
+		});
+	}
+
+	/** They left a patch of level ground and come back to walls. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_return", tickLimit = 6000, required = true)
+	public void whoeverComesBackToAHalfBuiltCampIsNotWalledIn(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(8, false);
+		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.expansionChancePerDay = 0.0D;
+		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.of(Part.SHELTER, Part.STORES, Part.FENCE));
+		// All that comes before the fence.
+		for (CampPlan.Step step : site.camp.plan.steps()) { if (step.part() != Part.FENCE) { site.camp.work += step.share(); } }
+		site.camp.work += 1.0E-6D;
+		deliver(site, 60.0D);
+		// Not where the walls are going to be.
+		for (int i = 0; i < 8; i++) { site.bodies.get(i).refreshPositionAndAngles(site.middle.add(-6 + 2 * i, 0, 14), 0.0F, 0.0F); }
+		found(site, Direction.SOUTH);
+		boolean ready = site.camp.has(Part.SHELTER) && !site.camp.has(Part.FENCE);
+		String stands = site.camp.stage() + " " + site.camp.placed;
+		if (!ready) { site.clear(); }
+		context.assertTrue(ready, "a shelter and no fence yet: " + stands);
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 14, 0)), GameMode.CREATIVE);
+		int begun = site.camp.placed.cardinality();
+		PopulationGroup[] party = new PopulationGroup[1];
+		long[] home = {-1L};
+		int[] worst = new int[1];
+		Map<UUID, Integer> shut = new HashMap<>();
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 2999) { site.hold(); }
+			if (tick == 100) {
+				party[0] = site.director.engine().sendParty(site.crew, site.camp, 4);
+				party[0].assign(GroupObjective.SCAVENGE, site.middle.getX() + 50.0D, site.middle.getZ(), 1_000_000L);
+			}
+			if (tick < 101) { return; }
+			List<Crossed> out = site.bodies.stream().filter(body -> party[0].member(body.getUuid()) != null).toList();
+			if (home[0] < 0L && party[0].objective() == GroupObjective.SCAVENGE && !out.isEmpty() && out.stream().allMatch(body -> body.getX() - site.middle.getX() > 28.0D)) {
+				party[0].assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
+			}
+			if (home[0] < 0L && site.state.group(party[0].id()) == null) { home[0] = tick; }
+			if (tick % 20 == 0) {
+				for (Crossed body : site.bodies) {
+					boolean stuck = !body.isRemoved() && body.isOnGround() && site.camp.distanceSquared(body.getX(), body.getZ()) < 81.0D && !site.director.camps.free(body);
+					worst[0] = Math.max(worst[0], stuck ? shut.merge(body.getUuid(), 20, Integer::sum) : 0);
+					if (!stuck) { shut.remove(body.getUuid()); }
+				}
+			}
+			int done = site.camp.placed.cardinality() - begun;
+			if (tick < 5900 && (home[0] < 0L || tick - home[0] < 1500L || done < 15)) { return; }
+			long alive = site.bodies.stream().filter(body -> !body.isRemoved()).count();
+			CrossedNomad.LOGGER.info("[Construction] return: back after {} ticks, {} there, {} steps, longest without a way out {} ticks, still {}", home[0], alive, done, worst[0], shut);
+			String books = site.director.checkConsistency();
+			watcher.leave();
+			site.clear();
+			site.world.setTimeOfDay(clock + tick);
+			context.assertTrue(home[0] > 0L, "the party comes home");
+			context.assertEquals((int) alive, 8, "people there in the end");
+			context.assertTrue(done >= 15, "and the work goes on: " + done);
+			context.assertTrue(worst[0] < 600, "nobody is shut in for good: " + worst[0]);
+			context.assertTrue(books == null, "" + books);
 			context.complete();
 		});
 	}

@@ -125,6 +125,9 @@ public final class ActivitySign {
 	}
 
 	/** Only things that are loud or obvious where they happen. Quiet living leaves no sign. */
+	/** Heard far and wide, and never just the traces of what Crossed do to each other or to a sheep. */
+	public boolean isLoud() { return this.type == Type.EXPLOSION || this.type == Type.ALARM; }
+
 	public enum Type {
 		COMBAT("Fight"),
 		MOB_KILL("Kill"),

@@ -44,6 +44,10 @@ final class ConstructionSoak {
 	private int since;
 	private int steps;
 	private int jumps;
+	private final Map<java.util.UUID, Integer> shutIn = new HashMap<>();
+	private int longestShutIn;
+	/** Ticks of everybody together, by what they did with them. */
+	private final Map<String, Integer> spent = new java.util.TreeMap<>();
 	private final Set<com.branrod.crossednomad.camp.CampActivity> doings = java.util.EnumSet.noneOf(com.branrod.crossednomad.camp.CampActivity.class);
 	/** Somebody's planks, put where the shelter and the fence are going to be. */
 	private final List<BlockPos> planks = new java.util.ArrayList<>();
@@ -238,6 +242,15 @@ final class ConstructionSoak {
 			}
 			bodies++;
 			this.doings.add(body.getCampActivity());
+			if (tick % 20 == 0) {
+				// Whoever sits or sleeps between the logs gets out when they get up.
+				boolean stuck = body.getCampActivity() == com.branrod.crossednomad.camp.CampActivity.NONE && body.isOnGround() && this.camp.distanceSquared(body.getX(), body.getZ()) < 81.0D && Math.abs(body.getY() - this.camp.y) < 4.0D && !director.camps.free(body);
+				if (stuck && this.shutIn.getOrDefault(body.getUuid(), 0) == 180) { CrossedNomad.LOGGER.info("[Soak] BUILDING shut in: {} at {} of the camp, {}", body.getUuid(), body.getBlockPos().subtract(this.camp.middle()).toShortString(), director.campBusiness(body)); }
+				if (stuck) { this.longestShutIn = Math.max(this.longestShutIn, this.shutIn.merge(body.getUuid(), 20, Integer::sum)); } else { this.shutIn.remove(body.getUuid()); }
+			}
+			String business = director.campBusiness(body);
+			this.spent.merge(business.startsWith("DIG on") || business.startsWith("BUILD on") ? "to work" : business.startsWith("FETCH on") ? "to the heap" : business.startsWith("DIG") || business.startsWith("BUILD") ? "at work"
+					: business.startsWith("FETCH") ? "fetching" : this.camp.distanceSquared(body.getX(), body.getZ()) > 400.0D || Math.abs(body.getY() - this.camp.y) > 5.0D ? "off the site" : "idle", 1, Integer::sum);
 			var was = this.last.put(body.getUuid(), body.getPos());
 			if (was != null && was.squaredDistanceTo(body.getPos()) > 2.25D) {
 				this.jumps++;
@@ -248,6 +261,10 @@ final class ConstructionSoak {
 		if (tick % 1000 == 0 || this.camp.stage() == null && this.steps != standing) {
 			CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] BUILDING after %d ticks: %d of %d steps, at %s, %d bodies of %d, supplies %.1f, labour %.3f, jumps %d",
 					tick - this.since, standing, this.camp.plan.steps().size(), this.camp.stage(), bodies, this.crew.size(), this.camp.supplies, this.camp.labour, this.jumps));
+		}
+		if (tick % 1000 == 0) {
+			CrossedNomad.LOGGER.info("[Soak] BUILDING time spent since then: {}, longest without a way out {}", this.spent, this.longestShutIn);
+			this.spent.clear();
 		}
 		if (tick % 500 == 0) {
 			StringBuilder all = new StringBuilder();

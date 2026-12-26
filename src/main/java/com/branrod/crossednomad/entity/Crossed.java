@@ -1397,6 +1397,8 @@ import net.minecraft.util.math.MathHelper;
 		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
 	}
 
+	public boolean isSettled() { return this.settled; }
+
 	/** Has a camp to put up. Nobody leaves that for an animal; everybody else is met as always. */
 	public void setSettled(boolean settled) {
 		this.settled = settled;
