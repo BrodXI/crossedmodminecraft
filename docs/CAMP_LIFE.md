@@ -75,7 +75,7 @@ Who stays in one place notices new camps being started around them, who travels 
 
 A fence surrounds the camp, so whoever leaves goes to the gate first (`CampLife.gate`). Stragglers walk after the others instead of straight to their leader (`catchUp`).
 
-A party on its way home first goes by eye. Once held up, or no nearer for 20 seconds, each of them looks for the way over land as raiders do (`OverlandRoute`, one search at a time for everybody) and keeps to it until they are in (`findWayHome`). The first at the gate leads the others in.
+A party on its way home first goes by eye. Once held up, or no nearer for 20 seconds, each of them looks for the way over land as raiders do (`OverlandRoute`, one search at a time for everybody) and keeps to it until they are in (`findWayHome`). The first at the gate leads the others in. In Dot's one trial from a river bank below the camp, four of four were back after 2671 to 6290 ticks; the last came in on its own after the group had merged.
 
 An animal that nobody gets any nearer to for 20 seconds, and that has not been hurt either, is left alone for five minutes (`Crossed.tickPrey`). Players, villagers and golems are hunted as before.
 

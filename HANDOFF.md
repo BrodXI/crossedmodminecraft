@@ -18,14 +18,16 @@ Branch `claude/half-built-camps`, on top of `1cd9540` (pull request 4). Camps ar
 - **Dot (`camps-1c` on `69b05d1`, PASS):** shelter 5830 ticks after setup, whole plan 113/113 after 19,650, 4.6 ms average. Nobody shut in: everybody who was at the camp and awake had a way out, the longest gap 5 s. Limits: four of the eight walked through the gate; the other four were out the whole time.
 - **Dot's follow-up, reproduced and fixed:** that party of four never got home. Two faults. (1) Nobody ever gave up an animal out of reach; one stood still for 10,500 ticks, and a reload freed them because targets are not saved. (2) Below a steep river bank the party went up and down by eye for 10,000 ticks and more. Now they look for the way over land. Same river, seed 642031, last six runs: all home after 2400 to 4800 ticks; before, two of three not within 10,000.
 - **What "home" means there:** the party counts as home 2400 ticks after the first are in. Somebody still outside then follows on their own.
-- **Open:** one straggler once stood 5000 ticks at -62, 63, 55 on that river before the last changes; two later tries from there did not repeat it.
+- **Dot (`camps-1d` on `70792e6`, PASS):** a party of four, placed at the river bank by the test, walked back to the camp in 2671, 3113, 3305 and 6290 ticks, no reload, longest standing still 618 ticks, 5.3 ms average. Limits: one controlled trial; "back" means within 12 blocks of the middle, not through the gate. The slowest was still outside when the group merged and came in on its own.
+- **The odd spot:** before the last changes one straggler stood 5000 ticks at -62, 63, 55 on that river; the cause was never found. Dot's slowest started there and got home.
+- **Full GameTests on `70792e6`:** green, one run (51976598047). Nothing is open from Dot on PR #7.
 - **Tests for it, both red first:** `anAnimalOutOfReachDoesNotKeepAPartyOut`, `aPartyFindsTheWayHomeRoundACliff`. `whoeverComesBackToAHalfBuiltCampIsNotWalledIn` counted sleepers as shut in and failed at random; now it looks at those on their feet, and in the end everybody has to find the gate. `aHiddenCampIsCutIntoTheHill` failed now and then because it looked before the entities of the chunks were loaded; it waits for them now.
 - **Dot's open question:** every patch of ground that changes in view has somebody digging beside it (now checked every tick). Up to four level patches a second for each digger is intended; the last one ends the digging in the same tick.
 - **By hand on natural land,** at a faster pace: from bare ground through shelter and stores into the fence, two places. Planks put where shelter and fence belong stayed, with no camp block touching them.
 - **Natural land:** 14 hillside camps on two seeds, 153 to 347 blocks dug, nothing changed outside.
 - **Client (Xvfb, software rendering, flat world):** one camp from bare ground to most of the fence; digging, hammering, fetching from close up. Found there: they dug with their sword, blade up.
 - **Also changed:** held items of all but the Brute were drawn twice (once by vanilla, once by us); now once.
-- **Not checked:** real graphics card, several players, hand play, the user's worlds, a camp finished by hand up to the tower, a raid on a half-built camp in a real client.
+- **Not checked:** several players, hand play, the user's worlds, a camp finished by hand up to the tower, a raid on a half-built camp in a real client.
 - **Known limits:** nobody climbs, tall parts are put up from the ground; by night it is slow.
 - **Overlap:** pull request 6 changes the same population files. Merging will need care in `PopulationEngine`, `PopulationDirector` and `CampLife`.
 
