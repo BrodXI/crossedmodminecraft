@@ -1021,12 +1021,15 @@ public final class PopulationDirector {
 		};
 		if (lead.isSneaking()) { pace = Sneaking.PACE; }
 		int index = 0;
+		LoadedSurface land = travel.route == null ? null : new LoadedSurface(this.world, this.camps, List.of());
 		for (Crossed body : here) {
 			BlockPos own = travel.waypoint;
 			if (own != null && body != lead) {
 				double angle = index * 2.4D;
 				double ring = 1.5D + Math.sqrt(index);
 				own = ground(own.getX() + Math.cos(angle) * ring, own.getY(), own.getZ() + Math.sin(angle) * ring);
+				// Beside the way there may be a drop. Nobody is sent to stand at it.
+				if (own != null && land != null && OverlandRoute.edge(land, own.getX(), own.getZ()) > 0.0D) { own = null; }
 			}
 			BlockPos gate = body.getTarget() == null ? this.camps.gate(body) : null;
 			if (gate != null) {

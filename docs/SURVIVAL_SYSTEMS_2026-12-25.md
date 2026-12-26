@@ -124,6 +124,7 @@ RTX 3070, natural ground, one player, commit `65de636`: request and result `surv
 - Four raids with arson at 100% never arrived, two of them on flat ground. Cause and repair below.
 - The young world was watched for a tenth of a day only: 94.9% tier 1, no crew.
 - `survival-3`, commit `c46a62f`, flat world, arson at 100%: four of four raids arrived. In the two valid fire runs 9 of 10 and 2 of 4 fires were lit or spread, 12 and 3 of 12 blocks burned, everything was out after 46 and 14 seconds.
+- `survival-4`, commit `dfdccbf`, natural land, real client: four of four raids arrived, 83 to 190 seconds from about 170 blocks out, 5.1 to 6.1 ms per tick on average. Hunters were seen swimming. Not cleared: whether bodies come and go in view at a wide lake. Three members were lost there, one of them down a chasm.
 
 ## Raids that never arrived
 
@@ -140,6 +141,12 @@ Three causes, all older than these systems:
 - **The way dropped too soon.** At 64 blocks the raid took over and everybody went straight for the target. Down to 32 blocks they now stay on their way until somebody sees a player, the straight way is open, or they are held up.
 
 Hunters and Named also use their proper swimming while travelling, not only in chases.
+
+**Lost down a chasm.** Next to one way was a pit whose sides go down three blocks at a time, to y -11. The planner only kept away from sheer edges, and whoever was pushed tumbled to the bottom (seen here too: seed 20261, fall to y -9 at -131, 161). It now looks three blocks out, and nobody is sent to stand beside such a drop. Eight raids past that place and two lakes arrived without a loss. Test: `keepsAwayFromAChasmWithSteppedSides`.
+
+**Slow ticks.** Single ticks of about 100 ms come up while a band travels. In samples of ticks over 30 ms the time went to the older terrain planner (46%), Minecraft itself (31%) and ordinary path searches (15%); the route search was under 1%.
+
+`-Psoak.at=x,z,bearing[,least number]` with `-Psoak.from=0` runs one chosen place and logs falls, vanished bodies and what slow ticks were spent on.
 
 Raids on natural land, same places for both versions, set down 190 blocks out, arrived = within 20 blocks inside 4000 ticks:
 

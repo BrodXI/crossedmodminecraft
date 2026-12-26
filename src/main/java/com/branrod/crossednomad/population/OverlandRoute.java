@@ -24,6 +24,11 @@ final class OverlandRoute {
 	private static final int MAX_DROP = 3;
 	/** In a crowd somebody always gets pushed. */
 	private static final double BRINK = 4.0D;
+	/** Where being pushed means tumbling on to the bottom of something. */
+	private static final double ABYSS = 15.0D;
+	private static final int DEEP = 7;
+	/** Falling into water is no harm, if it is not at the bottom of a pit. */
+	private static final int SPLASH = 8;
 	/** The place itself may be walled in or under a roof. That is for the raid to deal with. */
 	private static final double NEAR = 16.0D;
 	/** A way that ends early has to be worth walking. */
@@ -75,6 +80,7 @@ final class OverlandRoute {
 		private final int toX;
 		private final int toZ;
 		private final Long2DoubleOpenHashMap cost = new Long2DoubleOpenHashMap();
+		private final Long2DoubleOpenHashMap edges = new Long2DoubleOpenHashMap();
 		private final Long2LongOpenHashMap before = new Long2LongOpenHashMap();
 		private final PriorityQueue<Open> open = new PriorityQueue<>((a, b) -> Double.compare(a.estimate, b.estimate));
 		private final long start;
@@ -93,6 +99,7 @@ final class OverlandRoute {
 			this.nearest = this.start;
 			this.nearestLeft = this.first;
 			this.cost.defaultReturnValue(Double.MAX_VALUE);
+			this.edges.defaultReturnValue(-1.0D);
 			if (land.height(fromX, fromZ) == NOWHERE) { return; }
 			this.cost.put(this.start, 0.0D);
 			this.open.add(new Open(this.start, this.first * HASTE));
@@ -102,6 +109,16 @@ final class OverlandRoute {
 		boolean advance(int places) {
 			for (int i = 0; i < places && !done(); i++) { look(); }
 			return done();
+		}
+
+		private double edge(int x, int z) {
+			long at = key(x, z);
+			double edge = this.edges.get(at);
+			if (edge < 0.0D) {
+				edge = OverlandRoute.edge(this.land, x, z);
+				this.edges.put(at, edge);
+			}
+			return edge;
 		}
 
 		private boolean done() { return this.there || this.open.isEmpty() || this.looked >= MAX_LOOKED_AT; }
@@ -132,7 +149,7 @@ final class OverlandRoute {
 				boolean across = way[0] != 0 && way[1] != 0;
 				// Around a corner only if there is room on both sides of it.
 				if (across && (step(this.land, y, wet, nx, z) < 0.0D || step(this.land, y, wet, x, nz) < 0.0D)) { continue; }
-				double total = spent + step * (across ? 1.4142D : 1.0D) + this.land.trouble(nx, nz) + (brink(this.land, nx, nz) ? BRINK : 0.0D);
+				double total = spent + step * (across ? 1.4142D : 1.0D) + this.land.trouble(nx, nz) + edge(nx, nz);
 				long at = key(nx, nz);
 				if (total >= this.cost.get(at)) { continue; }
 				this.cost.put(at, total);
@@ -150,13 +167,23 @@ final class OverlandRoute {
 		}
 	}
 
-	private static boolean brink(Land land, int x, int z) {
+	/** What it is worth to stay away from here because of what is beside it: a sheer drop, or a side so steep that nobody stops on it. */
+	static double edge(Land land, int x, int z) {
 		int y = land.height(x, z);
+		double worst = 0.0D;
 		for (int i = 0; i < 4; i++) {
-			int beside = land.height(x + WAYS[i][0], z + WAYS[i][1]);
-			if (beside != NOWHERE && y - beside > MAX_DROP && !land.water(x + WAYS[i][0], z + WAYS[i][1])) { return true; }
+			for (int out = 1; out <= 3; out++) {
+				int bx = x + WAYS[i][0] * out;
+				int bz = z + WAYS[i][1] * out;
+				int beside = land.height(bx, bz);
+				if (beside == NOWHERE) { break; }
+				int down = y - beside;
+				if (down <= MAX_DROP + 2 * (out - 1) || down <= SPLASH && land.water(bx, bz)) { continue; }
+				if (down > DEEP) { return ABYSS; }
+				worst = BRINK;
+			}
 		}
-		return false;
+		return worst;
 	}
 
 	/** What this step costs, or less than nothing if nobody can take it. */

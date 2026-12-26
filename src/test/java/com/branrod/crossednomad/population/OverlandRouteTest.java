@@ -106,4 +106,33 @@ final class OverlandRouteTest {
 		assertTrue(route.next(40.5D, 0.5D, 16).x() >= 55);
 		assertTrue(!route.lost(40.5D, 5.0D) && route.lost(40.5D, 30.0D));
 	}
+
+	/** A side that goes down three blocks at a time can be walked, one step after the other, all the way to the bottom. */
+	@Test
+	void keepsAwayFromAChasmWithSteppedSides() {
+		OverlandRoute.Land land = new OverlandRoute.Land() {
+			@Override
+			public int height(int x, int z) { return x < 20 || x > 60 || z < 1 ? 64 : Math.max(-10, 64 - 3 * z); }
+
+			@Override
+			public boolean water(int x, int z) { return height(x, z) == -10; }
+		};
+		OverlandRoute route = OverlandRoute.find(land, 0, 2, 90, 2);
+		for (OverlandRoute.Step step : route.steps) {
+			if (step.x() >= 20 && step.x() <= 60) { assertTrue(step.z() <= -1, "at the edge at " + step); }
+		}
+	}
+
+	/** An ordinary hillside is nothing to be afraid of. */
+	@Test
+	void walksStraightAcrossAHillside() {
+		OverlandRoute.Land land = new OverlandRoute.Land() {
+			@Override
+			public int height(int x, int z) { return 64 - z; }
+
+			@Override
+			public boolean water(int x, int z) { return false; }
+		};
+		for (OverlandRoute.Step step : OverlandRoute.find(land, 0, 0, 90, 0).steps) { assertTrue(Math.abs(step.z()) <= 2, "aside at " + step); }
+	}
 }

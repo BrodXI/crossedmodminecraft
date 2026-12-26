@@ -31,9 +31,11 @@ Four systems on the existing population records. Rules, settings, measurements, 
 - **Raids that never arrived, fixed:** bands on their way chased every animal until the raid was called off (found by Dot in `survival-2`). Older than these systems. Five of five raids arrived afterwards in a real server.
 - **Raids stopped by water and ravines, fixed:** they were put back on the bank they came from, saw only 20 blocks ahead, and dropped their way at 64 blocks. 23 of 24 raids on natural land arrive, 17 of 24 before. RED-GREEN GameTests for a river and a ravine. JUnit 808/808 on `6d6de89`.
 - **Known limit:** over rough land a raid can take minutes; one of 24 did not arrive within 200 seconds. Tried on a headless server only, not yet on a real client.
+- **Dot, `survival-4`, on `dfdccbf`:** arrival and average cost PASS (4/4), coming and going in view at a wide lake not cleared. It lost members down a stepped chasm; fixed since, reproduced and tested here. JUnit 810/810.
+- **Open:** single ticks of about 100 ms while a band travels, mostly the older terrain planner.
 - **Random test, older than this:** `theOthersGoOnWithoutWhoeverIsTrapped` fails now and then (1 of 7 on `c46a62f`, 0 of 10 locally and once on GitHub on `6d6de89`). Cause not looked into. `whoeverSatByTheFireStillSitsThereAfterwards` failed once in 10. `everybodyWalksOutOfEveryCornerThemselves` failed once on GitHub on `8140483` (run 51912094660), as it had on `f38c71d` before passing there. The full GitHub run of the same code on `5c2f43a` (run 51913493948) is green; the two before it each had one of these camp tests red.
 - **Dot, `survival-3`, PASS:** four of four raids arrived, fires at 100% arson stayed within the limits and went out.
-- **Install:** not installed. JAR SHA-256 `e2ec822af287b404bbf2b44aee01df55eaf18c42fcbfde21ebc330ff18f8befd`, built in the cloud.
+- **Install:** not installed. JAR SHA-256 `552928da37c8815c6ac1040f94d71858b896d5984584887362055ccd918ec0d8`, built in the cloud.
 
 ## 2026-12-25 - PEOPLE, ANIMATIONS AND CAMPS IN ONE BUILD, NOT INSTALLED
 
