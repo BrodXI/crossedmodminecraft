@@ -256,6 +256,8 @@ public final class CampConstructionGameTests implements FabricGameTest {
 		long[] home = {-1L};
 		int[] worst = new int[1];
 		Map<UUID, Integer> shut = new HashMap<>();
+		Set<UUID> gotOut = new HashSet<>();
+		long[] called = {-1L};
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
 			if (tick == 2999) { site.hold(); }
@@ -271,15 +273,25 @@ public final class CampConstructionGameTests implements FabricGameTest {
 			if (home[0] < 0L && site.state.group(party[0].id()) == null) { home[0] = tick; }
 			if (tick % 20 == 0) {
 				for (Crossed body : site.bodies) {
+					// Whoever lies in bed or leans on the wall is not on their way anywhere. Their turn comes at the end.
+					if (!body.isRemoved() && body.getCampActivity() != CampActivity.NONE) { continue; }
 					boolean stuck = !body.isRemoved() && body.isOnGround() && site.camp.distanceSquared(body.getX(), body.getZ()) < 81.0D && !site.director.camps.free(body);
 					worst[0] = Math.max(worst[0], stuck ? shut.merge(body.getUuid(), 20, Integer::sum) : 0);
 					if (!stuck) { shut.remove(body.getUuid()); }
 				}
 			}
 			int done = site.camp.placed.cardinality() - begun;
-			if (tick < 5900 && (home[0] < 0L || tick - home[0] < 1500L || done < 15)) { return; }
+			if (called[0] < 0L && tick < 5000 && (home[0] < 0L || tick - home[0] < 1500L || done < 15)) { return; }
+			// Now everybody gets up, and each of them has to find the way out through the gate.
+			if (called[0] < 0L) { called[0] = tick; }
+			for (Crossed body : site.bodies) {
+				if (body.isRemoved() || gotOut.contains(body.getUuid())) { continue; }
+				site.director.camps.release(body);
+				if (tick % 10 == 0 && body.getCampActivity() == CampActivity.NONE && body.isOnGround() && site.director.camps.free(body)) { gotOut.add(body.getUuid()); }
+			}
+			if (gotOut.size() < 8 && tick - called[0] < 800L) { return; }
 			long alive = site.bodies.stream().filter(body -> !body.isRemoved()).count();
-			CrossedNomad.LOGGER.info("[Construction] return: back after {} ticks, {} there, {} steps, longest without a way out {} ticks, still {}", home[0], alive, done, worst[0], shut);
+			CrossedNomad.LOGGER.info("[Construction] return: back after {} ticks, {} there, {} steps, longest without a way out {} ticks, {} got out after {}", home[0], alive, done, worst[0], gotOut.size(), tick - called[0]);
 			String books = site.director.checkConsistency();
 			watcher.leave();
 			site.clear();
@@ -287,7 +299,77 @@ public final class CampConstructionGameTests implements FabricGameTest {
 			context.assertTrue(home[0] > 0L, "the party comes home");
 			context.assertEquals((int) alive, 8, "people there in the end");
 			context.assertTrue(done >= 15, "and the work goes on: " + done);
+			context.assertEquals(gotOut.size(), 8, "people who can walk out of the gate");
 			context.assertTrue(worst[0] < 600, "nobody is shut in for good: " + worst[0]);
+			context.assertTrue(books == null, "" + books);
+			context.complete();
+		});
+	}
+
+	/** Seen on natural land: one of a party stood below a pig for ten thousand ticks, and the others never got home. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_prey", tickLimit = 5000, required = true)
+	public void anAnimalOutOfReachDoesNotKeepAPartyOut(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(8, false);
+		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.expansionChancePerDay = 0.0D;
+		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
+		deliver(site, 40.0D);
+		found(site, Direction.SOUTH);
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(20, 14, 0)), GameMode.CREATIVE);
+		List<net.minecraft.entity.passive.SheepEntity> flock = new ArrayList<>();
+		List<BlockPos> pillars = new ArrayList<>();
+		for (int[] at : new int[][] {{38, 9}, {40, -9}, {36, 14}}) {
+			BlockPos foot = site.middle.add(at[0], 0, at[1]);
+			for (int up = 0; up < 5; up++) {
+				pillars.add(foot.up(up));
+				site.world.setBlockState(foot.up(up), net.minecraft.block.Blocks.BEDROCK.getDefaultState());
+			}
+			var sheep = net.minecraft.entity.EntityType.SHEEP.create(site.world);
+			sheep.refreshPositionAndAngles(foot.up(5), 0.0F, 0.0F);
+			sheep.setAiDisabled(true);
+			sheep.setInvulnerable(true);
+			site.world.spawnEntity(sheep);
+			flock.add(sheep);
+		}
+		PopulationGroup[] party = new PopulationGroup[1];
+		long[] home = {-1L};
+		int[] longest = new int[1];
+		Map<List<UUID>, Integer> after = new HashMap<>();
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick == 2999) { site.hold(); }
+			if (tick == 100) {
+				party[0] = site.director.engine().sendParty(site.crew, site.camp, 4);
+				party[0].assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
+				int i = 0;
+				for (Crossed body : site.bodies) {
+					if (party[0].member(body.getUuid()) != null) { body.refreshPositionAndAngles(site.middle.add(42, 0, -3 + 2 * i++), 0.0F, 0.0F); }
+				}
+			}
+			if (tick < 101) { return; }
+			// What the first look at an animal does now and then. After that nobody is told anything.
+			if (tick == 120) {
+				int i = 0;
+				for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { body.setTarget(flock.get(i++ % flock.size())); } }
+			}
+			for (Crossed body : site.bodies) {
+				if (!body.isRemoved() && flock.contains(body.getTarget())) { longest[0] = Math.max(longest[0], after.merge(List.of(body.getUuid(), body.getTarget().getUuid()), 1, Integer::sum)); }
+			}
+			if (home[0] < 0L && site.state.group(party[0].id()) == null) { home[0] = tick; }
+			if (tick < 4900 && home[0] < 0L) { return; }
+			CrossedNomad.LOGGER.info("[Construction] prey: home after {} ticks, longest after an animal {} ticks", home[0], longest[0]);
+			String books = site.director.checkConsistency();
+			flock.forEach(net.minecraft.entity.Entity::discard);
+			pillars.forEach(pos -> site.world.setBlockState(pos, net.minecraft.block.Blocks.AIR.getDefaultState()));
+			watcher.leave();
+			site.clear();
+			site.world.setTimeOfDay(clock + tick);
+			context.assertTrue(longest[0] > 0, "somebody did go after an animal");
+			context.assertTrue(longest[0] < 800, "ticks somebody spent on one animal out of reach: " + longest[0]);
+			context.assertTrue(home[0] > 0L, "the party comes home, at most " + longest[0] + " ticks after an animal");
 			context.assertTrue(books == null, "" + books);
 			context.complete();
 		});

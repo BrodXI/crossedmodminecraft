@@ -2,8 +2,10 @@ package com.branrod.crossednomad.entity;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 
 import com.branrod.crossednomad.camp.CampActivity;
@@ -131,6 +133,8 @@ import net.minecraft.util.math.MathHelper;
 	private boolean huntingPartyInvestigationReached;
 	private boolean huntLeaderStatsApplied;
 	private long nextStrikeAt = Long.MIN_VALUE / 2L;
+	private static final int PREY_PATIENCE_TICKS = 400;
+	private static final int PREY_FORGONE_TICKS = 6000;
 	private static final int STRIKE_APPROACH_TICKS = 6;
 	private UUID rememberedPlayerTargetUuid;
 	private long rememberedPlayerTargetRevision;
@@ -168,6 +172,11 @@ import net.minecraft.util.math.MathHelper;
 	private boolean withdrawing;
 	private boolean marching;
 	private boolean settled;
+	private UUID prey;
+	private double preyClosest;
+	private int preySince;
+	/** Animals out of reach, and until when they are left alone. */
+	private final Map<UUID, Integer> forgonePrey = new HashMap<>();
 	private UUID crewId;
 	private UUID crewLeaderUuid;
 	private CrewRole crewRole = CrewRole.NORMAL;
@@ -320,6 +329,7 @@ import net.minecraft.util.math.MathHelper;
 			tickAssignedHuntingPlayer();
 			tickPlayerTargetMemory();
 			tickPriorityTargeting();
+			tickPrey();
 				tickThreatAudio();
 			tickTerrainDebugLogging();
 		}
@@ -1395,6 +1405,30 @@ import net.minecraft.util.math.MathHelper;
 		this.marching = marching;
 		LivingEntity prey = super.getTarget();
 		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
+	}
+
+	/**
+	 * Some animal on a ledge or across a gorge. Whoever has got no nearer to it for a while, and has not hit it either,
+	 * leaves it alone for some minutes. Players, villagers and golems are hunted as always.
+	 */
+	private void tickPrey() {
+		LivingEntity prey = super.getTarget();
+		if (!(prey instanceof PassiveEntity) || isPriorityCivilian(prey)) {
+			this.prey = null;
+			return;
+		}
+		double distance = Math.sqrt(this.squaredDistanceTo(prey));
+		boolean hit = this.getAttacking() == prey && this.age - this.getLastAttackTime() < 40;
+		if (!prey.getUuid().equals(this.prey) || hit || distance < this.preyClosest - 1.0D) {
+			this.prey = prey.getUuid();
+			this.preyClosest = distance;
+			this.preySince = this.age;
+		} else if (this.age - this.preySince > PREY_PATIENCE_TICKS) {
+			this.forgonePrey.values().removeIf(until -> until <= this.age);
+			this.forgonePrey.put(this.prey, this.age + PREY_FORGONE_TICKS);
+			this.prey = null;
+			setTarget(null);
+		}
 	}
 
 	public boolean isSettled() { return this.settled; }
@@ -3516,6 +3550,7 @@ import net.minecraft.util.math.MathHelper;
 				|| currentTarget instanceof GolemEntity
 				|| isPriorityCivilian(currentTarget)
 				|| hasActivePriorityCivilianCommitment()
+				|| this.forgonePrey.getOrDefault(target.getUuid(), 0) > this.age
 				|| target instanceof Crossed) {
 			return false;
 		}
