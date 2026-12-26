@@ -87,7 +87,7 @@ public final class CampRoutine {
 			case DANCE -> now.fire() && night && now.here() >= 3 ? 0.6D : 0.0D;
 			case PLAN -> now.tier() == CrossedArchetype.HUNTER || now.tier() == CrossedArchetype.NAMED_CREW
 					? (now.planning() ? 1.6D : 0.25D) * (now.leader() ? 3.0D : 0.6D) : 0.0D;
-			case LISTEN, TEND_FIRE, STASH, NONE -> 0.0D;
+			case LISTEN, TEND_FIRE, STASH, BUILD, DIG, FETCH, NONE -> 0.0D;
 		};
 		weight *= switch (now.mood()) {
 			case EVERYDAY -> 1.0D;

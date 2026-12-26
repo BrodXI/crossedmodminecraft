@@ -526,6 +526,7 @@ public final class CrossedObjectiveProviders {
 				boolean terminalSearchFailure = this.failedSearchSelections > maxSearchFailures(mob);
 				boolean holdTerminalFailureThisTick = terminalSearchFailure && this.terminalNullSweepTick == now;
 				if (this.sign != null && (this.sign.isExpired(now) || now >= this.timeoutAt
+						|| !worthLeavingFor(mob, this.sign)
 						|| this.searchUntil >= 0L && now >= this.searchUntil
 						|| terminalSearchFailure && !holdTerminalFailureThisTick)) {
 					resetActive();
@@ -537,7 +538,7 @@ public final class CrossedObjectiveProviders {
 				this.nextScanAt = now + PressureSettings.getHunterActivityScanIntervalTicks()
 						+ Math.floorMod(mob.getId(), mob.getArchetype() == CrossedArchetype.HUNTER ? 40 : 50);
 				int range = mob.getArchetype() == CrossedArchetype.HUNTER ? 96 : 80;
-				this.sign = ActivitySignManager.findBestSign(world, mob.getBlockPos(), range, now).orElse(null);
+				this.sign = ActivitySignManager.findBestSign(world, mob.getBlockPos(), range, now, sign -> worthLeavingFor(mob, sign)).orElse(null);
 				if (this.sign == null) {
 					return null;
 				}
@@ -585,6 +586,9 @@ public final class CrossedObjectiveProviders {
 			return new TraversalObjective(TraversalObjective.Kind.ACTIVITY, this.sign.getPlayerUuid(),
 					world.getRegistryKey(), this.selected, null, activitySpeed(mob), 20.25D, false);
 		}
+
+		/** Whoever has a camp to put up does not search the ground beside it for the traces of their own brawls. */
+		private static boolean worthLeavingFor(Crossed mob, ActivitySign sign) { return !mob.isSettled() || sign.isLoud(); }
 
 		private boolean eligible(Crossed mob) {
 			if (!mob.getIntelligenceCapabilities().canTrackActivityEvidence()

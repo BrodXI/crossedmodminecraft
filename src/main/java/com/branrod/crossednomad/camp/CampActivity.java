@@ -36,7 +36,13 @@ public enum CampActivity {
 	LISTEN(0.6F, 300, 1100),
 	TEND_FIRE(0.6F, 100, 260),
 	/** Putting what they brought home into a crate. */
-	STASH(0.6F, 60, 140);
+	STASH(0.6F, 60, 140),
+	/** Putting up a piece of the camp. How long it takes depends on the work, not on them. */
+	BUILD(0.6F, 700, 700),
+	/** Levelling the ground for it. */
+	DIG(0.55F, 700, 700),
+	/** Picking up what is needed for that. */
+	FETCH(0.7F, 40, 90);
 
 	private static final CampActivity[] ALL = values();
 

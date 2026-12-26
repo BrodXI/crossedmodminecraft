@@ -64,6 +64,7 @@ public final class PopulationSoak implements ModInitializer {
 	private final Set<UUID> raiders = new HashSet<>();
 	private int visited;
 	private volatile Approach approach;
+	private final ConstructionSoak construction = new ConstructionSoak();
 	private int approaches = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
 	private int arrived;
 	private boolean placed;
@@ -232,6 +233,7 @@ public final class PopulationSoak implements ModInitializer {
 		} else if (SCENARIO.contains("villages") && this.tick % 100 == 0) {
 			visitNextVillage(world);
 		}
+		if (SCENARIO.contains("construction")) { this.construction.tick(world, director, this.player, this.tick); }
 		if (SCENARIO.contains("raid")) { watchRaid(world, director); }
 		if (SCENARIO.contains("approach") && this.tick > 400) { watchApproach(world, director); }
 		this.maxBodies = Math.max(this.maxBodies, director.bodyCount());

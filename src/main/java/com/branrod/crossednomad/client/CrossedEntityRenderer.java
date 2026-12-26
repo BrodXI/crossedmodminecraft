@@ -9,7 +9,11 @@ import net.minecraft.client.render.entity.BipedEntityRenderer;
 import net.minecraft.client.render.entity.EntityRendererFactory;
 import net.minecraft.client.render.entity.feature.ArmorFeatureRenderer;
 import net.minecraft.client.render.entity.feature.HeldItemFeatureRenderer;
+import net.minecraft.client.render.model.json.ModelTransformationMode;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.LivingEntity;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.Arm;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RotationAxis;
@@ -37,7 +41,14 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 		super(context, models.getFirst(), 0.5F);
 		this.people = people;
 		this.models = models;
-		this.addFeature(new HeldItemFeatureRenderer<>(this, context.getHeldItemRenderer()));
+		// The one every biped comes with knows nothing of the tools of those who are building.
+		this.features.removeIf(feature -> feature instanceof HeldItemFeatureRenderer);
+		this.addFeature(new HeldItemFeatureRenderer<>(this, context.getHeldItemRenderer()) {
+			@Override
+			protected void renderItem(LivingEntity entity, ItemStack stack, ModelTransformationMode mode, Arm arm, MatrixStack matrices, VertexConsumerProvider vertexConsumers, int light) {
+				super.renderItem(entity, CampTools.shown(entity, stack, arm), mode, arm, matrices, vertexConsumers, light);
+			}
+		});
 		this.addFeature(new ArmorFeatureRenderer<>(
 					this,
 					new CrossedArmorModel<>(context.getPart(CrossedEntityModel.INNER_ARMOR_LAYER)),

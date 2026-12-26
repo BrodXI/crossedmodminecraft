@@ -204,7 +204,7 @@ final class GroupEconomy {
 	}
 
 	private void upkeep(PopulationGroup group, PopulationCamp home, double days) {
-		double need = upkeepPerDay(group) * days;
+		double need = upkeepPerDay(group, home) * days;
 		double used = Math.min(need, home.supplies);
 		home.supplies -= used;
 		this.state.book(Flow.WORN, 0.0D, used);
@@ -213,6 +213,40 @@ final class GroupEconomy {
 
 	double upkeepPerDay(PopulationGroup group) {
 		return settings().campUpkeepPerDay + settings().campUpkeepPerMember * group.size();
+	}
+
+	/** Half a camp wears out half as fast. */
+	private double upkeepPerDay(PopulationGroup group, PopulationCamp camp) {
+		return upkeepPerDay(group) * (camp.plan == null ? 1.0D : Math.max(0.2D, Math.min(1.0D, camp.work)));
+	}
+
+	private CrossedNomadConfig.Camps camps() { return this.config.get().camps; }
+
+	/** What may go into building without the rest of the camp falling apart over it. Nobody keeps up a camp for a few nights. */
+	double spare(PopulationGroup group, PopulationCamp camp) {
+		return Math.max(0.0D, camp.supplies - (camp.siege ? 0.0D : upkeepPerDay(group, camp) * camps().constructionReserveDays));
+	}
+
+	/** Turns supplies into up to {@code work} worth of camp. Returns how much of it there was enough for. */
+	double build(PopulationGroup group, PopulationCamp camp, double work) {
+		double price = enabled() ? camps().constructionSupplies : 0.0D;
+		if (price > 0.0D) {
+			work = Math.min(work, spare(group, camp) / price);
+			if (work <= 0.0D) { return 0.0D; }
+			camp.supplies -= work * price;
+			this.state.book(Flow.BUILT, 0.0D, work * price);
+		}
+		camp.work += work;
+		return work;
+	}
+
+	/** What a band takes along from home to put up a camp for a few nights, as far as they can carry it. */
+	void takeMaterial(PopulationGroup group, PopulationCamp home, double work) {
+		if (!enabled()) { return; }
+		double wanted = Math.min(work * camps().constructionSupplies, group.size() * SUPPLIES_PER_HEAD) - group.supplies;
+		double taken = Math.max(0.0D, Math.min(wanted, spare(group, home)));
+		home.supplies -= taken;
+		group.supplies += taken;
 	}
 
 	/** They are leaving for good, with as much as they can carry. The rest stays behind for whoever finds it. */
@@ -279,8 +313,9 @@ final class GroupEconomy {
 	/** What the camp is short of decides whether they hunt and gather food or look for things to use. */
 	double foodShare(PopulationGroup home, PopulationCamp camp) {
 		double food = daysLeft(home, camp);
-		double supplies = camp.supplies / Math.max(0.01D, upkeepPerDay(home));
-		return food < 2.0D ? 0.95D : supplies < 3.0D ? 0.4D : 0.8D;
+		double supplies = camp.supplies / Math.max(0.01D, upkeepPerDay(home, camp));
+		// Whoever is building brings back wood and rope whenever they are not hungry.
+		return food < 2.0D ? 0.95D : supplies < 3.0D || !camp.finished() ? 0.4D : 0.8D;
 	}
 
 	/** The work of an outing, done at the place itself. Returns false if there was next to nothing. */
@@ -325,7 +360,7 @@ final class GroupEconomy {
 	/** Hungry camps send people out sooner. 1 is as usual. */
 	double restlessness(PopulationGroup group, PopulationCamp camp) {
 		if (!enabled()) { return 1.0D; }
-		double supplies = camp.supplies / Math.max(0.01D, upkeepPerDay(group));
+		double supplies = camp.supplies / Math.max(0.01D, upkeepPerDay(group, camp));
 		return Math.max(0.45D, Math.min(1.7D, Math.min(daysLeft(group, camp) / 5.0D, 0.4D + supplies / 6.0D)));
 	}
 

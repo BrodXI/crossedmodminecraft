@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import com.branrod.crossednomad.village.VillagePressureManager;
 
@@ -108,6 +109,11 @@ public final class ActivitySignManager {
 	}
 
 	public static Optional<ActivitySign> findBestSign(ServerWorld world, BlockPos origin, int maxDistanceBlocks, long worldTime) {
+		return findBestSign(world, origin, maxDistanceBlocks, worldTime, sign -> true);
+	}
+
+	/** @param worthIt which signs count at all for whoever is asking */
+	public static Optional<ActivitySign> findBestSign(ServerWorld world, BlockPos origin, int maxDistanceBlocks, long worldTime, Predicate<ActivitySign> worthIt) {
 		if (!PressureSettings.isActivitySignsEnabled()) {
 			return Optional.empty();
 		}
@@ -118,7 +124,7 @@ public final class ActivitySignManager {
 		ScoredSign best = null;
 
 		for (ActivitySign sign : state.signs) {
-			if (!dimension.equals(sign.getDimension()) || sign.isExpired(worldTime)) {
+			if (!dimension.equals(sign.getDimension()) || sign.isExpired(worldTime) || !worthIt.test(sign)) {
 				continue;
 			}
 
