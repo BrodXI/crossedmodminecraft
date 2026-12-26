@@ -889,6 +889,11 @@ public final class PopulationDirector {
 		if (there.isEmpty()) { return; }
 		RaidDestruction.open(this.world, village.id(), new BlockPos(village.x(), village.y(), village.z()), group.size(), temper(group, null));
 		RaidDestruction.attend(this.world, village.id(), there, true);
+		if (village.villagers() > 0 && (RaidDestruction.finished(this.world, village.id()) || RaidDestruction.defied(this.world, village.id()))) {
+			CrossedNomad.LOGGER.info("[Population] group {} leaves village {}: nothing more to be had", group.id(), village.id());
+			this.engine.leaveVillage(group, village);
+			for (Crossed body : here) { body.setWithdrawing(group.objective().evasive()); }
+		}
 	}
 
 	/** Food or supplies this one has carried off and that are gone from where they were. */
@@ -1281,7 +1286,7 @@ public final class PopulationDirector {
 			case "no loaded raiders", "players left area" -> { }
 			case "most raiders dead", "cohesion collapsed" -> this.engine.finishRaid(raidId, PopulationRaid.Outcome.REPELLED);
 			case "nobody found" -> this.engine.finishRaid(raidId, PopulationRaid.Outcome.NOBODY_FOUND);
-			case "timer expired" -> this.engine.finishRaid(raidId, reachedTarget && !raid.engaged()
+			case "timer expired", "place wrecked" -> this.engine.finishRaid(raidId, reachedTarget && !raid.engaged()
 					? PopulationRaid.Outcome.NOBODY_FOUND : PopulationRaid.Outcome.ABORTED);
 			default -> this.engine.finishRaid(raidId, PopulationRaid.Outcome.ABORTED);
 		}

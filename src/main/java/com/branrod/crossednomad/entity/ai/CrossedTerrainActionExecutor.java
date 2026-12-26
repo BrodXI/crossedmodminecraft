@@ -1444,7 +1444,7 @@ final class CrossedTerrainActionExecutor {
 		}
 
 		this.mob.recordTerrainBreak();
-		com.branrod.crossednomad.raid.RaidDestruction.breached(this.mob, action.blockPos());
+		com.branrod.crossednomad.raid.RaidDestruction.breached(this.mob, action.blockPos(), state);
 		recordCommittedTerrainCell(action.blockPos());
 
 		if (this.mob.isTerrainBreakRecoveryActive()) {

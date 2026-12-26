@@ -387,6 +387,14 @@ public final class CrossedRaidManager {
 			transitionRaid(world, raid, CrossedRaidState.ATTACKING, worldTime);
 		}
 
+		// Whoever has wrecked nothing at all goes on looking for somebody as long as ever.
+		if (raid.getState() == CrossedRaidState.SEARCHING && RaidDestruction.finished(world, raid.getId()) && RaidDestruction.operation(raid.getId()).broken() > 0) {
+			return Optional.of("place wrecked");
+		}
+		if (RaidDestruction.defied(world, raid.getId())) {
+			return Optional.of("defenders out of reach");
+		}
+
 		if (raid.getState() == CrossedRaidState.SEARCHING
 				&& worldTime - raid.getStateStartedTick() > RAID_SEARCH_LIMIT_TICKS) {
 			return Optional.of("nobody found");

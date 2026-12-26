@@ -2,6 +2,7 @@ package com.branrod.crossednomad.raid;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,17 +30,22 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.CropBlock;
 import net.minecraft.block.DoorBlock;
 import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.pathing.Path;
+import net.minecraft.entity.passive.GolemEntity;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
 import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.registry.tag.BlockTags;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.GameRules;
@@ -60,11 +66,34 @@ public final class RaidDestruction {
 	private static final long REMEMBERED_TICKS = 3L * 24000L;
 	private static final long UNSEEN_TICKS = 300L;
 	private static final double REACH_SQUARED = 10.0D;
+	/** Whoever gets no closer for this long tries something else. */
+	private static final long STALLED_TICKS = 160L;
+	private static final long LOOK_INTERVAL = 10L;
+	/** How long after the last sight of a defender they stay on their guard. */
+	private static final long GUARD_TICKS = 100L;
+	/** Not one blow landed for this long: whoever it is cannot be got at, and some of them turn to the place instead. */
+	private static final long STANDOFF_TICKS = 600L;
+	private static final long STANDOFF_ENDS_TICKS = 3600L;
+	private static final double DEFENDER_SIGHT = 32.0D;
+	private static final double RALLY_RANGE_SQUARED = 48.0D * 48.0D;
+	private static final double AT_HAND_SQUARED = 5.0D * 5.0D;
+	private static final long WAY_IN_INTERVAL = 40L;
+	/** Enough for the whole ground around a place. Looked at once per attempt at a fence at most. */
+	private static final int WAY_AROUND_CELLS = 6000;
+	private static final int PATIENCE = 8;
+	private static final long FIRST_TORCH_TICKS = 200L;
+	private static final long TORCH_INTERVAL = 300L;
+	private static final double FIRES_APART_SQUARED = 5.0D * 5.0D;
+	/** Nothing more was wrecked for this long: they are done here. */
+	private static final long DONE_TICKS = 900L;
 
 	private static final Map<UUID, Live> LIVE = new HashMap<>();
 
 	/** Something one raider is on their way to, or busy with. */
-	public record Errand(UUID operation, BlockPos target, BlockPos stand, Want want, boolean torch, long since) {
+	public record Errand(UUID operation, BlockPos target, BlockPos stand, Want want, boolean torch, boolean breach, long since) {
+	}
+
+	private record Approach(double nearest, long at) {
 	}
 
 	private static final class Live {
@@ -80,6 +109,22 @@ public final class RaidDestruction {
 		long nextScanAt;
 		long lastSeenAt;
 		boolean arrived;
+		final Map<UUID, Approach> approaches = new HashMap<>();
+		/** Who stands up to them right now, seen by at least one of them. */
+		final Set<UUID> defenders = new HashSet<>();
+		/** Those sent to wreck things while the others keep somebody at bay whom nobody can get at. */
+		final Set<UUID> detail = new HashSet<>();
+		final List<BlockPos> torched = new ArrayList<>();
+		long defendedAt = -1L;
+		long struckAt;
+		long workedAt = -1L;
+		long nextWayInAt;
+		long nextTorchAt;
+		boolean scanned;
+
+		boolean defended(long now) { return this.defendedAt >= 0L && now - this.defendedAt <= GUARD_TICKS; }
+
+		boolean standoff(long now) { return defended(now) && now - this.struckAt > STANDOFF_TICKS; }
 
 		Live(RaidOperation operation, RegistryKey<World> dimension, long now) {
 			this.operation = operation;
@@ -113,6 +158,8 @@ public final class RaidDestruction {
 			if (known.operation.closed() && settings().destructionEnabled) {
 				known.operation.resume();
 				known.lastSeenAt = world.getTime();
+				known.workedAt = -1L;
+				known.scanned = false;
 				Damage.of(world).markDirty();
 			}
 			return known.operation;
@@ -132,6 +179,10 @@ public final class RaidDestruction {
 		if (live == null || live.operation.closed()) { return; }
 		long now = world.getTime();
 		live.lastSeenAt = now;
+		if (arrived && live.workedAt < 0L) {
+			live.workedAt = now;
+			live.nextTorchAt = now + FIRST_TORCH_TICKS;
+		}
 		live.arrived |= arrived;
 		for (Crossed body : present) { live.members.put(body.getUuid(), now); }
 		live.members.entrySet().removeIf(member -> {
@@ -151,6 +202,10 @@ public final class RaidDestruction {
 		live.members.clear();
 		live.resting.clear();
 		live.failures.clear();
+		live.approaches.clear();
+		live.defenders.clear();
+		live.detail.clear();
+		live.defendedAt = -1L;
 		Damage.of(world).markDirty();
 	}
 
@@ -176,13 +231,18 @@ public final class RaidDestruction {
 	 */
 	public static boolean mayBreach(Crossed mob, BlockPos pos) {
 		Live live = LIVE.isEmpty() ? null : of(mob);
-		return live == null || live.operation.closed() || !live.operation.inside(pos) || live.operation.mayBreach();
+		if (live == null || live.operation.closed() || !live.operation.inside(pos)) { return true; }
+		return live.operation.mayBreach() && !(mob.getWorld() instanceof ServerWorld world && kind(world.getBlockState(pos)) == Want.BARRICADE && live.operation.openedNear(pos, site(world, mob)));
 	}
 
-	public static void breached(Crossed mob, BlockPos pos) {
+	/** @param was what stood there */
+	public static void breached(Crossed mob, BlockPos pos, BlockState was) {
 		Live live = LIVE.isEmpty() ? null : of(mob);
 		if (live == null || live.operation.closed() || !live.operation.inside(pos) || !(mob.getWorld() instanceof ServerWorld world)) { return; }
-		live.operation.recordBreach();
+		live.operation.opened(pos, kind(was) == Want.BARRICADE);
+		live.workedAt = world.getTime();
+		live.nextScanAt = world.getTime();
+		live.resting.clear();
 		Damage.of(world).markDirty();
 	}
 
@@ -193,10 +253,14 @@ public final class RaidDestruction {
 		return live == null ? null : live.errands.get(mob.getUuid());
 	}
 
+	private static boolean allowed(ServerWorld world) {
+		return PressureSettings.isBlockBreakingEnabled() && PressureSettings.isRaidBlockDamageEnabled() && settings().destructionEnabled && CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world);
+	}
+
 	private static boolean fit(Crossed mob, Live live, ServerWorld world) {
-		return live.arrived && !live.operation.closed() && live.dimension.equals(world.getRegistryKey()) && mob.getTarget() == null && !mob.isWithdrawing()
-				&& !mob.hasBrokenCohesion() && PressureSettings.isBlockBreakingEnabled() && PressureSettings.isRaidBlockDamageEnabled()
-				&& settings().destructionEnabled && CrossedWorldModificationPolicy.isMobWorldModificationAllowed(world);
+		return live.arrived && !live.operation.closed() && live.dimension.equals(world.getRegistryKey()) && (!live.defended(world.getTime()) || live.detail.contains(mob.getUuid()))
+				&& mob.getTarget() == null && !mob.isWithdrawing()
+				&& !mob.hasBrokenCohesion() && allowed(world);
 	}
 
 	/** What this one should be wrecking now, or null if they have better things to do. */
@@ -211,9 +275,10 @@ public final class RaidDestruction {
 			return null;
 		}
 		if (errand != null) {
-			if (now - errand.since() > ERRAND_TICKS) {
+			if (now - errand.since() > ERRAND_TICKS || stalled(mob, live, errand, now)) {
 				live.operation.giveUp(who, errand.target());
 				live.errands.remove(who);
+				live.resting.put(who, now + 20L);
 			} else if (live.operation.claimedBy(who, errand.target(), now) && want(world, errand.target(), mob) == errand.want()) {
 				return errand;
 			} else {
@@ -225,7 +290,11 @@ public final class RaidDestruction {
 		if (now < live.resting.getOrDefault(who, 0L) || !live.operation.knowsTargets()
 				|| live.errands.size() >= live.operation.wreckers(live.members.size())
 				|| !live.operation.inside(mob.getBlockPos()) && live.operation.center().getSquaredDistance(mob.getBlockPos()) > 40.0D * 40.0D) { return null; }
-		BlockPos target = live.operation.pick(who, mob.getX(), mob.getY(), mob.getZ(), site(world, mob), now);
+		RaidOperation.Site site = site(world, mob);
+		boolean torch = mayTorch(live, world, now);
+		BlockPos target = torch ? live.operation.pick(who, mob.getX(), mob.getY(), mob.getZ(), site, now, pos -> takesFire(live, world, pos)) : null;
+		torch = target != null;
+		if (!torch) { target = live.operation.pick(who, mob.getX(), mob.getY(), mob.getZ(), site, now); }
 		if (target == null) {
 			live.resting.put(who, now + 60L);
 			return null;
@@ -234,15 +303,231 @@ public final class RaidDestruction {
 		BlockPos stand = stand(world, mob, target);
 		if (stand == null) {
 			live.operation.giveUp(who, target);
+			errand = wayIn(world, mob, live, target, site, now);
+			if (errand != null) {
+				live.failures.remove(who);
+				live.errands.put(who, errand);
+				return errand;
+			}
 			live.resting.put(who, now + (10L << Math.min(4, live.failures.merge(who, 1, Integer::sum))));
 			return null;
 		}
 		live.failures.remove(who);
-		boolean torch = live.operation.mayLight() && burns(world, target) && world.getGameRules().getBoolean(GameRules.DO_FIRE_TICK) && !world.hasRain(target.up())
-				&& kindling(world, target) != null && mob.getRandom().nextInt(4) == 0;
-		errand = new Errand(live.operation.id(), target, stand, want(world, target, mob), torch, now);
+		errand = new Errand(live.operation.id(), target, stand, want(world, target, mob), torch, false, now);
 		live.errands.put(who, errand);
 		return errand;
+	}
+
+	/** One torch at a time, and not all of them in the first minute. */
+	private static boolean mayTorch(Live live, ServerWorld world, long now) {
+		return now >= live.nextTorchAt && live.operation.mayLight() && world.getGameRules().getBoolean(GameRules.DO_FIRE_TICK)
+				&& live.errands.values().stream().noneMatch(Errand::torch);
+	}
+
+	private static boolean takesFire(Live live, ServerWorld world, BlockPos pos) {
+		return burns(world, pos) && !world.hasRain(pos.up()) && kindling(world, pos) != null
+				&& live.torched.stream().noneMatch(fire -> fire.getSquaredDistance(pos) < FIRES_APART_SQUARED);
+	}
+
+	private static boolean stalled(Crossed mob, Live live, Errand errand, long now) {
+		double distance = Math.sqrt(errand.stand().getSquaredDistance(mob.getPos()));
+		Approach approach = live.approaches.get(mob.getUuid());
+		if (approach == null || approach.at() < errand.since() || distance < 2.0D || distance < approach.nearest() - 1.0D) {
+			live.approaches.put(mob.getUuid(), new Approach(distance, now));
+			return false;
+		}
+		return now - approach.at() > STALLED_TICKS;
+	}
+
+	/**
+	 * What they want lies behind a fence. One of them opens it where it is shortest, everybody else waits for that gap.
+	 * Only a block that can be walked past on both sides and leads towards the target will do.
+	 */
+	private static Errand wayIn(ServerWorld world, Crossed mob, Live live, BlockPos target, RaidOperation.Site site, long now) {
+		if (now < live.nextWayInAt || !live.operation.mayBreach() || live.operation.breaching(now)) { return null; }
+		live.nextWayInAt = now + WAY_IN_INTERVAL;
+		List<BlockPos> fences = new ArrayList<>(live.operation.barricades());
+		fences.sort(java.util.Comparator.comparingDouble(pos -> Math.sqrt(pos.getSquaredDistance(mob.getPos())) + Math.sqrt(pos.getSquaredDistance(target))));
+		Map<BlockPos, BlockPos> sides = new java.util.LinkedHashMap<>();
+		for (BlockPos fence : fences) {
+			if (sides.size() >= 12) { break; }
+			if (!site.able(fence) || live.operation.openedNear(fence, site)) { continue; }
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				BlockPos near = fence.offset(side);
+				BlockPos far = fence.offset(side.getOpposite());
+				if (far.getSquaredDistance(target) < near.getSquaredDistance(target) && world.isChunkLoaded(new ChunkPos(near).toLong()) && world.isChunkLoaded(new ChunkPos(far).toLong())
+						&& Double.isFinite(CrossedTerrainGeometry.findStandY(world, near, mob.getWidth())) && Double.isFinite(CrossedTerrainGeometry.findStandY(world, far, mob.getWidth()))) {
+					sides.putIfAbsent(near, fence);
+				}
+			}
+		}
+		if (sides.isEmpty()) { return null; }
+		Path path = CrossedNaturalPathProbe.findFreshPathToAny(mob, Set.copyOf(sides.keySet()), 0);
+		BlockPos fence = path == null || !path.reachesTarget() ? null : sides.get(path.getTarget());
+		if (fence == null) { return null; }
+		BlockPos near = path.getTarget();
+		// Too far to find on foot from here is not the same as closed. Only somebody who keeps failing breaks it all the same.
+		if (live.failures.getOrDefault(mob.getUuid(), 0) < PATIENCE && wayAround(world, live, near, fence.add(fence.subtract(near)), mob.getWidth())) { return null; }
+		if (!live.operation.claimBreach(mob.getUuid(), fence, site, now)) { return null; }
+		return new Errand(live.operation.id(), fence, path.getTarget(), Want.BARRICADE, false, true, now);
+	}
+
+	/** Whether one can walk from one side of a fence to the other without breaking anything. */
+	private static boolean wayAround(ServerWorld world, Live live, BlockPos from, BlockPos to, double width) {
+		BlockPos center = live.operation.center();
+		int reach = live.operation.radius() + 6;
+		Map<BlockPos, Double> known = new HashMap<>();
+		java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>();
+		known.put(from, CrossedTerrainGeometry.findStandY(world, from, width));
+		open.add(from);
+		while (!open.isEmpty() && known.size() < WAY_AROUND_CELLS) {
+			BlockPos at = open.poll();
+			double height = known.get(at);
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				for (int dy = 1; dy >= -2; dy--) {
+					BlockPos next = at.offset(side).up(dy);
+					if (known.containsKey(next)) { break; }
+					if (Math.abs(next.getX() - center.getX()) > reach || Math.abs(next.getZ() - center.getZ()) > reach || !world.isChunkLoaded(new ChunkPos(next).toLong())) { continue; }
+					double y = CrossedTerrainGeometry.findStandY(world, next, width);
+					if (!Double.isFinite(y) || y - height > 1.0D || height - y > 3.0D) { continue; }
+					if (next.equals(to)) { return true; }
+					known.put(next, y);
+					open.add(next);
+					break;
+				}
+			}
+		}
+		return false;
+	}
+
+	// ---------------------------------------------------------------- resistance
+
+	private static List<Crossed> bodies(ServerWorld world, Live live) {
+		List<Crossed> bodies = new ArrayList<>();
+		for (UUID member : live.members.keySet()) {
+			if (world.getEntity(member) instanceof Crossed body && body.isAlive() && !body.isWithdrawing() && !body.hasBrokenCohesion()) { bodies.add(body); }
+		}
+		return bodies;
+	}
+
+	private static boolean hitBy(LivingEntity victim, LivingEntity attacker, int ticks) {
+		return victim.getAttacker() == attacker && victim.age - victim.getLastAttackedTime() <= ticks;
+	}
+
+	/** Players and golems at the place whom one of them can see or is after already, and whoever has just hit one of them. Hidden ones stay hidden. */
+	private static List<LivingEntity> defenders(ServerWorld world, Live live, List<Crossed> bodies) {
+		Set<LivingEntity> found = new java.util.LinkedHashSet<>();
+		double range = live.operation.radius() + 8.0D;
+		for (Crossed body : bodies) {
+			LivingEntity target = body.getTarget();
+			if ((target instanceof PlayerEntity || target instanceof GolemEntity) && target.getBlockPos().isWithinDistance(live.operation.center(), range)) { found.add(target); }
+			LivingEntity attacker = body.getAttacker();
+			if (attacker != null && !(attacker instanceof Crossed) && hitBy(body, attacker, 100) && body.isValidLiveTarget(attacker) && body.squaredDistanceTo(attacker) <= RALLY_RANGE_SQUARED) { found.add(attacker); }
+		}
+		List<LivingEntity> about = new ArrayList<>(world.getEntitiesByClass(GolemEntity.class, new Box(live.operation.center()).expand(range), LivingEntity::isAlive));
+		for (ServerPlayerEntity player : world.getPlayers()) {
+			if (player.getBlockPos().isWithinDistance(live.operation.center(), range)) { about.add(player); }
+		}
+		for (LivingEntity one : about) {
+			for (Crossed body : bodies) {
+				if (!found.contains(one) && body.isValidLiveTarget(one) && body.isInRange(one, DEFENDER_SIGHT) && body.getVisibilityCache().canSee(one)) { found.add(one); }
+			}
+		}
+		return new ArrayList<>(found);
+	}
+
+	/** Whoever defends the place is everybody's business, before anything is wrecked. */
+	private static void lookOut(ServerWorld world, Live live, long now) {
+		List<Crossed> bodies = bodies(world, live);
+		List<LivingEntity> defenders = defenders(world, live, bodies);
+		live.defenders.clear();
+		for (Crossed body : bodies) {
+			LivingEntity target = body.getTarget();
+			if (target != null && struckLately(target)) { live.struckAt = now; }
+		}
+		if (defenders.isEmpty()) {
+			if (!live.defended(now)) { live.detail.clear(); }
+			return;
+		}
+		if (!live.defended(now)) { live.struckAt = now; }
+		live.defendedAt = now;
+		for (LivingEntity defender : defenders) {
+			live.defenders.add(defender.getUuid());
+			if (struckLately(defender)) { live.struckAt = now; }
+		}
+		if (live.standoff(now)) {
+			detach(live, bodies, defenders);
+		} else {
+			live.detail.clear();
+		}
+		for (Crossed body : bodies) {
+			if (live.detail.contains(body.getUuid())) { continue; }
+			drop(live, body.getUuid());
+			LivingEntity target = body.getTarget();
+			if (target != null && defenders.contains(target)) { continue; }
+			LivingEntity nearest = nearest(body, defenders);
+			if (body.squaredDistanceTo(nearest) <= RALLY_RANGE_SQUARED && (target == null || body.squaredDistanceTo(target) > AT_HAND_SQUARED)) { body.setTarget(nearest); }
+		}
+	}
+
+	private static boolean struckLately(LivingEntity victim) { return victim.getAttacker() instanceof Crossed && victim.age - victim.getLastAttackedTime() <= 100; }
+
+	private static LivingEntity nearest(Crossed body, List<LivingEntity> defenders) {
+		return defenders.stream().min(java.util.Comparator.comparingDouble(body::squaredDistanceTo)).orElseThrow();
+	}
+
+	/** Those farthest from the fight, no more than would wreck things anyway. They stay at it as long as this lasts. */
+	private static void detach(Live live, List<Crossed> bodies, List<LivingEntity> defenders) {
+		live.detail.retainAll(bodies.stream().map(Crossed::getUuid).toList());
+		// Somebody always stays on guard.
+		int wanted = Math.min(live.operation.wreckers(bodies.size()), bodies.size() - 1);
+		if (!live.operation.wrecking()) {
+			live.detail.clear();
+			return;
+		}
+		List<Crossed> others = new ArrayList<>(bodies.stream().filter(body -> !live.detail.contains(body.getUuid())).toList());
+		others.sort(java.util.Comparator.comparingDouble(body -> -body.squaredDistanceTo(nearest(body, defenders))));
+		for (Crossed body : others) { if (live.detail.size() < wanted) { live.detail.add(body.getUuid()); } }
+	}
+
+	/** Whether this is somebody defending the place these are attacking. */
+	public static boolean defending(Crossed mob, LivingEntity target) {
+		Live live = LIVE.isEmpty() || target == null ? null : of(mob);
+		return live != null && live.defenders.contains(target.getUuid());
+	}
+
+	/** With defenders about, nobody runs after a villager. */
+	public static boolean fighting(Crossed mob) {
+		Live live = LIVE.isEmpty() ? null : of(mob);
+		return live != null && !live.defenders.isEmpty();
+	}
+
+	/** Whether the others see to this one while this raider wrecks things. Up close everybody fights for themselves. */
+	public static boolean leftToOthers(Crossed mob, LivingEntity target) {
+		Live live = LIVE.isEmpty() ? null : of(mob);
+		return live != null && live.detail.contains(mob.getUuid()) && live.defenders.contains(target.getUuid()) && mob.squaredDistanceTo(target) > AT_HAND_SQUARED;
+	}
+
+	// ---------------------------------------------------------------- done
+
+	/** Where nothing may be broken there is nothing to be done with either, and the older rules alone end a raid. */
+	private static boolean idle(ServerWorld world, Live live, long now) {
+		return live != null && !live.operation.closed() && allowed(world) && live.arrived && live.workedAt >= 0L
+				&& (live.scanned || !live.operation.wrecking()) && now - live.workedAt > DONE_TICKS;
+	}
+
+	/** Nothing more to be had here: the limit is used up, or whatever is left is out of reach, and there is nobody left to hit either. */
+	public static boolean finished(ServerWorld world, UUID id) {
+		Live live = LIVE.get(id);
+		long now = world.getTime();
+		return idle(world, live, now) && !live.defended(now) && now - live.struckAt > DONE_TICKS;
+	}
+
+	/** Somebody defies them where nobody can get at them, and there is nothing left to do about it. */
+	public static boolean defied(ServerWorld world, UUID id) {
+		Live live = LIVE.get(id);
+		long now = world.getTime();
+		return idle(world, live, now) && live.standoff(now) && now - live.struckAt > STANDOFF_ENDS_TICKS;
 	}
 
 	private static void drop(Live live, UUID who) {
@@ -280,7 +565,9 @@ public final class RaidDestruction {
 	/** Checked again right before it breaks. */
 	public static boolean mayBreak(Crossed mob, BlockPos pos) {
 		Live live = of(mob);
-		return live != null && mob.getWorld() instanceof ServerWorld world && live.operation.mayBreak(mob.getUuid(), pos, world.getTime());
+		Errand errand = live == null ? null : live.errands.get(mob.getUuid());
+		if (errand == null || !(mob.getWorld() instanceof ServerWorld world)) { return false; }
+		return errand.breach() ? live.operation.mayOpen(mob.getUuid(), pos, world.getTime()) : live.operation.mayBreak(mob.getUuid(), pos, world.getTime());
 	}
 
 	/** The effort it takes, or NONE if it is not what they were sent for or beyond them. */
@@ -295,6 +582,18 @@ public final class RaidDestruction {
 		Live live = of(mob);
 		Errand errand = live == null ? null : live.errands.remove(mob.getUuid());
 		if (errand == null || !(mob.getWorld() instanceof ServerWorld world)) { return; }
+		if (errand.breach()) {
+			// Everybody looks again at what was out of reach until now.
+			live.operation.release(mob.getUuid());
+			live.operation.opened(pos, true);
+			live.workedAt = world.getTime();
+			live.nextScanAt = world.getTime();
+			live.resting.clear();
+			live.failures.clear();
+			Damage.of(world).markDirty();
+			return;
+		}
+		live.workedAt = world.getTime();
 		live.operation.wrecked(mob.getUuid(), pos, errand.want());
 		live.resting.put(mob.getUuid(), world.getTime() + 15L + mob.getRandom().nextInt(40));
 		PopulationDirector population = PopulationDirector.get();
@@ -312,10 +611,19 @@ public final class RaidDestruction {
 		live.resting.put(mob.getUuid(), world.getTime() + 100L);
 		if (at == null || !CrossedWorldModificationPolicy.canModifyAt(world, at, mob)) { return false; }
 		live.operation.recordFire();
+		live.torched.add(at.toImmutable());
+		live.workedAt = world.getTime();
+		live.nextTorchAt = world.getTime() + TORCH_INTERVAL;
 		world.setBlockState(at, ModBlocks.RAID_FIRE.getDefaultState());
 		world.playSound(null, at, SoundEvents.ITEM_FLINTANDSTEEL_USE, SoundCategory.HOSTILE, 1.0F, 0.8F + mob.getRandom().nextFloat() * 0.4F);
 		Damage.of(world).markDirty();
 		return true;
+	}
+
+	/** Nobody puts their hands into a fire, and what burns needs no breaking. */
+	private static boolean burning(ServerWorld world, BlockPos pos) {
+		for (Direction side : Direction.values()) { if (world.getBlockState(pos.offset(side)).isOf(ModBlocks.RAID_FIRE)) { return true; } }
+		return false;
 	}
 
 	private static BlockPos kindling(ServerWorld world, BlockPos target) {
@@ -395,7 +703,7 @@ public final class RaidDestruction {
 			public Want want(BlockPos pos) { return world.isChunkLoaded(new ChunkPos(pos).toLong()) ? kind(world.getBlockState(pos)) : null; }
 
 			@Override
-			public boolean able(BlockPos pos) { return RaidDestruction.want(world, pos, mob) != null; }
+			public boolean able(BlockPos pos) { return RaidDestruction.want(world, pos, mob) != null && !burning(world, pos); }
 		};
 	}
 
@@ -417,6 +725,7 @@ public final class RaidDestruction {
 				close(world, live.operation.id());
 				continue;
 			}
+			if (Math.floorMod(now + live.operation.id().hashCode(), LOOK_INTERVAL) == 0L) { lookOut(world, live, now); }
 			if (live.arrived && live.operation.wrecking() && now >= live.nextScanAt && budget > 0) { budget = scan(world, live, now, budget); }
 		}
 		if (forgotten != null) {
@@ -438,6 +747,7 @@ public final class RaidDestruction {
 		while (budget-- > 0) {
 			if (live.cursor >= volume) {
 				live.cursor = 0L;
+				live.scanned = true;
 				live.nextScanAt = now + RESCAN_TICKS;
 				live.operation.reconsider();
 				return budget;
