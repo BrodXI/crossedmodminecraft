@@ -167,6 +167,7 @@ import net.minecraft.util.math.MathHelper;
 	private double roamSpeed = 1.0D;
 	private boolean withdrawing;
 	private boolean marching;
+	private boolean settled;
 	private UUID crewId;
 	private UUID crewLeaderUuid;
 	private CrewRole crewRole = CrewRole.NORMAL;
@@ -1394,6 +1395,13 @@ import net.minecraft.util.math.MathHelper;
 		this.marching = marching;
 		LivingEntity prey = super.getTarget();
 		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
+	}
+
+	/** Has a camp to put up. Nobody leaves that for an animal; everybody else is met as always. */
+	public void setSettled(boolean settled) {
+		this.settled = settled;
+		LivingEntity prey = super.getTarget();
+		if (settled && prey instanceof PassiveEntity && !isPriorityCivilian(prey) && this.getAttacker() != prey) { super.setTarget(null); }
 	}
 
 	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
@@ -3501,6 +3509,7 @@ import net.minecraft.util.math.MathHelper;
 		// Nobody gets up from the fire for a chicken.
 		if (busyInCamp()
 				|| this.marching
+				|| this.settled
 				|| currentTarget instanceof PlayerEntity
 				|| currentTarget instanceof GolemEntity
 				|| isPriorityCivilian(currentTarget)

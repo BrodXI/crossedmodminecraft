@@ -58,6 +58,7 @@ tasks.named("processGametestResources").configure {
 
 //   runPopulationSoak -Psoak=<walk|villages|raid|approach|construction|construction-live|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
 //   approach: raids on natural land, one place after another; -Psoak.from=N does only the place after the Nth
+//   construction-live: -Psoak.at=x,y,z,yaw,x,y,z is where the command is given and where the onlooker stands then, -Psoak.days=N the days for a whole camp
 //   -Psoak.at=x,z,bearing (with soak.from) does only this place, with the band coming from that side (degrees, 0 is east)
 def soak = providers.gradleProperty("soak").orNull
 def soakRunDirectory = layout.buildDirectory.dir("run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none"))
@@ -74,6 +75,7 @@ tasks.named("runPopulationSoak").configure {
 	systemProperty "crossed.soak", soak ?: "walk"
 	systemProperty "crossed.soak.from", providers.gradleProperty("soak.from").getOrElse("-1")
 	systemProperty "crossed.soak.at", providers.gradleProperty("soak.at").getOrElse("")
+	systemProperty "crossed.soak.days", providers.gradleProperty("soak.days").getOrElse("")
 	systemProperty "crossed.soak.ticks", providers.gradleProperty("soak.ticks").getOrElse("12000")
 	doFirst {
 		def runDirectory = soakRunDirectory.get().asFile

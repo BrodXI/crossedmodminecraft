@@ -81,6 +81,10 @@ public final class CampConstructionGameTests implements FabricGameTest {
 		context.assertEquals(pieces(site).size(), 0, "blocks before anybody has done anything");
 		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 8, 21)), GameMode.CREATIVE);
 		Set<BlockPos> before = new HashSet<>();
+		// Levelling is work too: no patch of ground changes without a shovel near it.
+		Map<BlockPos, BlockState> land = new HashMap<>();
+		Set<UUID> digging = new HashSet<>();
+		int[] mostGround = new int[1];
 		// By night most of them leave it alone.
 		long clock = site.world.getTimeOfDay();
 		site.world.setTimeOfDay(1000L);
@@ -107,6 +111,20 @@ public final class CampConstructionGameTests implements FabricGameTest {
 						&& Math.hypot(body.getX() - pos.getX() - 0.5D, body.getZ() - pos.getZ() - 0.5D) < 8.0D)) { faults.add("nobody was at work on " + pos.subtract(site.middle).toShortString()); }
 			}
 			if (grown > site.config.camps.maxBuilders) { faults.add(grown + " blocks at once"); }
+			if (!digging.isEmpty() || !site.camp.has(Part.GROUND)) {
+				int changed = 0;
+				for (BlockPos pos : BlockPos.iterate(site.middle.add(-10, -1, -10), site.middle.add(10, 1, 10))) {
+					BlockState state = site.world.getBlockState(pos);
+					BlockState was = land.put(pos.toImmutable(), state);
+					if (was == null || was == state || state.getBlock() instanceof CampPieceBlock) { continue; }
+					changed++;
+					if (site.bodies.stream().noneMatch(body -> !body.isRemoved() && digging.contains(body.getUuid())
+							&& Math.hypot(body.getX() - pos.getX() - 0.5D, body.getZ() - pos.getZ() - 0.5D) < 9.0D)) { faults.add("nobody was digging at " + pos.subtract(site.middle).toShortString()); }
+				}
+				mostGround[0] = Math.max(mostGround[0], changed);
+			}
+			digging.clear();
+			for (Crossed body : site.bodies) { if (body.getCampActivity() == CampActivity.DIG) { digging.add(body.getUuid()); } }
 			atWork.clear();
 			for (Crossed body : site.bodies) { if (body.getCampActivity() == CampActivity.BUILD) { atWork.add(body.getUuid()); } }
 			before.clear();
@@ -115,15 +133,64 @@ public final class CampConstructionGameTests implements FabricGameTest {
 			if (!done && tick < 11900 && faults.isEmpty()) { return; }
 			boolean chestThere = site.world.getBlockState(chest).isOf(Blocks.CHEST);
 			String books = site.director.checkConsistency();
-			CrossedNomad.LOGGER.info("[Construction] by hand: done {} after {} ticks, {} steps, {} pieces, stage {}, supplies {}, seen {}, faults {}", done, tick, site.camp.placed.cardinality(), now.size(), site.camp.stage(), site.camp.supplies, seen, faults);
+			CrossedNomad.LOGGER.info("[Construction] by hand: done {} after {} ticks, {} steps, {} pieces, stage {}, supplies {}, seen {}, ground at once {}, faults {}", done, tick, site.camp.placed.cardinality(), now.size(), site.camp.stage(), site.camp.supplies, seen, mostGround[0], faults);
 			watcher.leave();
 			site.clear();
 			site.world.setTimeOfDay(clock + tick);
 			context.assertTrue(faults.isEmpty(), "" + faults);
+			context.assertTrue(mostGround[0] > 0 && mostGround[0] <= 4 * site.config.camps.maxBuilders, "patches of ground at once: " + mostGround[0]);
 			context.assertTrue(done, "the camp stands in the end");
 			context.assertTrue(chestThere, "somebody's chest is still where it was");
 			context.assertTrue(seen.contains(CampActivity.FETCH) && seen.contains(CampActivity.DIG) && seen.contains(CampActivity.BUILD), "they fetch, dig and build: " + seen);
 			context.assertTrue(books == null, "" + books);
+			context.complete();
+		});
+	}
+
+	/** Found on natural land: the leader ran after some animal, the others followed, and the camp stayed a patch of dirt. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_strays", tickLimit = 3200, required = true)
+	public void neitherSheepNorAStrayLeaderStopTheWork(TestContext context) {
+		Site site = new Site(context, 48);
+		site.inhabit(8, false);
+		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.expansionChancePerDay = 0.0D;
+		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
+		deliver(site, 40.0D);
+		found(site, Direction.SOUTH);
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 8, 21)), GameMode.CREATIVE);
+		List<net.minecraft.entity.passive.SheepEntity> flock = new ArrayList<>();
+		for (int[] at : new int[][] {{14, 14}, {-14, 12}, {13, -14}, {-15, -13}}) {
+			var sheep = net.minecraft.entity.EntityType.SHEEP.create(site.world);
+			sheep.refreshPositionAndAngles(site.middle.add(at[0], 0, at[1]), 0.0F, 0.0F);
+			sheep.setAiDisabled(true);
+			sheep.setInvulnerable(true);
+			site.world.spawnEntity(sheep);
+			flock.add(sheep);
+		}
+		Crossed leader = site.bodies.stream().filter(body -> body.getUuid().equals(site.crew.leaderId())).findFirst().orElseThrow();
+		leader.refreshPositionAndAngles(site.middle.add(60, 0, 0), 0.0F, 0.0F);
+		int begun = site.camp.placed.cardinality();
+		int[] hunting = new int[1];
+		int[] deserted = new int[1];
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (tick < 60) { return; }
+			if (site.bodies.stream().anyMatch(body -> flock.contains(body.getTarget()))) { hunting[0]++; }
+			if (!site.director.engine().athome(site.crew, site.camp)) { deserted[0]++; }
+			boolean back = !leader.isRemoved() && site.camp.distanceSquared(leader.getX(), leader.getZ()) < 28.0D * 28.0D;
+			int done = site.camp.placed.cardinality() - begun;
+			if ((!back || done < 12) && tick < 3100) { return; }
+			CrossedNomad.LOGGER.info("[Construction] strays: leader back {} after {} ticks, {} steps, hunting {} ticks, deserted {}", back, tick, done, hunting[0], deserted[0]);
+			flock.forEach(net.minecraft.entity.Entity::discard);
+			watcher.leave();
+			site.clear();
+			site.world.setTimeOfDay(clock + tick);
+			context.assertEquals(deserted[0], 0, "ticks nobody was held to be at home");
+			context.assertEquals(hunting[0], 0, "ticks somebody left the work for a sheep");
+			context.assertTrue(done >= 12, "the work goes on: " + done);
+			context.assertTrue(back, "the leader comes home");
 			context.complete();
 		});
 	}

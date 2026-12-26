@@ -16,7 +16,8 @@ Camps are not simply there any more. The people who are going to live in one put
 - **Plan** (`CampPlan`): ground, fireplace, shelter and stores always; fence, board, cross and tower depend on the size of the band and on a seed. The 544 pieces are cut into steps of at most six blocks (16 columns for the ground). Bands before an attack only put up a shelter and a board.
 - **Pace and material** (`PopulationEngine.construct`): work costs time and supplies from the camp's own store. No supplies, no progress; it goes on when a party brings some. Upkeep for one day is never built with. All of it is in the books (`Flow.BUILT`).
 - **Nobody near:** progress is a number that is saved. What was worked for appears only while nobody can see it, never more than was paid for.
-- **Somebody near:** nothing appears by itself. Up to three people at a time fetch material, walk to the place, dig or hammer, and set one block a second at most. Watching neither speeds a camp up nor holds it back.
+- **Somebody near:** nothing appears by itself. Up to three people at a time fetch material, walk to the place, dig or hammer, and set one block a second at most, each. Ground that is level already is only trodden down, up to four patches a second. Watching neither speeds a camp up nor holds it back.
+- **They stay with it:** while there is material and something to build, nobody runs after animals, no idle outing takes the whole band away, and at least half of them stay when a party goes out. A leader who strays does not take the camp along; the others go on and the leader comes home. After a player they all still go. Nobody goes to sleep by day, and whoever is up on a hill or more than 20 blocks off comes back before they get work.
 - **First sight:** bands in land nobody has seen have lived there for up to 12 days, so most of their camps are finished. The state is worked out once and saved, not rolled when a player comes near.
 - **Later:** a band with plenty now and then adds a part it does not have yet.
 - **Hillsides:** about a quarter of the bands look for a slope first and cut a level place into it: at most 450 blocks, nothing outside of the terrace, no fence, cross or tower, bushes in front.
@@ -38,14 +39,14 @@ By night only few go on building. Tall parts are put up from the ground; nobody 
 
 | Player | Camps seen | Finished at first sight | Finished, all homes on any day |
 | --- | --- | --- | --- |
-| Settled in the open | 58 | 60% | 83% |
-| Settled, careful | 55 | 55% | 83% |
-| Travelling | 142 | 84% | 90% |
-| Together | 255 | 72% | |
+| Settled in the open | 73 | 58% | 84% |
+| Settled, careful | 54 | 56% | 83% |
+| Travelling | 110 | 90% | 89% |
+| Together | 237 | 72% | |
 
-Who stays in one place notices new camps being started around them, who travels finds old ones. With construction off, raids and starvation were in the same range (raids per world 1.29 and 0.38 off, 0.71 and 0.50 on, for the two settled players).
+Who stays in one place notices new camps being started around them, who travels finds old ones. With construction off, raids and starvation were in the same range (raids per world 1.29 and 0.38 off, 1.38 and 0.96 on, for the two settled players).
 
-`constructionDays` is the main setting: 3 days gave 32, 42 and 75 percent instead.
+`constructionDays` is the main setting: 1.5 days gave 55, 72 and 93 percent instead, 2.5 days 49, 55 and 82.
 
 ### On natural land
 
@@ -78,7 +79,7 @@ Crossed no longer take revenge on each other. A companion's arrow still hurts, b
 
 `camps` in `config/crossed_nomad.json`: `campsEnabled`, `structuresEnabled`, `scavengingEnabled`, `minGroupSize` 5, `maxGroupSize` 16.
 
-For building: `constructionEnabled` (off: camps stand complete, as before), `constructionDays` 1.5 (for eight people), `constructionSupplies` 10, `constructionReserveDays` 1, `settledDays` 12, `maxBuilders` 3, `hiddenShare` 0.25, `expansionChancePerDay` 0.15.
+For building: `constructionEnabled` (off: camps stand complete, as before), `constructionDays` 2 (for eight people), `constructionSupplies` 10, `constructionReserveDays` 1, `settledDays` 12, `maxBuilders` 3, `hiddenShare` 0.25, `expansionChancePerDay` 0.15.
 
 - `/crossednomad camp spawn [size]` puts a camp with a crew about 40 blocks ahead, for testing.
 - `/crossednomad camp build [size]` puts a band there that has only just marked out its site and has material for all of it.

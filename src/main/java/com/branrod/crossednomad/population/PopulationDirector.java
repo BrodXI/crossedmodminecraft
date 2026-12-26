@@ -632,7 +632,11 @@ public final class PopulationDirector {
 		PopulationMember leader = group.leader();
 		Crossed lead = leader == null ? null : this.bodies.get(leader.id());
 		if (lead == null) { lead = present.get(0); }
-		this.engine.setPhysicalPosition(group, lead.getX(), lead.getZ());
+		PopulationCamp home = this.engine.campOf(group);
+		// A leader who has run after something does not take the camp along. After a player they all go.
+		boolean staying = this.engine.staying(group, home) && !(lead.getTarget() instanceof ServerPlayerEntity);
+		this.engine.setPhysicalPosition(group, staying ? home.x : lead.getX(), staying ? home.z : lead.getZ());
+		boolean settled = this.engine.hasWork(group, home);
 
 		boolean leaderAway = !lead.getUuid().equals(group.leaderId());
 		boolean evasive = group.objective().evasive();
@@ -640,7 +644,7 @@ public final class PopulationDirector {
 		for (Crossed body : present) {
 			PopulationMember member = group.member(body.getUuid());
 			// Left behind out of sight, or led by somebody who has already gone: they catch up as records.
-			if ((leaderAway || body.squaredDistanceTo(lead) > 96.0D * 96.0D) && body.getTarget() == null
+			if ((leaderAway || (staying ? home.distanceSquared(body.getX(), body.getZ()) : body.squaredDistanceTo(lead)) > 96.0D * 96.0D) && body.getTarget() == null
 					&& this.terrain.nearestSurvivorSquared(body.getX(), body.getZ()) > STRAGGLER_RANGE * STRAGGLER_RANGE
 					&& HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) {
 				fold(member, body);
@@ -656,6 +660,7 @@ public final class PopulationDirector {
 				joinSquad(group, member, body, false);
 			}
 			body.setWithdrawing(evasive);
+			body.setSettled(settled);
 			here.add(body);
 		}
 		if (here.isEmpty()) { return; }
@@ -709,11 +714,14 @@ public final class PopulationDirector {
 			}
 			double x = rummaging ? group.targetX() : camp.x;
 			double z = rummaging ? group.targetZ() : camp.z;
+			boolean work = !rummaging && camp.built && this.engine.hasWork(group, camp);
 			List<Crossed> there = new ArrayList<>();
 			for (Crossed body : here) {
 				double dx = body.getX() - x;
 				double dz = body.getZ() - z;
-				if (dx * dx + dz * dz <= 28.0D * 28.0D) {
+				// From up on the hill nobody gets at the work, and would only keep others from it.
+				boolean near = work ? dx * dx + dz * dz <= 20.0D * 20.0D && Math.abs(body.getY() - camp.y) <= 5.0D : dx * dx + dz * dz <= 28.0D * 28.0D;
+				if (near) {
 					this.stragglers.remove(body.getUuid());
 					there.add(body);
 				} else {

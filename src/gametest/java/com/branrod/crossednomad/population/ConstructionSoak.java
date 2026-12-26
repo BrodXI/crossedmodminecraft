@@ -2,11 +2,14 @@ package com.branrod.crossednomad.population;
 
 import java.util.HashMap;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.camp.CampPieceBlock;
+import com.branrod.crossednomad.camp.CampLayout;
 import com.branrod.crossednomad.camp.CampPlan;
 import com.branrod.crossednomad.camp.CampSite;
 import com.branrod.crossednomad.config.ConfigManager;
@@ -41,10 +44,20 @@ final class ConstructionSoak {
 	private int since;
 	private int steps;
 	private int jumps;
+	private final Set<com.branrod.crossednomad.camp.CampActivity> doings = java.util.EnumSet.noneOf(com.branrod.crossednomad.camp.CampActivity.class);
+	/** Somebody's planks, put where the shelter and the fence are going to be. */
+	private final List<BlockPos> planks = new java.util.ArrayList<>();
 	private long time;
 	private final Map<java.util.UUID, net.minecraft.util.math.Vec3d> last = new HashMap<>();
 
+	/** "x,y,z,yaw,watch x,watch y,watch z": the command given there, by day, and somebody in creative who only looks on. */
+	private static final String AT = System.getProperty("crossed.soak.at", "");
+
 	void tick(ServerWorld world, PopulationDirector director, ServerPlayerEntity player, int tick) {
+		if (!AT.isEmpty()) {
+			onlooker(world, director, player, tick);
+			return;
+		}
 		if (this.camp != null) {
 			this.time = world.getTimeOfDay() % 24000L;
 			watch(director, tick);
@@ -97,6 +110,54 @@ final class ConstructionSoak {
 			}
 		}
 		return all;
+	}
+
+	/** Days for a whole camp in "construction-live" with a place given, instead of what the settings say. */
+	static final String FAST = System.getProperty("crossed.soak.days", "");
+
+	private void blocks(ServerWorld world, int tick) {
+		if (this.planks.isEmpty() || tick % 1000 != 0) { return; }
+		int kept = 0;
+		int close = 0;
+		for (BlockPos at : this.planks) {
+			if (world.getBlockState(at).isOf(net.minecraft.block.Blocks.OAK_PLANKS)) { kept++; }
+			for (BlockPos beside : BlockPos.iterate(at.add(-1, -1, -1), at.add(1, 1, 1))) { if (world.getBlockState(beside).getBlock() instanceof com.branrod.crossednomad.camp.CampPieceBlock) { close++; } }
+		}
+		CrossedNomad.LOGGER.info("[Soak] BUILDING planks of somebody else: {} of {} there, {} camp blocks touching them, seen {}", kept, this.planks.size(), close, this.doings);
+	}
+
+	private void onlooker(ServerWorld world, PopulationDirector director, ServerPlayerEntity player, int tick) {
+		double[] at = java.util.Arrays.stream(AT.split(",")).mapToDouble(Double::parseDouble).toArray();
+		world.setTimeOfDay(2000L);
+		this.time = 2000L;
+		if (this.camp != null) {
+			watch(director, tick);
+			blocks(world, tick);
+			return;
+		}
+		if (tick == 1) {
+			player.changeGameMode(net.minecraft.world.GameMode.CREATIVE);
+			player.setNoGravity(true);
+			player.refreshPositionAndAngles(at[0], at[1], at[2], (float) at[3], 0.0F);
+			world.getChunkManager().updatePosition(player);
+		}
+		if (tick < 300 || !load(world, (int) at[0] - 30, (int) at[2] - 30)) { return; }
+		BlockPos middle = director.settleInFrontOf(player, 8, true);
+		if (middle == null) { return; }
+		this.camp = director.state().camps().stream().filter(camp -> camp.middle().equals(middle)).findFirst().orElseThrow();
+		this.crew = director.state().group(this.camp.owner());
+		this.since = tick;
+		player.refreshPositionAndAngles(at[4], at[5], at[6], -90.0F, 0.0F);
+		world.getChunkManager().updatePosition(player);
+		CrossedNomad.LOGGER.info("[Soak] a band of 8 begins at {}", middle.toShortString());
+		if (FAST.isEmpty()) { return; }
+		com.branrod.crossednomad.config.ConfigManager.get().camps.constructionDays = Double.parseDouble(FAST);
+		director.engine().economy().receive(this.crew, 0.0D, 20.0D, Flow.BROUGHT);
+		for (CampPlan.Part part : List.of(CampPlan.Part.SHELTER, CampPlan.Part.FENCE)) {
+			BlockPos wall = middle.add(CampLayout.turn(CampPlan.of(part).get(1).pieces().get(0).at(), this.camp.facing));
+			world.setBlockState(wall, net.minecraft.block.Blocks.OAK_PLANKS.getDefaultState());
+			this.planks.add(wall);
+		}
 	}
 
 	private static PopulationCamp plan(PopulationGroup group, BlockPos middle, double work) {
@@ -167,12 +228,21 @@ final class ConstructionSoak {
 
 	private void watch(PopulationDirector director, int tick) {
 		int bodies = 0;
+		this.last.keySet().removeIf(id -> this.crew.member(id) == null);
 		for (PopulationMember member : this.crew.members()) {
 			Crossed body = director.body(member.id());
-			if (body == null || body.isRemoved()) { continue; }
+			// Whoever comes back from somewhere has not jumped there.
+			if (body == null || body.isRemoved()) {
+				this.last.remove(member.id());
+				continue;
+			}
 			bodies++;
+			this.doings.add(body.getCampActivity());
 			var was = this.last.put(body.getUuid(), body.getPos());
-			if (was != null && was.squaredDistanceTo(body.getPos()) > 2.25D) { this.jumps++; }
+			if (was != null && was.squaredDistanceTo(body.getPos()) > 2.25D) {
+				this.jumps++;
+				CrossedNomad.LOGGER.info("[Soak] PEOPLE somebody moved from {} to {}, {} ticks old, riding {}, hurt {}", was, body.getPos(), body.age, body.hasVehicle(), body.hurtTime);
+			}
 		}
 		int standing = this.camp.placed.cardinality();
 		if (tick % 1000 == 0 || this.camp.stage() == null && this.steps != standing) {
@@ -184,7 +254,7 @@ final class ConstructionSoak {
 			for (PopulationMember member : this.crew.members()) {
 				Crossed body = director.body(member.id());
 				if (body == null) { continue; }
-				all.append(String.format(Locale.ROOT, " %s%s%s%s@%.0f,%.0f,%.0f", body.getCampActivity(), body.getCampRole().disturbed() ? "/wary" : "", body.getCampRole().alarmed() ? "/alarmed" : "", body.getTarget() != null ? "/hunting" : "",
+				all.append(String.format(Locale.ROOT, " %s%s%s%s@%.0f,%.0f,%.0f", body.getCampActivity() == com.branrod.crossednomad.camp.CampActivity.NONE ? "(" + director.campBusiness(body) + ")" : body.getCampActivity(), body.getCampRole().disturbed() ? "/wary" : "", body.getCampRole().alarmed() ? "/alarmed" : "", body.getTarget() != null ? "/after " + body.getTarget().getType().getUntranslatedName() : body.getUuid().equals(this.crew.leaderId()) ? "/leader" : "",
 						body.getX() - this.camp.x, body.getY() - this.camp.y, body.getZ() - this.camp.z));
 			}
 			CrossedNomad.LOGGER.info("[Soak] PEOPLE {} time {} {}{}", tick - this.since, this.time, this.crew.objective(), all);

@@ -55,6 +55,8 @@ final class CampLife {
 	private static final double RADIUS = 30.0D;
 	private static final double CLOSE = 0.81D;
 	private static final int WALK_LIMIT = 500;
+	/** Whoever cannot get to the work by then keeps others from it. */
+	private static final int WORK_WALK_LIMIT = 260;
 	private static final int BUILD_RETRY = 300;
 	private static final int BUILD_ATTEMPTS = 8;
 	private static final int SEARCH_REACH = 40;
@@ -648,8 +650,10 @@ final class CampLife {
 				body instanceof NamedCrewCrossedEntity named && named.isBrute(), group.aggression(), company.size(),
 				group.warning() != null, wary, fire, this.last.get(body.getUuid()));
 		var dice = new java.util.SplittableRandom(this.random().nextLong());
+		boolean busy = !CampRoutine.night(now0.hour()) && this.engine.hasWork(group, camp);
 		for (int attempt = 0; attempt < 5; attempt++) {
 			CampActivity activity = camp == null ? abroad(dice) : CampRoutine.choose(now0, dice);
+			if (activity == CampActivity.SLEEP && busy) { continue; }
 			if (activity == CampActivity.SIT && fire && dice.nextInt(9) == 0) { activity = CampActivity.TEND_FIRE; }
 			if (activity.pairs()) {
 				if (pairUp(ground, company, body, activity)) { return this.errands.get(body.getUuid()); }
@@ -1137,7 +1141,7 @@ final class CampLife {
 				body.setRoamDestination(null, 1.0D);
 				body.getNavigation().stop();
 				start(body, errand);
-			} else if (time - errand.since > WALK_LIMIT) {
+			} else if (time - errand.since > (errand.step != null ? WORK_WALK_LIMIT : WALK_LIMIT)) {
 				if (errand.step != null && ground.camp() != null) { inVain(ground.camp(), body, errand); }
 				leaveOff(body);
 			} else if (!errand.stand.equals(body.getRoamDestination())) {
@@ -1232,7 +1236,7 @@ final class CampLife {
 			errand.since = time + (errand.activity == CampActivity.PACE ? this.random().nextInt(30) : 20 + this.random().nextInt(140));
 		}
 		if (errand.stand != null && !there && time - errand.since < WALK_LIMIT || there && time < errand.since) { return; }
-		boolean outside = errand.activity == CampActivity.WANDER && this.random().nextInt(3) == 0;
+		boolean outside = errand.activity == CampActivity.WANDER && this.random().nextInt(3) == 0 && (ground.camp() == null || ground.camp().plan == null || ground.camp().finished());
 		BlockPos next = null;
 		if (errand.activity == CampActivity.PACE && errand.legs > 0) {
 			double turn = Math.toRadians(body.getYaw() + 180.0F + (this.random().nextFloat() - 0.5F) * 50.0F);

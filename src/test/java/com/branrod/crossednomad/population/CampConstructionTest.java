@@ -129,6 +129,31 @@ final class CampConstructionTest {
 		assertNull(land.engine.checkConsistency());
 	}
 
+	/** A native test found camps deserted soon after they were begun, with plenty of material lying there. */
+	@Test
+	void withMaterialThereHalfOfThemStayAndBuild() {
+		int parties = 0;
+		for (int seed = 0; seed < 40; seed++) {
+			Land land = new Land(100L + seed, 8);
+			land.config.camps.scavengingEnabled = true;
+			land.config.camps.constructionDays = 6.0D;
+			land.pass(0.1D);
+			land.deliver(60.0D);
+			PopulationCamp camp = land.camp();
+			// Their first rest is over, and they think about what to do next.
+			land.band.assign(GroupObjective.REST, camp.x, camp.z, 0L);
+			for (int i = 0; i < 480; i++) {
+				land.engine.step(100L);
+				int away = land.engine.away(land.band);
+				if (away > 0) { parties++; }
+				assertTrue(land.engine.athome(land.band, camp), "seed " + seed + ": all of them left for " + land.band.objective());
+				assertTrue(land.band.size() >= away, "seed " + seed + ": " + away + " out and only " + land.band.size() + " left to build");
+			}
+			assertFalse(camp.finished());
+		}
+		assertTrue(parties > 0, "some do go out");
+	}
+
 	@Test
 	void workInHandsIsPaidForOnceAndOnlyWhenThereIsTimeAndMaterial() {
 		Land land = new Land(2L, 8);

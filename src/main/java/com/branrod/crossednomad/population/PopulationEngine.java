@@ -1489,6 +1489,18 @@ public final class PopulationEngine {
 				&& (group.objective.idle() || group.objective == GroupObjective.CAMP || group.objective == GroupObjective.HAUL);
 	}
 
+	/** Stays at home for now, wherever its leader has run off to. */
+	boolean staying(PopulationGroup group, PopulationCamp camp) {
+		return camp != null && group.raidId == null && !group.foraging && group.objective == GroupObjective.REST
+				&& camp.distanceSquared(group.targetX, group.targetZ) <= AT_CAMP * AT_CAMP;
+	}
+
+	/** At home, with a camp that is not finished and something to go on with. */
+	boolean hasWork(PopulationGroup group, PopulationCamp camp) {
+		return camp != null && camp.plan != null && !camp.finished() && this.config.get().camps.structuresEnabled && athome(group, camp)
+				&& affordable(group, camp, 0.01D);
+	}
+
 	/** How many a band that takes in others may number. A crew counts those who are out as well. */
 	private int room(PopulationGroup group) {
 		return group.crewId != null ? this.chronicle.maxSize() - outside(group) : group.crew ? this.chronicle.maxSize() : 24;
@@ -1702,7 +1714,8 @@ public final class PopulationEngine {
 			group.assign(GroupObjective.PATROL, camp.x, camp.z, now() + DAY);
 			return;
 		}
-		if (now() >= group.recoveringUntil && away(group) == 0) {
+		// Nobody walks away from a camp they are putting up, as long as there is something to put up.
+		if (now() >= group.recoveringUntil && away(group) == 0 && !hasWork(group, camp)) {
 			boolean thriving = this.economy.prosperous(group, camp);
 			if (group.size() < (thriving ? 12 : 8) && roll < 0.12D && recruit(group)) { return; }
 			if (roll < (this.chronicle.has(group, NamedCrew.Temper.RESTLESS) ? 0.17D : 0.14D)) {
@@ -1736,6 +1749,8 @@ public final class PopulationEngine {
 		}
 		int size = CampRoutine.partySize(group.size(), parties, hour, this.random);
 		if (size > 0 && (greedy || group.hunger > 0.0D)) { size = Math.min(group.size() - 1, size + 1); }
+		// Half of them stay and build.
+		if (hasWork(group, camp)) { size = Math.min(size, (group.size() + away(group)) / 2 - away(group)); }
 		if (size > 0) { sendParty(group, camp, size); }
 	}
 
