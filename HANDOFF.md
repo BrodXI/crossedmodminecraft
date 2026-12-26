@@ -16,9 +16,9 @@ Four systems on the existing population records. Rules, settings, measurements, 
 - **Real Minecraft (Xvfb, software rendering, dedicated server):** a raid with fire, a party leaving and one returning, a founded crew before and after a restart, one world from day 0 to 106.
 - **Not checked:** several players, Sodium, shaders, hand play, the user's worlds. Crew hunts, succession, starvation and wrecked villages were not seen live.
 - **Raids that never arrived, fixed:** bands on their way chased every animal until the raid was called off (found by Dot in `survival-2`). Older than these systems. Five of five raids arrived afterwards in a real server.
-- **Raids stopped by water and ravines, fixed:** they were put back on the bank they came from, saw only 20 blocks ahead, and dropped their way at 64 blocks. 23 of 24 raids on natural land arrive, 17 of 24 before. RED-GREEN GameTests for a river and a ravine. JUnit 809/809 on `6d6de89`.
+- **Raids stopped by water and ravines, fixed:** they were put back on the bank they came from, saw only 20 blocks ahead, and dropped their way at 64 blocks. 23 of 24 raids on natural land arrive, 17 of 24 before. RED-GREEN GameTests for a river and a ravine. JUnit 808/808 on `6d6de89`.
 - **Known limit:** over rough land a raid can take minutes; one of 24 did not arrive within 200 seconds. Tried on a headless server only, not yet on a real client.
-- **Random test, older than this:** `theOthersGoOnWithoutWhoeverIsTrapped` fails now and then (1 of 7 on `c46a62f`, 0 of 10 locally and once on GitHub on `6d6de89`). Cause not looked into. `whoEverSatByTheFireStillSitsThereAfterwards` failed once in 10.
+- **Random test, older than this:** `theOthersGoOnWithoutWhoeverIsTrapped` fails now and then (1 of 7 on `c46a62f`, 0 of 10 locally and once on GitHub on `6d6de89`). Cause not looked into. `whoeverSatByTheFireStillSitsThereAfterwards` failed once in 10.
 - **Dot, `survival-3`, PASS:** four of four raids arrived, fires at 100% arson stayed within the limits and went out.
 - **Install:** not installed. JAR SHA-256 `e2ec822af287b404bbf2b44aee01df55eaf18c42fcbfde21ebc330ff18f8befd`, built in the cloud.
 
