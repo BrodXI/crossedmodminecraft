@@ -13,6 +13,8 @@ Branch `claude/busy-ride-ypql9k`: pull requests 1, 2, 4, 5 and 7. The default br
 - **Seen, not changed:** `RaidDestruction.wayAround` only looks at floors, so it takes a closed fence for passable and raiders open one later than intended. Raids passed Dot's test this way.
   - The first version of that rule (20 seconds, whether or not there was a way) was wrong: in a crowd, people waiting their turn gave up, and `NamedCrewP43PlannerEvidenceGameTests` caught it.
 - **Known random failure:** `realMovingSurvivalPlayerRevealsActualStarvationOrDuplicateWork` failed once here and passed 9 of 9 afterwards; the cause is the entity cramming described further down.
+- **Tests on `678b1c5`:** JUnit green, 709/709 GameTests in the cloud session (six shards). GitHub (52006370133) 708/709: in `defendersComeFirstAndOnlyThenIsThePlaceWrecked` the golems killed 5 of 14 and the raid broke up at tick 405. That fight alone, 30 times each on `8937a20` and `678b1c5`: never broke up early, 9 to 13 left on both. So it can happen, but nothing points to this change.
+- **Old random failures seen again:** `everybodyWalksOutOfEveryCornerThemselves` once on GitHub, then 9 of 9; `whoeverSatByTheFireStillSitsThereAfterwards` once in 9.
 - **Not checked:** all parts together in a real client, several players, the user's worlds.
 
 ## 2026-12-26 - RAIDS FIGHT FIRST, OPEN ONE WAY IN, WRECK TOGETHER, LEAVE; NOT INSTALLED
