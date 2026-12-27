@@ -8,6 +8,23 @@
 
 The tier follows from who leads the group (`PopulationGroup.settlement()`) and is never saved. What a camp looks like is saved with the camp, so camps that already stand stay what they are, and whoever moves into a deserted one goes on being themselves.
 
+## Side by side
+
+| | Scattered | Pack | Base | Stronghold |
+| --- | --- | --- | --- | --- |
+| Blocks | 49 | 86 | 444 | 1170-1250, holdfast 1020-1050 |
+| Protection | none | none | one fence, one gate, a tower | two walls, two gates, tower and lookouts |
+| Stays | days | days | for good | for good |
+| On guard by night, of nine | nobody posted | nobody posted | 1.2-1.8 | 2.6-3.8 |
+| Somebody on guard, share of looks | - | - | 69-97 % | 100 % |
+| A survivor walking up is noticed at | 15 blocks | 24 | 37 | 46 |
+| Of the residents come | 2.5 of 4 | 3.7 of 8 | 2.7 of 8 | 6.8 of 8 |
+| Damage in the 30 seconds after | 110 | 330 | 280 | 550 |
+
+Guards: four nights each, a whole camp of nine. Walking up: six nights each, at walking pace towards the gate, stopping where somebody first noticed; averages, with much spread (base 26 to 48 blocks, 1 to 5 who came). The damage is what a survivor without armour would have taken, healed every tick; it compares the tiers and is no fight. The bands were mixed by hand: 4 Scattered; 3 Pack and 5 Scattered; 2 Hunters, 3 Pack and 3 Scattered; 5 Named, 2 Hunters and a Pack.
+
+So a base notices sooner than a Pack out in the open, but fewer come out. Probably its walls also hide the survivor from those inside, and only a Named crew calls the others; that has not been examined.
+
 ## What a tier decides
 
 `settlement/SettlementKind`, one class per tier:
