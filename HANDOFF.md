@@ -6,6 +6,9 @@
 - **Cause:** a follower takes over its leader's target whenever it picks an objective, and a leader takes over any player a member sees. Neither asked whether that person had just given up. Reproduced both ways in `StalledPursuitGameTests` (player back unseen for 458 of 458 ticks).
 - **Fix:** `Crossed.hasGivenUpOn`: for two minutes the crew cannot hand the same player back (leader's target, shared sighting, change of focus, call for help) unless they see the player themselves. Their own senses are untouched, and nobody else's pursuit ends.
 - **Left as it is:** raids assign defenders on their own terms (`RaidDestruction`) and end a stalemate themselves. After the two minutes the crew may hand the player over again. Why that Named had no way from (-17.4, 92, -54.6) is not known.
+- **Tests on `81eab7b`:** JUnit 823/823, GameTests 711/711 in the cloud session (three shards) and green on GitHub (52046308688).
+- **Dot, `final-3` on `81eab7b`, PASS:** real client, same Named: gave up after 60 s and stayed without the player for 110 s while its leader kept them in sight 19 blocks away; took them up again the moment it saw them. JAR SHA-256 `35dc9b67ceba69f6efddf04617e5279eb5b915c1f10acd25a603597a265e33c0`, built by Dot.
+- **Not checked:** where somebody goes after giving up in open terrain (Dot's was caged), a whole escape from every pursuer, several players, the user's worlds.
 
 ## 2026-12-26 - EVERYTHING TOGETHER ON PULL REQUEST 6, NOT INSTALLED, NOT MERGED
 
