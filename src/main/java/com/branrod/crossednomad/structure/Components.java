@@ -322,7 +322,7 @@ public final class Components {
 		double z = plot.cells().stream().mapToDouble(at -> at.z() + 0.5D).average().orElse(0.0D);
 		for (int i = 0; i < 8; i++) {
 			double angle = i * Math.PI / 4.0D;
-			for (double out = 14.0D; out > 3.0D; out -= 0.5D) {
+			for (double out = 24.0D; out > 3.0D; out -= 0.5D) {
 				int px = (int) Math.floor(x + Math.cos(angle) * out);
 				int pz = (int) Math.floor(z + Math.sin(angle) * out);
 				if (!plot.has(px, pz) || !canvas.open(px, pz)) { continue; }

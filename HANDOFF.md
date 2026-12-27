@@ -1,5 +1,12 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-27 - GROUNDWORK FOR THREE TIERS OF SETTLEMENT, NOT INSTALLED
+
+- `settlement/` decides by who leads a band whether it settles, what it builds and what it rather does; the existing camp is the middle tier and unchanged. Sites may be larger than 13 blocks. [Settlements](docs/SETTLEMENTS.md).
+- The upper tier (Named crews) and the lower one (Scattered and Pack) are being built on branches `claude/named-stronghold` and `claude/scattered-encampment` and come together on `claude/sharp-gates-c5lz4a`.
+- `/crossednomad camp spawn|build <size>` now puts a band behind a Hunter there; the kind can be named after the size.
+- Tests: GameTests 734/734 (cloud, three groups), JUnit 838/838.
+
 ## 2026-12-27 - CAMPS REBUILT ON A STRUCTURE FRAMEWORK, NOT INSTALLED
 
 Branch `claude/sharp-gates-c5lz4a`. How it works and how to add a kind of base: `docs/STRUCTURES.md`; living and building in it: `docs/CAMP_LIFE.md`.

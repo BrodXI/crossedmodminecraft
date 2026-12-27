@@ -19,6 +19,10 @@ import com.branrod.crossednomad.population.PopulationState.Flow;
 import com.branrod.crossednomad.registry.StructureBlocks;
 import com.branrod.crossednomad.structure.ActivitySpot;
 import com.branrod.crossednomad.structure.BuildPiece;
+import com.branrod.crossednomad.structure.Canvas;
+import com.branrod.crossednomad.structure.Components;
+import com.branrod.crossednomad.structure.Plot;
+import com.branrod.crossednomad.structure.StructureDefinition;
 import com.branrod.crossednomad.structure.Structures;
 import com.branrod.crossednomad.structure.block.CotBlock;
 import com.branrod.crossednomad.structure.block.PanelBlock;
@@ -85,6 +89,54 @@ public final class StructureGameTests implements FabricGameTest {
 	}
 
 	// ---------------------------------------------------------------- as blocks
+
+	/** Twice as wide as anything the mod draws, only to see that a site may be larger than the first camp was. */
+	private static final class WideYard implements StructureDefinition {
+		@Override public String id() { return "gametest_wide_yard"; }
+		@Override public int reach() { return 22; }
+
+		@Override
+		public void draw(Canvas canvas, java.util.random.RandomGenerator dice) {
+			Plot plot = new Plot().add(-14, -14, 13, 13);
+			plot.level(canvas);
+			Components.gate(canvas.at(-2, 14, 0), dice);
+			Components.leanTo(canvas.at(-12, -12, 0), 3, dice);
+			Components.hearth(canvas.at(0, 1, 0), dice);
+			Components.path(canvas, -1, 13, 0, 1);
+			Components.palisade(canvas, plot, dice);
+			Components.alongTheWall(canvas, plot, dice);
+		}
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_wide", tickLimit = 1200, required = true)
+	public void aSiteMayBeLargerThanTheFirstCamp(TestContext context) {
+		if (Structures.get("gametest_wide_yard") == null) { Structures.register(new WideYard()); }
+		Site site = new Site(context, 0);
+		for (BlockPos pos : BlockPos.iterate(site.middle.add(-26, -1, -26), site.middle.add(26, 9, 26))) { site.world.setBlockState(pos, pos.getY() < site.middle.getY() ? Blocks.GRASS_BLOCK.getDefaultState() : Blocks.AIR.getDefaultState()); }
+		site.inhabit(4, false);
+		for (Crossed body : site.bodies) { body.refreshPositionAndAngles(site.middle.add(0, 0, 24), 0.0F, 0.0F); }
+		site.camp.plan = CampPlan.whole("gametest_wide_yard", 3);
+		site.camp.work = site.camp.plan.total();
+		site.director.camps.found(site.camp, site.crew, new CampSite.Place(site.middle, Direction.EAST), CampPlan.Shape.OPEN);
+		int missing = 0;
+		for (CampPlan.Step step : site.camp.plan.steps()) {
+			for (BuildPiece piece : step.pieces()) {
+				for (BuildPiece.Cell cell : piece.cells(Direction.EAST)) { if (!site.world.getBlockState(site.middle.add(CampLayout.turn(cell.at(), Direction.EAST))).isOf(cell.state().getBlock())) { missing++; } }
+			}
+		}
+		context.assertTrue(missing == 0, missing + " blocks are not there");
+		long trodden = BlockPos.stream(site.middle.add(-14, -1, -14), site.middle.add(14, -1, 14)).filter(pos -> Math.hypot(pos.getX() - site.middle.getX(), pos.getZ() - site.middle.getZ()) > 13.5D && !site.world.getBlockState(pos).isOf(Blocks.GRASS_BLOCK)).count();
+		context.assertTrue(trodden > 20, "the ground far out is theirs as well: " + trodden);
+		context.assertTrue(site.camp.inside(site.camp.x + 12.5D, site.camp.z - 12.5D) && site.camp.grounds(site.camp.x + 12.5D, site.camp.z - 12.5D), "and they know it");
+		// In through the gate and to bed in the farthest corner.
+		Crossed body = site.bodies.get(0);
+		body.refreshPositionAndAngles(site.middle.add(CampLayout.turn(new BlockPos(-1, 0, 11), Direction.EAST)), 0.0F, 0.0F);
+		site.world.setTimeOfDay(15000L);
+		when(context, site, 1000L, tick -> {
+			if (tick % 200 == 40 && body.getCampActivity() != CampActivity.SLEEP) { site.director.camps.send(site.camp, body, CampActivity.SLEEP); }
+			return body.getCampActivity() == CampActivity.SLEEP;
+		});
+	}
 
 	/** Whatever way it looks, every block is there and stays there when it is asked whether it may. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_facings", tickLimit = 200, required = true)

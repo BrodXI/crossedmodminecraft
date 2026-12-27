@@ -155,8 +155,17 @@ public final class PopulationCamp {
 	/** A point in the world, on the plan of this camp. */
 	Vec3d onPlan(double px, double pz) { return CampLayout.unturn(px - (int) this.x, pz - (int) this.z, this.facing); }
 
+	/** How far from the middle this camp goes. */
+	int reach() { return blueprint().reach(); }
+
+	/** Nothing anybody builds goes farther than this. */
+	private static final double FARTHEST = 40.0D;
+
 	/** Whether something is so near that the plan has to be asked. */
-	private boolean around(double px, double pz) { return this.built && distanceSquared(px, pz) < 18.0D * 18.0D; }
+	private boolean around(double px, double pz) {
+		double away = distanceSquared(px, pz);
+		return this.built && away < FARTHEST * FARTHEST && (away < 18.0D * 18.0D || away < (reach() + 5.0D) * (reach() + 5.0D));
+	}
 
 	/** Behind the wall. */
 	boolean inside(double px, double pz) {

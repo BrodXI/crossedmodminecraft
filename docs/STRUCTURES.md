@@ -40,7 +40,7 @@ Components.alongTheWall(canvas, plot, dice);
 1. Write a class like it and register it in `Structures`.
 2. Add its id to `StructureLayoutTest`, which draws 250 seeds of each and can print them.
 3. Look at it: `/crossednomad structure place scout_post 1`.
-4. To have bands build it, choose it in `CampPlan.home`.
+4. To have bands build it, choose it in the `SettlementKind` of their tier: [Settlements](SETTLEMENTS.md).
 
 ## Blocks
 

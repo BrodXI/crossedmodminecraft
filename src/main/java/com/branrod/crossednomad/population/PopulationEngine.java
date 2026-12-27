@@ -1535,7 +1535,7 @@ public final class PopulationEngine {
 						&& (own.siege || leaves || own.distanceSquared(group.territoryX, group.territoryZ) > 64.0D * 64.0D)) { leave(own); }
 			}
 			camp = campOf(group);
-			if (camp == null && !leaves && group.intelligent() && group.size() >= settings.minGroupSize && group.size() <= settings.maxGroupSize
+			if (camp == null && !leaves && group.settlement().kind().settles(group.size(), group.highestTier(), settings)
 					&& group.objective.idle() && group.distanceSquared(group.territoryX, group.territoryZ) <= 64.0D * 64.0D) {
 				camp = pitch(group, false, group.territoryX, group.territoryZ);
 			}
@@ -1556,7 +1556,7 @@ public final class PopulationEngine {
 				camp.abandoned = false;
 				camp.owner = group.id();
 				camp.siege = siege;
-				if (camp.plan != null && !siege) { camp.plan = camp.plan.with(CampPlan.home(camp.plan.seed(), group.size()).parts()); }
+				if (camp.plan != null && !siege) { camp.plan = camp.plan.with(group.settlement().kind().home(camp.plan.seed(), group.size(), group.highestTier()).parts()); }
 				moveIn(group, camp);
 				return camp;
 			}
@@ -1585,7 +1585,7 @@ public final class PopulationEngine {
 		if (!settings.constructionEnabled) { return; }
 		long seed = group.id().getLeastSignificantBits() * 31L + Math.round(camp.x) * 8191L + Math.round(camp.z);
 		var dice = new java.util.SplittableRandom(seed);
-		camp.plan = camp.siege ? CampPlan.bivouac(dice.nextInt()) : CampPlan.home(dice.nextInt(), group.size());
+		camp.plan = camp.siege ? CampPlan.bivouac(dice.nextInt()) : group.settlement().kind().home(dice.nextInt(), group.size(), group.highestTier());
 		if (camp.siege) { return; }
 		// Nobody works all day every day.
 		camp.work = Math.min(camp.plan.total(), group.settled / settings.buildingDays * pace(group) * (0.35D + 0.45D * dice.nextDouble()));

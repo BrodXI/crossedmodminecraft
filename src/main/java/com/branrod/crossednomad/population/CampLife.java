@@ -160,7 +160,7 @@ final class CampLife {
 			boolean near = CrossedNavigationHelper.isTerrainLoaded(this.world, (int) camp.x >> 4, (int) camp.z >> 4);
 			if (near && behind(camp) && this.config.get().camps.structuresEnabled) {
 				this.nextBuild.put(camp, now + BUILD_RETRY);
-				if (wholeSiteLoaded(camp.middle()) && hidden(camp.middle())) {
+				if (wholeSiteLoaded(camp.middle(), camp.reach()) && hidden(camp.middle(), camp.reach())) {
 					catchUp(camp);
 					return;
 				}
@@ -173,11 +173,11 @@ final class CampLife {
 			PopulationGroup owner = this.state.group(camp.owner);
 			if (owner == null) { continue; }
 			this.nextBuild.put(camp, now + BUILD_RETRY);
-			CampSite.Place place = this.engine.secretive(camp) ? CampSite.findHillside(this.world, (int) camp.x, (int) camp.z, SEARCH_REACH) : null;
+			CampSite.Place place = camp.plan != null && camp.plan.hides() && this.engine.secretive(camp) ? CampSite.findHillside(this.world, (int) camp.x, (int) camp.z, SEARCH_REACH) : null;
 			boolean hillside = place != null;
 			if (!hillside) {
-				BlockPos level = CampSite.find(this.world, (int) camp.x, (int) camp.z, SEARCH_REACH);
-				if (camp.plan == null) { whole(camp); }
+				if (camp.plan == null) { whole(camp, owner); }
+				BlockPos level = CampSite.find(this.world, (int) camp.x, (int) camp.z, SEARCH_REACH, camp.plan.in(CampPlan.Shape.OPEN).blueprint().reach());
 				place = level == null ? null : new CampSite.Place(level, CampSite.facing(this.world, level, camp.plan.in(CampPlan.Shape.OPEN).blueprint(), this.random().nextInt(4)));
 			}
 			if (place == null) {
@@ -189,15 +189,16 @@ final class CampLife {
 				this.state.markDirty();
 				continue;
 			}
-			if (!hidden(place.middle()) || !director.clearOut(place.middle(), 16.0D)) { continue; }
+			if (!hidden(place.middle(), camp.reach()) || !director.clearOut(place.middle(), camp.reach() + 3.0D)) { continue; }
 			found(camp, owner, place, hillside ? CampPlan.Shape.HILLSIDE : CampPlan.Shape.OPEN);
 			return;
 		}
 	}
 
-	private boolean wholeSiteLoaded(BlockPos middle) {
-		for (int dx = -16; dx <= 16; dx += 16) {
-			for (int dz = -16; dz <= 16; dz += 16) { if (!this.world.isChunkLoaded(ChunkPos.toLong(middle.add(dx, 0, dz)))) { return false; } }
+	private boolean wholeSiteLoaded(BlockPos middle, int reach) {
+		int out = reach + 3;
+		for (int cx = middle.getX() - out >> 4; cx <= middle.getX() + out >> 4; cx++) {
+			for (int cz = middle.getZ() - out >> 4; cz <= middle.getZ() + out >> 4; cz++) { if (!this.world.isChunkLoaded(ChunkPos.toLong(cx, cz))) { return false; } }
 		}
 		return true;
 	}
@@ -251,7 +252,7 @@ final class CampLife {
 			// Somebody stands there. It is paid for, so it is put up by hand or the next time.
 			if (all) { stands(camp, step, false); } else { open.add(step); }
 		}
-		lift(camp.middle());
+		lift(camp.middle(), camp.reach());
 		this.state.markDirty();
 	}
 
@@ -272,9 +273,10 @@ final class CampLife {
 		this.state.markDirty();
 	}
 
-	private boolean hidden(BlockPos middle) {
-		for (int dx = -9; dx <= 9; dx += 9) {
-			for (int dz = -9; dz <= 9; dz += 9) {
+	private boolean hidden(BlockPos middle, int reach) {
+		int out = reach - 4;
+		for (int dx = -out; dx <= out; dx += out) {
+			for (int dz = -out; dz <= out; dz += out) {
 				if (!HiddenGround.unseen(this.world, middle.add(dx, 0, dz), BUILD_DISTANCE)) { return false; }
 			}
 		}
@@ -282,19 +284,19 @@ final class CampLife {
 	}
 
 	/** Nobody builds this one: it is simply there, with everything a camp can have. */
-	private void whole(PopulationCamp camp) {
-		camp.plan = CampPlan.whole("raider_camp", (int) (camp.owner.getLeastSignificantBits() * 31L + Math.round(camp.x) * 8191L + Math.round(camp.z)));
+	private void whole(PopulationCamp camp, PopulationGroup owner) {
+		camp.plan = owner.settlement().kind().whole((int) (camp.owner.getLeastSignificantBits() * 31L + Math.round(camp.x) * 8191L + Math.round(camp.z)), owner.size(), owner.highestTier());
 		camp.work = camp.plan.total();
 	}
 
 	void build(PopulationCamp camp, PopulationGroup owner, BlockPos middle) {
-		whole(camp);
+		whole(camp, owner);
 		found(camp, owner, new CampSite.Place(middle, CampSite.facing(this.world, middle, camp.plan.blueprint(), this.random().nextInt(4))), CampPlan.Shape.OPEN);
 	}
 
 	/** Nobody and no animal is left inside something that was put up around them. */
-	private void lift(BlockPos middle) {
-		for (Entity animal : this.world.getOtherEntities(null, new Box(middle).expand(14.0D, 6.0D, 14.0D), entity -> entity instanceof LivingEntity && !(entity instanceof PlayerEntity))) {
+	private void lift(BlockPos middle, int reach) {
+		for (Entity animal : this.world.getOtherEntities(null, new Box(middle).expand(reach + 1.0D, 6.0D, reach + 1.0D), entity -> entity instanceof LivingEntity && !(entity instanceof PlayerEntity))) {
 			if (this.world.isSpaceEmpty(animal)) { continue; }
 			animal.requestTeleport(animal.getX(), this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, animal.getBlockX(), animal.getBlockZ()), animal.getZ());
 		}
@@ -470,7 +472,7 @@ final class CampLife {
 				return errand;
 			}
 		}
-		Vec3d heap = CampLayout.turn(ground.camp().blueprint().design().isEmpty() ? 4.5D : 1.5D, 0.0D, 5.5D, ground.facing()).add(ground.middle());
+		Vec3d heap = CampLayout.turn(ground.camp().blueprint().heap().x, 0.0D, ground.camp().blueprint().heap().z, ground.facing()).add(ground.middle());
 		for (int[] beside : new int[][] {{0, 0}, {-1, 0}, {0, -1}, {-2, 0}, {-1, 1}, {1, -1}, {0, 1}}) {
 			BlockPos at = anyGround(ground, MathHelper.floor(heap.x) + beside[0], MathHelper.floor(heap.z) + beside[1]);
 			if (at == null || taken(body, Vec3d.ofBottomCenter(at)) || !reachable(body, at)) { continue; }
@@ -722,7 +724,7 @@ final class CampLife {
 		var dice = new java.util.SplittableRandom(this.random().nextLong());
 		boolean busy = !CampRoutine.night(now0.hour()) && this.engine.hasWork(group, camp);
 		for (int attempt = 0; attempt < 5; attempt++) {
-			CampActivity activity = camp == null ? abroad(dice) : CampRoutine.choose(now0, dice);
+			CampActivity activity = camp == null ? abroad(dice) : CampRoutine.choose(now0, group.settlement(), dice);
 			if (activity == CampActivity.SLEEP && busy) { continue; }
 			// The fire is for everybody, but never for all of them at once.
 			if (FIRESIDE.contains(activity) && company.size() > 2 && company.stream().filter(other -> other != body && atTheFire(other)).count() >= Math.max(2, (int) Math.ceil(0.6D * company.size()))) { continue; }
@@ -1115,7 +1117,8 @@ final class CampLife {
 		long quiet;
 	}
 
-	private static final double PASSAGE_REACH = 32.0D;
+	/** How far outside the ground of a camp. */
+	private static final double PASSAGE_REACH = 19.0D;
 	private final Map<UUID, Passage> passages = new HashMap<>();
 
 	/**
@@ -1129,7 +1132,7 @@ final class CampLife {
 		if (same && now < passage.next) { return passage.way; }
 		PopulationCamp camp = null;
 		for (PopulationCamp candidate : this.state.camps) {
-			if (candidate.built && candidate.distanceSquared(body.getX(), body.getZ()) < PASSAGE_REACH * PASSAGE_REACH && Math.abs(target.getY() - candidate.y) < 9.0D
+			if (candidate.built && candidate.distanceSquared(body.getX(), body.getZ()) < (candidate.reach() + PASSAGE_REACH) * (candidate.reach() + PASSAGE_REACH) && Math.abs(target.getY() - candidate.y) < 9.0D
 					&& Math.abs(body.getY() - candidate.y) < 9.0D && candidate.inside(body.getX(), body.getZ()) != candidate.inside(target.getX(), target.getZ())) { camp = candidate; }
 		}
 		if (camp == null) {
@@ -1468,7 +1471,10 @@ final class CampLife {
 			next = ground(ground, body.getX() - Math.sin(turn) * stride, body.getZ() + Math.cos(turn) * stride);
 		}
 		if (errand.activity == CampActivity.PATROL) { next = round(ground, body, errand); }
-		if (next == null) { next = open(ground, body, outside ? 10.5D : 1.5D, outside ? 17.0D : ground.radius()); }
+		if (next == null) {
+			int edge = ground.camp() == null ? 13 : ground.camp().reach();
+			next = open(ground, body, outside ? edge - 2.5D : 1.5D, outside ? edge + 4.0D : ground.radius());
+		}
 		if (next != null && !reachable(body, next)) { next = null; }
 		if (errand.activity != CampActivity.PATROL) { errand.legs++; }
 		errand.since = time;

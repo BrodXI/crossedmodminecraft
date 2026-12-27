@@ -66,6 +66,12 @@ public interface Blueprint {
 	/** Which way to walk around it: a point outside in this direction from the middle, in radians. */
 	Vec3d around(double angle);
 
+	/** How far from the middle the site goes. */
+	default int reach() { return 13; }
+
+	/** Where their things lie before there are any crates. */
+	default Vec3d heap() { return new Vec3d(4.5D, 0.0D, 5.5D); }
+
 	/** The shape this was drawn for. */
 	CampPlan.Shape shape();
 }

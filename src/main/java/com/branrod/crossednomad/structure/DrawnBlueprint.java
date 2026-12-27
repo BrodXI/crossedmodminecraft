@@ -20,8 +20,6 @@ import net.minecraft.util.math.Vec3d;
 
 /** What came of a {@link StructureDefinition} and one roll of the dice, cut into portions of work. */
 public final class DrawnBlueprint implements Blueprint {
-	/** Beyond this the site has never been looked at, so nothing is changed there. */
-	public static final double REACH = 13.0D;
 	/** From the wall outwards: one block of level ground, and then a step at a time into the land as it is. */
 	private static final int SLOPE = 4;
 	private static final int TILE = 4;
@@ -29,6 +27,8 @@ public final class DrawnBlueprint implements Blueprint {
 
 	private final String design;
 	private final CampPlan.Shape shape;
+	private final int reach;
+	private final Vec3d heap;
 	private final Canvas.Sheet sheet;
 	private final List<Step> steps = new ArrayList<>();
 	private final Map<Part, List<Step>> byPart = new EnumMap<>(Part.class);
@@ -38,6 +38,8 @@ public final class DrawnBlueprint implements Blueprint {
 	DrawnBlueprint(StructureDefinition definition, Canvas canvas) {
 		this.design = definition.id();
 		this.shape = definition.shape();
+		this.reach = definition.reach();
+		this.heap = definition.heap();
 		this.sheet = canvas.sheet;
 		this.yard = List.copyOf(this.sheet.yard);
 		slopes();
@@ -51,7 +53,7 @@ public final class DrawnBlueprint implements Blueprint {
 				for (int dz = -out; dz <= out; dz++) {
 					Column near = new Column(at.x() + dx, at.z() + dz);
 					int away = Math.max(Math.abs(dx), Math.abs(dz));
-					if (away == 0 || Math.hypot(near.x(), near.z()) <= REACH) { this.slopes.merge(near, Math.max(0, away - 1), Math::min); }
+					if (away == 0 || Math.hypot(near.x(), near.z()) <= this.reach) { this.slopes.merge(near, Math.max(0, away - 1), Math::min); }
 				}
 			}
 		}
@@ -109,6 +111,8 @@ public final class DrawnBlueprint implements Blueprint {
 
 	@Override public String design() { return this.design; }
 	@Override public CampPlan.Shape shape() { return this.shape; }
+	@Override public int reach() { return this.reach; }
+	@Override public Vec3d heap() { return this.heap; }
 	@Override public List<Step> steps() { return this.steps; }
 	@Override public List<Step> steps(Part part) { return this.byPart.get(part); }
 	@Override public List<ActivitySpot> spots() { return this.sheet.spots; }
@@ -140,7 +144,7 @@ public final class DrawnBlueprint implements Blueprint {
 		double x = Math.cos(angle);
 		double z = Math.sin(angle);
 		double out = 3.0D;
-		for (double far = 3.0D; far < 16.0D; far += 0.5D) { if (this.sheet.footprint.contains(column(x * far, z * far))) { out = far; } }
+		for (double far = 3.0D; far < this.reach + 3.0D; far += 0.5D) { if (this.sheet.footprint.contains(column(x * far, z * far))) { out = far; } }
 		return new Vec3d(x * (out + 2.5D), 0.0D, z * (out + 2.5D));
 	}
 

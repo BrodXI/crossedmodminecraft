@@ -22,7 +22,7 @@ public final class BlueprintCheck {
 	/** What is wrong with it, in words, or nothing. */
 	public static List<String> problems(DrawnBlueprint print) {
 		List<String> problems = new ArrayList<>();
-		for (Column at : print.footprint()) { if (Math.hypot(at.x(), at.z()) > DrawnBlueprint.REACH) { problems.add("ground too far out at " + at); } }
+		for (Column at : print.footprint()) { if (Math.hypot(at.x(), at.z()) > print.reach()) { problems.add("ground too far out at " + at); } }
 		for (BlockPos at : print.cells().keySet()) {
 			if (at.getY() < 0) { problems.add("underground at " + at.toShortString()); }
 			if (at.getY() == 0 && !print.footprint().contains(new Column(at.getX(), at.getZ()))) { problems.add("on unlevelled ground at " + at.toShortString()); }
@@ -74,7 +74,7 @@ public final class BlueprintCheck {
 			Column at = open.poll();
 			for (Direction side : Direction.Type.HORIZONTAL) {
 				Column next = new Column(at.x() + side.getOffsetX(), at.z() + side.getOffsetZ());
-				if (Math.hypot(next.x(), next.z()) <= 16.0D && open(print, next) && !door(print, next) && reached.add(next)) { open.add(next); }
+				if (Math.hypot(next.x(), next.z()) <= print.reach() + 3.0D && open(print, next) && !door(print, next) && reached.add(next)) { open.add(next); }
 			}
 		}
 		return reached;

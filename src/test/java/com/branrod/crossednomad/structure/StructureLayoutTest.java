@@ -70,7 +70,7 @@ final class StructureLayoutTest {
 				double out = Math.hypot(at.x() + 0.5D, at.z() + 0.5D);
 				nearest = Math.min(nearest, out);
 				farthest = Math.max(farthest, out);
-				assertTrue(out <= DrawnBlueprint.REACH + 1.0D, "seed " + seed + " reaches out to " + out);
+				assertTrue(out <= print.reach() + 1.0D, "seed " + seed + " reaches out to " + out);
 			}
 			assertTrue(farthest - nearest > 2.5D, "seed " + seed + " is as good as round: " + nearest + " to " + farthest);
 		}

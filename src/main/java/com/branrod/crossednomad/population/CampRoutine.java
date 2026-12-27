@@ -4,6 +4,7 @@ import java.util.random.RandomGenerator;
 
 import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.settlement.Settlement;
 
 /**
  * What the people of a camp feel like doing. There is no timetable: the hour, the mood of the place and who somebody is
@@ -43,12 +44,14 @@ public final class CampRoutine {
 
 	private static boolean evening(long hour) { return hour >= 11500L && hour < 17500L; }
 
-	public static CampActivity choose(Situation now, RandomGenerator random) {
+	public static CampActivity choose(Situation now, RandomGenerator random) { return choose(now, Settlement.BASE, random); }
+
+	public static CampActivity choose(Situation now, Settlement settlement, RandomGenerator random) {
 		CampActivity[] all = CampActivity.values();
 		double total = 0.0D;
 		double[] weights = new double[all.length];
 		for (int i = 0; i < all.length; i++) {
-			weights[i] = weight(all[i], now);
+			weights[i] = weight(all[i], now) * settlement.kind().lean(all[i], now);
 			total += weights[i];
 		}
 		double roll = random.nextDouble() * total;

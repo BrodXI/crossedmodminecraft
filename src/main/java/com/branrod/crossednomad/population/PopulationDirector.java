@@ -732,7 +732,7 @@ public final class PopulationDirector {
 				double dx = body.getX() - x;
 				double dz = body.getZ() - z;
 				// From up on the hill nobody gets at the work, and would only keep others from it.
-				boolean near = work ? dx * dx + dz * dz <= 20.0D * 20.0D && Math.abs(body.getY() - camp.y) <= 5.0D : dx * dx + dz * dz <= 28.0D * 28.0D;
+				boolean near = work ? dx * dx + dz * dz <= square(camp.reach() + 7.0D) && Math.abs(body.getY() - camp.y) <= 5.0D : dx * dx + dz * dz <= square(rummaging ? 28.0D : camp.reach() + 15.0D);
 				if (near) {
 					this.stragglers.remove(body.getUuid());
 					there.add(body);
@@ -799,14 +799,16 @@ public final class PopulationDirector {
 		if (!camp.built || !this.config.get().camps.structuresEnabled) { return false; }
 		for (PopulationMember member : group.members()) {
 			Crossed body = this.bodies.get(member.id());
-			if (body != null && camp.distanceSquared(body.getX(), body.getZ()) < 28.0D * 28.0D) { return true; }
+			if (body != null && camp.distanceSquared(body.getX(), body.getZ()) < square(camp.reach() + 15.0D)) { return true; }
 		}
 		return false;
 	}
 
 	private static boolean outside(PopulationCamp camp, Crossed body) {
-		return camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) > 9.0D * 9.0D;
+		return camp.distanceSquared(body.getX() - 0.5D, body.getZ() - 0.5D) > square(camp.reach() - 4.0D);
 	}
+
+	private static double square(double value) { return value * value; }
 
 	/** Who of a party has already walked into the camp. */
 	private static final class Homecoming {
@@ -1565,28 +1567,40 @@ public final class PopulationDirector {
 	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size) { return settleInFrontOf(player, size, false); }
 
 	/** @param building they have only just marked out the site, and have the material for all of it */
-	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size, boolean building) {
-		double yaw = Math.toRadians(player.getYaw());
-		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, (int) (player.getX() - Math.sin(yaw) * 40.0D), (int) (player.getZ() + Math.cos(yaw) * 40.0D), 24);
-		if (middle == null || player.getBlockPos().isWithinDistance(middle, 14.0D)) { return null; }
+	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size, boolean building) { return settleInFrontOf(player, size, building, CrossedArchetype.HUNTER); }
+
+	/** @param leader who leads them, and so what kind of settlement it is; somebody Named comes with a crew */
+	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size, boolean building, CrossedArchetype leader) {
+		var kind = com.branrod.crossednomad.settlement.Settlement.of(leader, leader == CrossedArchetype.NAMED_CREW).kind();
 		var random = new java.util.SplittableRandom(this.world.getRandom().nextLong());
+		com.branrod.crossednomad.camp.CampPlan plan = building ? kind.home(random.nextInt(), size, leader) : kind.whole(random.nextInt(), size, leader);
+		int reach = plan.blueprint().reach();
+		double yaw = Math.toRadians(player.getYaw());
+		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, (int) (player.getX() - Math.sin(yaw) * (reach + 27.0D)), (int) (player.getZ() + Math.cos(yaw) * (reach + 27.0D)), 24, reach);
+		if (middle == null || player.getBlockPos().isWithinDistance(middle, reach + 1.0D)) { return null; }
 		PopulationGroup crew = new PopulationGroup(PopulationSeeder.uuid(random), middle.getX(), middle.getZ(), this.state.clock());
 		for (int i = 0; i < size; i++) {
-			PopulationSeeder.add(crew, i < size / 3 ? CrossedArchetype.NAMED_CREW : i < 2 * size / 3 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK, random);
+			PopulationSeeder.add(crew, switch (leader) {
+				case SCATTERED -> CrossedArchetype.SCATTERED;
+				case PACK -> i < Math.max(1, 2 * size / 3) ? CrossedArchetype.PACK : CrossedArchetype.SCATTERED;
+				case HUNTER -> i < Math.max(1, size / 3) ? CrossedArchetype.HUNTER : CrossedArchetype.PACK;
+				case NAMED_CREW -> i < Math.max(1, size / 3) ? CrossedArchetype.NAMED_CREW : i < 2 * size / 3 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK;
+			}, random);
 		}
-		crew.crew = true;
+		crew.crew = leader == CrossedArchetype.NAMED_CREW;
 		crew.leader();
 		this.state.add(crew);
 		crew.assign(GroupObjective.REST, crew.x, crew.z, this.state.clock() + 6000L);
 		PopulationCamp camp = new PopulationCamp(crew.id(), false, middle.getX(), middle.getZ());
 		camp.nextPartyAt = this.state.clock() + 2400L;
 		this.state.camps.add(camp);
+		camp.plan = plan;
 		if (building) {
-			camp.plan = com.branrod.crossednomad.camp.CampPlan.home(random.nextInt(), size);
 			this.engine.economy().receive(crew, 0.0D, camp.plan.total() * this.config.get().camps.constructionSupplies + 4.0D, PopulationState.Flow.BROUGHT);
-			this.camps.found(camp, crew, new com.branrod.crossednomad.camp.CampSite.Place(middle, com.branrod.crossednomad.camp.CampSite.facing(this.world, middle, camp.plan.blueprint(), random.nextInt(4))), com.branrod.crossednomad.camp.CampPlan.Shape.OPEN);
+			this.camps.found(camp, crew, new com.branrod.crossednomad.camp.CampSite.Place(middle, com.branrod.crossednomad.camp.CampSite.facing(this.world, middle, plan.blueprint(), random.nextInt(4))), com.branrod.crossednomad.camp.CampPlan.Shape.OPEN);
 		} else {
-			this.camps.build(camp, crew, middle);
+			camp.work = plan.total();
+			this.camps.found(camp, crew, new com.branrod.crossednomad.camp.CampSite.Place(middle, com.branrod.crossednomad.camp.CampSite.facing(this.world, middle, plan.blueprint(), random.nextInt(4))), com.branrod.crossednomad.camp.CampPlan.Shape.OPEN);
 		}
 		for (PopulationMember member : List.copyOf(crew.members())) {
 			for (int attempt = 0; attempt < 24 && !member.physical(); attempt++) {
@@ -1604,7 +1618,7 @@ public final class PopulationDirector {
 		int late = 0;
 		for (PopulationMember member : owner.members()) {
 			Crossed body = this.bodies.get(member.id());
-			if (body == null ? !member.couldHaveReached(camp.x, camp.z, this.state.clock()) : camp.distanceSquared(body.getX(), body.getZ()) > 28.0D * 28.0D) { late++; }
+			if (body == null ? !member.couldHaveReached(camp.x, camp.z, this.state.clock()) : camp.distanceSquared(body.getX(), body.getZ()) > square(camp.reach() + 15.0D)) { late++; }
 		}
 		return late;
 	}

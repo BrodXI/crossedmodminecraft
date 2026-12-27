@@ -58,24 +58,27 @@ public final class CampSite {
 	}
 
 	/** The levelest spot within {@code reach} blocks for the middle of a camp, on top of the ground; null if there is none. */
-	public static BlockPos find(ServerWorld world, int x, int z, int reach) {
+	public static BlockPos find(ServerWorld world, int x, int z, int reach) { return find(world, x, z, reach, EDGE); }
+
+	/** @param edge how far out the camp itself goes, see {@link Blueprint#reach} */
+	public static BlockPos find(ServerWorld world, int x, int z, int reach, int edge) {
 		BlockPos best = null;
 		int least = Integer.MAX_VALUE;
 		for (int dx = -reach; dx <= reach; dx += 8) {
 			for (int dz = -reach; dz <= reach; dz += 8) {
-				if (!loaded(world, x + dx, z + dz)) { continue; }
+				if (!loaded(world, x + dx, z + dz, edge)) { continue; }
 				int middle = ground(world, x + dx, z + dz);
 				if (middle == NONE) { continue; }
 				int rough = (Math.abs(dx) + Math.abs(dz)) / 8;
 				for (int i = 0; i < 16 && rough < least; i++) {
 					double angle = i * Math.PI / 8.0D;
-					double out = i % 2 == 0 ? 9.0D : 5.0D;
+					double out = (i % 2 == 0 ? 9.0D : 5.0D) * edge / EDGE;
 					int there = ground(world, x + dx + (int) Math.round(Math.cos(angle) * out), z + dz + (int) Math.round(Math.sin(angle) * out));
 					rough += there == NONE || Math.abs(there - middle) > UNEVEN ? 1000 : 3 * Math.abs(there - middle);
 				}
 				if (rough >= least || rough >= 1000) { continue; }
 				BlockPos middleOfCamp = new BlockPos(x + dx, middle + 1, z + dz);
-				if (!fits(world, middleOfCamp)) { continue; }
+				if (!fits(world, middleOfCamp, edge)) { continue; }
 				least = rough;
 				best = middleOfCamp;
 			}
@@ -83,9 +86,9 @@ public final class CampSite {
 		return best;
 	}
 
-	private static boolean loaded(ServerWorld world, int x, int z) {
-		for (int cx = x - EDGE - 1 >> 4; cx <= x + EDGE + 1 >> 4; cx++) {
-			for (int cz = z - EDGE - 1 >> 4; cz <= z + EDGE + 1 >> 4; cz++) {
+	private static boolean loaded(ServerWorld world, int x, int z, int edge) {
+		for (int cx = x - edge - 1 >> 4; cx <= x + edge + 1 >> 4; cx++) {
+			for (int cz = z - edge - 1 >> 4; cz <= z + edge + 1 >> 4; cz++) {
 				if (!world.isChunkLoaded(ChunkPos.toLong(cx, cz)) || world.getChunk(cx, cz).getInhabitedTime() > LIVED_IN) { return false; }
 			}
 		}
@@ -93,10 +96,10 @@ public final class CampSite {
 	}
 
 	/** Every column is land, near enough to one height, with nothing but nature on it, and nobody sleeps nearby. */
-	private static boolean fits(ServerWorld world, BlockPos middle) {
-		for (int dx = -EDGE; dx <= EDGE; dx++) {
-			for (int dz = -EDGE; dz <= EDGE; dz++) {
-				if (dx * dx + dz * dz > EDGE * EDGE) { continue; }
+	private static boolean fits(ServerWorld world, BlockPos middle, int edge) {
+		for (int dx = -edge; dx <= edge; dx++) {
+			for (int dz = -edge; dz <= edge; dz++) {
+				if (dx * dx + dz * dz > edge * edge) { continue; }
 				int height = ground(world, middle.getX() + dx, middle.getZ() + dz);
 				if (height == NONE || Math.abs(height - middle.getY() + 1) > UNEVEN + 1) { return false; }
 			}
@@ -207,7 +210,6 @@ public final class CampSite {
 
 	/** Nothing is remembered about this column, or nothing may be done to it. */
 	private static final byte UNKNOWN = Byte.MIN_VALUE;
-	private static final int WIDTH = 2 * EDGE + 1;
 	/** The most earth anybody moves for a camp in a hillside, and the deepest cut. */
 	public static final int MOST_DUG = 450;
 	private static final int DEEPEST = 9;
@@ -228,7 +230,7 @@ public final class CampSite {
 		int least = MOST_DUG + 1;
 		for (int dx = -reach; dx <= reach; dx += 8) {
 			for (int dz = -reach; dz <= reach; dz += 8) {
-				if (!loaded(world, x + dx, z + dz)) { continue; }
+				if (!loaded(world, x + dx, z + dz, EDGE)) { continue; }
 				for (Direction facing : Direction.Type.HORIZONTAL) {
 					BlockPos around = new BlockPos(x + dx, 0, z + dz);
 					int floor = height(world, around, facing, 0, 8);
@@ -337,7 +339,7 @@ public final class CampSite {
 	 * been somebody else's business in the meantime, and nobody digs there any more.
 	 */
 	public static byte[] markOut(ServerWorld world, Place place, Blueprint print) {
-		byte[] heights = new byte[WIDTH * WIDTH];
+		byte[] heights = new byte[(2 * print.reach() + 1) * (2 * print.reach() + 1)];
 		java.util.Arrays.fill(heights, UNKNOWN);
 		int floor = place.middle().getY() - 1;
 		for (CampPlan.Step step : print.steps(CampPlan.Part.GROUND)) {
@@ -350,13 +352,13 @@ public final class CampSite {
 					BlockState state = world.getBlockState(at.withY(y));
 					if (!state.isAir()) { world.setBlockState(at.withY(y), Blocks.AIR.getDefaultState(), CLEARING); }
 				}
-				heights[index(column)] = (byte) (height - floor);
+				heights[index(print, column)] = (byte) (height - floor);
 			}
 		}
 		return heights;
 	}
 
-	private static int index(CampPlan.Column at) { return (at.x() + EDGE) * WIDTH + at.z() + EDGE; }
+	private static int index(Blueprint print, CampPlan.Column at) { return (at.x() + print.reach()) * (2 * print.reach() + 1) + at.z() + print.reach(); }
 
 	/** Grass and flowers, which nobody minds stepping on, or nothing at all. */
 	private static boolean clear(BlockState state) {
@@ -386,7 +388,7 @@ public final class CampSite {
 	 * @param heights what {@link #markOut} remembered; kept up to date
 	 */
 	public static Result level(ServerWorld world, Place place, Blueprint print, CampPlan.Column column, byte[] heights, int most, boolean seen) {
-		int index = index(column);
+		int index = index(print, column);
 		int slope = print.slope(column);
 		if (slope == Blueprint.NATURAL || index >= heights.length || heights[index] == UNKNOWN) { return Result.LEFT_OUT; }
 		BlockPos at = at(place.middle(), place.facing(), column.x(), 0, column.z());

@@ -19,6 +19,9 @@ public final class RaiderCamp implements StructureDefinition {
 	public String id() { return "raider_camp"; }
 
 	@Override
+	public String hillside() { return "hillside_hideout"; }
+
+	@Override
 	public void draw(Canvas canvas, RandomGenerator dice) {
 		Arrangement arrangement = Arrangement.values()[dice.nextInt(3)];
 		int west = -7 + dice.nextInt(2);

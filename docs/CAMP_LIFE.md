@@ -92,8 +92,8 @@ For building: `constructionEnabled` (off: camps stand complete, as before), `bui
 
 `constructionDays` and `maxBuilders` were the names of the first and the sixth until the camps were made faster. They are ignored now, so that an existing file does not keep the old pace.
 
-- `/crossednomad camp spawn [size]` puts a camp with a crew about 40 blocks ahead, for testing.
-- `/crossednomad camp build [size]` puts a band there that has only just marked out its site and has material for all of it.
+- `/crossednomad camp spawn [size] [kind]` puts a camp with a band about 40 blocks ahead, for testing.
+- `/crossednomad camp build [size] [kind]` puts a band there that has only just marked out its site and has material for all of it. Kinds: [Settlements](SETTLEMENTS.md).
 - `/crossednomad structure place <design> [seed]` puts up an empty structure around where one stands.
 - `/crossednomad camp info` lists the nearest camps, who is at home and how long the food lasts, and how far they have got with building. What parties bring home is real: `docs/SURVIVAL_SYSTEMS_2026-12-25.md`.
 

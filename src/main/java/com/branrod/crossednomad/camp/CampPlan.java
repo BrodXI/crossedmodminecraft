@@ -92,7 +92,6 @@ public final class CampPlan {
 
 	/** What a band builds now. */
 	private static final String OPEN_DESIGN = "raider_camp";
-	private static final String HILLSIDE_DESIGN = "hillside_hideout";
 	private static final int TILE = 4;
 	private static final int MOST_PIECES = 6;
 	private static final Set<Part> SITE_ONLY = EnumSet.of(Part.GROUND, Part.HEARTH);
@@ -157,9 +156,19 @@ public final class CampPlan {
 	/** What it looks like. */
 	public Blueprint blueprint() { return this.design.isEmpty() ? LegacyCamp.of(this.shape) : Structures.draw(this.design, this.seed); }
 
-	/** The same people's camp on other ground. */
+	/** Whether these people have a way to live in a slope. */
+	public boolean hides() { return this.design.isEmpty() || this.shape == Shape.HILLSIDE || Structures.get(this.design).hillside() != null; }
+
+	private String elsewhere(Shape shape) {
+		if (this.design.isEmpty()) { return ""; }
+		if (shape == Shape.HILLSIDE) { return Structures.get(this.design).hillside(); }
+		for (var definition : Structures.all().values()) { if (this.design.equals(definition.hillside())) { return definition.id(); } }
+		return OPEN_DESIGN;
+	}
+
+	/** The same people's camp on other ground, or this one if they have no other. */
 	public CampPlan in(Shape shape) {
-		return shape == this.shape ? this : new CampPlan(this.design.isEmpty() ? "" : shape == Shape.HILLSIDE ? HILLSIDE_DESIGN : OPEN_DESIGN, this.seed, shape, this.parts);
+		return shape == this.shape || shape == Shape.HILLSIDE && !hides() ? this : new CampPlan(elsewhere(shape), this.seed, shape, this.parts);
 	}
 
 	/** The same camp with more to it. */
