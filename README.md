@@ -36,7 +36,7 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 The normal mod JAR is produced at:
 
 ```text
-build/libs/crossed-nomad-0.1.0.jar
+build/libs/crossednomad-0.1.0.jar
 ```
 
 Do not use the `-sources.jar` as the playable mod.

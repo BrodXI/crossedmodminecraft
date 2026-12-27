@@ -66,12 +66,12 @@ gameplay video + `latest.log` debug receipts → first wrong transition → focu
 
 Auto-deploy a mod-changing system/update once it is genuinely deploy-ready: required validation for the change has completed, no known blocker remains, the intended diff has been reviewed, and a remapped JAR is ready. Do not auto-deploy exploratory, partial, source-only, docs-only, or otherwise incomplete work.
 
-1. Build the remapped JAR with `:remapJar`. The artifact is `build\libs\crossed-nomad-<version>.jar`, not `-sources`.
+1. Build the remapped JAR with `:remapJar`. The artifact is `build\libs\crossednomad-<version>.jar`, not `-sources`.
 2. Back up the active JAR from `...\instances\crossed\minecraft\mods\` to `...\instances\crossed\crossed-nomad-backups\<timestamp>-<name>.jar`.
 3. Record the old SHA256 (`Get-FileHash -Algorithm SHA256`).
-4. Install the new JAR.
+4. Verify the backup hash, remove the old JAR from `mods\`, then copy in the new JAR. The names can differ, so copying alone does not replace it.
 5. Verify the installed SHA256 equals the build artifact's.
-6. Verify exactly one `crossed-nomad*.jar` is active in `mods\`.
+6. Verify exactly one Crossed JAR is active in `mods\`, counting both `crossednomad-*.jar` and the old name `crossed-nomad-*.jar` (used until 2026-12-27). Never leave both in place.
 7. Never delete backups. Never redeploy an identical JAR. Report the old/new hashes and the backup path.
 
 ## Completion reporting
