@@ -132,6 +132,7 @@ final class CampPoser {
 		float neckZ = -HIP * MathHelper.sin(lean);
 		float neckX = HIP * MathHelper.sin(sway);
 		turn(model.body, lean, twist, sway, w);
+		model.rig.straighten(w);
 		move(model.body, neckX, neckY, neckZ, w);
 		float look = v[Value.LOOK.ordinal()];
 		turn(model.head, model.head.pitch * look + v[Value.NOD.ordinal()], model.head.yaw * look + v[Value.SHAKE.ordinal()], v[Value.TILT.ordinal()], w);

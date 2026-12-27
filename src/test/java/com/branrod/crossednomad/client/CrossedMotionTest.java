@@ -57,6 +57,60 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** At the speeds they really have, the legs move like those of people: about a second for two walking steps, half of one at a run. */
+	@Test
+	void stridesFitTheGround() {
+		for (float[] pace : new float[][] {{0.06F, 10.0F, 22.0F}, {0.11F, 11.0F, 20.0F}, {0.14F, 10.0F, 16.0F}, {0.225F, 8.0F, 15.0F}, {0.26F, 8.0F, 14.0F}}) {
+			for (long body = 0; body < 20; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+				walk(state, 0.0F, pace[0], 60.0F);
+				float ticks = state.reach() / state.stance() / (pace[0] * 16.0F);
+				assertTrue(ticks > pace[1] && ticks < pace[2], ticks + " ticks a stride at " + pace[0]);
+			}
+		}
+	}
+
+	/** Boots stay on their spot while the body starts, turns, goes sideways and stops. */
+	@Test
+	void bootsHoldTheirSpotWhateverTheBodyDoes() {
+		for (long body = 0; body < 40; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body);
+			walk(state, 0.0F, 0.0F, 20.0F);
+			float age = 20.0F;
+			double x = 0.0D, z = 0.0D, yaw = 0.0D;
+			double[] last = null;
+			for (int frame = 0; frame < 1200; frame++) {
+				CrossedMotion.Input in = ground(age += 0.25F);
+				int part = frame / 100;
+				float speed = new float[] {0.12F, 0.0F, 0.05F, 0.23F}[part % 4] * 0.25F;
+				double way = part % 3 * 0.8D;
+				in.front = speed * Math.cos(way);
+				in.right = speed * Math.sin(way);
+				in.turned = part % 5 == 2 ? 1.5F : 0.0F;
+				double[] moved = {in.right, in.front};
+				x += 16.0D * (moved[0] * Math.cos(yaw) + moved[1] * Math.sin(yaw));
+				z += 16.0D * (moved[1] * Math.cos(yaw) - moved[0] * Math.sin(yaw));
+				yaw += Math.toRadians(in.turned);
+				state.advance(in);
+				double[] now = new double[6];
+				for (int foot = 0; foot < 2; foot++) {
+					int at = foot == 0 ? CrossedMotion.RIGHT_FOOT : CrossedMotion.LEFT_FOOT;
+					double right = (foot == 0 ? 1.0D : -1.0D) * state.now[at];
+					double front = state.now[at + 2];
+					now[foot * 3] = x + right * Math.cos(yaw) + front * Math.sin(yaw);
+					now[foot * 3 + 1] = z + front * Math.cos(yaw) - right * Math.sin(yaw);
+					now[foot * 3 + 2] = state.planted(foot) ? 1.0D : 0.0D;
+					assertTrue(Math.hypot(right, front) < 14.0D, "a leg is torn off: " + right + " " + front + " in part " + part);
+					if (last != null && last[foot * 3 + 2] > 0.0D && now[foot * 3 + 2] > 0.0D) {
+						double slid = Math.hypot(now[foot * 3] - last[foot * 3], now[foot * 3 + 1] - last[foot * 3 + 1]);
+						assertTrue(slid < 0.12D, "slides " + slid + " px in part " + part + " frame " + frame);
+					}
+				}
+				last = now;
+			}
+		}
+	}
+
 	@Test
 	void everyStateStaysFiniteAndNothingSnaps() {
 		for (long body = 0; body < 40; body++) {

@@ -1,5 +1,17 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-27 - CROSSED ANIMATIONS: STRIDES THAT FIT THE SPEED, BODIES THAT BEND, NOT INSTALLED
+
+Reported: the animation does not match their speed and they feel too stiff. Client only; AI, combat, damage timing and hitboxes unchanged.
+
+- **Cause, speed:** measured live, they wander at 1.2 to 2.25 px a tick and chase at 3.6 to 4.7. The walk covered that with 8 px steps, over two strides a second. Now a walking stride takes 10 to 20 ticks and a running one 8 to 15 (`stridesFitTheGround`).
+- **Feet:** `CrossedMotion.tread` keeps every boot on its spot in the world until it steps, also while the body starts, turns, moves sideways or stops (`bootsHoldTheirSpotWhateverTheBodyDoes`).
+- **Cause, stiffness:** the torso was one rigid box. It is now cut at the waist (people and armor), the hips turn against the shoulders, shoulders follow the arms, and the springs are softer except during a blow.
+- **Brute:** keeps his authored run, whose stride already fits his speed.
+- **Tests:** client tests 22/22. The full build with all GameTests was still running at this commit.
+- **Seen in the client (software renderer):** walk, chase, idle, attack, hurt, death, jump, swim, climb, armor, camp.
+- **Not checked:** real GPU, shaders, Sodium, several players, play by hand.
+
 ## 2026-12-27 - GIVING UP A CHASE HOLDS, NOT INSTALLED
 
 - **Dot, `final-2` on `bcecb61`, FAIL:** retreat, controlled stale pursuit, pursuit in sight and cost passed. In an extra run a stuck Named gave the player up five times and had them back one tick later each time, while another Named was fighting the player.

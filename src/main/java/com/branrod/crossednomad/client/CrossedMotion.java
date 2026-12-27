@@ -33,7 +33,10 @@ final class CrossedMotion {
 	static final int TIP_X = 26, TIP_Z = 27, RAISE = 28;
 	/** How far the jaw hangs open, and how far the shoulders are pulled up. */
 	static final int JAW = 29, SHRUG = 30;
-	static final int SIZE = 31;
+	/** The hips, turned on their own below the chest. */
+	static final int HIP_LEAN = 31, HIP_TWIST = 32, HIP_SWAY = 33;
+	static final int SIZE = 34;
+	private static final float WAIST = 5.0F;
 	/** As wide as a mouth goes. */
 	private static final float SCREAM = 0.46F;
 
@@ -115,6 +118,8 @@ final class CrossedMotion {
 	private static final Blow[] ARMED = {Blow.SLASH, Blow.CHOP, Blow.BACKHAND, Blow.THRUST, Blow.SMASH, Blow.UPPERCUT};
 	private static final Blow[] BARE = {Blow.SLASH, Blow.LUNGE, Blow.UPPERCUT, Blow.CHOP, Blow.SMASH, Blow.BACKHAND};
 
+	private static final Quaternionf STRAIGHT = new Quaternionf();
+
 	/** Everything above the hips that has weight. */
 	private static final int[] SPRUNG = {LEAN, TWIST, SWAY, NOD, SHAKE, TILT, RIGHT_ARM, RIGHT_ARM + 1, RIGHT_ARM + 2, RIGHT_ARM + 3,
 			LEFT_ARM, LEFT_ARM + 1, LEFT_ARM + 2, LEFT_ARM + 3};
@@ -187,6 +192,19 @@ final class CrossedMotion {
 		/** What the upper body really does: it is pulled after the pose, comes late and swings past it. */
 		private final float[] flesh = new float[SPRUNG.length];
 		private final float[] pull = new float[SPRUNG.length];
+		/** Where the boots really are, to the right and to the front of the body in model pixels, and where a stepping one left the ground. */
+		private final float[] footRight = new float[2], footFront = new float[2], leftRight = new float[2], leftFront = new float[2];
+		/** Where a step is going. Settled more and more the nearer the boot is to the ground. */
+		private final float[] goalRight = new float[2], goalFront = new float[2];
+		/** How far a step has got, or -1 for a boot that stands. */
+		private final float[] step = {-1.0F, -1.0F};
+		private final float[] heel = new float[2];
+		private boolean striding;
+		private float lastPhase;
+		private final float[] home = {0.6F, 0.0F, 0.6F, 0.0F};
+		private float ticks;
+		private float bank;
+		private float give;
 		/** The eyes are shut in this frame. */
 		boolean blink;
 
@@ -210,6 +228,7 @@ final class CrossedMotion {
 			this.lastAge = in.age;
 			boolean fresh = !(ticks >= 0.0F && ticks <= 20.0F);
 			if (fresh) { ticks = 0.0F; }
+			this.ticks = ticks;
 			float covered = (float) Math.hypot(in.front, in.right) * 16.0F / in.size;
 			if (ticks > 0.0F) {
 				float now = covered / ticks;
@@ -225,6 +244,7 @@ final class CrossedMotion {
 					this.sideways += ((float) in.right / length - this.sideways) * ease;
 				}
 				this.turning += (Math.abs(in.turned) / ticks - this.turning) * ease;
+				this.bank += (MathHelper.clamp(in.turned / ticks, -12.0F, 12.0F) - this.bank) * ease;
 				float up = (float) in.height / ticks;
 				this.level = Math.abs(up) < 0.004F ? this.level + ticks : 0.0F;
 				boolean steady = !in.ground && !in.water && up > 0.09F && up < 0.26F && Math.abs(up - this.rise) < 0.035F;
@@ -272,11 +292,21 @@ final class CrossedMotion {
 			}
 			this.lastHurt = in.hurt;
 
-			float stance = stance();
-			this.phase = MathHelper.fractionalPart(this.phase + covered / (reach() / stance)
-					+ (1.0F - this.moving) * ramp(this.turning, 1.5F, 8.0F) * 0.07F * ticks);
+			if (!this.striding && this.speed > 0.45F) {
+				// Off with the foot that is in the air already, or else the one farther behind.
+				boolean first = this.step[0] >= 0.0F || this.step[1] < 0.0F && behind(0) >= behind(1);
+				this.phase = first ? stance() : MathHelper.fractionalPart(stance() + 0.5F);
+			}
+			this.striding = this.speed > (this.striding ? 0.3F : 0.45F);
+			this.lastPhase = this.phase;
+			this.phase = MathHelper.fractionalPart(this.phase + covered / (reach() / stance()));
+			tread(in, covered, ticks, fresh);
 
 			pose(in);
+			// The hips take part of whatever the back does, and take it at once; the chest comes after.
+			this.now[HIP_LEAN] += 0.45F * this.now[LEAN];
+			this.now[HIP_TWIST] += 0.35F * this.now[TWIST];
+			this.now[HIP_SWAY] += 0.35F * this.now[SWAY];
 			if (!dead) { follow(ticks, fresh); }
 			this.blink = dead ? in.death > 13.0F && this.a > 0.35F : blinks(in.age) || this.hit < 3.5F;
 			this.standing = !dead && this.air < 0.5F && this.climb < 0.5F && this.tread < 0.5F && this.ride < 0.5F && in.swim <= 0.0F;
@@ -354,7 +384,7 @@ final class CrossedMotion {
 				}
 				boolean head = at >= NOD && at <= TILT;
 				boolean loose = at >= RIGHT_ARM && (at - RIGHT_ARM) % 4 != 0;
-				float rate = hard && !head ? 6.0F : head ? 1.15F + 0.35F * this.d : loose ? 1.35F + 0.3F * this.c : 1.75F + 0.3F * this.e;
+				float rate = hard && !head ? 6.0F : head ? 0.95F + 0.3F * this.d : loose ? 1.0F + 0.3F * this.c : 1.25F + 0.3F * this.e;
 				float damping = hard && !head ? 0.8F : head ? 0.40F : loose ? 0.38F : 0.50F;
 				// Solved exactly, so that a slow frame cannot blow it up.
 				float swing = rate * (float) Math.sqrt(1.0F - damping * damping);
@@ -380,15 +410,146 @@ final class CrossedMotion {
 		}
 
 		/** 0 for a walk, 1 for a full run. */
-		float running() { return ramp(this.speed, 1.9F, 3.7F); }
+		float running() { return ramp(this.speed, 2.3F, 3.5F); }
 
-		/** Share of a stride each foot spends on the ground. */
-		float stance() { return MathHelper.lerp(running(), 0.62F, 0.36F); }
+		/** Share of a stride each foot spends on the ground. In a run both are off it for a moment. */
+		float stance() { return MathHelper.lerp(running(), MathHelper.lerp(ramp(this.speed, 0.4F, 1.8F), 0.62F, 0.50F), 0.29F); }
 
-		/** How far a foot travels under the body while it stands. */
+		/** How far a foot travels under the body while it stands. They walk at 1.7 to 2.3 px a tick and chase at 3.5 to 4.2. */
 		float reach() {
-			float personal = 0.92F + 0.16F * this.d;
-			return personal * MathHelper.lerp(running(), 4.0F + 5.0F * ramp(this.speed, 0.0F, 1.8F), 13.0F + 0.6F * Math.min(3.0F, Math.max(0.0F, this.speed - 3.7F)));
+			float personal = 0.93F + 0.14F * this.d;
+			return personal * MathHelper.lerp(running(), 5.0F + 8.0F * ramp(this.speed, 0.0F, 1.8F), 13.5F);
+		}
+
+		// -------------------------------------------------------- the feet
+
+		boolean planted(int foot) { return this.step[foot] < 0.0F; }
+
+		private float behind(int foot) { return -this.footFront[foot] * this.forward - this.footRight[foot] * this.sideways; }
+
+		/** Where a boot would stand if nothing moved. */
+		private float homeRight(int foot) { return (foot == 0 ? 1.0F : -1.0F) * this.home[foot * 2]; }
+		private float homeFront(int foot) { return this.home[foot * 2 + 1]; }
+
+		/**
+		 * A boot on the ground stays on its spot in the world, whatever the body above it does, until it is lifted for the next step.
+		 * On the move the stride says when; otherwise a boot steps once it stands too far from where the pose wants it.
+		 */
+		private void tread(Input in, float covered, float ticks, boolean fresh) {
+			// Off the ground there is nothing to stand on: they come back below the body and are ready to land.
+			boolean off = in.riding || in.swim > 0.0F || this.air > 0.6F || this.climb > 0.6F || this.tread > 0.6F;
+			if (off) {
+				this.striding = false;
+				covered = 0.0F;
+				for (int foot = 0; foot < 2; foot++) {
+					this.footRight[foot] += (homeRight(foot) - this.footRight[foot]) * (1.0F - (float) Math.exp(-0.5F * ticks));
+					this.footFront[foot] += (homeFront(foot) - this.footFront[foot]) * (1.0F - (float) Math.exp(-0.5F * ticks));
+				}
+			}
+			if (fresh) {
+				for (int foot = 0; foot < 2; foot++) {
+					this.footRight[foot] = homeRight(foot);
+					this.footFront[foot] = homeFront(foot);
+					this.step[foot] = -1.0F;
+					this.heel[foot] = 0.0F;
+				}
+				return;
+			}
+			float right = covered > 0.0F ? (float) in.right * 16.0F / in.size : 0.0F;
+			float front = covered > 0.0F ? (float) in.front * 16.0F / in.size : 0.0F;
+			float cos = MathHelper.cos(in.turned * MathHelper.RADIANS_PER_DEGREE);
+			float sin = MathHelper.sin(in.turned * MathHelper.RADIANS_PER_DEGREE);
+			float gone = MathHelper.fractionalPart(this.phase - this.lastPhase);
+			float stance = stance();
+			float reach = reach();
+			float run = running();
+			for (int foot = 0; foot < 2; foot++) {
+				float r = this.footRight[foot] - right;
+				float f = this.footFront[foot] - front;
+				this.footRight[foot] = r * cos - f * sin;
+				this.footFront[foot] = f * cos + r * sin;
+				float phase = MathHelper.fractionalPart(this.phase + 0.5F * foot);
+				float before = phase - gone;
+				float toRight = homeRight(foot);
+				float toFront = homeFront(foot);
+				if (this.striding) {
+					// Lands half a reach ahead; a run trails.
+					float ahead = 0.5F * reach;
+					toRight += ahead * this.sideways;
+					toFront += ahead * this.forward - 1.3F * run * this.forward;
+				}
+				float far = (float) Math.hypot(this.footRight[foot] - toRight, this.footFront[foot] - toFront);
+				if (this.step[foot] < 0.0F) {
+					boolean lift = !off && (this.striding ? (run > 0.2F || this.step[1 - foot] < 0.0F || behind(foot) > 0.5F * reach + 3.5F) && (phase >= stance && behind(foot) > -0.2F * reach || behind(foot) > 0.5F * reach + 2.0F)
+							: this.step[1 - foot] < 0.0F && far > 1.2F + 0.9F * this.alert);
+					if (lift) {
+						this.step[foot] = 0.0F;
+						this.leftRight[foot] = this.footRight[foot];
+						this.leftFront[foot] = this.footFront[foot];
+						this.goalRight[foot] = toRight;
+						this.goalFront[foot] = toFront;
+						before = Math.max(before, stance);
+					}
+				}
+				if (this.step[foot] >= 0.0F) {
+					float from = smooth(Math.min(1.0F, this.step[foot]));
+					if (this.striding) {
+						// In the air by the clock of the stride, or late and in a hurry to get down.
+						this.step[foot] = phase >= stance ? this.step[foot] + Math.min((1.0F - this.step[foot]) * MathHelper.clamp(gone / Math.max(0.01F, 1.0F - before), 0.0F, 1.0F), 0.4F * ticks)
+								: before < 0.0F && this.step[foot] > 0.85F ? 1.0F : this.step[foot] + 0.4F * ticks;
+					} else {
+						this.step[foot] += ticks / (5.5F - 1.5F * this.alert);
+					}
+					float u = Math.min(1.0F, this.step[foot]);
+					float along = smooth(u);
+					// The rest of the way, from wherever it is: the body may stop, turn or speed up in the middle of a step.
+					float share = from >= 1.0F ? 1.0F : (along - from) / (1.0F - from);
+					float settle = 1.0F - (float) Math.exp(-2.0F * (1.0F - from) * ticks);
+					this.goalRight[foot] += (toRight - this.goalRight[foot]) * settle;
+					this.goalFront[foot] += (toFront - this.goalFront[foot]) * settle;
+					this.leftRight[foot] += (this.goalRight[foot] - this.leftRight[foot]) * share;
+					this.leftFront[foot] += (this.goalFront[foot] - this.leftFront[foot]) * share;
+					// It leaves with the speed of the ground, and comes back to it just before it lands.
+					float slip = Math.min(8.0F, this.speed * 5.0F) * this.moving;
+					float swing = -slip * (u * (1.0F - u) * (1.0F - u) - u * u * (1.0F - u));
+					this.footRight[foot] = this.leftRight[foot] + swing * this.sideways;
+					this.footFront[foot] = this.leftFront[foot] + swing * this.forward;
+					if (u >= 1.0F) { this.step[foot] = -1.0F; }
+				}
+			}
+		}
+
+		/** Hands the boots to the pose, and lets the hips down as far as the legs need. */
+		private void plant(float[] v, float ticks) {
+			float run = running();
+			float stance = stance();
+			float need = 0.0F;
+			for (int foot = 0; foot < 2; foot++) {
+				int at = foot == 0 ? RIGHT_FOOT : LEFT_FOOT;
+				float u = this.step[foot];
+				float roll = 0.0F;
+				float up = 0.0F;
+				float front = MathHelper.clamp(this.forward, 0.0F, 1.0F);
+				if (u >= 0.0F) {
+					float size = Math.min(1.0F, 0.35F + this.speed);
+					float arc = MathHelper.sin(MathHelper.PI * (float) Math.pow(u, MathHelper.lerp(run, 0.95F, 0.85F)));
+					up = arc * MathHelper.lerp(run, 1.5F + (0.9F + 0.7F * this.b) * size, 6.2F);
+					roll = this.striding ? front * (MathHelper.lerp(smooth(ramp(u, 0.1F, 0.9F)), MathHelper.lerp(run, 0.6F, 0.8F), -0.34F * (1.0F - run)) + 0.55F * run * arc) : 0.35F * arc;
+				} else if (this.striding) {
+					// Down on the heel, over the whole foot, off the toes.
+					float s = MathHelper.clamp(MathHelper.fractionalPart(this.phase + 0.5F * foot) / stance, 0.0F, 1.0F);
+					roll = front * (-0.34F * (1.0F - run) * (1.0F - ramp(s, 0.0F, 0.22F)) + MathHelper.lerp(run, 0.6F, 0.8F) * smooth(ramp(s, 0.55F, 1.0F)));
+				}
+				this.heel[foot] += (roll - this.heel[foot]) * (1.0F - (float) Math.exp(-1.6F * ticks));
+				float far = (float) Math.hypot(this.footFront[foot], this.footRight[foot]);
+				if (u < 0.0F) { need = Math.max(need, HIP - 0.2F - 1.2F * Math.max(0.0F, this.heel[foot]) - (float) Math.sqrt(Math.max(36.0F, HIP * HIP - far * far))); }
+				v[at] = (foot == 0 ? 1.0F : -1.0F) * this.footRight[foot];
+				v[at + 1] = up + (u < 0.0F ? v[at + 1] : 0.0F);
+				v[at + 2] = this.footFront[foot];
+				v[at + 3] = this.heel[foot];
+			}
+			this.give = Math.max(need, this.give - 2.2F * ticks);
+			v[DROP] = Math.max(v[DROP], this.give);
 		}
 
 		// -------------------------------------------------------- the pose
@@ -397,13 +558,14 @@ final class CrossedMotion {
 			float t = in.age * (0.86F + 0.28F * this.b) + 900.0F * this.a;
 			float[] v = this.now;
 			idle(v, t);
-			if (this.turning > 1.5F && this.moving < 1.0F) {
-				float shuffle = (1.0F - this.moving) * ramp(this.turning, 1.5F, 8.0F);
-				v[RIGHT_FOOT + 1] += 1.6F * shuffle * Math.max(0.0F, sin(this.phase));
-				v[LEFT_FOOT + 1] += 1.6F * shuffle * Math.max(0.0F, -sin(this.phase));
-			}
 			if (this.alert > 0.0F) { menace(this.layer, t); mix(v, this.layer, this.alert * (1.0F - 0.6F * this.aim)); }
 			if (this.moving > 0.0F) { stride(this.layer, t, in); mix(v, this.layer, this.moving); }
+			for (int foot = 0; foot < 2; foot++) {
+				int at = foot == 0 ? RIGHT_FOOT : LEFT_FOOT;
+				this.home[foot * 2] = v[at];
+				this.home[foot * 2 + 1] = v[at + 2];
+			}
+			plant(v, this.ticks);
 			if (this.sneak > 0.0F) {
 				v[DROP] += 2.2F * this.sneak;
 				v[LEAN] += 0.35F * this.sneak;
@@ -471,18 +633,11 @@ final class CrossedMotion {
 			gesture(v, t);
 		}
 
-		/** Now and then a foot is lifted and put down somewhere else, the two by turns. */
+		/** Now and then a foot would rather stand somewhere else, the two by turns. */
 		private void shuffle(float[] v, int at, float t, float turn) {
 			float period = 84.0F + 60.0F * this.a;
-			float now = t / period + this.c + turn;
-			int cell = MathHelper.floor(now);
-			float go = ramp((now - cell) * period, 0.0F, 6.5F);
-			long foot = 5000L + (long) (turn * 2000.0F);
-			float glide = smooth(go);
-			foot(v, at, MathHelper.lerp(glide, share(foot + cell - 1), share(foot + cell)) * 1.7F + 0.3F,
-					1.7F * MathHelper.sin(MathHelper.PI * go),
-					4.6F * (MathHelper.lerp(glide, share(foot + 300 + cell - 1), share(foot + 300 + cell)) - 0.5F));
-			v[at + 3] = 0.4F * MathHelper.sin(MathHelper.PI * go);
+			long cell = 5000L + (long) (turn * 2000.0F) + MathHelper.floor(t / period + this.c + turn);
+			foot(v, at, share(cell) * 1.7F + 0.3F, 0.0F, 4.6F * (share(cell + 300L) - 0.5F));
 		}
 
 		/** Hardly has one thing passed when the next comes over them. */
@@ -653,21 +808,29 @@ final class CrossedMotion {
 			clear(v);
 			float run = running();
 			float stance = stance();
-			float reach = reach();
 			float limp = 0.30F * this.f * (1.0F - 0.75F * run);
 			boolean bad = this.e > 0.5F;
-			float right = step(v, RIGHT_FOOT, this.phase, stance, reach, run, bad ? limp : 0.0F);
-			float left = step(v, LEFT_FOOT, MathHelper.fractionalPart(this.phase + 0.5F), stance, reach, run, bad ? 0.0F : limp);
-			// Both feet pass below the hips twice in a stride: high over a straight leg when walking, low in a run.
+			float right = leg(this.phase, stance);
+			float left = leg(MathHelper.fractionalPart(this.phase + 0.5F), stance);
+			foot(v, RIGHT_FOOT, MathHelper.lerp(run, 0.25F + 0.5F * this.e, -0.35F), 0.0F, 0.0F);
+			foot(v, LEFT_FOOT, MathHelper.lerp(run, 0.25F + 0.5F * this.e, -0.35F), 0.0F, 0.0F);
+			// Lowest over the standing leg in a run, and thrown up between two steps; in a walk the other way round.
 			float twice = MathHelper.cos(2.0F * TAU * (this.phase - 0.5F * stance));
-			v[DROP] = MathHelper.lerp(run, 0.95F + 0.6F * this.a - 0.60F * twice, 1.75F + 1.1F * twice) + limp * 1.6F * Math.max(0.0F, bad ? right : left);
+			// 1 over the right leg, -1 over the left.
+			float over = MathHelper.cos(TAU * (this.phase - 0.5F * stance));
+			v[DROP] = MathHelper.lerp(run, 1.0F + 0.6F * this.a - 0.65F * twice, 1.15F + 1.65F * twice) + limp * 2.6F * Math.max(0.0F, bad ? over : -over);
 			float ahead = MathHelper.clamp(this.forward, -0.6F, 1.0F);
 			v[LEAN] = MathHelper.lerp(run, 0.10F + 0.20F * this.a, 0.50F + 0.20F * this.b) * ahead
 					+ MathHelper.clamp(this.accelerating * 0.35F, -0.16F, 0.36F) + MathHelper.lerp(run, 0.025F, 0.07F) * twice;
 			float swing = 0.5F * (left - right);
-			v[TWIST] = swing * MathHelper.lerp(run, -0.22F, -0.46F);
-			v[SWAY] = MathHelper.lerp(run, 0.09F, 0.08F) * swing * (this.d > 0.5F ? 1.0F : 0.6F) + 0.1F * MathHelper.clamp(this.sideways, -1.0F, 1.0F);
-			v[HIP_X] = -0.85F * (1.0F - 0.85F * run) * swing;
+			v[TWIST] = swing * MathHelper.lerp(run, -0.26F, -0.52F);
+			// Leans into a bend.
+			v[SWAY] = -MathHelper.lerp(run, 0.07F, 0.05F) * over * (this.d > 0.5F ? 1.0F : 0.6F) + 0.1F * MathHelper.clamp(this.sideways, -1.0F, 1.0F)
+					- MathHelper.clamp(0.012F * this.bank * this.speed, -0.32F, 0.32F);
+			v[HIP_X] = -MathHelper.lerp(run, 1.0F, 0.35F) * over;
+			// The hips go with the leg that swings forward and sink on its side.
+			v[HIP_TWIST] = MathHelper.lerp(run, 0.24F, 0.38F) * swing;
+			v[HIP_SWAY] = MathHelper.lerp(run, 0.10F, 0.08F) * over;
 			v[NOD] = MathHelper.lerp(run, 0.04F + 0.08F * this.a, -0.10F) - MathHelper.lerp(run, 0.05F, 0.11F) * twice;
 			v[TILT] = 0.24F * (this.b - 0.5F) + MathHelper.lerp(run, 0.05F, 0.13F) * swing;
 			v[SHRUG] = MathHelper.lerp(run, 0.2F, 0.8F) - 0.4F * twice;
@@ -706,36 +869,17 @@ final class CrossedMotion {
 
 		private void walkArm(float[] v, int at, float leg, float run, float keen, float habit) {
 			float back = leg;
-			arm(v, at, MathHelper.lerp(run, 0.58F * keen * back - 0.08F, 1.25F * keen * back - 0.30F), MathHelper.lerp(run, 0.0F, 0.14F),
+			arm(v, at, MathHelper.lerp(run, 0.72F * keen * back - 0.08F, 1.25F * keen * back - 0.30F), MathHelper.lerp(run, 0.0F, 0.14F),
 					MathHelper.lerp(run, 0.07F + 0.10F * habit, 0.10F + 0.08F * habit),
 					MathHelper.lerp(run, -0.30F - 0.40F * habit + 0.26F * back, -1.35F - 0.25F * habit + 0.55F * back));
 		}
 
 		/** Places one foot, and says how far ahead it is: 1 as it lands, -1 as it leaves the ground. */
-		private float step(float[] v, int at, float phase, float stance, float reach, float run, float limp) {
-			float along;
-			float up = 0.0F;
-			float roll;
-			if (phase < stance) {
-				float s = phase / stance;
-				along = 1.0F - 2.0F * s;
-				// Down on the heel, over the whole foot, off the toes.
-				roll = -0.32F * (1.0F - run) * (1.0F - ramp(s, 0.0F, 0.22F)) + MathHelper.lerp(run, 0.55F, 0.75F) * smooth(ramp(s, 0.55F, 1.0F));
-			} else {
-				float u = (phase - stance) / (1.0F - stance);
-				along = -1.0F + 2.0F * smooth(u);
-				float arc = MathHelper.sin(MathHelper.PI * (float) Math.pow(u, MathHelper.lerp(run, 0.9F, 0.7F)));
-				up = arc * MathHelper.lerp(run, 1.5F + 0.7F * this.b, 5.6F) * (1.0F - 1.6F * limp);
-				roll = MathHelper.lerp(smooth(ramp(u, 0.1F, 0.9F)), MathHelper.lerp(run, 0.55F, 0.75F), -0.32F * (1.0F - run)) + 0.5F * run * arc;
-			}
-			float distance = 0.5F * reach * along;
-			// A run trails: the foot lands nearly below the body and leaves well behind it.
-			float trail = 1.3F * run;
-			float outward = at == RIGHT_FOOT ? 1.0F : -1.0F;
-			foot(v, at, MathHelper.lerp(run, 0.25F + 0.5F * this.e, -0.35F) + outward * distance * this.sideways, up, distance * this.forward - trail);
-			v[at + 3] = roll * MathHelper.clamp(this.forward, 0.0F, 1.0F);
-			return along;
+		/** 1 where a foot lands, -1 where it leaves the ground. */
+		private static float leg(float phase, float stance) {
+			return phase < stance ? MathHelper.cos(MathHelper.PI * phase / stance) : -MathHelper.cos(MathHelper.PI * (phase - stance) / (1.0F - stance));
 		}
+
 
 		private void aloft(float[] v, float t) {
 			clear(v);
@@ -916,6 +1060,9 @@ final class CrossedMotion {
 			float ground = (1.0F - this.moving) * (1.0F - this.air) * (1.0F - this.tread) * (1.0F - this.climb) * (1.0F - this.ride);
 			float lean = MathHelper.lerp(0.45F * this.moving, this.other[LEAN], v[LEAN]);
 			this.other[LEAN] = lean;
+			for (int foot = RIGHT_FOOT; foot <= LEFT_FOOT; foot += 4) {
+				this.other[foot + 1] += 4.0F * w * (1.0F - w) * 1.6F * Math.min(1.0F, 0.3F * Math.abs(this.other[foot + 2] - v[foot + 2]));
+			}
 			for (int i = 0; i < SIZE; i++) {
 				boolean below = i <= PUSH || i >= RIGHT_FOOT && i <= RAISE;
 				v[i] = MathHelper.lerp(below ? w * ground : w, v[i], this.other[i]);
@@ -1221,6 +1368,10 @@ final class CrossedMotion {
 		final ModelPart head, body;
 		/** Missing on armor. */
 		private final ModelPart jaw, lids;
+		/** The hips and the piece between them and the chest; the Brute has his own. */
+		final ModelPart pelvis, belly;
+		private final Quaternionf hips = new Quaternionf();
+		private final float[] rootX = new float[2], rootY = new float[2], rootZ = new float[2];
 		final ModelPart[] arms, elbows, legs, knees, ankles, elbowMiddles, kneeMiddles;
 		private final float thigh, shin, ankle;
 		private final Quaternionf torso = new Quaternionf();
@@ -1232,6 +1383,8 @@ final class CrossedMotion {
 			this.body = root.getChild("body");
 			this.jaw = this.head.hasChild("jaw") ? this.head.getChild("jaw") : null;
 			this.lids = this.head.hasChild("lids") ? this.head.getChild("lids") : null;
+			this.pelvis = this.body.hasChild("pelvis") ? this.body.getChild("pelvis") : null;
+			this.belly = this.pelvis == null ? null : this.body.getChild("belly");
 			this.arms = new ModelPart[] {root.getChild("right_arm"), root.getChild("left_arm")};
 			this.legs = new ModelPart[] {root.getChild("right_leg"), root.getChild("left_leg")};
 			this.elbows = pair(this.arms, "forearm");
@@ -1253,10 +1406,20 @@ final class CrossedMotion {
 			float hipY = HIP + v[DROP];
 			float hipZ = -v[PUSH];
 			this.torso.rotationZYX(v[SWAY], v[TWIST], v[LEAN]);
-			this.at.set(0.0F, -HIP, 0.0F).rotate(this.torso);
+			this.hips.set(this.torso);
+			if (this.pelvis != null) {
+				this.hips.rotationZYX(v[HIP_SWAY], v[HIP_TWIST], v[HIP_LEAN]);
+				turn(this.pelvis, this.turn.set(this.torso).conjugate().mul(this.hips));
+				turn(this.belly, this.turn.set(this.torso).conjugate().mul(this.hips).slerp(STRAIGHT, 0.5F));
+			}
+			this.at.set(0.0F, -WAIST, 0.0F).rotate(this.hips);
 			float neckX = hipX + this.at.x;
 			float neckY = hipY + this.at.y;
 			float neckZ = hipZ + this.at.z;
+			this.at.set(0.0F, WAIST - HIP, 0.0F).rotate(this.torso);
+			neckX += this.at.x;
+			neckY += this.at.y;
+			neckZ += this.at.z;
 			this.body.setAngles(v[LEAN], v[TWIST], v[SWAY]);
 			this.body.setPivot(neckX, neckY, neckZ);
 			float look = v[LOOK];
@@ -1273,11 +1436,16 @@ final class CrossedMotion {
 				ModelPart part = this.arms[i];
 				this.turn.set(this.torso).mul(new Quaternionf().rotationZYX(side * v[arm + 2], -side * v[arm + 1], v[arm]));
 				turn(part, this.turn);
-				this.at.set(part.getDefaultTransform().pivotX, part.getDefaultTransform().pivotY - MathHelper.clamp(v[SHRUG], -0.6F, 1.5F),
-						part.getDefaultTransform().pivotZ).rotate(this.torso);
+				// The shoulder goes along with an arm that reaches out or swings back.
+				float reach = MathHelper.sin(MathHelper.clamp(-v[arm], -1.2F, 1.5F));
+				this.at.set(part.getDefaultTransform().pivotX, part.getDefaultTransform().pivotY - MathHelper.clamp(v[SHRUG] + 0.5F * Math.max(0.0F, -v[arm] - 1.2F), -0.6F, 1.7F),
+						part.getDefaultTransform().pivotZ - 0.9F * reach).rotate(this.torso);
 				part.setPivot(neckX + this.at.x, neckY + this.at.y, neckZ + this.at.z);
 				this.elbows[i].setAngles(v[arm + 3], 0.0F, 0.0F);
-				leg(i, side, v, hipX, hipY, hipZ, ground);
+				// The thighs hang from the hips and go wherever those turn.
+				this.at.set(this.legs[i].getDefaultTransform().pivotX, 0.0F, 0.0F);
+				if (this.pelvis != null) { this.at.rotate(this.hips); }
+				leg(i, side, v, hipX + this.at.x, hipY + this.at.y, hipZ + this.at.z, ground);
 			}
 			bendMiddles();
 		}
@@ -1286,8 +1454,8 @@ final class CrossedMotion {
 			int foot = i == 0 ? RIGHT_FOOT : LEFT_FOOT;
 			ModelPart part = this.legs[i];
 			float x = part.getDefaultTransform().pivotX;
-			part.setPivot(x + hipX, hipY, hipZ);
-			float dx = -side * v[foot] - hipX;
+			part.setPivot(hipX, hipY, hipZ);
+			float dx = x - side * v[foot] - hipX;
 			float roll = v[foot + 3];
 			float longest = this.thigh + this.shin - 0.01F;
 			float dy = 0.0F;
@@ -1311,6 +1479,14 @@ final class CrossedMotion {
 			part.setAngles(pitch, 0.0F, -(float) Math.atan2(dx, Math.max(4.0F, Math.sqrt(dy * dy + dz * dz))));
 			this.knees[i].setAngles(knee, 0.0F, 0.0F);
 			this.ankles[i].setAngles(MathHelper.clamp(roll - pitch - knee, -1.1F, 1.35F), 0.0F, 0.0F);
+		}
+
+		/** Takes the bend out of the back again, for poses that know only one piece. */
+		void straighten(float weight) {
+			if (this.pelvis == null) { return; }
+			for (ModelPart part : new ModelPart[] {this.pelvis, this.belly}) {
+				part.setAngles(part.pitch * (1.0F - weight), part.yaw * (1.0F - weight), part.roll * (1.0F - weight));
+			}
 		}
 
 		void blink(boolean shut) {
