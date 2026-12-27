@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | Lower | a band led by a Scattered or a Pack | `ENCAMPMENT` | not drawn yet; these bands settle nowhere |
 | Middle | a band led by a Hunter, or by somebody Named without a crew | `BASE` | `raider_camp`, on a slope `hillside_hideout` |
-| Upper | a Named crew (`PopulationGroup.crew`) | `STRONGHOLD` | not drawn yet; they build the middle tier |
+| Upper | a Named crew (`PopulationGroup.crew`) | `STRONGHOLD` | `named_stronghold` from seven people on, `named_holdfast` below that |
 
 The tier follows from who leads the group (`PopulationGroup.settlement()`) and is never saved. What a camp looks like is saved with the camp, so camps that already stand stay what they are, and whoever moves into a deserted one goes on being themselves.
 
@@ -27,3 +27,7 @@ How to draw one: [Structures](STRUCTURES.md).
 ## Trying it
 
 `/crossednomad camp spawn|build <size> [scattered|pack|base|stronghold]`. Without a kind it is a base, led by a Hunter (it was a Named crew before there were tiers).
+
+## The upper tier
+
+A yard within a yard, a gate with a screen behind it, a hall for whoever leads, and somebody who mostly keeps watch: [Stronghold](STRONGHOLD.md).
