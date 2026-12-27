@@ -9,6 +9,7 @@ import com.branrod.crossednomad.camp.CampPlan.Step;
 
 import net.minecraft.block.Block;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
 
 /**
@@ -36,6 +37,15 @@ public interface Blueprint {
 
 	/** Behind the wall. */
 	boolean inside(double x, double z);
+
+	/** How many walls are around this point: none, or one, and more only where there is a yard within the yard. */
+	default int depth(double x, double z) { return inside(x, z) ? 1 : 0; }
+
+	/**
+	 * The way in from the {@link #fronts} to the innermost yard, as places to go one after another, for whoever cannot see
+	 * that far ahead. The last of them is inside of it. Empty where one gate is all there is.
+	 */
+	default List<Vec3d> ways() { return List.of(); }
 
 	/** On the ground that has been levelled, walls included. */
 	boolean grounds(double x, double z);
@@ -65,6 +75,18 @@ public interface Blueprint {
 
 	/** Which way to walk around it: a point outside in this direction from the middle, in radians. */
 	Vec3d around(double angle);
+
+	/**
+	 * Where those who live here put their name.
+	 *
+	 * @param corner the lower left one of two by two blocks for whoever looks at them
+	 * @param face   the side that is painted
+	 */
+	record Sign(BlockPos corner, Direction face) {
+	}
+
+	/** Nowhere, unless the design has a place for it. */
+	default Sign sign() { return null; }
 
 	/** How far from the middle the site goes. */
 	default int reach() { return 13; }

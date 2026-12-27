@@ -33,7 +33,8 @@ public final class BlueprintCheck {
 		for (Column at : print.yard()) {
 			if (open(print, at) && !reached.contains(at)) { problems.add("shut in at " + at); }
 		}
-		for (ActivitySpot spot : print.spots()) { spot(print, spot, reached, problems); }
+		Set<BlockPos> floors = floors(print, reached);
+		for (ActivitySpot spot : print.spots()) { spot(print, spot, reached, floors, problems); }
 		for (Vec3d at : print.patrol()) { if (!reached.contains(column(at.x, at.z))) { problems.add("the round leads through something at " + at); } }
 		return problems;
 	}
@@ -80,13 +81,33 @@ public final class BlueprintCheck {
 		return reached;
 	}
 
+	/** Every floor above the ground one gets to on foot, a block higher or lower at a time. */
+	private static Set<BlockPos> floors(DrawnBlueprint print, Set<Column> ground) {
+		Set<BlockPos> floors = new HashSet<>();
+		ArrayDeque<BlockPos> open = new ArrayDeque<>();
+		for (Column at : ground) { open.add(new BlockPos(at.x(), 0, at.z())); }
+		while (!open.isEmpty()) {
+			BlockPos at = open.poll();
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				for (int up = -1; up <= 1; up++) {
+					BlockPos next = at.offset(side).up(up);
+					if (next.getY() < 1 || !solid(print, next.getX(), next.getY() - 1, next.getZ()) || solid(print, next.getX(), next.getY(), next.getZ()) || solid(print, next.getX(), next.getY() + 1, next.getZ())) { continue; }
+					BlockPos low = up > 0 ? at : next;
+					if (up != 0 && solid(print, low.getX(), low.getY() + 2, low.getZ())) { continue; }
+					if (floors.add(next)) { open.add(next); }
+				}
+			}
+		}
+		return floors;
+	}
+
 	/** A door may be shut, and then this is no way in. */
 	private static boolean door(DrawnBlueprint print, Column at) {
 		StructurePiece there = print.cells().get(new BlockPos(at.x(), 0, at.z()));
 		return there != null && there.specs().get(0).id().endsWith("_door");
 	}
 
-	private static void spot(DrawnBlueprint print, ActivitySpot spot, Set<Column> reached, List<String> problems) {
+	private static void spot(DrawnBlueprint print, ActivitySpot spot, Set<Column> reached, Set<BlockPos> floors, List<String> problems) {
 		String name = spot.uses() + " at " + spot.x() + ", " + spot.y() + ", " + spot.z();
 		if (spot.anchor() != null && !print.cells().containsKey(spot.anchor())) { problems.add(name + " is about nothing"); }
 		int x = MathHelper.floor(spot.x());
@@ -101,6 +122,7 @@ public final class BlueprintCheck {
 		}
 		double reach = spot.posture() == CampPosture.LIE ? 2.6D : 1.5D;
 		for (Column at : reached) { if (Math.hypot(at.x() + 0.5D - spot.x(), at.z() + 0.5D - spot.z()) < reach) { return; } }
+		if (y > 0) { for (BlockPos at : floors) { if (at.getY() == y && Math.hypot(at.getX() + 0.5D - spot.x(), at.getZ() + 0.5D - spot.z()) < reach) { return; } } }
 		problems.add("nobody gets to " + name);
 	}
 

@@ -25,6 +25,9 @@ public interface StructureDefinition {
 	/** The design the same people use on a slope, or null if they do not hide like that. */
 	default String hillside() { return null; }
 
+	/** What the same people build where there is no room for this, or null if there is nothing smaller. */
+	default String smaller() { return null; }
+
 	/** Where their things lie on the plan before there are any crates: open ground near the way in. */
 	default Vec3d heap() { return new Vec3d(1.5D, 0.0D, 5.5D); }
 

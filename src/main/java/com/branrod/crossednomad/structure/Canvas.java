@@ -26,7 +26,7 @@ import net.minecraft.util.math.Vec3d;
 public final class Canvas {
 	/** Two things in one place, or something where people have to get through. */
 	public static final class Conflict extends RuntimeException {
-		Conflict(String message) { super(message, null, false, false); }
+		public Conflict(String message) { super(message, null, false, false); }
 	}
 
 	/** All that is drawn, shared by all canvases of one structure. */
@@ -44,6 +44,10 @@ public final class Canvas {
 		final List<Vec3d> fronts = new ArrayList<>();
 		final List<Vec3d> patrol = new ArrayList<>();
 		BlockPos fire;
+		Blueprint.Sign sign;
+		/** The yard within the yard, and the way there. */
+		final Set<Column> core = new HashSet<>();
+		final List<Vec3d> ways = new ArrayList<>();
 	}
 
 	final Sheet sheet;
@@ -120,9 +124,12 @@ public final class Canvas {
 	public void attach(int x, int y, int z, BlockSpec spec, boolean solid) { put(List.of(cell(x, y, z)), List.of(spec.turn(this.quarters, this.mirrored)), true, solid); }
 
 	/** A bed whose head lies in that direction from its foot. */
-	public void bed(int x, int z, Direction head, String id) {
+	public void bed(int x, int z, Direction head, String id) { bed(x, 0, z, head, id); }
+
+	/** The same on a raised floor. */
+	public void bed(int x, int y, int z, Direction head, String id) {
 		String facing = head.asString();
-		put(List.of(cell(x + head.getOffsetX(), 0, z + head.getOffsetZ()), cell(x, 0, z)), List.of(BlockSpec.of(id, "facing", facing, "part", "head").turn(this.quarters, this.mirrored),
+		put(List.of(cell(x + head.getOffsetX(), y, z + head.getOffsetZ()), cell(x, y, z)), List.of(BlockSpec.of(id, "facing", facing, "part", "head").turn(this.quarters, this.mirrored),
 				BlockSpec.of(id, "facing", facing, "part", "foot").turn(this.quarters, this.mirrored)), false, true);
 	}
 
@@ -203,6 +210,12 @@ public final class Canvas {
 		this.sheet.footprint.add(column(x, z));
 	}
 
+	/** Ground that has a wall of its own within the outer one. */
+	public void core(int x, int z) { this.sheet.core.add(column(x, z)); }
+
+	/** One more place on the way in, coming from the {@link #front}. */
+	public void way(double x, double z) { this.sheet.ways.add(point(x, 0.0D, z)); }
+
 	/** Level ground that something stands on. */
 	public void footing(int x, int z) { this.sheet.footprint.add(column(x, z)); }
 
@@ -229,6 +242,15 @@ public final class Canvas {
 	public void patrol(double x, double z) { this.sheet.patrol.add(point(x, 0.0D, z)); }
 
 	public void fire(int x, int y, int z) { this.sheet.fire = cell(x, y, z); }
+
+	/** Two by two full blocks with nothing in front of them, for whoever builds this to put their name to. {@code x} is the left edge for whoever looks at it. */
+	public void sign(int x, int y, int z, Direction front) {
+		Direction right = front.rotateYCounterclockwise();
+		BlockPos one = cell(x, y, z);
+		BlockPos two = cell(x + right.getOffsetX(), y, z + right.getOffsetZ());
+		Direction looks = direction(front);
+		this.sheet.sign = new Blueprint.Sign(one.offset(looks.rotateYCounterclockwise()).equals(two) ? one : two, looks);
+	}
 
 	// ---------------------------------------------------------------- what to do there
 

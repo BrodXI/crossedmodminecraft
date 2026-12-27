@@ -66,7 +66,7 @@ public final class DrawnBlueprint implements Blueprint {
 		ground();
 		for (Part part : Part.values()) {
 			// From the ground up, a wall one stretch after another, and what hangs on it in the end.
-			Comparator<StructurePiece> along = Comparator.comparing(StructurePiece::attached).thenComparingInt(piece -> part == Part.FENCE ? stretch(piece.at()) : piece.at().getY());
+			Comparator<StructurePiece> along = Comparator.comparing(StructurePiece::attached).thenComparingInt(piece -> part.wall() ? stretch(piece.at()) : piece.at().getY());
 			List<StructurePiece> sorted = new ArrayList<>(pieces.getOrDefault(part, List.of()));
 			sorted.sort(along.thenComparingInt(piece -> piece.at().getY()).thenComparingInt(piece -> piece.at().getX()).thenComparingInt(piece -> piece.at().getZ()));
 			List<BuildPiece> some = new ArrayList<>();
@@ -124,6 +124,9 @@ public final class DrawnBlueprint implements Blueprint {
 	@Override public List<Column> yard() { return this.yard; }
 	@Override public List<Vec3d> fronts() { return this.sheet.fronts; }
 	@Override public List<Vec3d> patrol() { return this.sheet.patrol; }
+	@Override public int depth(double x, double z) { return this.sheet.core.contains(column(x, z)) ? 2 : inside(x, z) ? 1 : 0; }
+	@Override public List<Vec3d> ways() { return this.sheet.ways; }
+	@Override public Sign sign() { return this.sheet.sign; }
 	@Override public List<Column> stakes() { return this.sheet.stakes; }
 
 	@Override

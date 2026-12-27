@@ -82,7 +82,8 @@ final class CampConstructionTest {
 		}
 		assertEquals(CampLayout.pieces().size(), pieces.size());
 		assertEquals(1.0D, shares, 1.0E-9D);
-		for (Part part : Part.values()) { assertFalse(CampPlan.of(part).isEmpty(), "nothing in " + part); }
+		// The first camp there was has what there was then, and nothing of what strongholds have.
+		for (Part part : Part.values()) { assertEquals(part.ordinal() > Part.SCREEN.ordinal(), CampPlan.of(part).isEmpty(), "in " + part); }
 	}
 
 	@Test

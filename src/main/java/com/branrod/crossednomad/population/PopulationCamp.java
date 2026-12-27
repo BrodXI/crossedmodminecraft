@@ -174,6 +174,13 @@ public final class PopulationCamp {
 		return blueprint().inside(at.x, at.z);
 	}
 
+	/** Behind how many walls. */
+	int depth(double px, double pz) {
+		if (!around(px, pz)) { return 0; }
+		Vec3d at = onPlan(px, pz);
+		return blueprint().depth(at.x, at.z);
+	}
+
 	/** On ground that has been levelled for it, walls included. */
 	boolean grounds(double px, double pz) {
 		if (!around(px, pz)) { return false; }

@@ -42,13 +42,26 @@ public final class CampPlan {
 		CROSS(0.10D),
 		TOWER(0.15D),
 		/** Brushwood in front of a camp that is not meant to be found. */
-		SCREEN(0.08D);
+		SCREEN(0.08D),
+		/** The outer wall of a stronghold with its gate and everything one can stand on to look over it. */
+		RAMPART(0.36D),
+		/** Where the one sleeps and sits whom the others are afraid of. */
+		HALL(0.16D),
+		/** A second place to sleep, for all those who came later. */
+		QUARTERS(0.14D),
+		/** Another lookout, on the other side. */
+		WATCH(0.12D),
+		/** What this one crew does to people, for everybody to see. */
+		TROPHIES(0.07D);
 
 		private final double share;
 
 		Part(double share) { this.share = share; }
 
 		public double share() { return this.share; }
+
+		/** Goes up one stretch after another and not layer by layer. */
+		public boolean wall() { return this == FENCE || this == RAMPART; }
 	}
 
 	public enum Shape {
@@ -178,6 +191,12 @@ public final class CampPlan {
 		return new CampPlan(this.design, this.seed, this.shape, all);
 	}
 
+	/** What the same people make do with where there is no room for this, or null if they need no less. */
+	public CampPlan smaller() {
+		String less = this.design.isEmpty() ? null : Structures.get(this.design).smaller();
+		return less == null ? null : new CampPlan(less, this.seed, Structures.get(less).shape(), this.parts);
+	}
+
 	/** Something they could still add, or null when there is nothing left to want. */
 	public Part next() {
 		for (Part part : sequence()) {
@@ -188,11 +207,26 @@ public final class CampPlan {
 
 	/** Ground, fire and somewhere to sleep first. What comes after that is a matter of taste. */
 	private List<Part> sequence() {
+		if (this.shape == Shape.OPEN && !this.design.isEmpty() && !blueprint().steps(Part.RAMPART).isEmpty()) { return grown(); }
 		List<Part> late = new ArrayList<>(List.of(Part.BOARD, Part.CROSS, Part.TOWER));
 		Collections.rotate(late, Math.floorMod(this.seed >> 4, late.size()));
 		List<Part> all = new ArrayList<>(List.of(Part.GROUND, Part.HEARTH, Part.SHELTER, Part.STORES, Part.SCREEN, Part.FENCE));
 		if ((this.seed >> 6 & 3) == 0) { Collections.swap(all, 2, 3); }
 		if ((this.seed >> 8 & 3) == 0) { all.add(5, late.remove(0)); }
+		all.addAll(late);
+		return all;
+	}
+
+	/**
+	 * First a yard like anybody's, with a fence and a gate. Only when that stands do they take the ground around it as well, and
+	 * a place that is not finished looks like what it is: a camp somebody has begun to fortify.
+	 */
+	private List<Part> grown() {
+		List<Part> all = new ArrayList<>(List.of(Part.GROUND, Part.HEARTH, Part.SHELTER, Part.STORES, Part.FENCE, Part.HALL, Part.RAMPART, Part.TOWER, Part.QUARTERS));
+		if ((this.seed >> 6 & 3) == 0) { Collections.swap(all, 5, 6); }
+		if ((this.seed >> 8 & 1) == 0) { Collections.swap(all, 7, 8); }
+		List<Part> late = new ArrayList<>(List.of(Part.BOARD, Part.WATCH, Part.TROPHIES, Part.CROSS));
+		Collections.rotate(late, Math.floorMod(this.seed >> 4, late.size()));
 		all.addAll(late);
 		return all;
 	}
