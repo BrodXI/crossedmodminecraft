@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "deny": [
+      "mcp__claude-code-remote__create_environment",
+      "mcp__claude-code-remote__update_environment",
+      "mcp__claude-code-remote__switch_environment",
+      "mcp__claude-code-remote__get_environment",
+      "mcp__claude-code-remote__resolve_project_session",
+      "mcp__claude-code-remote__offer_new_repository",
+      "mcp__claude-code-remote__set_session_tags",
+      "mcp__claude-code-remote__watch_url",
+      "mcp__claude-code-remote__unwatch_url",
+      "mcp__claude-code-remote__get_trigger",
+      "mcp__claude-code-remote__get_event",
+      "mcp__claude-artifacts__publish_version"
+    ]
+  }
+}
