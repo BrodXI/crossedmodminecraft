@@ -766,10 +766,12 @@ public final class PopulationDirector {
 				continue;
 			}
 			BlockPos front = this.camps.front(camp.x, camp.z);
-			if (front == null || !body.getBlockPos().isWithinDistance(front, 6.0D)) {
+			BlockPos now = body.getRoamDestination();
+			// In the gate they may be too far from the front already. Whoever is on the way in is not called back out.
+			boolean goingIn = now != null && camp.grounds(body.getX(), body.getZ()) && this.camps.inside(camp, now);
+			if (front == null || !goingIn && !body.getBlockPos().isWithinDistance(front, 6.0D)) {
 				catchUp(party, body, camp.x, camp.z);
 			} else if (this.camps.onTheirWay(body)) {
-				BlockPos now = body.getRoamDestination();
 				if (now == null || !this.camps.inside(camp, now) || body.getNavigation().isIdle()) {
 					BlockPos spot = this.camps.wayIn(camp, body);
 					body.setRoamDestination(spot == null ? front : spot, 0.95D);
