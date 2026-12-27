@@ -598,6 +598,7 @@ final class CampLife {
 
 	private void live(PopulationGroup group, Ground ground, List<Crossed> here, long now) {
 		alert(here);
+		spare(ground);
 		List<Crossed> company = new ArrayList<>(here);
 		Collections.shuffle(company, new java.util.Random(this.random().nextLong()));
 		for (Crossed body : company) {
@@ -728,6 +729,7 @@ final class CampLife {
 		this.failures.keySet().removeIf(owner -> this.state.group(owner) == null);
 		this.later.keySet().removeIf(owner -> this.state.group(owner) == null);
 		this.tries.keySet().retainAll(present);
+		this.lost.keySet().retainAll(present);
 		this.passages.values().removeIf(passage -> passage.next + 600L < this.world.getTime());
 	}
 
@@ -849,7 +851,7 @@ final class CampLife {
 			Vec3d one = middle.add(side);
 			Vec3d two = middle.subtract(side);
 			if (!fits(body, one, false) || !fits(other, two, false)) { continue; }
-			if (!reachable(body, at) || !reachable(other, at)) { return false; }
+			if (!found(body, at) || !found(other, at)) { return false; }
 			Errand busy = this.errands.get(other.getUuid());
 			if (busy != null) { leaveOff(other); }
 			Errand first = pair(activity, one, two, at, other);
@@ -886,7 +888,7 @@ final class CampLife {
 				double out = 2.2D + this.random().nextDouble() * 1.4D;
 				BlockPos at = ground(ground, scene.x + Math.cos(angle) * out, scene.z + Math.sin(angle) * out);
 				if (at == null || taken(other, Vec3d.ofBottomCenter(at))) { continue; }
-				if (!reachable(other, at)) { break; }
+				if (!found(other, at)) { break; }
 				if (errand != null) { leaveOff(other); }
 				Errand watch = new Errand();
 				watch.activity = this.random().nextBoolean() ? CampActivity.LAUGH : CampActivity.LISTEN;
@@ -942,6 +944,9 @@ final class CampLife {
 					if (land == null) { continue; }
 					place = new Vec3d(place.x, land.getY(), place.z);
 				}
+				// Looking at every block around a bed costs more than knowing that nobody is going to get there.
+				if (this.patience == 0) { return null; }
+				if (this.patience > 0 && beyond(body, BlockPos.ofFloored(place))) { continue; }
 				if (taken(body, place) || visited(place) || !fits(body, place, spot.y() > 0.0D)) { continue; }
 				BlockPos stand = spot.climb() != null ? ladder(ground, body, spot) : beside(body, place, spot.posture() == CampPosture.LIE ? 3.0D : 1.6D);
 				if (stand == null) {
@@ -961,7 +966,7 @@ final class CampLife {
 		BlockPos container = activity == CampActivity.SORT && !ground.built() ? container(ground) : null;
 		BlockPos at = container != null ? ground(ground, container.getX() + 0.5D + this.random().nextBetween(-1, 1), container.getZ() + 0.5D + this.random().nextBetween(-1, 1))
 				: open(ground, body, 1.0D, ground.radius());
-		if (at == null || taken(body, Vec3d.ofBottomCenter(at)) || !reachable(body, at)) { return null; }
+		if (at == null || taken(body, Vec3d.ofBottomCenter(at)) || !found(body, at)) { return null; }
 		double angle = this.random().nextDouble() * Math.PI * 2.0D;
 		boolean low = activity == CampActivity.SORT || activity == CampActivity.SLEEP;
 		errand.stand = at;
@@ -974,7 +979,10 @@ final class CampLife {
 	/** Has one of them do this now if there is a place for it. For tests and for looking at it. */
 	boolean send(PopulationCamp camp, Crossed body, CampActivity activity) {
 		leaveOff(body);
-		Errand errand = errand(new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, camp.built, CampSpots.INSIDE), body, activity);
+		Ground ground = new Ground(camp, new Vec3d(camp.x, camp.y, camp.z), camp.facing, camp.built, CampSpots.INSIDE);
+		spare(ground);
+		this.lost.remove(body.getUuid());
+		Errand errand = errand(ground, body, activity);
 		if (errand == null) { return false; }
 		take(body, errand);
 		return true;
@@ -1023,7 +1031,7 @@ final class CampLife {
 		for (int up = 0; up < ascent.height(); up++) { if (!this.world.getBlockState(ascent.rungs().up(up)).isIn(BlockTags.CLIMBABLE)) { return null; } }
 		Vec3d over = Vec3d.ofBottomCenter(ascent.rungs().up(ascent.height()));
 		if (!room(body, over.x, over.y + 0.05D, over.z) || !CrossedNavigationHelper.isValidGroundPos(this.world, ascent.off())) { return null; }
-		return CrossedNavigationHelper.isValidGroundPos(this.world, ascent.foot()) && reachable(body, ascent.foot()) ? ascent.foot() : null;
+		return CrossedNavigationHelper.isValidGroundPos(this.world, ascent.foot()) && found(body, ascent.foot()) ? ascent.foot() : null;
 	}
 
 	private static CampRole.Ascent ascent(Ground ground, ActivitySpot spot) {
@@ -1101,11 +1109,86 @@ final class CampLife {
 		return path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(body, path, body.getMaximumPlannedDrop());
 	}
 
+	/** So often in one look at all of them may a walk be looked for in vain where there are two walls. */
+	private static final int IN_VAIN = 2;
+	private static final long VAIN_TICKS = 200L;
+	/** How many more of them there may be in this look. Below zero nobody counts. */
+	private int patience = -1;
+
+	/** A walk that was not found, and from where. */
+	private record Vain(BlockPos from, BlockPos to, double near, long until) {
+	}
+
+	private final Map<UUID, List<Vain>> lost = new HashMap<>();
+
+	private void spare(Ground ground) { this.patience = ground.built() && !ground.camp().blueprint().ways().isEmpty() ? IN_VAIN : -1; }
+
+	/**
+	 * {@link #reachable} for somebody who might as well do something else. From one yard into the other, or from outside, most
+	 * places are farther than one search goes, and finding that out costs the most a search can cost. So with two walls the
+	 * same way is not looked for again for a while, nor the one to the block beside it, and not too many in one look.
+	 */
+	private boolean found(Crossed body, BlockPos to) {
+		if (this.patience < 0 || body.age == 0) { return reachable(body, to); }
+		if (this.patience == 0 || beyond(body, to)) { return false; }
+		long now = this.world.getTime();
+		BlockPos from = body.getBlockPos();
+		List<Vain> before = this.lost.computeIfAbsent(body.getUuid(), ignored -> new ArrayList<>());
+		before.removeIf(one -> one.until <= now || !one.from.isWithinDistance(from, 3.0D));
+		for (Vain one : before) { if (one.to.getY() == to.getY() && one.to.isWithinDistance(to, one.near)) { return false; } }
+		var path = CrossedNaturalPathProbe.findFreshPathTo(body, to, 0);
+		if (path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(body, path, body.getMaximumPlannedDrop())) { return true; }
+		this.patience--;
+		// Stopped right in front of it, or something on the way that will not do: the block beside it may be another matter.
+		boolean close = path != null && path.getEnd() != null && path.getEnd().getBlockPos().isWithinDistance(to, 3.0D);
+		before.add(new Vain(from, to.toImmutable(), close ? 0.5D : 2.5D, now + VAIN_TICKS));
+		return false;
+	}
+
+	/** Whether it is farther through the gates than they ever look, or they are somewhere out there and have to get to the entrance first. */
+	private boolean beyond(Crossed body, BlockPos to) {
+		for (PopulationCamp camp : this.state.camps) {
+			if (!camp.near(body.getX(), body.getZ()) && !camp.near(to.getX() + 0.5D, to.getZ() + 0.5D)) { continue; }
+			List<BlockPos> ways = ways(camp);
+			int from = ways.isEmpty() ? 0 : camp.depth(body.getX(), body.getZ());
+			int in = ways.isEmpty() ? 0 : camp.depth(to.getX() + 0.5D, to.getZ() + 0.5D);
+			if (from == in) { continue; }
+			if (Math.min(from, in) == 0 && apart(ways.get(0), from == 0 ? body.getPos() : Vec3d.ofBottomCenter(to)) > 12.0D * 12.0D) { return true; }
+			// In a straight line from one to the next, so it is never less than this. The first is in the outer gate, the last two on both sides of the inner one.
+			Vec3d at = from < in ? body.getPos() : Vec3d.ofBottomCenter(to);
+			Vec3d end = from < in ? Vec3d.ofBottomCenter(to) : body.getPos();
+			double walk = -4.0D;
+			for (int i = Math.min(from, in) == 0 ? 0 : 1; i < (Math.max(from, in) == 2 ? 3 : 1); i++) {
+				walk += Math.sqrt(apart(ways.get(i), at));
+				at = Vec3d.ofBottomCenter(ways.get(i));
+			}
+			if (walk + Math.hypot(end.x - at.x, end.z - at.z) > body.getAttributeValue(net.minecraft.entity.attribute.EntityAttributes.GENERIC_FOLLOW_RANGE)) { return true; }
+		}
+		return false;
+	}
+
+	/** Out there, or between the walls, and nothing farther in can be found from here: to the next gate, and see from there. */
+	private BlockPos homeward(Ground ground, Crossed body) {
+		if (this.patience < 0) { return null; }
+		List<BlockPos> ways = ways(ground.camp());
+		int depth = ways.isEmpty() ? 2 : ground.camp().depth(body.getX(), body.getZ());
+		if (depth == 2) { return null; }
+		BlockPos next = depth == 0 ? front(ground.camp()) : apart(ways.get(1), body.getPos()) > 4.0D * 4.0D ? ways.get(1) : ways.get(2);
+		if (depth == 0 && next != null && apart(next, body.getPos()) < 4.0D * 4.0D) { next = ways.get(0); }
+		if (next == null || reachable(body, next)) { return next; }
+		return depth == 0 ? alongTheWall(ground.camp(), next, body) : null;
+	}
+
 	/** Whether an ordinary walk can start here. Between a log and the fire, or up on the stones, it cannot. */
 	boolean free(Crossed body) {
 		// In a camp that means: to the gate.
 		BlockPos gate = gate(body);
 		if (gate != null) { return reachable(body, gate); }
+		return strolls(body);
+	}
+
+	/** Whether there is any way to go a few blocks. */
+	private boolean strolls(Crossed body) {
 		BlockPos at = body.getBlockPos();
 		for (int[] way : new int[][] {{4, 0}, {-4, 0}, {0, 4}, {0, -4}, {5, 5}, {-5, -5}}) {
 			BlockPos to = ground(new Ground(null, body.getPos(), Direction.SOUTH, false, 0.0D), at.getX() + 0.5D + way[0], at.getZ() + 0.5D + way[1]);
@@ -1243,6 +1326,13 @@ final class CampLife {
 		}
 		if (reachable(body, front)) { return front; }
 		if (camp.inside(body.getX(), body.getZ())) { return null; }
+		BlockPos way = alongTheWall(camp, front, body);
+		if (way == null) { passage.quiet = now + 60L; }
+		return way;
+	}
+
+	/** For whoever stands outside of it and does not find the way to the entrance from there. */
+	private BlockPos alongTheWall(PopulationCamp camp, BlockPos front, Crossed body) {
 		Vec3d here = camp.onPlan(body.getX(), body.getZ());
 		Vec3d gate = camp.onPlan(front.getX() + 0.5D, front.getZ() + 0.5D);
 		double angle = Math.atan2(here.z, here.x);
@@ -1256,7 +1346,6 @@ final class CampLife {
 				if (way != null && reachable(body, way)) { return way; }
 			}
 		}
-		passage.quiet = now + 60L;
 		return null;
 	}
 
@@ -1289,16 +1378,36 @@ final class CampLife {
 
 	/** Pushed into a corner, or left standing on a log: a few steps to where walking is possible again. */
 	private boolean stepOut(Crossed body) {
-		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && free(body)) {
+		PopulationCamp walled = null;
+		for (PopulationCamp camp : this.state.camps) { if (camp.grounds(body.getX(), body.getZ()) && !ways(camp).isEmpty()) { walled = camp; } }
+		// Between two walls the next gate may be farther than they can think, and that is no corner.
+		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && (free(body) || walled != null && strolls(body))) {
 			this.tries.remove(body.getUuid());
 			return false;
 		}
 		// The way that looked open last time may not have been.
 		int tried = this.tries.merge(body.getUuid(), 1, Integer::sum) - 1;
-		BlockPos out = wayOut(body, tried);
+		BlockPos out = walled != null && tried >= 2 && body.getY() > walled.y + 1.5D ? wayDown(walled, body) : null;
+		if (out == null) { out = wayOut(body, tried); }
 		if (out == null) { return false; }
 		body.getCampRole().stepOut(Vec3d.ofBottomCenter(out));
 		return true;
+	}
+
+	/** Whoever has got onto a roof over the walls and finds no way back lets go at its edge. */
+	private BlockPos wayDown(PopulationCamp camp, Crossed body) {
+		BlockPos under = new BlockPos(body.getBlockX(), camp.y, body.getBlockZ());
+		Vec3d here = body.getPos();
+		BlockPos best = null;
+		for (BlockPos pos : BlockPos.iterate(under.add(-3, 0, -3), under.add(3, 0, 3))) {
+			double far = Math.sqrt(apart(pos, here));
+			if (far > CampRole.SHUFFLE || best != null && apart(best, here) <= far * far || !CrossedNavigationHelper.isValidGroundPos(this.world, pos)) { continue; }
+			boolean clear = !burns(Vec3d.ofBottomCenter(pos));
+			for (double y = camp.y; clear && y <= here.y; y += 0.5D) { clear = room(body, pos.getX() + 0.5D, y, pos.getZ() + 0.5D); }
+			for (int i = 1; clear && i <= 12; i++) { clear = room(body, MathHelper.lerp(i / 12.0D, here.x, pos.getX() + 0.5D), here.y, MathHelper.lerp(i / 12.0D, here.z, pos.getZ() + 0.5D)); }
+			if (clear) { best = pos.toImmutable(); }
+		}
+		return best;
 	}
 
 	/** The nearest block, straight ahead over nothing higher than a step, that is no corner itself. */
@@ -1380,9 +1489,10 @@ final class CampLife {
 		stands.sort(java.util.Comparator.comparingDouble(pos -> apart(pos, place)));
 		int asked = 0;
 		for (BlockPos pos : stands) {
+			if (this.patience == 0) { return null; }
 			// In and, just as important, out again.
 			if (!clear(body, Vec3d.ofBottomCenter(pos), place) || !clear(body, place, Vec3d.ofBottomCenter(pos))) { continue; }
-			if (reachable(body, pos)) { return pos; }
+			if (found(body, pos)) { return pos; }
 			if (++asked == 3) { return null; }
 		}
 		return null;
@@ -1579,7 +1689,7 @@ final class CampLife {
 			int edge = ground.camp() == null ? 13 : ground.camp().reach();
 			next = open(ground, body, outside ? edge - 2.5D : 1.5D, outside ? edge + 4.0D : ground.radius());
 		}
-		if (next != null && !reachable(body, next)) { next = null; }
+		if (next != null && !found(body, next)) { next = homeward(ground, body); }
 		if (errand.activity != CampActivity.PATROL) { errand.legs++; }
 		errand.since = time;
 		errand.stand = next;
@@ -1599,7 +1709,7 @@ final class CampLife {
 			errand.legs = (errand.legs + way) % corners.size() + corners.size();
 			Vec3d at = CampLayout.turn(corners.get(errand.legs % corners.size()).x, 0.0D, corners.get(errand.legs % corners.size()).z, ground.facing()).add(ground.middle());
 			BlockPos next = ground(ground, at.x, at.z);
-			if (next != null && reachable(body, next)) { return next; }
+			if (next != null && found(body, next)) { return next; }
 		}
 		return null;
 	}

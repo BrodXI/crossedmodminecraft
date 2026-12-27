@@ -225,6 +225,26 @@ public final class StrongholdGameTests implements FabricGameTest {
 
 	private static void clearBodies(Site site) { site.bodies.clear(); }
 
+	/**
+	 * A walk is thrown away as a whole if one block of it holds anything one could bump into, however small. So what a plan
+	 * calls open ground has nothing of the kind on it, except for ladders, which nobody can do without.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_open", tickLimit = 100, required = true)
+	public void nothingLiesInTheWayOnOpenGround(TestContext context) {
+		java.util.Set<String> faults = new java.util.TreeSet<>();
+		for (String design : List.of(LARGE, SMALL)) {
+			for (int seed = 0; seed < 250; seed++) {
+				for (var cell : com.branrod.crossednomad.structure.Structures.draw(design, seed).cells().entrySet()) {
+					if (cell.getValue().solid() || cell.getKey().getY() > 1) { continue; }
+					BlockState state = cell.getValue().specs().get(0).state(Direction.SOUTH);
+					if (!state.isOf(Blocks.LADDER) && !state.getCollisionShape(net.minecraft.world.EmptyBlockView.INSTANCE, BlockPos.ORIGIN).isEmpty()) { faults.add(state.getBlock() + " in " + design); }
+				}
+			}
+		}
+		context.assertTrue(faults.isEmpty(), "" + faults);
+		context.complete();
+	}
+
 	// ---------------------------------------------------------------- in and out
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_entry_south", tickLimit = 1600, required = true)
@@ -352,7 +372,7 @@ public final class StrongholdGameTests implements FabricGameTest {
 	private static void places(TestContext context, String design, int seed, Direction facing) {
 		Site site = stand(context, design, seed, facing, 2);
 		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 30, 0)), GameMode.CREATIVE);
-		Crossed leader = site.director.body(site.crew.leaderId());
+		Crossed leader = site.bodies.stream().filter(body -> body.getUuid().equals(site.crew.leaderId())).findFirst().orElseThrow();
 		Crossed other = site.bodies.stream().filter(body -> body != leader).findFirst().orElseThrow();
 		site.world.setTimeOfDay(6000L);
 		Map<String, Predicate<Crossed>> wanted = new LinkedHashMap<>();
@@ -375,7 +395,10 @@ public final class StrongholdGameTests implements FabricGameTest {
 			String name = names.get(next[0]);
 			// The leader for the hall, somebody else for whatever is everybody's.
 			Crossed body = next[0] < 3 ? leader : other;
-			if (body.getCampRole().settled() && wanted.get(name).test(body)) {
+			boolean up = tries[next[0]] == CampActivity.LOOKOUT;
+			// Nobody goes up where somebody else is, so with both of them up there each has a lookout, whichever it is.
+			if (up && tick % 200 == 0 && !leader.getCampRole().aloft() && !leader.getCampRole().rising() && !site.director.campBusiness(leader).startsWith("LOOKOUT")) { site.director.camps.send(site.camp, leader, CampActivity.LOOKOUT); }
+			if (body.getCampRole().settled() && wanted.get(name).test(body) || up && leader.getCampRole().settled() && wanted.get(name).test(leader)) {
 				CrossedNomad.LOGGER.info("[Stronghold] {} {} is used at {}", design, name, tick);
 				sent[0] = tick - 21L;
 				return ++next[0] == names.size();
@@ -565,6 +588,115 @@ public final class StrongholdGameTests implements FabricGameTest {
 			if (tick < 600) { return false; }
 			context.assertTrue(site.camp.plan.design().equals("raider_camp") && !site.camp.abandoned && site.camp.finished(), "still theirs, and still finished");
 			context.assertTrue(missing(site).isEmpty(), "" + missing(site));
+			return true;
+		});
+	}
+
+	/**
+	 * The crew is gone, and a band led by a Hunter finds what it left behind. They move in as they are: the bed in the hall is
+	 * for whoever leads them, a party gets out and in again, and all of it is still so after a save and a reload.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_taken_over", tickLimit = 9000, required = true)
+	public void aBandThatFindsItDesertedLivesThere(TestContext context) {
+		Site site = stand(context, LARGE, 11, Direction.WEST, 5);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 30, 0)), GameMode.CREATIVE);
+		for (Crossed body : site.bodies) { body.discard(); }
+		site.bodies.clear();
+		site.state.groups.remove(site.crew.id());
+		site.camp.abandoned = true;
+		PopulationGroup band = new PopulationGroup(PopulationSeeder.uuid(site.random), site.camp.x + 20.0D, site.camp.z + 20.0D, 0L);
+		for (int i = 0; i < 6; i++) { PopulationSeeder.add(band, i < 3 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK, site.random); }
+		band.leader();
+		band.nextIntelAt = Long.MAX_VALUE;
+		band.assign(GroupObjective.REST, band.x, band.z, 1_000_000L);
+		site.state.add(band);
+		site.crew = band;
+		PopulationState[] state = {site.state};
+		PopulationGroup[] party = {null};
+		java.util.Set<String> seen = new java.util.TreeSet<>();
+		long[] sent = {-600L};
+		String[] intruder = {null};
+		Then living = tick -> {
+			if (tick == 1) {
+				seen.clear();
+				sent[0] = -600L;
+			}
+			Crossed leader = site.director.body(site.crew.leaderId());
+			for (Crossed body : site.bodies) {
+				if (!body.getCampRole().settled()) { continue; }
+				boolean lies = body.getCampActivity() == CampActivity.SLEEP;
+				boolean sits = body.getCampPosture() == CampPosture.SEAT;
+				if (!lies && !sits) { continue; }
+				if (in(site, body, Part.HALL)) {
+					if (body != leader) { intruder[0] = body.getArchetype() + " in the hall"; }
+					seen.add(lies ? "the leader sleeps in the hall" : "the leader sits in the hall");
+				} else if (body != leader) {
+					seen.add(lies ? "somebody sleeps" : "somebody sits");
+				}
+			}
+			context.assertTrue(intruder[0] == null, "" + intruder[0]);
+			if (seen.size() == 4) { return true; }
+			context.assertTrue(tick < 2400L, "only this: " + seen);
+			if (tick - sent[0] > 300L) {
+				sent[0] = tick;
+				Crossed other = site.bodies.stream().filter(body -> body != leader).findFirst().orElseThrow();
+				site.director.camps.send(site.camp, leader, seen.contains("the leader sleeps in the hall") ? CampActivity.SIT : CampActivity.SLEEP);
+				site.director.camps.send(site.camp, other, seen.contains("somebody sleeps") ? CampActivity.SIT : CampActivity.SLEEP);
+			}
+			return false;
+		};
+		when(context, site, 2600L, tick -> {
+			if (site.camp.abandoned) { return false; }
+			context.assertTrue(site.camp.owner.equals(band.id()) && band.settlement() == Settlement.BASE, "theirs now, and they are who they were");
+			context.assertTrue(site.camp.plan.design().equals(LARGE) && missing(site).isEmpty(), "it is what it was: " + missing(site));
+			site.camp.nextPartyAt = Long.MAX_VALUE;
+			List<CampPlan.Column> open = openYard(site);
+			int i = 0;
+			for (PopulationMember member : List.copyOf(band.members())) {
+				Crossed body = site.director.body(member.id());
+				BlockPos there = at(site, new BlockPos(open.get(2 * i).x(), 0, open.get(2 * i++).z()));
+				if (body == null) { body = site.director.embody(band, member, there); } else { body.refreshPositionAndAngles(there, 0.0F, 0.0F); }
+				site.bodies.add(body);
+			}
+			band.assign(GroupObjective.REST, site.camp.x, site.camp.z, 1_000_000L);
+			return true;
+		}, living, tick -> {
+			if (tick == 1) {
+				party[0] = sent(context, site);
+				int i = 0;
+				for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { body.refreshPositionAndAngles(at(site, new BlockPos(-4 + 4 * i++, 0, -26)), 0.0F, 0.0F); } }
+			}
+			if (site.state.group(party[0].id()) != null) { return false; }
+			CrossedNomad.LOGGER.info("[Stronghold] a party of the new ones is home after {} ticks", tick);
+			return true;
+		}, tick -> {
+			PopulationDirector.detach(site.director);
+			List<net.minecraft.nbt.NbtCompound> bodies = new ArrayList<>();
+			for (Crossed body : site.bodies) {
+				net.minecraft.nbt.NbtCompound nbt = new net.minecraft.nbt.NbtCompound();
+				body.saveSelfNbt(nbt);
+				bodies.add(nbt);
+				body.remove(net.minecraft.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
+			}
+			state[0] = PopulationState.fromNbt(site.state.writeNbt(new net.minecraft.nbt.NbtCompound(), site.world.getRegistryManager()), site.world.getRegistryManager());
+			site.director = new PopulationDirector(site.world, state[0], () -> site.config, 2L, true);
+			PopulationDirector.attach(site.director);
+			site.camp = state[0].camps.get(0);
+			site.crew = state[0].group(site.camp.owner);
+			context.assertTrue(state[0].camps.size() == 1 && site.crew != null && site.crew.id().equals(band.id()) && !site.camp.abandoned, "still theirs");
+			site.bodies.clear();
+			for (net.minecraft.nbt.NbtCompound nbt : bodies) {
+				Crossed body = (Crossed) net.minecraft.entity.EntityType.getEntityFromNbt(nbt, site.world).orElseThrow();
+				site.world.spawnEntity(body);
+				site.bodies.add(body);
+			}
+			return true;
+		}, tick -> tick > 5, living, tick -> {
+			context.assertTrue(site.camp.plan.design().equals(LARGE) && site.camp.finished() && missing(site).isEmpty(), "all of it still stands: " + missing(site));
+			context.assertTrue(site.crew.size() == 6 && site.bodies.stream().allMatch(Crossed::isAlive), "nobody lost");
+			String fault = site.director.checkConsistency();
+			context.assertTrue(fault == null, "" + fault);
+			watcher.leave();
 			return true;
 		});
 	}

@@ -32,17 +32,29 @@ It is built in this order: ground, fire, old roof, crates, old fence, and only t
 
 ## How they live there
 
-- Somebody mostly keeps watch (`CampLife.post`): one in four of them, one more by night and while something is planned, and one time in four whoever is asked cannot be bothered. By night that came to 2.3 to 3.5 of nine on the wall, on a lookout or walking around, with somebody there in 205 to 211 of 211 looks and seven to nine of them taking turns.
+- Somebody mostly keeps watch (`CampLife.post`): one in four of them, one more by night and while something is planned, and one time in four whoever is asked cannot be bothered. By night that is 3.0 of nine on the wall, on a lookout or walking around, with somebody there in 98 to 99 of 100 looks. A band led by a Hunter in `raider_camp` has 1.5 of nine there, and somebody in 83 of 100 (12 seeds each).
 - More tormenting and worship, more quarrels, less strolling about (`StrongholdKind.lean`).
 - Two walls are more than one path search gets through. Whoever goes in or out does it in stretches from gate to gate (`Blueprint.ways`). The way is walked by the traversal goal as always.
 - Whoever is after somebody runs as they always did. Six of them, set down all around it, reached a survivor in the yard within 110 to 370 ticks and one in front of the gate within 180.
-- A look at nine people costs about what it does in `raider_camp`: 189 to 312 against 334 microseconds, measured once a second in the test.
+- From one yard into the other, or from outside, most places are farther than one path search goes, and a search that fails costs the most. So in a stronghold whoever looks for something to do skips what is too far through the gates, does not ask again for a while for what was not found, and all of them together fail at most twice in one look (`CampLife.found`). Whoever is outside goes to the gate first and sees from there.
+
+One look at nine people by night, once a second, 12 seeds each after warming up, two servers beside each other:
+
+| | Mean | 99th percentile | Longest | Highest mean of one seed |
+| --- | --- | --- | --- | --- |
+| `raider_camp`, a band | 0.12 ms | 0.8 ms | 6.4 ms | 0.22 ms |
+| `named_holdfast` | 0.13 ms | 1.1 ms | 4.8 ms | 0.23 ms |
+| `named_stronghold` | 0.18 ms | 1.7 ms | 4.1 ms | 0.24 ms |
+
+The very first path search of a server takes 60 ms and more by itself, whatever camp it is in.
+
+A walk is thrown away as a whole if one block of it holds anything with a collision, however small. Nothing but a ladder may stand on open ground (`nothingLiesInTheWayOnOpenGround`): a candle on the floor once cut a yard in two for everybody.
 
 ## When it stops being theirs
 
 - **A crew that already has a camp keeps it.** What stands is saved with the camp and is not rebuilt.
 - **They move on, or nobody is left.** Everything stays standing. The fire goes out, the lamps burn on, and their mark stays over the gate.
-- **Somebody else finds it.** A band that settles and finds a deserted camp within 64 blocks takes it, whatever it is, as with every camp. They get the walls, the beds and the hall, and the hall belongs to whoever leads them. They do not get the watch or the temper: those follow who leads the band, not the building. Whatever was never finished they may finish.
+- **Somebody else finds it.** A band that settles and finds a deserted camp within 64 blocks takes it, whatever it is, as with every camp. They get the walls, the beds and the hall, and the hall belongs to whoever leads them. They do not get the watch or the temper: those follow who leads the band, not the building. Tested with a band led by a Hunter, a save and a reload included. Whatever was never finished they may finish.
 - **A player** can break any of it and live there. What is broken stays broken; the others work around it.
 
 ## Limits

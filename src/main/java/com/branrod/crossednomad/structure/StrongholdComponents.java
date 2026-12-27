@@ -468,7 +468,8 @@ public final class StrongholdComponents {
 				}
 				show.block(1, 2, 0, BlockSpec.of("charred_log", "axis", "x"));
 				show.block(3, 2, 0, BlockSpec.of("charred_log", "axis", "x"));
-				show.attach(2, 0, 1, BlockSpec.of("minecraft:red_candle", "candles", "3", "lit", "true"), false);
+				// Not on the ground: nobody finds a walk through a candle.
+				for (int x : new int[] {1, 3}) { show.attach(x, 3, 0, BlockSpec.of("minecraft:red_candle", "candles", "3", "lit", "true"), true); }
 				for (double x : new double[] {1.4D, 3.6D}) { show.spot(x, 0.0D, 3.0D).look(2.5D, 2.5D, 0.5D).posture(CampPosture.KNEEL).of(2, 0, 0).use(WORSHIP); }
 			}
 			case WRECKERS -> {
