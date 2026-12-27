@@ -2,7 +2,7 @@
 
 | Tier | Who | `Settlement` | Design |
 | --- | --- | --- | --- |
-| Lower | a band led by a Scattered or a Pack | `ENCAMPMENT` | not drawn yet; these bands settle nowhere |
+| Lower | a band led by a Scattered or a Pack | `ENCAMPMENT` | `encampment_scattered` or `encampment_pack`, for a few days: [Encampments](ENCAMPMENT.md) |
 | Middle | a band led by a Hunter, or by somebody Named without a crew | `BASE` | `raider_camp`, on a slope `hillside_hideout` |
 | Upper | a Named crew (`PopulationGroup.crew`) | `STRONGHOLD` | `named_stronghold` from seven people on, `named_holdfast` below that |
 

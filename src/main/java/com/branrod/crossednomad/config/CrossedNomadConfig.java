@@ -342,6 +342,14 @@ public final class CrossedNomadConfig {
 		public double hiddenShare = 0.25D;
 		/** Chance per day that a band with plenty adds something to a camp that was finished. */
 		public double expansionChancePerDay = 0.15D;
+		/** Bands led by a Scattered or a Pack stop somewhere for a few days now and then. Off: they roam all the time, as they used to. */
+		public boolean encampmentsEnabled = true;
+		public int encampmentMinSize = 3;
+		public int encampmentMaxSize = 24;
+		/** Days they stay on average. Any one time it is between half and half as much again. */
+		public double encampmentDays = 4.0D;
+		/** Share of their life that these bands spend like that, and so about the share of them that does at any time. */
+		public double encampmentShare = 0.2D;
 
 		private void validate() {
 			this.minGroupSize = clampInt(this.minGroupSize, 5, 2, 30);
@@ -353,6 +361,11 @@ public final class CrossedNomadConfig {
 			this.builders = clampInt(this.builders, 5, 1, 8);
 			this.hiddenShare = clampDouble(this.hiddenShare, 0.25D, 0.0D, 1.0D);
 			this.expansionChancePerDay = clampDouble(this.expansionChancePerDay, 0.15D, 0.0D, 1.0D);
+			this.encampmentMinSize = clampInt(this.encampmentMinSize, 3, 1, 30);
+			this.encampmentMaxSize = Math.max(this.encampmentMinSize, clampInt(this.encampmentMaxSize, 24, 1, 50));
+			this.encampmentDays = clampDouble(this.encampmentDays, 4.0D, 0.5D, 100.0D);
+			// Never so much that one stay runs into the next.
+			this.encampmentShare = clampDouble(this.encampmentShare, 0.2D, 0.01D, 0.6D);
 		}
 	}
 
