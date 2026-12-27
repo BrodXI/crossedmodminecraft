@@ -26,7 +26,7 @@ public final class EncampmentComponents {
 	private static final BlockSpec RAIL = BlockSpec.of("raider_fence");
 	private static final BlockSpec BOOTS = BlockSpec.of("discarded_boots");
 	private static final String[] COLOURS = {"weathered", "weathered", "weathered", "grey", "grey", "red", "blue"};
-	private static final String[] RAGS = {"brown", "brown", "gray", "light_gray", "green"};
+	private static final String[] RAGS = {"brown", "brown", "gray", "light_gray"};
 
 	private EncampmentComponents() {
 	}
@@ -99,8 +99,8 @@ public final class EncampmentComponents {
 			roof.block(x, 3, -2, slab(dice, false));
 			roof.block(x, 3, -1, slab(dice, false));
 		}
-		roof.block(0, 3, 0, slab(dice, true));
-		if (dice.nextBoolean()) { roof.block(1, 3, 0, slab(dice, true)); }
+		roof.block(0, 3, 0, slab(dice, false));
+		if (dice.nextBoolean()) { roof.block(1, 3, 0, slab(dice, false)); }
 		cot(roof, 1, dice);
 		roof.aisle(2, -1);
 		roof.aisle(2, 0);

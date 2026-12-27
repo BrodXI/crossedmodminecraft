@@ -2,6 +2,9 @@
 
 Where a band led by a Scattered or a Pack stops for a few days: a fire, a few things to crawl under, some rubbish. No wall, no gate, no guards, no plan. It is dangerous because of how many there are and what they are like.
 
+![Scattered](images/settlements/encampment_scattered.jpg)
+![A Pack](images/settlements/encampment_pack.jpg)
+
 ## Against the middle tier
 
 | | Scattered | Pack | Raider camp (middle) |
@@ -9,7 +12,7 @@ Where a band led by a Scattered or a Pack stops for a few days: a fire, a few th
 | Design | `encampment_scattered` | `encampment_pack` | `raider_camp` |
 | Who | led by a Scattered, up to 9 | led by a Pack, or 10 and more | led by a Hunter |
 | How many settle | 3-24 | 3-24 | 5-16 |
-| Blocks, average of 250 drawings | 56 | 88 | 444 |
+| Blocks, average of 250 drawings | 49 | 86 | 444 |
 | Beds | 2-4 | 5-7 | 2 on average |
 | Posts to keep watch from | none | none | 5.7 on average |
 | Ways in | open; two or three trodden ones | the same | one gate, one gap |
@@ -18,7 +21,12 @@ Where a band led by a Scattered or a Pack stops for a few days: a fire, a few th
 
 ## What it looks like
 
-`structure/design/Encampment`, one class for both. They differ in `Density`: how much there is and how close together. The parts are in `EncampmentComponents`: a fire with trunks to sit on, a roof out of scraps, a hovel, a windbreak, bedding on the ground, a crate, a heap of what they have picked up, bits of a barricade, a stake. Everything is put down at random angles and distances from the fire; what finds no room is left out, except a place to sleep and one piece of barricade. The way south and one or two others stay open and are trodden.
+`structure/design/Encampment`, one class for both. They differ in `Density`: how much there is and how close together. The parts are in `EncampmentComponents`: a fire with trunks to sit on, a roof out of scraps, a hovel, a windbreak, bedding on the ground, a crate, a heap of what they have picked up, bits of a barricade, a skull on a post. Everything is put down at random angles and distances from the fire; what finds no room is left out, except a place to sleep and one piece of barricade. The way south and one or two others stay open and are trodden.
+
+Two rules for whoever draws something like it:
+
+- Nothing on the ground that one can walk over but not through (carpet, skull, `head_stake`). Vanilla leads a walk across it, the check for a safe walk refuses it, and whoever has one on the shortest way stands still.
+- `fronts` at least three blocks outside the levelled ground. As long as somebody is on that ground they are sent to the front, so with a closer one a band that wants to leave stands in front of it for good.
 
 A design that is out never changes what it draws. For another look, add a design with a new id.
 
@@ -61,7 +69,14 @@ What they do there: `EncampmentKind.lean`. More wandering, pacing, quarrels, bra
 | Most camps at once | 22 | 45 |
 | Population engine, a step of 100 ticks | 138 µs | 221 µs |
 
-@STYLES@
+Other ways to play, without and with encampments:
+
+| | Encounters a day | Raids | Most camps at once |
+| --- | --- | --- | --- |
+| EXPOSED, 64 seeds, 100 days | 1.092 ± 0.034, 1.066 ± 0.032 | 1.41, 1.06 | 20, 41 |
+| NOMADIC, 12 seeds, 60 days | 1.32 ± 0.10, 1.24 ± 0.08 | 0.17, 0.08 | 33, 126 |
+
+Raids are rare and differ this much from one set of seeds to the next. The engine cost is wall time on a busy machine, only good for comparing the two columns.
 
 Encampments per 1000 x 1000 blocks:
 
