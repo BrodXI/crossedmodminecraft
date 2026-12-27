@@ -289,6 +289,57 @@ public final class StrongholdGameTests implements FabricGameTest {
 		return arrived.size() == site.bodies.size();
 	}
 
+	/** Set down behind it with something to carry, they walk around and in through both gates, and are one group again. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_home", tickLimit = 2600, required = true)
+	public void aPartyComesHomeThroughTheGate(TestContext context) {
+		Site site = stand(context, LARGE, 11, Direction.SOUTH, 6);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 30, 0)), GameMode.CREATIVE);
+		PopulationGroup[] party = {null};
+		when(context, site, 2400L, tick -> {
+			if (tick < 5) { return false; }
+			party[0] = sent(context, site);
+			int i = 0;
+			for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { body.refreshPositionAndAngles(at(site, new BlockPos(-4 + 4 * i++, 0, -26)), 0.0F, 0.0F); } }
+			return true;
+		}, tick -> {
+			for (Crossed body : site.bodies) { context.assertTrue(site.bodies.size() == 6 && body.isAlive() && !body.isRemoved(), "everybody is still there"); }
+			if (site.state.group(party[0].id()) != null) { return false; }
+			CrossedNomad.LOGGER.info("[Stronghold] a party of three is home after {} ticks", tick);
+			context.assertTrue(site.crew.size() == 6, "all six are together again");
+			watcher.leave();
+			return true;
+		});
+	}
+
+	/** The yard is no circle: its corners are farther out than its walls, and whoever stands there is at home all the same. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_corner", tickLimit = 400, required = true)
+	public void whoeverStandsInACornerIsHome(TestContext context) {
+		Site site = stand(context, LARGE, 11, Direction.SOUTH, 6);
+		Guest watcher = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.add(0, 30, 0)), GameMode.CREATIVE);
+		List<CampPlan.Column> open = openYard(site).stream().sorted(java.util.Comparator.comparingDouble(at -> -Math.hypot(at.x() + 0.5D, at.z() + 0.5D))).toList();
+		PopulationGroup[] party = {null};
+		when(context, site, 300L, tick -> {
+			if (tick < 5) { return false; }
+			party[0] = sent(context, site);
+			return true;
+		}, tick -> {
+			int i = 0;
+			for (Crossed body : site.bodies) { if (party[0].member(body.getUuid()) != null) { body.refreshPositionAndAngles(at(site, new BlockPos(open.get(i % 2).x(), 0, open.get(i++ % 2).z())), 0.0F, 0.0F); } }
+			if (tick == 1) { context.assertTrue(Math.hypot(open.get(1).x(), open.get(1).z()) > site.camp.reach() - 3.5D, "far out: " + open.subList(0, 2)); }
+			if (site.state.group(party[0].id()) != null) { return false; }
+			CrossedNomad.LOGGER.info("[Stronghold] in the corner {} they count as home after {} ticks", open.get(0), tick);
+			watcher.leave();
+			return true;
+		});
+	}
+
+	private static PopulationGroup sent(TestContext context, Site site) {
+		PopulationGroup party = site.director.engine().sendParty(site.crew, site.camp, 3);
+		context.assertTrue(party != null && party.size() == 3, "three of them go");
+		party.assign(GroupObjective.HAUL, site.camp.x, site.camp.z, 1_000_000L);
+		return party;
+	}
+
 	// ---------------------------------------------------------------- what there is to do
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_places", tickLimit = 12000, required = true)

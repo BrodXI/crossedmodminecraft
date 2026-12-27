@@ -472,7 +472,7 @@ public final class StrongholdComponents {
 				for (double x : new double[] {1.4D, 3.6D}) { show.spot(x, 0.0D, 3.0D).look(2.5D, 2.5D, 0.5D).posture(CampPosture.KNEEL).of(2, 0, 0).use(WORSHIP); }
 			}
 			case WRECKERS -> {
-				BlockSpec[] heap = {boards(dice), BlockSpec.of("minecraft:bookshelf"), BlockSpec.of("minecraft:barrel", "facing", "up"), BlockSpec.of("minecraft:white_wool"), boards(dice), BlockSpec.of("minecraft:cracked_stone_bricks")};
+				BlockSpec[] heap = {boards(dice), BlockSpec.of("minecraft:bookshelf"), BlockSpec.of("minecraft:barrel", "facing", "up"), BlockSpec.of("minecraft:brown_wool"), boards(dice), BlockSpec.of("minecraft:cracked_stone_bricks")};
 				for (int x = 1; x < 4; x++) {
 					show.block(x, 0, 0, heap[dice.nextInt(heap.length)]);
 					if (x == 2 || dice.nextBoolean()) { show.block(x, 1, 0, heap[dice.nextInt(heap.length)]); }
