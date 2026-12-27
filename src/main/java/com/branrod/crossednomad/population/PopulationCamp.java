@@ -41,6 +41,8 @@ public final class PopulationCamp {
 	/** What is kept here. It stays when they leave, for whoever comes next. */
 	double food;
 	double supplies;
+	/** For a place nobody means to keep: when they move on. 0 while nobody has thought about it. */
+	long until;
 	/** Days it has gone without the wood, rope and cloth that keep it standing. */
 	double neglect;
 	/** Patches of land the last parties found empty, and until when nobody goes there again. */
@@ -234,6 +236,7 @@ public final class PopulationCamp {
 		nbt.putDouble("Food", this.food);
 		nbt.putDouble("Supplies", this.supplies);
 		nbt.putDouble("Neglect", this.neglect);
+		if (this.until != 0L) { nbt.putLong("Until", this.until); }
 		nbt.putLongArray("Barren", this.barren.entrySet().stream().flatMapToLong(entry -> java.util.stream.LongStream.of(entry.getKey(), entry.getValue())).toArray());
 		if (this.plan != null) {
 			nbt.put("Plan", this.plan.writeNbt());
@@ -262,6 +265,7 @@ public final class PopulationCamp {
 		camp.food = nbt.getDouble("Food");
 		camp.supplies = nbt.getDouble("Supplies");
 		camp.neglect = nbt.getDouble("Neglect");
+		camp.until = nbt.getLong("Until");
 		long[] barren = nbt.getLongArray("Barren");
 		for (int i = 0; i + 1 < barren.length; i += 2) { camp.barren.put(barren[i], barren[i + 1]); }
 		if (nbt.contains("Plan") && CampPlan.known(nbt.getCompound("Plan"))) {

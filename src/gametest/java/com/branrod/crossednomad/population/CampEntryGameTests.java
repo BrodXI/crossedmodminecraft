@@ -65,8 +65,41 @@ public final class CampEntryGameTests implements FabricGameTest {
 		enter(context, site, outside, new Vec3d(near.x() + 0.5D, 0.0D, near.z() + 0.5D));
 	}
 
+	/** The other way round: they are at home, and the survivor stands behind the camp or beside it, where the gate does not look. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_back", tickLimit = 700, required = true)
+	public void aSurvivorBehindTheCampIsReached(TestContext context) { out(context, "raider_camp", Direction.SOUTH, 3, 180.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_left", tickLimit = 700, required = true)
+	public void aSurvivorLeftOfTheCampIsReached(TestContext context) { out(context, "raider_camp", Direction.WEST, 14, 90.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_right", tickLimit = 700, required = true)
+	public void aSurvivorRightOfTheCampIsReached(TestContext context) { out(context, "raider_camp", Direction.NORTH, 25, -90.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_stronghold", tickLimit = 1300, required = true)
+	public void aSurvivorBehindAStrongholdIsReached(TestContext context) { out(context, "named_stronghold", Direction.EAST, 8, 180.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_encampment", tickLimit = 700, required = true)
+	public void aSurvivorBehindAnEncampmentIsReached(TestContext context) { out(context, "encampment_pack", Direction.SOUTH, 5, 180.0D); }
+
+	/** @param turn how far round from the gate the survivor stands, in degrees */
+	private static void out(TestContext context, String design, Direction facing, int seed, double turn) {
+		Site site = StructureGameTests.stand(context, design, seed, facing, 6);
+		Blueprint print = site.camp.blueprint();
+		BlockPos fire = print.fire();
+		List<CampPlan.Column> free = print.yard().stream().filter(at -> Math.hypot(at.x() - fire.getX(), at.z() - fire.getZ()) >= 2.5D && print.expected(new BlockPos(at.x(), 0, at.z())) == null).toList();
+		int[][] home = new int[6][];
+		for (int i = 0; i < 6; i++) {
+			CampPlan.Column at = free.get(i * free.size() / 6);
+			home[i] = new int[] {at.x(), at.z()};
+		}
+		Vec3d gate = print.fronts().get(0);
+		enter(context, site, home, print.around(Math.atan2(gate.z, gate.x) + Math.toRadians(turn)).multiply(1.1D), design.equals("named_stronghold") ? 1200L : 600L);
+	}
+
 	/** @param outside where they stand, on the plan of the camp */
-	static void enter(TestContext context, Site site, int[][] outside, Vec3d survivor) {
+	static void enter(TestContext context, Site site, int[][] outside, Vec3d survivor) { enter(context, site, outside, survivor, 600L); }
+
+	private static void enter(TestContext context, Site site, int[][] outside, Vec3d survivor, long limit) {
 		long clock = site.world.getTimeOfDay();
 		site.world.setTimeOfDay(1000L);
 		for (int i = 0; i < site.bodies.size(); i++) {
@@ -90,13 +123,13 @@ public final class CampEntryGameTests implements FabricGameTest {
 			for (Crossed body : site.bodies) {
 				if (!body.isRemoved() && body.squaredDistanceTo(prey) < 9.0D) { arrived.putIfAbsent(body.getUuid(), tick); }
 			}
-			if (arrived.size() < all.size() && tick < 600) { return; }
-			CrossedNomad.LOGGER.info("[Entry] {} of {} got in, after {}", arrived.size(), all.size(), arrived.values());
+			if (arrived.size() < all.size() && tick < limit) { return; }
+			CrossedNomad.LOGGER.info("[Entry] {} of {} got there, after {}", arrived.size(), all.size(), arrived.values());
 			List<String> left = site.bodies.stream().filter(body -> !arrived.containsKey(body.getUuid())).map(body -> body.getPos().subtract(Vec3d.of(site.middle)).toString()).toList();
 			guest.leave();
 			site.clear();
 			site.world.setTimeOfDay(clock + tick);
-			context.assertTrue(arrived.size() == all.size(), "still outside at " + left);
+			context.assertTrue(arrived.size() == all.size(), "still on the wrong side at " + left);
 			context.complete();
 		});
 	}

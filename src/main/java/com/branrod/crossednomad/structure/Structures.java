@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.SplittableRandom;
 
+import com.branrod.crossednomad.structure.design.Encampment;
 import com.branrod.crossednomad.structure.design.HillsideHideout;
 import com.branrod.crossednomad.structure.design.NamedStronghold;
 import com.branrod.crossednomad.structure.design.RaiderCamp;
@@ -32,6 +33,8 @@ public final class Structures {
 		register(new ScoutPost());
 		register(new NamedStronghold(true));
 		register(new NamedStronghold(false));
+		register(Encampment.scattered());
+		register(Encampment.pack());
 	}
 
 	private Structures() {

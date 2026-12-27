@@ -1176,7 +1176,7 @@ final class CampLife {
 		BlockPos next = depth == 0 ? front(ground.camp()) : apart(ways.get(1), body.getPos()) > 4.0D * 4.0D ? ways.get(1) : ways.get(2);
 		if (depth == 0 && next != null && apart(next, body.getPos()) < 4.0D * 4.0D) { next = ways.get(0); }
 		if (next == null || reachable(body, next)) { return next; }
-		return depth == 0 ? alongTheWall(ground.camp(), next, body) : null;
+		return depth == 0 ? stride(ground.camp(), body, ground.camp().onPlan(next.getX() + 0.5D, next.getZ() + 0.5D)) : null;
 	}
 
 	/** Whether an ordinary walk can start here. Between a log and the fire, or up on the stones, it cannot. */
@@ -1298,7 +1298,7 @@ final class CampLife {
 		PopulationCamp camp = null;
 		for (PopulationCamp candidate : this.state.camps) {
 			if (candidate.built && candidate.distanceSquared(body.getX(), body.getZ()) < (candidate.reach() + PASSAGE_REACH) * (candidate.reach() + PASSAGE_REACH) && Math.abs(target.getY() - candidate.y) < 9.0D
-					&& Math.abs(body.getY() - candidate.y) < 9.0D && candidate.depth(body.getX(), body.getZ()) != candidate.depth(target.getX(), target.getZ())) { camp = candidate; }
+					&& Math.abs(body.getY() - candidate.y) < 9.0D && (candidate.depth(body.getX(), body.getZ()) != candidate.depth(target.getX(), target.getZ()) || between(candidate, body, target))) { camp = candidate; }
 		}
 		if (camp == null) {
 			this.passages.remove(body.getUuid());
@@ -1314,8 +1314,19 @@ final class CampLife {
 		return passage.way;
 	}
 
+	/** Both are outside and the camp is in the way, as for whoever has just come out of the gate after somebody behind it. */
+	private static boolean between(PopulationCamp camp, Crossed body, LivingEntity target) {
+		if (camp.depth(body.getX(), body.getZ()) != 0 || camp.depth(target.getX(), target.getZ()) != 0) { return false; }
+		double dx = target.getX() - body.getX();
+		double dz = target.getZ() - body.getZ();
+		int steps = MathHelper.ceil(Math.hypot(dx, dz));
+		for (int i = 1; i < steps; i++) { if (camp.inside(body.getX() + dx * i / steps, body.getZ() + dz * i / steps)) { return true; } }
+		return false;
+	}
+
 	private BlockPos around(PopulationCamp camp, Crossed body, LivingEntity target, Passage passage, long now) {
 		if (reachable(body, target.getBlockPos())) { return null; }
+		if (between(camp, body, target)) { return along(camp, body, camp.onPlan(target.getX(), target.getZ()), passage, now); }
 		BlockPos front = front(camp);
 		if (front == null) { return null; }
 		BlockPos stretch = stretch(camp, front, body, target);
@@ -1326,17 +1337,20 @@ final class CampLife {
 		}
 		if (reachable(body, front)) { return front; }
 		if (camp.inside(body.getX(), body.getZ())) { return null; }
-		BlockPos way = alongTheWall(camp, front, body);
+		return along(camp, body, camp.onPlan(front.getX() + 0.5D, front.getZ() + 0.5D), passage, now);
+	}
+
+	private BlockPos along(PopulationCamp camp, Crossed body, Vec3d to, Passage passage, long now) {
+		BlockPos way = stride(camp, body, to);
 		if (way == null) { passage.quiet = now + 60L; }
 		return way;
 	}
 
-	/** For whoever stands outside of it and does not find the way to the entrance from there. */
-	private BlockPos alongTheWall(PopulationCamp camp, BlockPos front, Crossed body) {
+	/** The next stretch around the outside of a camp. {@code to} is on its plan. */
+	private BlockPos stride(PopulationCamp camp, Crossed body, Vec3d to) {
 		Vec3d here = camp.onPlan(body.getX(), body.getZ());
-		Vec3d gate = camp.onPlan(front.getX() + 0.5D, front.getZ() + 0.5D);
 		double angle = Math.atan2(here.z, here.x);
-		double left = MathHelper.wrapDegrees(Math.toDegrees(Math.atan2(gate.z, gate.x) - angle));
+		double left = MathHelper.wrapDegrees(Math.toDegrees(Math.atan2(to.z, to.x) - angle));
 		// The short way round first, in strides that a walk can be found for.
 		for (double turn : new double[] {Math.copySign(Math.min(55.0D, Math.abs(left)), left), Math.copySign(30.0D, left), Math.copySign(55.0D, -left)}) {
 			Vec3d plan = camp.blueprint().around(angle + Math.toRadians(turn));

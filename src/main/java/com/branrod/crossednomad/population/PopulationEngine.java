@@ -13,6 +13,8 @@ import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.population.PopulationState.Metric;
 import com.branrod.crossednomad.population.PopulationState.Region;
 import com.branrod.crossednomad.population.PopulationVillage.State;
+import com.branrod.crossednomad.settlement.EncampmentStay;
+import com.branrod.crossednomad.settlement.Settlement;
 
 /**
  * The living world itself: who exists, where they go, what they know and what they decide. It never touches Minecraft's
@@ -48,6 +50,8 @@ public final class PopulationEngine {
 	/** Two bands do not put up camps next door to each other. */
 	private static final double NEIGHBOURS = 200.0D;
 	private static final int MAX_CAMPS = 256;
+	/** How far from the middle of their ground a band stops for a few days. */
+	private static final double STOPPING_RANGE = 200.0D;
 	/** Work a camp can fall behind with while nobody has the material or a hand free. More than that is lost time. */
 	private static final double MOST_LABOUR = 0.04D;
 	private static final int MAX_PENDING_MARKS = 32;
@@ -163,10 +167,14 @@ public final class PopulationEngine {
 		this.chronicle.tend(group);
 		keepCamp(group);
 		PopulationCamp home = campOf(group);
-		this.economy.live(group, athome(group, home) ? home : null, arrived, elapsed);
+		// Whoever stops for a few days goes on living off the land around, and keeps nothing up.
+		this.economy.live(group, athome(group, home) && !temporary(home) ? home : null, arrived, elapsed);
 		if (!this.economy.enabled()) { for (PopulationMember member : group.members()) { member.live(elapsed / (double) DAY); } }
-		if (athome(group, home)) { construct(group, home, elapsed); }
-		if (endure(group, home, elapsed)) { return; }
+		if (athome(group, home)) {
+			if (temporary(home)) { turnOut(group, home); }
+			construct(group, home, elapsed);
+		}
+		if (endure(group, temporary(home) ? null : home, elapsed)) { return; }
 		act(group, arrived, elapsed);
 		if (this.state.groups.get(group.id()) == group && !group.physical() && now() >= group.nextSocialAt) {
 			group.nextSocialAt = now() + 2400L + this.random.nextInt(2400);
@@ -575,7 +583,7 @@ public final class PopulationEngine {
 		PopulationGroup weaker = stronger == group ? other : group;
 		if (this.chronicle.rivals(stronger, weaker) && weaker.homeVillage == null) {
 			PopulationCamp camp = campOf(weaker);
-			if (camp != null && away(weaker) == 0) { moveOn(weaker, camp); }
+			if (camp != null && !temporary(camp) && away(weaker) == 0) { moveOn(weaker, camp); }
 		}
 		if (weaker.crew || weaker.crewId != null && !weaker.crewId.equals(stronger.crewId) || !this.chronicle.recruiting(stronger) || weaker.homeVillage != null) { return; }
 		// Whoever is out for them comes along when they get back.
@@ -589,7 +597,7 @@ public final class PopulationEngine {
 		}
 		if (this.economy.enabled()) {
 			// People go where there is something to eat, and nobody joins those who are starving themselves.
-			if (this.economy.prosperous(stronger, campOf(stronger))) { chance *= weaker.hunger > 0.5D ? 3.0D : 1.6D; } else if (stronger.hunger > 1.0D) { chance *= 0.3D; }
+			if (this.economy.prosperous(stronger, storesOf(stronger))) { chance *= weaker.hunger > 0.5D ? 3.0D : 1.6D; } else if (stronger.hunger > 1.0D) { chance *= 0.3D; }
 		}
 		if (this.random.nextDouble() < chance) {
 			absorb(stronger, weaker);
@@ -714,6 +722,11 @@ public final class PopulationEngine {
 			}
 			case RETREAT -> group.assign(GroupObjective.REGROUP, group.x, group.z,
 					Math.max(now() + 2000L, Math.min(group.recoveringUntil, now() + DAY)));
+			case ROAM -> {
+				group.objectiveUntil = now() + 400L + this.random.nextInt(2400);
+				PopulationCamp camp = campOf(group);
+				if (temporary(camp) && athome(group, camp)) { cameBack(group, camp); }
+			}
 			default -> group.objectiveUntil = now() + 400L + this.random.nextInt(2400);
 		}
 	}
@@ -990,11 +1003,15 @@ public final class PopulationEngine {
 			return;
 		}
 		PopulationCamp camp = campOf(group);
-		if (camp != null) {
+		if (camp != null && !temporary(camp)) {
 			liveAt(group, camp, roll);
 			return;
 		}
 		if (group.hunger > 0.5D && now() >= group.recoveringUntil && this.random.nextDouble() < 0.5D && huntElsewhere(group)) { return; }
+		if (camp != null) {
+			stopAt(group, camp, roll);
+			return;
+		}
 		if (group.crew) {
 			if (now() < group.recoveringUntil || roll < 0.30D) {
 				if (group.distanceSquared(group.territoryX, group.territoryZ) > 64.0D * 64.0D) {
@@ -1486,6 +1503,8 @@ public final class PopulationEngine {
 	/** Has nothing to do but live here. */
 	public boolean athome(PopulationGroup group, PopulationCamp camp) {
 		return camp != null && group.raidId == null && camp.distanceSquared(group.x, group.z) <= AT_CAMP * AT_CAMP
+				// Out for a while, all of them, and only just on their way.
+				&& !(temporary(camp) && group.objective == GroupObjective.ROAM && camp.distanceSquared(group.targetX, group.targetZ) > AT_CAMP * AT_CAMP)
 				&& (group.objective.idle() || group.objective == GroupObjective.CAMP || group.objective == GroupObjective.HAUL);
 	}
 
@@ -1522,6 +1541,38 @@ public final class PopulationEngine {
 		return out;
 	}
 
+	/** A place nobody means to keep, see {@link EncampmentStay}. */
+	private static boolean temporary(PopulationCamp camp) { return camp != null && !camp.siege && EncampmentStay.built(camp.plan); }
+
+	/** What they have lying at home, or null if they live from hand to mouth, with or without a fire of their own. */
+	private PopulationCamp storesOf(PopulationGroup group) {
+		PopulationCamp camp = campOf(group);
+		return temporary(camp) ? null : camp;
+	}
+
+	/** Whether they would live in this one. Those who can plan do not move into a heap of rags, and nobody else knows what to do with walls. */
+	private static boolean suits(PopulationGroup group, PopulationCamp camp) { return temporary(camp) == (group.settlement() == Settlement.ENCAMPMENT); }
+
+	/** Whether they stop where they are now. */
+	private boolean stopping(PopulationGroup group) {
+		EncampmentStay stay = EncampmentStay.of(group.id(), now(), this.config.get().camps);
+		return group.objective == GroupObjective.REST && stay.has(now()) && stay.end() - now() > DAY / 2L && now() >= group.recoveringUntil
+				&& group.distanceSquared(group.territoryX, group.territoryZ) <= STOPPING_RANGE * STOPPING_RANGE;
+	}
+
+	/** What they have picked up out there goes on the heap, but only as much as anybody needs for a few days. */
+	private void turnOut(PopulationGroup group, PopulationCamp camp) {
+		if (!this.economy.enabled()) { return; }
+		if (!camp.finished() || camp.supplies < group.size()) {
+			camp.supplies += group.supplies;
+			group.supplies = 0.0D;
+		}
+		if (group.hunger > 0.0D && camp.food > 0.0D) {
+			group.food = group.food() + camp.food;
+			camp.food = 0.0D;
+		}
+	}
+
 	private void keepCamp(PopulationGroup group) {
 		CrossedNomadConfig.Camps settings = this.config.get().camps;
 		if (group.foraging || group.raidId != null || group.parent != null && group.warning == null) { return; }
@@ -1530,15 +1581,27 @@ public final class PopulationEngine {
 			if (camp == null && settings.campsEnabled && group.objective == GroupObjective.CAMP && group.arrivedAt >= 0L) { camp = pitch(group, true, group.x, group.z); }
 		} else {
 			boolean leaves = !settings.campsEnabled || group.homeVillage != null;
+			boolean simple = group.settlement() == Settlement.ENCAMPMENT;
 			for (PopulationCamp own : new ArrayList<>(this.state.camps)) {
-				if (!own.abandoned && own.owner.equals(group.id())
-						&& (own.siege || leaves || own.distanceSquared(group.territoryX, group.territoryZ) > 64.0D * 64.0D)) { leave(own); }
+				if (own.abandoned || !own.owner.equals(group.id())) { continue; }
+				boolean temporary = temporary(own);
+				double range = temporary ? 1.5D * STOPPING_RANGE : 64.0D;
+				// Somebody among them has begun to think. That is no place for them any more, but nobody packs up before somebody's eyes.
+				boolean outgrown = temporary && (!settings.encampmentsEnabled || !simple && !group.physical());
+				if (own.siege || leaves || outgrown || own.distanceSquared(group.territoryX, group.territoryZ) > range * range) {
+					if (temporary) { this.economy.pack(group, own); }
+					leave(own);
+				}
 			}
 			camp = campOf(group);
-			if (camp == null && !leaves && group.settlement().kind().settles(group.size(), group.highestTier(), settings)
-					&& group.objective.idle() && group.distanceSquared(group.territoryX, group.territoryZ) <= 64.0D * 64.0D) {
-				camp = pitch(group, false, group.territoryX, group.territoryZ);
+			if (camp == null && !leaves && group.settlement().kind().settles(group.size(), group.highestTier(), settings)) {
+				if (simple) {
+					if (stopping(group)) { camp = pitch(group, false, group.x, group.z); }
+				} else if (group.objective.idle() && group.distanceSquared(group.territoryX, group.territoryZ) <= 64.0D * 64.0D) {
+					camp = pitch(group, false, group.territoryX, group.territoryZ);
+				}
 			}
+			if (temporary(camp) && camp.until == 0L) { camp.until = now() + Math.round(settings.encampmentDays * DAY); }
 		}
 		if (camp != null && now() >= camp.moodUntil) {
 			boolean loss = group.leader() != null && best(group.leader(), PopulationMemory.Kind.DANGER) != null;
@@ -1549,26 +1612,32 @@ public final class PopulationEngine {
 
 	private PopulationCamp pitch(PopulationGroup group, boolean siege, double x, double z) {
 		if (villageAt(x, z, 96) != null) { return null; }
+		boolean simple = !siege && group.settlement() == Settlement.ENCAMPMENT;
 		for (PopulationCamp camp : this.state.camps) {
 			double distance = camp.distanceSquared(x, z);
+			// Rags and a fire are in nobody's way who can plan.
+			if (temporary(camp) && !simple) { continue; }
 			if (camp.abandoned && distance <= 64.0D * 64.0D) {
+				if (!siege && !suits(group, camp)) { return null; }
 				// Whoever finds a deserted camp moves in.
 				camp.abandoned = false;
 				camp.owner = group.id();
 				camp.siege = siege;
 				if (camp.plan != null && !siege) { camp.plan = camp.plan.with(group.settlement().kind().home(camp.plan.seed(), group.size(), group.highestTier()).parts()); }
+				camp.until = simple ? EncampmentStay.of(group.id(), now(), this.config.get().camps).end() : 0L;
 				moveIn(group, camp);
 				return camp;
 			}
 			if (!camp.abandoned && !siege && distance <= NEIGHBOURS * NEIGHBOURS) { return null; }
 		}
 		if (this.state.camps.size() >= MAX_CAMPS) {
-			for (PopulationCamp camp : this.state.camps) {
-				if (camp.abandoned) {
-					this.economy.destroyed(camp);
-					this.state.camps.remove(camp);
-					break;
-				}
+			PopulationCamp oldest = null;
+			// Rather forget about some rags than about a place that somebody may move into again.
+			for (PopulationCamp camp : this.state.camps) { if (camp.abandoned && (oldest == null || temporary(camp) && !temporary(oldest))) { oldest = camp; } }
+			if (oldest == null && simple) { return null; }
+			if (oldest != null) {
+				this.economy.destroyed(oldest);
+				this.state.camps.remove(oldest);
 			}
 		}
 		PopulationCamp camp = new PopulationCamp(group.id(), siege, x, z);
@@ -1582,6 +1651,10 @@ public final class PopulationEngine {
 	/** Decides what the camp is to be. Those who have lived here for a while already have something to show for it. */
 	private void draft(PopulationCamp camp, PopulationGroup group) {
 		CrossedNomadConfig.Camps settings = this.config.get().camps;
+		if (!camp.siege && group.settlement() == Settlement.ENCAMPMENT) {
+			throwTogether(camp, group);
+			return;
+		}
 		if (!settings.constructionEnabled) { return; }
 		long seed = group.id().getLeastSignificantBits() * 31L + Math.round(camp.x) * 8191L + Math.round(camp.z);
 		var dice = new java.util.SplittableRandom(seed);
@@ -1592,6 +1665,21 @@ public final class PopulationEngine {
 		// Whoever comes across it finds something that is done, however much more there is to come.
 		camp.roundToPhase();
 		group.settled = 0.0D;
+	}
+
+	/**
+	 * What it is to be and until when. Those who were here before anybody saw this land have been at it since their stay
+	 * began; everybody else starts with nothing. It leaves alone what they have lived here for otherwise.
+	 */
+	private void throwTogether(PopulationCamp camp, PopulationGroup group) {
+		CrossedNomadConfig.Camps settings = this.config.get().camps;
+		EncampmentStay stay = EncampmentStay.of(group.id(), now(), settings);
+		camp.until = stay.end();
+		var dice = new java.util.SplittableRandom(group.id().getLeastSignificantBits() * 31L + Math.round(camp.x) * 8191L + Math.round(camp.z));
+		camp.plan = group.settlement().kind().home(dice.nextInt(), group.size(), group.highestTier());
+		double days = group.settled > 0.0D ? (now() - stay.start()) / (double) DAY : 0.0D;
+		camp.work = settings.constructionEnabled ? Math.min(camp.plan.total(), days / settings.buildingDays * pace(group)) : camp.plan.total();
+		camp.roundToPhase();
 	}
 
 	/** How fast this many get on, against eight. Beyond a dozen they are in each other's way. */
@@ -1622,7 +1710,7 @@ public final class PopulationEngine {
 			camp.labour = Math.min(most, camp.labour);
 			return;
 		}
-		if (camp.siege || !settings.constructionEnabled || group.size() < 7 || !this.economy.prosperous(group, camp) || this.economy.spare(group, camp) < 1.0D
+		if (camp.siege || temporary(camp) || !settings.constructionEnabled || group.size() < 7 || !this.economy.prosperous(group, camp) || this.economy.spare(group, camp) < 1.0D
 				|| this.random.nextDouble() >= settings.expansionChancePerDay * elapsed / (double) DAY) { return; }
 		CampPlan.Part more = camp.plan.next();
 		if (more == null) { return; }
@@ -1666,7 +1754,8 @@ public final class PopulationEngine {
 		if (camp.siege) {
 			group.targetX = camp.x;
 			group.targetZ = camp.z;
-		} else {
+		} else if (!temporary(camp)) {
+			// Where they stop for a few days changes nothing about where they belong.
 			group.territoryX = camp.x;
 			group.territoryZ = camp.z;
 		}
@@ -1737,9 +1826,46 @@ public final class PopulationEngine {
 		group.assign(GroupObjective.REST, group.x, group.z, now() + 3000L + this.random.nextInt(7000));
 	}
 
+	/**
+	 * A few days in the life of those who only stop somewhere. They roam nearly as much as without a camp, all of them at
+	 * once since nobody could tell the others where to wait, but come back to sleep. Then one day they do not.
+	 */
+	private void stopAt(PopulationGroup group, PopulationCamp camp, double roll) {
+		boolean there = camp.distanceSquared(group.x, group.z) <= AT_CAMP * AT_CAMP;
+		if (now() >= camp.until) {
+			if (there) { this.economy.pack(group, camp); }
+			leave(camp);
+			// As many go for good as would have in all this time.
+			if (roll < 0.25D) { migrate(group); } else { roam(group); }
+			return;
+		}
+		if (now() >= group.recoveringUntil && roll >= (there ? 0.5D : 0.75D) && !(there && hasWork(group, camp))) {
+			roam(group);
+		} else if (there) {
+			group.assign(GroupObjective.REST, group.x, group.z, now() + 3000L + this.random.nextInt(12000));
+		} else {
+			group.assign(GroupObjective.ROAM, camp.x, camp.z, now() + DAY);
+		}
+	}
+
+	/** Around the ground they know. */
+	private void roam(PopulationGroup group) {
+		head(group, GroupObjective.ROAM, group.territoryX, group.territoryZ, this.random.nextDouble() * Math.PI * 2.0D, 60.0D + this.random.nextInt(340), DAY);
+	}
+
+	/** Back at the fire, with something in their hands. */
+	private void cameBack(PopulationGroup group, PopulationCamp camp) {
+		double spare = this.economy.enabled() ? Math.min(0.25D * group.size(), group.food() - 1.5D * this.economy.needPerDay(group)) : 0.0D;
+		if (spare > 0.0D && camp.food < 0.5D * group.size()) {
+			group.food -= spare;
+			camp.food += spare;
+		}
+		camp.hauls = Math.min(4, camp.hauls + 1);
+	}
+
 	/** Now and then a few of them get up and go. When, how many and where to is never quite the same. */
 	private void considerParty(PopulationGroup group) {
-		PopulationCamp camp = this.config.get().camps.scavengingEnabled && group.size() >= 3 ? campOf(group) : null;
+		PopulationCamp camp = this.config.get().camps.scavengingEnabled && group.size() >= 3 ? storesOf(group) : null;
 		if (camp == null || now() < camp.nextPartyAt || group.foraging || !athome(group, camp)
 				|| group.physical() && now() - group.lastEncounterAt < 2400L) { return; }
 		boolean greedy = this.chronicle.has(group, NamedCrew.Temper.GREEDY);
