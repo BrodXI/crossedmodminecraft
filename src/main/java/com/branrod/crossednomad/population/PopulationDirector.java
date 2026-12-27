@@ -789,7 +789,7 @@ public final class PopulationDirector {
 			Crossed body = this.bodies.get(member.id());
 			if (body == null) { continue; }
 			bodies = true;
-			all &= homecoming != null && homecoming.in.contains(member.id()) && !outside(camp, body);
+			all &= homecoming != null && homecoming.in.contains(member.id()) && (this.camps.inside(camp, body) || !outside(camp, body));
 		}
 		return !bodies || all || homecoming != null && this.ticks - homecoming.since > HOMECOMING_TICKS;
 	}
