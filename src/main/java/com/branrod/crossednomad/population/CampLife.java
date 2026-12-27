@@ -111,7 +111,7 @@ final class CampLife {
 	private final Map<UUID, Integer> stock = new HashMap<>();
 	private static final int LOAD = 4;
 	/** How often a step could not be got at. */
-	private final Map<UUID, Map<Integer, Integer>> failures = new HashMap<>();
+	final Map<UUID, Map<Integer, Integer>> failures = new HashMap<>();
 	private static final int HOPELESS = 8;
 	/** Until when nobody tries a step again that could not be got at. */
 	private final Map<UUID, Map<Integer, Long>> later = new HashMap<>();
@@ -224,13 +224,17 @@ final class CampLife {
 	/** Shows whatever has been worked for, a step at a time and never more than that. */
 	private void catchUp(PopulationCamp camp) {
 		double credit = camp.credit();
+		CampPlan.Part open = null;
 		for (CampPlan.Step step : camp.plan.steps()) {
 			if (camp.placed.get(step.id())) { continue; }
+			// Something of an earlier phase had to wait, and so does the next phase.
+			if (open != null && open != step.part()) { break; }
 			Integer begun = camp.begun.get(step.id());
 			if (begun == null) {
 				if (credit < (camp.started(step.part()) ? step.share() : camp.share(step.part())) - 1.0E-9D) { break; }
 				credit -= step.share();
 			} else if (this.errands.values().stream().anyMatch(errand -> errand.step == step)) {
+				open = step.part();
 				continue;
 			}
 			boolean all = true;
@@ -241,7 +245,7 @@ final class CampLife {
 				all &= result != CampSite.Result.OCCUPIED;
 			}
 			// Somebody stands there. It is paid for, so it is put up by hand or the next time.
-			if (all) { stands(camp, step, false); }
+			if (all) { stands(camp, step, false); } else { open = step.part(); }
 		}
 		lift(camp.middle());
 		this.state.markDirty();
@@ -320,14 +324,12 @@ final class CampLife {
 		if (busy >= hands) { return null; }
 		// By night most of them have had enough of it.
 		if (CampRoutine.night(Math.floorMod(this.world.getTimeOfDay(), PopulationEngine.DAY)) && this.random().nextInt(3) == 0) { return null; }
-		Map<Integer, Integer> failed = this.failures.getOrDefault(camp.owner, Map.of());
 		CampPlan.Part stage = null;
 		int tried = 0;
 		for (CampPlan.Step step : camp.plan.steps()) {
 			if (camp.placed.get(step.id())) { continue; }
-			// Only what they have given up on is left as it is; it appears once nobody looks.
-			if (failed.getOrDefault(step.id(), 0) >= HOPELESS) { continue; }
-			// One phase after the other: nobody starts on the fence while the shelter has no roof.
+			// One phase after the other, however often a piece has gone wrong: nobody starts on the fence while the shelter has
+			// no roof.
 			if (stage == null) { stage = step.part(); }
 			if (step.part() != stage || tried == 3) { return null; }
 			if (this.later.getOrDefault(camp.owner, Map.of()).getOrDefault(step.id(), 0L) > this.world.getTime()) { continue; }
@@ -400,20 +402,22 @@ final class CampLife {
 		this.vain.values().removeIf(until -> until <= this.world.getTime());
 		int bx = MathHelper.floor(middle.x);
 		int bz = MathHelper.floor(middle.z);
-		for (int dx = -5; dx <= 5; dx++) {
-			for (int dz = -5; dz <= 5; dz++) {
+		int failed = ground.camp() == null ? 0 : this.failures.getOrDefault(ground.camp().owner, Map.of()).getOrDefault(step.id(), 0);
+		// What has gone wrong again and again is done from farther off, if need be.
+		int reach = failed >= HOPELESS ? 9 : 5;
+		for (int dx = -reach; dx <= reach; dx++) {
+			for (int dz = -reach; dz <= reach; dz++) {
 				double out = Math.hypot(dx, dz);
-				if (out < 1.0D || out > 5.0D || own.contains(ChunkPos.toLong(bx + dx, bz + dz))) { continue; }
+				if (out < 1.0D || out > reach || own.contains(ChunkPos.toLong(bx + dx, bz + dz))) { continue; }
 				BlockPos at = anyGround(ground, bx + dx, bz + dz);
 				// Not on a seat or a crate: nobody gets a firm footing there.
 				if (at != null && !this.vain.containsKey(at) && !furniture(at.down()) && !furniture(at) && !taken(body, Vec3d.ofBottomCenter(at)) && !burns(Vec3d.ofBottomCenter(at))) { stands.add(at); }
 			}
 		}
-		boolean stubborn = ground.camp() != null && this.failures.getOrDefault(ground.camp().owner, Map.of()).getOrDefault(step.id(), 0) > 0;
 		Vec3d here = body.getPos();
 		// Near the work, and on the side they come from.
 		stands.sort(java.util.Comparator.comparingDouble(at -> Math.abs(Math.sqrt(apart(at, middle)) - 2.2D) + 0.1D * Math.sqrt(apart(at, here))));
-		for (int i = 0; i < Math.min(stubborn ? 14 : 4, stands.size()); i++) {
+		for (int i = 0; i < Math.min(failed >= HOPELESS ? 28 : failed > 0 ? 14 : 4, stands.size()); i++) {
 			BlockPos at = stands.get(i);
 			if (!reachable(body, at)) { continue; }
 			Errand errand = new Errand();

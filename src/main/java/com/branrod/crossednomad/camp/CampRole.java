@@ -370,6 +370,9 @@ public final class CampRole {
 				boolean ground = this.mob.isOnGround();
 				if (ground && here.y < top - 0.9D) { getOff(); }
 				stop();
+			} else if (this.climb == Climb.DOWN && here.y >= top - 0.9D) {
+				// Pushed off the opening before they had a rung. Nobody is left up there.
+				this.climb = Climb.BACK;
 			} else if (this.climb == Climb.DOWN || this.climb == Climb.AWAY) {
 				getOff();
 			}
@@ -508,9 +511,10 @@ public final class CampRole {
 		long[] way = nbt.getLongArray("CampClimb");
 		if (way.length == 5) {
 			this.ascent = new Ascent(BlockPos.fromLong(way[0]), BlockPos.fromLong(way[1]), (int) way[3], BlockPos.fromLong(way[2]));
-			// Whoever was on the ladder comes down again; whoever had got there is still there.
+			// Whoever was on the ladder comes down again; whoever had got there is still there. On the platform they have to
+			// walk to the ladder first.
 			this.climb = Vec3d.ofBottomCenter(this.ascent.rungs()).squaredDistanceTo(this.mob.getX(), this.ascent.rungs().getY(), this.mob.getZ()) > 25.0D ? Climb.NONE
-					: way[4] == 1L ? Climb.ON_TOP : Climb.DOWN;
+					: way[4] == 1L ? Climb.ON_TOP : this.mob.getY() >= this.ascent.top() - 0.9D ? Climb.BACK : Climb.DOWN;
 			if (this.climb == Climb.NONE) { this.ascent = null; }
 			this.lastHeight = this.mob.getY();
 		}

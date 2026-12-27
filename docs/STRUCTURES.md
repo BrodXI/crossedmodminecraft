@@ -48,7 +48,7 @@ Components.alongTheWall(canvas, plot, dice);
 
 - **Each on its own:** logs, boards, stairs, slabs, fence, points. They break and drop like any other wood.
 - **Linked:** cots, door, banner, board (`PanelBlock`, `CotBlock`). Whichever part goes, all of it goes, with one drop in Survival and none in Creative.
-- **Hanging on something:** pot and the like (`SupportedBlock`). They fall when it goes.
+- **Hanging on something:** pot and the like (`SupportedBlock`). They come off as an item when it goes, in Creative as well, like a lantern or a torch.
 - Nothing is put back once broken. Crossed do not break the blocks of a camp somebody lives in.
 - Players can sleep in the cots. A Crossed in one takes it without counting as a sleeping player.
 

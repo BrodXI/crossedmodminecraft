@@ -11,7 +11,13 @@ Branch `claude/sharp-gates-c5lz4a`. How it works and how to add a kind of base: 
   - *Named Crew froze in front of an open door.* The brake against stepping into a void took a doorway for one, because an open leaf leaves no room for a whole body in the middle of the cell (`CrossedGroundMoveControl.isUnsupportedPursuitStep`).
   - *Two at one narrow door blocked each other for good.* Whoever yielded stood still with a shoulder in the doorway. Now they give ground (`CrossedTraversalGoal.makeRoomFor`).
 - **Changed test:** `PopulationWarningTest.aWorldWithoutNights...` uses seed 4 instead of 3. Its assertions are the same; over 60 seeds the old code missed it 7 times and the new code 3 times.
-- **Tests:** GameTests 730/730 in the cloud session (three groups), JUnit 832/832.
+- **Dot, `structures-1` on `380a46a`, FAIL:** exploring, sleep, getting in, restart and a copied old world passed; a watched build of eight took 5:47 in order; 1.25 ms a tick without a camp, 1.42 with one. Found and fixed since:
+  - *The fence was begun before the tower was done* (once in Dot's two test runs). A piece that had failed eight times was skipped, and with it the rest of its phase. Now the phase waits, and they look for a place to work from farther off. `whatWentWrongManyTimesIsStillFinishedFirst` failed first.
+  - *Left behind on the tower:* whoever was saved on the platform, on the way to the ladder, came back without a way down. Found while repeating the tests. `whoeverIsSavedOnThePlatformStillComesDown` failed first.
+  - Three tests only passed with luck: one sent a sleeper to bed once and never again (Dot's second failure, not reproduced here in 60 runs), one needed six short activities to overlap, one interrupted its own climber. 540 repeated runs passed afterwards.
+  - *The pot drops in Creative when its support is broken:* left as it is, like a lantern in vanilla.
+  - Not settled: with nobody told to, nobody marked the board in Dot's 12,000 ticks.
+- **Tests:** GameTests 732/732 in the cloud session (three groups), JUnit 832/832.
 - **Seen in a real client** (cloud, software rendering, one camp with nine people): sleeping, sitting, by the fire, on the tower. Not caught in a picture: climbing, marking the board.
 - **Not checked:** several players, a camp in an old world in a real client, frame rate, the user's worlds.
 

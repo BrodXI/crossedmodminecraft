@@ -386,7 +386,11 @@ public final class StructureGameTests implements FabricGameTest {
 		BlockPos[] bed = {null};
 		when(context, site, 900L,
 				tick -> tick % 40 == 0 && site.director.camps.send(site.camp, body, CampActivity.SLEEP),
-				tick -> body.getCampActivity() == CampActivity.SLEEP,
+				tick -> {
+					// Something that comes by in the night can startle anybody on the way to bed.
+					if (tick % 200 == 199 && body.getCampActivity() != CampActivity.SLEEP) { site.director.camps.send(site.camp, body, CampActivity.SLEEP); }
+					return body.getCampActivity() == CampActivity.SLEEP;
+				},
 				tick -> {
 					if (tick < 10) { return false; }
 					bed[0] = find(site, state -> state.getBlock() instanceof CotBlock && state.get(BedBlock.PART) == BedPart.HEAD && state.get(BedBlock.OCCUPIED)).stream()
@@ -464,7 +468,8 @@ public final class StructureGameTests implements FabricGameTest {
 					for (int i = 0; i < wanted.size(); i++) {
 						Crossed body = site.bodies.get(i);
 						if (body.getCampActivity() == wanted.get(i)) { at++; }
-						else if (tick % 200 == 0 && !body.getCampRole().aloft()) { site.director.camps.send(site.camp, body, wanted.get(i)); }
+						// A stroke is soon made and the board soon full, so that one goes when the others are where they should be.
+						else if (tick % 20 == 0 && !body.getCampRole().aloft() && !body.getCampRole().rising() && !site.director.camps.describe(body).startsWith(wanted.get(i).name()) && (wanted.get(i) != CampActivity.MARK || site.bodies.stream().filter(one -> one.getCampActivity() != CampActivity.NONE && one.getCampActivity() == wanted.get(site.bodies.indexOf(one))).count() >= wanted.size() - 1)) { site.director.camps.send(site.camp, body, wanted.get(i)); }
 					}
 					if (at < wanted.size()) { return false; }
 					enemy[0] = Guest.join(site.world, Vec3d.of(site.middle).add(CampLayout.turn(0.5D, 0.0D, 3.5D, site.gate)), GameMode.SURVIVAL);
@@ -501,11 +506,16 @@ public final class StructureGameTests implements FabricGameTest {
 					Crossed sleeper = site.bodies.get(0);
 					Crossed climber = site.bodies.get(1);
 					if (sleeper.getCampActivity() != CampActivity.SLEEP) {
-						if (tick % 200 == 0) { site.director.camps.send(site.camp, sleeper, CampActivity.SLEEP); }
+						if (tick % 200 == 1) { site.director.camps.send(site.camp, sleeper, CampActivity.SLEEP); }
 						return false;
 					}
 					if (!climber.getCampRole().climbing() || climber.getY() < site.middle.getY() + 2.0D) {
-						if (tick % 200 == 0 && !climber.getCampRole().aloft()) { site.director.camps.send(site.camp, climber, CampActivity.LOOKOUT); }
+						// Up there already, while the other was still looking for a bed: down, and once more.
+						if (climber.getCampRole().aloft()) {
+							if (!climber.getCampRole().climbing()) { climber.getCampRole().finish(); }
+						} else if (tick % 20 == 0 && !climber.getCampRole().rising() && !site.director.camps.describe(climber).startsWith("LOOKOUT")) {
+							site.director.camps.send(site.camp, climber, CampActivity.LOOKOUT);
+						}
 						return false;
 					}
 					back[0] = reload(site.world, sleeper);
@@ -525,6 +535,33 @@ public final class StructureGameTests implements FabricGameTest {
 				});
 	}
 
+	/** Saved on the platform, on the way back to the ladder: they still find the way down. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_reload_top", tickLimit = 2400, required = true)
+	public void whoeverIsSavedOnThePlatformStillComesDown(TestContext context) {
+		Site site = stand(context, "raider_camp", 2, Direction.WEST, 1);
+		Guest watcher = watcher(site);
+		site.world.setTimeOfDay(1000L);
+		Crossed[] body = {site.bodies.get(0)};
+		when(context, site, 1200L,
+				tick -> {
+					if (tick % 200 == 0 && !body[0].getCampRole().aloft()) { site.director.camps.send(site.camp, body[0], CampActivity.LOOKOUT); }
+					return body[0].getCampActivity() == CampActivity.LOOKOUT;
+				},
+				tick -> {
+					if (tick == 1) { body[0].getCampRole().finish(); }
+					if (tick < 3) { return false; }
+					context.assertTrue(body[0].getCampRole().climbing() && body[0].getY() > site.middle.getY() + 4.9D, "on the way back over the platform");
+					body[0] = reload(site.world, body[0]);
+					return true;
+				},
+				tick -> {
+					if (body[0].getCampRole().aloft() && tick < 600) { return false; }
+					context.assertTrue(body[0].getY() < site.middle.getY() + 0.6D, "left behind up there: " + body[0].getY());
+					watcher.leave();
+					return true;
+				});
+	}
+
 	private static Crossed reload(ServerWorld world, Crossed body) {
 		net.minecraft.nbt.NbtCompound saved = new net.minecraft.nbt.NbtCompound();
 		body.saveSelfNbt(saved);
@@ -536,13 +573,24 @@ public final class StructureGameTests implements FabricGameTest {
 
 	/** One phase after the other, all of them, before a working day is over. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_phases", tickLimit = 12100, required = true)
-	public void theyBuildInPhasesAndFinishEachOfThem(TestContext context) {
+	public void theyBuildInPhasesAndFinishEachOfThem(TestContext context) { build(context, false); }
+
+	/** Eight times in vain, and still the tower comes before the fence: nobody leaves a phase half done. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_stubborn", tickLimit = 13000, required = true)
+	public void whatWentWrongManyTimesIsStillFinishedFirst(TestContext context) { build(context, true); }
+
+	private static void build(TestContext context, boolean unlucky) {
 		Site site = new Site(context, 0);
 		site.inhabit(8, false);
 		site.config.camps.expansionChancePerDay = 0.0D;
 		site.camp.plan = new CampPlan("raider_camp", 21, CampPlan.Shape.OPEN, EnumSet.of(Part.SHELTER, Part.STORES, Part.FENCE, Part.BOARD, Part.TOWER));
 		site.director.engine().economy().receive(site.crew, 60.0D, 40.0D, Flow.BROUGHT);
 		site.director.camps.found(site.camp, site.crew, new CampSite.Place(site.middle, Direction.SOUTH), CampPlan.Shape.OPEN);
+		if (unlucky) {
+			Map<Integer, Integer> failed = new java.util.HashMap<>();
+			site.camp.plan.steps().stream().filter(step -> step.part() == Part.SHELTER || step.part() == Part.TOWER).forEach(step -> failed.put(step.id(), 50));
+			site.director.camps.failures.put(site.camp.owner, failed);
+		}
 		Guest watcher = watcher(site);
 		long clock = site.world.getTimeOfDay();
 		site.world.setTimeOfDay(500L);
