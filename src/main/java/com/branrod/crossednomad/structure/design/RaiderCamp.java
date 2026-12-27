@@ -74,7 +74,7 @@ public final class RaiderCamp implements StructureDefinition {
 		Components.path(canvas, gate + 1, south, fireX, fireZ);
 		// On the way from the gate to the fire, so that everybody comes past it.
 		Components.tallyBoard(canvas.at(west, arrangement == Arrangement.SLEEP_ASIDE ? 3 : 4 - dice.nextInt(2), 3));
-		Components.hearth(canvas.at(fireX, fireZ, dice.nextInt(2)), dice);
+		Components.hearth(canvas.at(fireX, fireZ, 2 * dice.nextInt(2)), dice);
 		if (dice.nextInt(3) > 0) { lookout(canvas, plot, dice); }
 		{ postern(canvas, plot, dice); }
 		Components.palisade(canvas, plot, dice);

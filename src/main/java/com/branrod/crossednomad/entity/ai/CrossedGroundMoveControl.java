@@ -3,7 +3,9 @@ package com.branrod.crossednomad.entity.ai;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
+import net.minecraft.block.DoorBlock;
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.player.PlayerEntity;
@@ -441,6 +443,13 @@ public final class CrossedGroundMoveControl extends MoveControl {
 					&& CrossedNavigationHelper.isSafeSwimmableNode(this.mob, stand)) {
 				return false;
 			}
+		}
+		// Nor is an open doorway one. The leaf leaves no room for a whole body in the middle of the cell, which is all that
+		// was wrong with it; there is a floor, and the frame can only stop somebody.
+		if (world.isChunkLoaded(new ChunkPos(probe).toLong()) && world.getBlockState(probe).getBlock() instanceof DoorBlock && world.getBlockState(probe).get(DoorBlock.OPEN)
+				&& world.getBlockState(probe.down()).isFullCube(world, probe.down())
+				&& !CrossedTerrainGeometry.isHazardous(world.getBlockState(probe.down()))) {
+			return false;
 		}
 		// A solid, adjacent step with a proven upper stand is not a
 		// canopy void. The earlier y/downward-only check silently froze Named

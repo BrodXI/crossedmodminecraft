@@ -489,6 +489,51 @@ public final class StructureGameTests implements FabricGameTest {
 				});
 	}
 
+	/** The chunk goes and comes back while one is asleep and one is on the ladder: the bed is still taken, and nobody is left hanging. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_reload", tickLimit = 2400, required = true)
+	public void whoeverIsSavedInTheMiddleOfItComesBackInTheMiddleOfIt(TestContext context) {
+		Site site = stand(context, "raider_camp", 2, Direction.WEST, 2);
+		Guest watcher = watcher(site);
+		site.world.setTimeOfDay(1000L);
+		Crossed[] back = new Crossed[2];
+		when(context, site, 1200L,
+				tick -> {
+					Crossed sleeper = site.bodies.get(0);
+					Crossed climber = site.bodies.get(1);
+					if (sleeper.getCampActivity() != CampActivity.SLEEP) {
+						if (tick % 200 == 0) { site.director.camps.send(site.camp, sleeper, CampActivity.SLEEP); }
+						return false;
+					}
+					if (!climber.getCampRole().climbing() || climber.getY() < site.middle.getY() + 2.0D) {
+						if (tick % 200 == 0 && !climber.getCampRole().aloft()) { site.director.camps.send(site.camp, climber, CampActivity.LOOKOUT); }
+						return false;
+					}
+					back[0] = reload(site.world, sleeper);
+					back[1] = reload(site.world, climber);
+					context.assertTrue(back[0].getCampActivity() == CampActivity.SLEEP, "still asleep: " + back[0].getCampActivity());
+					context.assertTrue(back[1].getCampRole().aloft(), "still on the ladder");
+					context.assertEquals(find(site, state -> state.getBlock() instanceof CotBlock && state.get(BedBlock.OCCUPIED)).size(), 2, "halves of beds taken");
+					return true;
+				},
+				tick -> {
+					if (back[1].getCampRole().aloft()) { return false; }
+					context.assertTrue(back[1].getY() < site.middle.getY() + 0.6D, "down on the ground: " + back[1].getY());
+					back[0].discard();
+					context.assertTrue(find(site, state -> state.getBlock() instanceof CotBlock && state.get(BedBlock.OCCUPIED)).isEmpty(), "nobody has the bed any more");
+					watcher.leave();
+					return true;
+				});
+	}
+
+	private static Crossed reload(ServerWorld world, Crossed body) {
+		net.minecraft.nbt.NbtCompound saved = new net.minecraft.nbt.NbtCompound();
+		body.saveSelfNbt(saved);
+		body.remove(net.minecraft.entity.Entity.RemovalReason.UNLOADED_TO_CHUNK);
+		Crossed again = (Crossed) net.minecraft.entity.EntityType.getEntityFromNbt(saved, world).orElseThrow();
+		world.spawnEntity(again);
+		return again;
+	}
+
 	/** One phase after the other, all of them, before a working day is over. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_phases", tickLimit = 12100, required = true)
 	public void theyBuildInPhasesAndFinishEachOfThem(TestContext context) {

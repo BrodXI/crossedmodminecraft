@@ -26,7 +26,7 @@ public final class HillsideHideout implements StructureDefinition {
 		plot.level(canvas);
 		int from = -4 + dice.nextInt(4);
 		Components.leanTo(canvas.at(from, -4, 0), beds, dice);
-		Components.hearth(canvas.at(0, 1, dice.nextInt(2)), dice);
+		Components.hearth(canvas.at(0, 1, 2 * dice.nextInt(2)), dice);
 		Components.tallyBoard(canvas.at(-6, 1, 3));
 		Components.stores(canvas.at(5, -1 + dice.nextInt(2), 1), dice);
 		Components.path(canvas, -1, 7, 0, 1);

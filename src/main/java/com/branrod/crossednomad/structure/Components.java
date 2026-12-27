@@ -204,7 +204,7 @@ public final class Components {
 			hearth.block(x, 0, 0, RAIL);
 			hearth.block(x, 1, 0, RAIL);
 		}
-		for (int x = -1; x <= 1; x++) { hearth.block(x, 2, 0, BEAM); }
+		for (int x = -1; x <= 1; x++) { hearth.block(x, 2, 0, RAIL); }
 		hearth.attach(0, 1, 0, BlockSpec.of("cooking_pot"), true);
 		for (int x = -2; x <= 2; x++) { for (int z = -2; z <= 2; z++) { hearth.worn(x, z, Math.abs(x) + Math.abs(z) < 3 ? 3 : 2); } }
 		int first = dice.nextInt(4);

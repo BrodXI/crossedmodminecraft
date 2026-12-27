@@ -105,6 +105,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final int CROWD_PASSAGE_YIELD_TICKS = 24;
 	private static final int CROWD_PASSAGE_COOLDOWN_TICKS = 50;
 	private static final double CROWD_BLOCKER_RADIUS_SQUARED = 2.25D;
+	private static final double CROWD_YIELD_GAP = 0.35D;
+	private static final double CROWD_YIELD_PUSH = 0.04D;
 	private static final int TERMINAL_EDGE_HOLD_TICKS = 80;
 	private static final double TERMINAL_EDGE_HOLD_RADIUS_SQUARED = 4.0D;
 	private static final double RETAINED_CONSTRUCTION_TARGET_DRIFT_SQUARED = 2.0D;
@@ -8226,6 +8228,7 @@ public final class CrossedTraversalGoal extends Goal {
 				// Acquisition stopped only an active owned command. A retained
 				// inert Path stays untouched; never stop a newer MOVE owner.
 				this.mob.getLookControl().lookAt(target, 30.0F, 30.0F);
+				makeRoomFor(this.crowdYieldBlocker);
 				resetEscalationEvidence();
 				return true;
 			}
@@ -8271,6 +8274,27 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		this.nextCrowdPassageAttemptAt = now + 8L;
 		return false;
+	}
+
+	/**
+	 * Standing still is no help to somebody who has to line up with a doorway when one's own shoulder is in it. Whoever
+	 * yields gives ground until there is a gap, with the same kind of push that bodies give each other anyway, and only
+	 * onto ground that holds them.
+	 */
+	private void makeRoomFor(Crossed other) {
+		if (!this.mob.isOnGround() || !(this.mob.getWorld() instanceof ServerWorld world)
+				|| !this.mob.getBoundingBox().expand(CROWD_YIELD_GAP, 0.0D, CROWD_YIELD_GAP).intersects(other.getBoundingBox())) { return; }
+		Vec3d away = this.mob.getPos().subtract(other.getPos()).multiply(1.0D, 0.0D, 1.0D);
+		if (away.lengthSquared() < 1.0E-4D) { return; }
+		away = away.normalize();
+		// Every cell the whole body would stand on half a block further has to be safe, not just the one under its middle.
+		Box there = this.mob.getBoundingBox().offset(away.multiply(0.5D));
+		int y = this.mob.getBlockPos().getY();
+		for (BlockPos cell : BlockPos.iterate(BlockPos.ofFloored(there.minX, y, there.minZ), BlockPos.ofFloored(there.maxX, y, there.maxZ))) {
+			boolean wall = !world.getBlockState(cell).getCollisionShape(world, cell).isEmpty();
+			if (!wall && !CrossedNavigationHelper.isValidGroundPos(world, cell)) { return; }
+		}
+		this.mob.addVelocity(away.x * CROWD_YIELD_PUSH, 0.0D, away.z * CROWD_YIELD_PUSH);
 	}
 
 	static boolean shouldSeekCrowdPassageBlocker(boolean constrictedPassage, int stalledTicks, long now, long nextAttemptAt) {

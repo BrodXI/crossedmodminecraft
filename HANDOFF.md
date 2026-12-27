@@ -1,5 +1,20 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-27 - CAMPS REBUILT ON A STRUCTURE FRAMEWORK, NOT INSTALLED
+
+Branch `claude/sharp-gates-c5lz4a`. How it works and how to add a kind of base: `docs/STRUCTURES.md`; living and building in it: `docs/CAMP_LIFE.md`.
+
+- **Why the old camp could not be used:** it was a Blockbench model cut into 544 pieces. Shapes did not match what was drawn, 42 pieces had no collision, linked things broke apart, and the ladder ended where one had to stand.
+- **Now:** new camps are drawn from a seed out of real blocks (`structure/`), three designs, any direction. Camps in existing worlds keep their blocks and layout.
+- **Building:** in phases that are finished before the next begins, and faster (`buildingDays` 0.25, `builders` 5 instead of `constructionDays` 2, `maxBuilders` 3; the old keys are ignored). Material for a phase is taken all at once.
+- **Getting in to a player inside:** whoever finds no way walks round to the gate. Two older faults in shared walking code came up with it, each with a test in `CampEntryGameTests` that failed first:
+  - *Named Crew froze in front of an open door.* The brake against stepping into a void took a doorway for one, because an open leaf leaves no room for a whole body in the middle of the cell (`CrossedGroundMoveControl.isUnsupportedPursuitStep`).
+  - *Two at one narrow door blocked each other for good.* Whoever yielded stood still with a shoulder in the doorway. Now they give ground (`CrossedTraversalGoal.makeRoomFor`).
+- **Changed test:** `PopulationWarningTest.aWorldWithoutNights...` uses seed 4 instead of 3. Its assertions are the same; over 60 seeds the old code missed it 7 times and the new code 3 times.
+- **Tests:** GameTests 730/730 in the cloud session (three groups), JUnit 832/832.
+- **Seen in a real client** (cloud, software rendering, one camp with nine people): sleeping, sitting, by the fire, on the tower. Not caught in a picture: climbing, marking the board.
+- **Not checked:** several players, a camp in an old world in a real client, frame rate, the user's worlds.
+
 ## 2026-12-27 - GIVING UP A CHASE HOLDS, NOT INSTALLED
 
 - **Dot, `final-2` on `bcecb61`, FAIL:** retreat, controlled stale pursuit, pursuit in sight and cost passed. In an extra run a stuck Named gave the player up five times and had them back one tick later each time, while another Named was fighting the player.
