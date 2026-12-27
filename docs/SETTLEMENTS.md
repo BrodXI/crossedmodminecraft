@@ -10,6 +10,8 @@ The tier follows from who leads the group (`PopulationGroup.settlement()`) and i
 
 ## Side by side
 
+![The three tiers](images/settlements/three_tiers.jpg)
+
 | | Scattered | Pack | Base | Stronghold |
 | --- | --- | --- | --- | --- |
 | Blocks | 49 | 86 | 444 | 1170-1250, holdfast 1020-1050 |
