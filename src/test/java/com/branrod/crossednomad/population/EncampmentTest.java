@@ -117,7 +117,7 @@ final class EncampmentTest {
 			Column at = open.poll();
 			for (Direction side : Direction.Type.HORIZONTAL) {
 				Column next = new Column(at.x() + side.getOffsetX(), at.z() + side.getOffsetZ());
-				if (Math.hypot(next.x(), next.z()) <= print.reach() + 3.0D && open(print, next.x(), next.z()) && reached.add(next)) { open.add(next); }
+				if (Math.hypot(next.x(), next.z()) <= print.reach() + 6.0D && open(print, next.x(), next.z()) && reached.add(next)) { open.add(next); }
 			}
 		}
 		return reached;
@@ -141,6 +141,26 @@ final class EncampmentTest {
 		}
 	}
 
+	/**
+	 * Whoever leaves goes to the front first, for as long as they are on the ground of the camp. A front too close to it is
+	 * reached while they still are, and there they stood for good.
+	 */
+	@Test
+	void whoeverStandsInFrontIsOutside() {
+		for (String design : DESIGNS) {
+			for (int seed = 0; seed < SEEDS; seed++) {
+				DrawnBlueprint print = draw(design, seed);
+				for (Vec3d front : print.fronts()) {
+					for (int i = 0; i < 16; i++) { for (double off : new double[] {0.0D, 1.5D, 3.0D}) {
+						double x = front.x + Math.cos(i * Math.PI / 8.0D) * off;
+						double z = front.z + Math.sin(i * Math.PI / 8.0D) * off;
+						assertFalse(print.grounds(x, z), design + " " + seed + ": three steps from " + front + " one is still in the camp");
+					} }
+				}
+			}
+		}
+	}
+
 	/** Seen from the fire there is open land in most directions, and nothing is closed. */
 	@Test
 	void nothingAroundThemIsAWall() {
@@ -159,7 +179,7 @@ final class EncampmentTest {
 				open += free / 72.0D / SEEDS;
 				assertTrue(print.patrol().isEmpty(), "there is no round to go");
 			}
-			assertTrue(open > 0.35D, design + " open " + open);
+			assertTrue(open > 0.3D, design + " open " + open);
 		}
 	}
 

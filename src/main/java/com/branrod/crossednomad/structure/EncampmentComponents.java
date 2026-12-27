@@ -15,6 +15,9 @@ import static com.branrod.crossednomad.camp.CampActivity.*;
  * What people put up who mean to be gone again in a few days, out of whatever lay about. Like {@link Components}, each one
  * draws itself around the origin of its canvas and looks south. Nothing here is whole: walls have holes, roofs lack a
  * corner, and what was dragged here lies where it was dropped.
+ *
+ * <p>Nothing on the ground is anything one can walk over but not through, such as a carpet or a skull: vanilla leads a walk
+ * across it, no walk of theirs may touch it, and whoever has one on the shortest way does not go at all.
  */
 public final class EncampmentComponents {
 	private static final BlockSpec POST = BlockSpec.of("raider_log", "axis", "y");
@@ -24,8 +27,6 @@ public final class EncampmentComponents {
 	private static final BlockSpec BOOTS = BlockSpec.of("discarded_boots");
 	private static final String[] COLOURS = {"weathered", "weathered", "weathered", "grey", "grey", "red", "blue"};
 	private static final String[] RAGS = {"brown", "brown", "gray", "light_gray", "green"};
-	/** The top of a rag on the ground. */
-	private static final double RAG = 0.0625D;
 
 	private EncampmentComponents() {
 	}
@@ -35,7 +36,7 @@ public final class EncampmentComponents {
 
 	private static BlockSpec boards(RandomGenerator dice) { return BlockSpec.of(COLOURS[dice.nextInt(COLOURS.length)] + "_boards"); }
 	private static BlockSpec slab(RandomGenerator dice, boolean upper) { return BlockSpec.of(COLOURS[dice.nextInt(COLOURS.length)] + "_board_slab", "type", upper ? "top" : "bottom"); }
-	private static BlockSpec rag(RandomGenerator dice) { return BlockSpec.of("minecraft:" + RAGS[dice.nextInt(RAGS.length)] + "_carpet"); }
+	private static BlockSpec rags(RandomGenerator dice) { return BlockSpec.of("minecraft:" + RAGS[dice.nextInt(RAGS.length)] + "_wool"); }
 	private static BlockSpec skull(RandomGenerator dice) { return BlockSpec.of("minecraft:skeleton_skull", "rotation", Integer.toString(dice.nextInt(16))); }
 	private static void column(Canvas canvas, int x, int z, int height, BlockSpec spec) { for (int y = 0; y < height; y++) { canvas.block(x, y, z, spec); } }
 
@@ -110,7 +111,7 @@ public final class EncampmentComponents {
 	/** Low, dark and just long enough to lie in: rags and boards over two walls, open in front. Three wide, from -2 to 0. */
 	public static void hovel(Canvas canvas, RandomGenerator dice) {
 		Canvas hovel = canvas.part(Part.SHELTER);
-		BlockSpec cloth = BlockSpec.of("minecraft:" + RAGS[dice.nextInt(RAGS.length)] + "_wool");
+		BlockSpec cloth = rags(dice);
 		int torn = dice.nextInt(2) * 2;
 		for (int x : new int[] {0, 2}) {
 			for (int z = -2; z <= 0; z++) {
@@ -121,7 +122,7 @@ public final class EncampmentComponents {
 		}
 		for (int y = 0; y < 2; y++) { hovel.block(1, y, -2, y == 0 ? boards(dice) : cloth); }
 		for (int z = -2; z <= 0; z++) { hovel.block(1, 2, z, slab(dice, true)); }
-		rags(hovel, 1, dice);
+		cot(hovel, 1, dice);
 		hovel.aisle(1, 1);
 		hovel.worn(1, 1, 2);
 	}
@@ -139,11 +140,16 @@ public final class EncampmentComponents {
 		if (dice.nextBoolean()) { wall.attach(2 - side, 0, 0, BOOTS, false); }
 	}
 
-	/** Rags on the bare ground, no roof, no wall. One wide, from -1 to 0. */
+	/** A cot on the bare ground, no roof, no wall. One wide, from -1 to 0. */
 	public static void bedding(Canvas canvas, RandomGenerator dice) {
 		Canvas ground = canvas.part(Part.SHELTER);
-		rags(ground, 0, dice);
-		if (dice.nextInt(3) > 0) { ground.attach(dice.nextBoolean() ? 1 : -1, 0, -1, dice.nextInt(3) == 0 ? skull(dice) : BOOTS, false); }
+		cot(ground, 0, dice);
+		int side = dice.nextBoolean() ? 1 : -1;
+		switch (dice.nextInt(4)) {
+			case 0 -> ground.block(side, 0, -1, rags(dice));
+			case 1, 2 -> ground.attach(side, 0, dice.nextInt(2) - 1, BOOTS, false);
+			default -> { }
+		}
 		for (int x = -1; x <= 1; x++) { ground.worn(x, 0, 1); }
 	}
 
@@ -151,11 +157,6 @@ public final class EncampmentComponents {
 		canvas.bed(x, 0, Direction.NORTH, dice.nextInt(3) == 0 ? "canvas_cot" : "burlap_cot");
 		canvas.aisle(x, 1);
 		canvas.spot(x + 0.5D, CotBlock.TOP, 0.0D).look(x + 0.5D, CotBlock.TOP, 6.0D).posture(CampPosture.LIE).of(x, 0, 0).use(SLEEP);
-	}
-
-	private static void rags(Canvas canvas, int x, RandomGenerator dice) {
-		for (int z = -1; z <= 0; z++) { canvas.attach(x, 0, z, rag(dice), false); }
-		canvas.spot(x + 0.5D, RAG, 0.0D).look(x + 0.5D, RAG, 6.0D).posture(CampPosture.LIE).of(x, 0, 0).use(SLEEP);
 	}
 
 	// ---------------------------------------------------------------- what they have
@@ -184,7 +185,7 @@ public final class EncampmentComponents {
 			case 2 -> LYING;
 			default -> boards(dice);
 		});
-		if (dice.nextBoolean()) { heap.attach(2 - side, 0, -1, dice.nextBoolean() ? BOOTS : skull(dice), false); }
+		if (dice.nextBoolean()) { heap.attach(2 - side, 0, -1, BOOTS, false); }
 		heap.block(1, 0, 0, slab(dice, false));
 		if (dice.nextBoolean()) { heap.attach(side, 0, 0, BOOTS, false); }
 		for (int x = 0; x < 3; x++) { heap.worn(x, 1, 2); }
@@ -226,10 +227,10 @@ public final class EncampmentComponents {
 	}
 
 	/** Somebody who did not want to share. Outside, so that everybody sees it. */
-	public static void stake(Canvas canvas) {
+	public static void stake(Canvas canvas, RandomGenerator dice) {
 		Canvas ground = canvas.part(Part.FENCE);
-		ground.stake(0, 0);
-		ground.footing(0, 0);
+		ground.block(0, 0, 0, RAIL);
+		ground.block(0, 1, 0, skull(dice));
 		ground.spot(0.5D, 0.0D, -0.7D).look(0.5D, 1.4D, 0.5D).posture(CampPosture.STAND).use(TORMENT, LAUGH, STARE);
 	}
 }

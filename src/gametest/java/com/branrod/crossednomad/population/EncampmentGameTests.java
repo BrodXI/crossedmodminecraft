@@ -34,6 +34,7 @@ import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.entity.ai.pathing.NavigationType;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.entity.mob.MobEntity;
@@ -173,6 +174,17 @@ public final class EncampmentGameTests implements FabricGameTest {
 				Site site = stand(context, 0, CrossedArchetype.PACK, 1, design, seed * 977 - 40, facing);
 				String which = design + " " + seed + " " + facing + ": ";
 				for (CampPlan.Step step : site.camp.plan.steps()) { if (!site.camp.placed.get(step.id())) { faults.add(which + "a step of the " + step.part() + " is not there"); } }
+				// Vanilla walks through whatever is not in the way, but no walk of theirs may touch anything: one carpet on the shortest way, and they stand still.
+				for (CampPlan.Step step : site.camp.plan.steps()) {
+					for (BuildPiece piece : step.pieces()) {
+						for (BuildPiece.Cell cell : piece.cells(facing)) {
+							BlockPos pos = at(site, cell.at());
+							BlockState there = site.world.getBlockState(pos);
+							if (cell.at().getY() == 0 && there.canPathfindThrough(NavigationType.LAND) && !there.getCollisionShape(site.world, pos).isEmpty()) { faults.add(which + there.getBlock() + " lies in the way of a walk"); }
+						}
+					}
+				}
+				for (CampPlan.Column stake : site.camp.blueprint().stakes()) { faults.add(which + "a stake stands in the way of a walk at " + stake); }
 				missing(site, null).stream().limit(3).forEach(fault -> faults.add(which + fault));
 				// Something next to each of them changes. Nothing may fall off.
 				Set<BlockPos> before = standing(site);
@@ -284,33 +296,40 @@ public final class EncampmentGameTests implements FabricGameTest {
 
 	/** The other way round: whoever sits by the fire gets out to somebody who shows up on whichever side. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "encampment_exit", tickLimit = 3000, required = true)
-	public void theyGetOutToWhoeverShowsUp(TestContext context) {
-		Site site = stand(context, 0, CrossedArchetype.PACK, 6, Encampment.PACK, 5, Direction.EAST);
+	public void theyGetOutToWhoeverShowsUp(TestContext context) { leave(context, Encampment.PACK, 5, Direction.EAST); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "encampment_exit_few", tickLimit = 3000, required = true)
+	public void aFewGetOutAsWell(TestContext context) { leave(context, Encampment.SCATTERED, 87, Direction.NORTH); }
+
+	private static void leave(TestContext context, String design, int seed, Direction facing) {
+		Site site = stand(context, 0, CrossedArchetype.PACK, 6, design, seed, facing);
 		site.world.setTimeOfDay(1000L);
+		// The same one all the time: a party that is after somebody has no eyes for anybody else.
+		Guest prey = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.offset(Direction.NORTH, 15)), GameMode.SURVIVAL);
+		prey.player().addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 6000, 4));
+		List<CampPlan.Column> free = free(site.camp.blueprint());
 		List<Then> stages = new ArrayList<>();
 		for (Direction side : Direction.Type.HORIZONTAL) {
-			Guest[] prey = {null};
-			stages.add(tick -> {
-				if (tick < 5) { return false; }
-				List<CampPlan.Column> free = free(site.camp.blueprint());
-				for (int i = 0; i < 6; i++) { site.bodies.get(i).refreshPositionAndAngles(at(site, new BlockPos(free.get(2 * i).x(), 0, free.get(2 * i).z())), 0.0F, 0.0F); }
-				prey[0] = Guest.join(site.world, Vec3d.ofBottomCenter(site.middle.offset(side, 15)), GameMode.SURVIVAL);
-				prey[0].player().addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 6000, 4));
-				for (Crossed body : site.bodies) {
-					body.equipStack(net.minecraft.entity.EquipmentSlot.MAINHAND, new net.minecraft.item.ItemStack(net.minecraft.item.Items.IRON_AXE));
-					body.setTarget(prey[0].player());
-				}
-				return true;
-			});
 			Set<UUID> there = new HashSet<>();
 			stages.add(tick -> {
 				Vec3d where = Vec3d.ofBottomCenter(site.middle.offset(side, 15));
-				prey[0].player().refreshPositionAndAngles(where.x, where.y, where.z, 0.0F, 0.0F);
-				for (Crossed body : site.bodies) { if (body.squaredDistanceTo(where) < 9.0D) { there.add(body.getUuid()); } }
+				prey.player().refreshPositionAndAngles(where.x, where.y, where.z, 0.0F, 0.0F);
+				if (tick < 5) { return false; }
+				for (int i = 0; i < 6; i++) {
+					Crossed body = site.bodies.get(i);
+					if (tick == 5) {
+						body.refreshPositionAndAngles(at(site, new BlockPos(free.get(2 * i).x(), 0, free.get(2 * i).z())), 0.0F, 0.0F);
+						body.equipStack(net.minecraft.entity.EquipmentSlot.MAINHAND, new net.minecraft.item.ItemStack(net.minecraft.item.Items.IRON_AXE));
+					}
+					// This is about the way out, not about whom they notice.
+					if (tick % 20 == 5 && body.getTarget() == null) { body.setTarget(prey.player()); }
+					if (tick > 5 && body.squaredDistanceTo(where) < 9.0D) { there.add(body.getUuid()); }
+				}
 				if (there.size() < 6 && tick < 600) { return false; }
-				prey[0].leave();
-				for (Crossed body : site.bodies) { body.setTarget(null); }
-				context.assertEquals(there.size(), 6, "of them who got out to the " + side);
+				List<String> left = site.bodies.stream().filter(body -> !there.contains(body.getUuid())).map(body -> body.getPos().subtract(Vec3d.of(site.middle)) + " after " + body.getTarget() + " path " + body.getNavigation().getCurrentPath()).toList();
+				if (!left.isEmpty() || side == Direction.WEST) { prey.leave(); }
+				CrossedNomad.LOGGER.info("[Encampment] out to the {}: {} of 6 after {}", side, there.size(), tick);
+				context.assertTrue(left.isEmpty(), "still not out to the " + side + ": " + left);
 				return true;
 			});
 		}
@@ -411,8 +430,8 @@ public final class EncampmentGameTests implements FabricGameTest {
 					if (site.camp.placed.cardinality() < steps / 2) { return false; }
 					NbtCompound saved = site.state.writeNbt(new NbtCompound(), null);
 					PopulationState again = PopulationState.fromNbt(saved, null);
-					PopulationCamp camp = again.camps().get(0);
-					context.assertTrue(camp.until == site.camp.until && camp.placed.equals(site.camp.placed) && camp.plan.equals(site.camp.plan), "a save knows all of it");
+					PopulationCamp camp = again.camps().iterator().next();
+					context.assertTrue(camp.until == site.camp.until && camp.placed.equals(site.camp.placed) && camp.plan.writeNbt().equals(site.camp.plan.writeNbt()), "a save knows all of it");
 					// Everybody gone and back, and their books read anew.
 					PopulationDirector.detach(site.director);
 					List<NbtCompound> bodies = new ArrayList<>();
@@ -478,7 +497,7 @@ public final class EncampmentGameTests implements FabricGameTest {
 		site.camp.until = 0L;
 		context.assertTrue(site.crew.settlement() == Settlement.ENCAMPMENT, "nobody here can plan");
 		NbtCompound saved = site.camp.writeNbt();
-		context.assertTrue(!saved.contains("Until") && PopulationCamp.fromNbt(saved).plan().equals(site.camp.plan()), "saved as it always was");
+		context.assertTrue(!saved.contains("Until") && PopulationCamp.fromNbt(saved).plan().writeNbt().equals(site.camp.plan().writeNbt()), "saved as it always was");
 		Guest watcher = watcher(site);
 		site.world.setTimeOfDay(1000L);
 		String plan = site.camp.plan().writeNbt().toString();

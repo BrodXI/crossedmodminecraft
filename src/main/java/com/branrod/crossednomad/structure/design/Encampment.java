@@ -58,7 +58,8 @@ public final class Encampment implements StructureDefinition {
 		plot.level(canvas);
 		// Open to the south and to at least one more side, and trodden there.
 		int[] ways = {0, 1 + dice.nextInt(3), dice.nextInt(4)};
-		for (int way : ways) { wayOut(canvas, plot, fireX, fireZ, way, dice); }
+		int[] ends = new int[ways.length];
+		for (int i = 0; i < ways.length; i++) { ends[i] = wayOut(canvas, plot, fireX, fireZ, ways[i], dice); }
 		EncampmentComponents.fire(canvas.at(fireX, fireZ, dice.nextInt(4)), all.trunks() + dice.nextInt(2), dice);
 
 		int beds = all.beds() + dice.nextInt(all.moreBeds() + 1);
@@ -87,8 +88,9 @@ public final class Encampment implements StructureDefinition {
 			boolean placed = place(canvas, plot, fireX, fireZ, all.rim() - 1.0D, all.rim() + 1.0D, new int[] {0, -1, length - 1, 0}, 1, true, dice, at -> EncampmentComponents.barricade(at, length, dice));
 			if (!placed && i == 0) { throw EncampmentComponents.noRoom("no room for a barricade"); }
 		}
-		for (int i = 0; i < all.stakes(); i++) { place(canvas, plot, fireX, fireZ, all.rim() - 1.0D, all.rim() + 0.5D, new int[] {0, -1, 0, 0}, 0, true, dice, at -> EncampmentComponents.stake(at)); }
+		for (int i = 0; i < all.stakes(); i++) { place(canvas, plot, fireX, fireZ, all.rim() - 1.0D, all.rim() + 0.5D, new int[] {0, -1, 0, 0}, 0, true, dice, at -> EncampmentComponents.stake(at, dice)); }
 		plot.level(canvas);
+		for (int i = 0; i < ways.length; i++) { front(canvas, plot, ends[i], ways[i]); }
 	}
 
 	/** A patch of trampled ground without any straight edge. */
@@ -102,8 +104,12 @@ public final class Encampment implements StructureDefinition {
 		}
 	}
 
-	/** Trodden from the fire out into the land, with nothing in the way. South is where the plan says the way in is. */
-	private void wayOut(Canvas canvas, Plot plot, int fireX, int fireZ, int quarter, RandomGenerator dice) {
+	/**
+	 * Trodden from the fire out into the land, with nothing in the way. South is where the plan says the way in is.
+	 *
+	 * @return how far to the side it ends, seen from there
+	 */
+	private static int wayOut(Canvas canvas, Plot plot, int fireX, int fireZ, int quarter, RandomGenerator dice) {
 		Canvas out = canvas.at(0, 0, quarter);
 		// As far to either side as the fire is, seen from there.
 		int from = switch (quarter) { case 1 -> fireZ; case 2 -> -fireX; case 3 -> -fireZ; default -> fireX; };
@@ -116,7 +122,26 @@ public final class Encampment implements StructureDefinition {
 				if (z < 9) { level(plot, x + side, z, quarter); }
 			}
 		}
-		for (double[] at : new double[][] {{0.5D, 11.5D}, {1.5D, 11.5D}, {0.5D, 12.5D}}) { out.front(end + at[0], at[1]); }
+		return end;
+	}
+
+	/** Far enough out that whoever has got there has left, whatever lies beside the way: until then everybody is sent there. */
+	private static void front(Canvas canvas, Plot plot, int end, int quarter) {
+		for (double x : new double[] {0.5D, 1.5D, -0.5D}) {
+			double z = 11.5D;
+			while (near(plot, end + x, z, quarter)) { z++; }
+			canvas.at(0, 0, quarter).front(end + x, z);
+		}
+	}
+
+	private static boolean near(Plot plot, double x, double z, int quarter) {
+		for (int dx = -4; dx <= 4; dx++) {
+			for (int dz = -4; dz <= 4; dz++) {
+				int[] at = turn((int) Math.floor(x) + dx, (int) Math.floor(z) + dz, quarter);
+				if (Math.hypot(dx, dz) < 4.2D && plot.has(at[0], at[1])) { return true; }
+			}
+		}
+		return false;
 	}
 
 	private static int[] turn(int x, int z, int quarter) {
