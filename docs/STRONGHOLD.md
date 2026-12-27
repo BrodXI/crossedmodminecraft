@@ -32,7 +32,7 @@ It is built in this order: ground, fire, old roof, crates, old fence, and only t
 
 ## How they live there
 
-- Somebody mostly keeps watch (`CampLife.post`): one in four of them, one more by night and while something is planned, and one time in four whoever is asked cannot be bothered. By night that is 3.0 of nine on the wall, on a lookout or walking around, with somebody there in 98 to 99 of 100 looks. A band led by a Hunter in `raider_camp` has 1.5 of nine there, and somebody in 83 of 100 (12 seeds each).
+- Somebody mostly keeps watch (`CampLife.post`): one in four of them, one more by night and while something is planned, and one time in four whoever is asked cannot be bothered. By night that is 2.9 to 3.0 of nine on the wall, on a lookout or walking around, with somebody there in 99 of 100 looks. A band led by a Hunter in `raider_camp` has 1.3 of nine there, and somebody in 81 of 100 (12 seeds each).
 - More tormenting and worship, more quarrels, less strolling about (`StrongholdKind.lean`).
 - Two walls are more than one path search gets through. Whoever goes in or out does it in stretches from gate to gate (`Blueprint.ways`). The way is walked by the traversal goal as always.
 - Whoever is after somebody runs as they always did. Six of them, set down all around it, reached a survivor in the yard within 110 to 370 ticks and one in front of the gate within 180.
@@ -43,9 +43,9 @@ One look at nine people by night, once a second, 12 seeds each after warming up,
 
 | | Mean | 99th percentile | Longest | Highest mean of one seed |
 | --- | --- | --- | --- | --- |
-| `raider_camp`, a band | 0.12 ms | 0.8 ms | 6.4 ms | 0.22 ms |
-| `named_holdfast` | 0.13 ms | 1.1 ms | 4.8 ms | 0.23 ms |
-| `named_stronghold` | 0.18 ms | 1.7 ms | 4.1 ms | 0.24 ms |
+| `raider_camp`, a band | 0.16 ms | 1.6 ms | 10.4 ms | 0.54 ms |
+| `named_holdfast` | 0.18 ms | 1.6 ms | 4.4 ms | 0.35 ms |
+| `named_stronghold` | 0.16 ms | 1.5 ms | 3.1 ms | 0.19 ms |
 
 The very first path search of a server takes 60 ms and more by itself, whatever camp it is in.
 

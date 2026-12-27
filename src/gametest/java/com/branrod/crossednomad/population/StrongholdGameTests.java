@@ -225,6 +225,9 @@ public final class StrongholdGameTests implements FabricGameTest {
 
 	private static void clearBodies(Site site) { site.bodies.clear(); }
 
+	/** Not yet the others: the ladder of the tower in raider_camp is in the way, and one can step onto a railing in both encampments. */
+	private static final List<String> OPEN_GROUND = List.of(LARGE, SMALL, "hillside_hideout");
+
 	/**
 	 * A walk is thrown away as a whole if one block of it is no place to stand on, and whoever has one on the shortest way does
 	 * not go at all. So wherever vanilla would lead a walk on the ground, around the camp and inside of it, there has to be
@@ -233,9 +236,9 @@ public final class StrongholdGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_open", tickLimit = 400, required = true)
 	public void whereverTheShortestWayGoesOneCanWalk(TestContext context) {
 		Map<String, Integer> faults = new java.util.TreeMap<>();
-		for (String design : List.of(LARGE, SMALL)) {
+		for (String design : OPEN_GROUND) {
 			for (int seed = 0; seed < 24; seed++) {
-				Site site = stand(context, design, seed * 31 + 5, Direction.fromHorizontal(seed), 1);
+				Site site = StructureGameTests.stand(context, design, seed * 31 + 5, Direction.fromHorizontal(seed), 1);
 				Crossed walker = site.bodies.get(0);
 				int reach = site.camp.reach() + 3;
 				java.util.Set<BlockPos> been = new java.util.HashSet<>();
