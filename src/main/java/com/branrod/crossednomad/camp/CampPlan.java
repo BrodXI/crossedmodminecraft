@@ -65,6 +65,17 @@ public final class CampPlan {
 	public record Step(int id, Part part, List<BuildPiece> pieces, List<Column> columns, double share) {
 		public int cells() { return this.pieces.size() + this.columns.size(); }
 
+		/** Whether something in here hangs on something in there, so that there is nothing to hang it on before that stands. */
+		public boolean hangsOn(Step other) {
+			for (BuildPiece piece : this.pieces) {
+				if (!piece.attached()) { continue; }
+				for (BlockPos cell : piece.covers()) {
+					for (BuildPiece support : other.pieces) { for (BlockPos beside : support.covers()) { if (cell.getManhattanDistance(beside) == 1) { return true; } } }
+				}
+			}
+			return false;
+		}
+
 		/** The middle of it on the plan, in blocks. */
 		public double middleX() {
 			return this.pieces.isEmpty() ? this.columns.stream().mapToDouble(at -> at.x() + 0.5D).average().orElse(0.0D)

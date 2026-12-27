@@ -114,7 +114,7 @@ final class CampLife {
 	final Map<UUID, Map<Integer, Integer>> failures = new HashMap<>();
 	private static final int HOPELESS = 8;
 	/** Until when nobody tries a step again that could not be got at. */
-	private final Map<UUID, Map<Integer, Long>> later = new HashMap<>();
+	final Map<UUID, Map<Integer, Long>> later = new HashMap<>();
 	/** Places to work from that somebody has set out for in vain, and until when nobody tries them again. */
 	private final Map<BlockPos, Long> vain = new HashMap<>();
 	private static final long VAIN = 6000L;
@@ -224,17 +224,21 @@ final class CampLife {
 	/** Shows whatever has been worked for, a step at a time and never more than that. */
 	private void catchUp(PopulationCamp camp) {
 		double credit = camp.credit();
-		CampPlan.Part open = null;
+		List<CampPlan.Step> open = new ArrayList<>();
 		for (CampPlan.Step step : camp.plan.steps()) {
 			if (camp.placed.get(step.id())) { continue; }
 			// Something of an earlier phase had to wait, and so does the next phase.
-			if (open != null && open != step.part()) { break; }
+			if (!open.isEmpty() && open.get(0).part() != step.part()) { break; }
+			if (open.stream().anyMatch(step::hangsOn)) {
+				open.add(step);
+				continue;
+			}
 			Integer begun = camp.begun.get(step.id());
 			if (begun == null) {
 				if (credit < (camp.started(step.part()) ? step.share() : camp.share(step.part())) - 1.0E-9D) { break; }
 				credit -= step.share();
 			} else if (this.errands.values().stream().anyMatch(errand -> errand.step == step)) {
-				open = step.part();
+				open.add(step);
 				continue;
 			}
 			boolean all = true;
@@ -245,7 +249,7 @@ final class CampLife {
 				all &= result != CampSite.Result.OCCUPIED;
 			}
 			// Somebody stands there. It is paid for, so it is put up by hand or the next time.
-			if (all) { stands(camp, step, false); } else { open = step.part(); }
+			if (all) { stands(camp, step, false); } else { open.add(step); }
 		}
 		lift(camp.middle());
 		this.state.markDirty();
@@ -325,6 +329,7 @@ final class CampLife {
 		// By night most of them have had enough of it.
 		if (CampRoutine.night(Math.floorMod(this.world.getTimeOfDay(), PopulationEngine.DAY)) && this.random().nextInt(3) == 0) { return null; }
 		CampPlan.Part stage = null;
+		List<CampPlan.Step> missing = new ArrayList<>();
 		int tried = 0;
 		for (CampPlan.Step step : camp.plan.steps()) {
 			if (camp.placed.get(step.id())) { continue; }
@@ -332,6 +337,10 @@ final class CampLife {
 			// no roof.
 			if (stage == null) { stage = step.part(); }
 			if (step.part() != stage || tried == 3) { return null; }
+			// The pot waits for the beam it hangs on, whoever is putting that up.
+			boolean hangs = missing.stream().anyMatch(step::hangsOn);
+			missing.add(step);
+			if (hangs) { continue; }
 			if (this.later.getOrDefault(camp.owner, Map.of()).getOrDefault(step.id(), 0L) > this.world.getTime()) { continue; }
 			if (claimed(step, body)) { continue; }
 			if (!this.engine.ready(group, camp, step)) { return null; }

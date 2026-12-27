@@ -88,7 +88,7 @@ public final class CampRoutine {
 			case PLAN -> now.tier() == CrossedArchetype.HUNTER || now.tier() == CrossedArchetype.NAMED_CREW
 					? (now.planning() ? 1.6D : 0.25D) * (now.leader() ? 3.0D : 0.6D) : 0.0D;
 			case WARM -> now.fire() ? evening ? 2.4D : night ? 2.0D : 0.8D : 0.0D;
-			case MARK -> now.planning() ? 0.9D : 0.35D;
+			case MARK -> now.planning() ? 1.6D : 0.9D;
 			case WATCH -> (simple ? 0.5D : 1.2D) * (night ? 1.3D : 1.0D);
 			case LOOKOUT -> simple ? 0.4D : now.planning() ? 2.6D : 1.8D;
 			case PATROL -> simple ? 0.4D : night ? 1.4D : 0.9D;

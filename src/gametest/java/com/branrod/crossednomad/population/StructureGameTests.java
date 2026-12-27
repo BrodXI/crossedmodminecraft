@@ -573,13 +573,30 @@ public final class StructureGameTests implements FabricGameTest {
 
 	/** One phase after the other, all of them, before a working day is over. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_phases", tickLimit = 12100, required = true)
-	public void theyBuildInPhasesAndFinishEachOfThem(TestContext context) { build(context, false); }
+	public void theyBuildInPhasesAndFinishEachOfThem(TestContext context) { build(context, false, false); }
 
 	/** Eight times in vain, and still the tower comes before the fence: nobody leaves a phase half done. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_stubborn", tickLimit = 13000, required = true)
-	public void whatWentWrongManyTimesIsStillFinishedFirst(TestContext context) { build(context, true); }
+	public void whatWentWrongManyTimesIsStillFinishedFirst(TestContext context) { build(context, true, false); }
 
-	private static void build(TestContext context, boolean unlucky) {
+	/** The beam over the fire is late, and the pot that hangs on it waits for it instead of being forgotten. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "structure_late_beam", tickLimit = 13000, required = true)
+	public void whatHangsOnSomethingWaitsForIt(TestContext context) { build(context, false, true); }
+
+	/** What the books say is there and the world does not have. */
+	private static List<String> missing(Site site, Part part) {
+		List<String> missing = new ArrayList<>();
+		for (CampPlan.Step step : site.camp.blueprint().steps(part)) {
+			for (com.branrod.crossednomad.structure.BuildPiece piece : step.pieces()) {
+				for (com.branrod.crossednomad.structure.BuildPiece.Cell cell : piece.cells(site.camp.facing)) {
+					if (!site.world.getBlockState(site.middle.add(CampLayout.turn(cell.at(), site.camp.facing))).isOf(cell.state().getBlock())) { missing.add(part + " has no " + cell.state().getBlock() + " at " + cell.at().toShortString()); }
+				}
+			}
+		}
+		return missing;
+	}
+
+	private static void build(TestContext context, boolean unlucky, boolean late) {
 		Site site = new Site(context, 0);
 		site.inhabit(8, false);
 		site.config.camps.expansionChancePerDay = 0.0D;
@@ -590,6 +607,12 @@ public final class StructureGameTests implements FabricGameTest {
 			Map<Integer, Integer> failed = new java.util.HashMap<>();
 			site.camp.plan.steps().stream().filter(step -> step.part() == Part.SHELTER || step.part() == Part.TOWER).forEach(step -> failed.put(step.id(), 50));
 			site.director.camps.failures.put(site.camp.owner, failed);
+		}
+		if (late) {
+			Map<Integer, Long> later = new java.util.HashMap<>();
+			site.camp.plan.steps().stream().filter(step -> step.part() == Part.HEARTH && step.pieces().stream().noneMatch(piece -> piece.attached()))
+					.forEach(step -> later.put(step.id(), site.world.getTime() + 2600L));
+			site.director.camps.later.put(site.camp.owner, later);
 		}
 		Guest watcher = watcher(site);
 		long clock = site.world.getTimeOfDay();
@@ -605,7 +628,7 @@ public final class StructureGameTests implements FabricGameTest {
 			for (Part part : order) {
 				if (!before && site.camp.started(part) && faults.size() < 3) { faults.add(part + " was begun at " + tick + " before what comes first was done"); }
 				boolean stands = site.camp.has(part);
-				if (stands) { done.putIfAbsent(part, tick); }
+				if (stands && done.putIfAbsent(part, tick) == null) { faults.addAll(missing(site, part)); }
 				before &= stands;
 			}
 			if (done.size() < order.size() && tick < 12000) { return; }

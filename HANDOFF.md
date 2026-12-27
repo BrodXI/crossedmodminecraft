@@ -17,7 +17,11 @@ Branch `claude/sharp-gates-c5lz4a`. How it works and how to add a kind of base: 
   - Three tests only passed with luck: one sent a sleeper to bed once and never again (Dot's second failure, not reproduced here in 60 runs), one needed six short activities to overlap, one interrupted its own climber. 540 repeated runs passed afterwards.
   - *The pot drops in Creative when its support is broken:* left as it is, like a lantern in vanilla.
   - Not settled: with nobody told to, nobody marked the board in Dot's 12,000 ticks.
-- **Tests:** GameTests 732/732 in the cloud session (three groups), JUnit 832/832.
+- **Dot, `structures-2` on `f6a1232`, FAIL:** phase order, a real save and reload on the platform, two clients on one machine (poses, taken beds, broken board) and three focused test runs passed. One of two watched camps of eight never got its cooking pot. Fixed since:
+  - *What hangs on something was forgotten:* somebody hung up the pot while the beam was still being put up by somebody else. It did not fit, was left out and counted as built. The banners on the fence had the same fault. Now such a piece waits for what it hangs on (`CampPlan.Step.hangsOn`). `whatHangsOnSomethingWaitsForIt` failed first, and the building tests now compare every block of a finished phase with the plan. 42 repeated builds and 36 camps from different seeds were complete.
+  - *Marking the board* is more likely now (weight 0.35 to 0.9, 0.9 to 1.6 when planning), because again nobody did it unasked in 12,000 ticks. Whether that is enough has not been measured.
+  - Not settled: after Dot's ten minutes and a reload, five of eight were on the roster, one of them loaded about 76 blocks away; the cause is unknown. Two clients over a real network and building on a hillside in the live game are untested.
+- **Tests:** 733 GameTests in the cloud session (three groups), 732 passed in the full run; JUnit 832/832. `preservesNativePursuitOnSameDryBank` failed once while still setting up ("no actual ticking autonomous pursuit"). It then passed 10 of 10 alone and 2 of 2 with its whole group (243/243); the version before this work passed as well. The cause is unknown.
 - **Seen in a real client** (cloud, software rendering, one camp with nine people): sleeping, sitting, by the fire, on the tower. Not caught in a picture: climbing, marking the board.
 - **Not checked:** several players, a camp in an old world in a real client, frame rate, the user's worlds.
 
