@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.SplittableRandom;
 
 import com.branrod.crossednomad.structure.design.HillsideHideout;
+import com.branrod.crossednomad.structure.design.NamedStronghold;
 import com.branrod.crossednomad.structure.design.RaiderCamp;
 import com.branrod.crossednomad.structure.design.ScoutPost;
 
@@ -29,6 +30,8 @@ public final class Structures {
 		register(new RaiderCamp());
 		register(new HillsideHideout());
 		register(new ScoutPost());
+		register(new NamedStronghold(true));
+		register(new NamedStronghold(false));
 	}
 
 	private Structures() {

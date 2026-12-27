@@ -21,7 +21,12 @@ import com.branrod.crossednomad.camp.CampSpots;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.NamedCrewNames;
+import com.branrod.crossednomad.marking.BaseMarkings;
+import com.branrod.crossednomad.marking.MarkDesign;
+import com.branrod.crossednomad.settlement.Settlement;
 import com.branrod.crossednomad.structure.ActivitySpot;
+import com.branrod.crossednomad.structure.BlockSpec;
 import com.branrod.crossednomad.structure.Blueprint;
 import com.branrod.crossednomad.structure.BuildPiece;
 import com.branrod.crossednomad.structure.block.CotBlock;
@@ -183,6 +188,7 @@ final class CampLife {
 			if (place == null) {
 				// Not here. A little farther on, then.
 				if (++camp.refused < BUILD_ATTEMPTS) {
+					makeDo(camp);
 					camp.x += this.random().nextBetween(-40, 40);
 					camp.z += this.random().nextBetween(-40, 40);
 				}
@@ -193,6 +199,17 @@ final class CampLife {
 			found(camp, owner, place, hillside ? CampPlan.Shape.HILLSIDE : CampPlan.Shape.OPEN);
 			return;
 		}
+	}
+
+	/** After a few vain looks around they settle for less, and in the end for what everybody has. */
+	private static void makeDo(PopulationCamp camp) {
+		CampPlan less = camp.refused % 3 != 0 || camp.siege || camp.plan == null ? null : camp.plan.smaller();
+		if (less == null) { return; }
+		// What they have worked for is still theirs, but never more than makes whole phases.
+		double done = camp.work / camp.plan.total();
+		camp.plan = less;
+		camp.work = done * less.total();
+		camp.roundToPhase();
 	}
 
 	private boolean wholeSiteLoaded(BlockPos middle, int reach) {
@@ -270,7 +287,20 @@ final class CampLife {
 		if (this.failures.containsKey(camp.owner)) { this.failures.get(camp.owner).remove(step.id()); }
 		if (camp.has(CampPlan.Part.GROUND)) { camp.ground = new byte[0]; }
 		if (step.part() == CampPlan.Part.FENCE && camp.has(CampPlan.Part.FENCE)) { CampSite.plantStakes(this.world, camp.place(), camp.blueprint()); }
+		if (step.part() == CampPlan.Part.RAMPART && camp.has(CampPlan.Part.RAMPART)) { sign(camp); }
 		this.state.markDirty();
+	}
+
+	/** The first thing one sees behind the gate is whose it is. */
+	private void sign(PopulationCamp camp) {
+		Blueprint.Sign sign = camp.blueprint().sign();
+		PopulationGroup owner = this.state.group(camp.owner);
+		if (sign == null || owner == null) { return; }
+		MarkDesign theirs = owner.crew() ? MarkDesign.signature(NamedCrewNames.family(owner.signature())) : null;
+		MarkDesign design = theirs == null ? MarkDesign.CROSS_CIRCLED_FRENZIED : theirs;
+		BlockPos corner = camp.middle().add(CampLayout.turn(sign.corner(), camp.facing));
+		Direction face = BlockSpec.rotation(camp.facing).rotate(sign.face());
+		if (BaseMarkings.hasRoom(this.world, corner, face, Direction.UP, design)) { BaseMarkings.paint(this.world, corner, face, Direction.UP, design, design.finishes().getFirst()); }
 	}
 
 	private boolean hidden(BlockPos middle, int reach) {
@@ -723,6 +753,8 @@ final class CampLife {
 				group.warning() != null, wary, fire, this.last.get(body.getUuid()));
 		var dice = new java.util.SplittableRandom(this.random().nextLong());
 		boolean busy = !CampRoutine.night(now0.hour()) && this.engine.hasWork(group, camp);
+		Errand post = wary || camp == null ? null : post(group, ground, company, body, now0, dice);
+		if (post != null) { return take(body, post); }
 		for (int attempt = 0; attempt < 5; attempt++) {
 			CampActivity activity = camp == null ? abroad(dice) : CampRoutine.choose(now0, group.settlement(), dice);
 			if (activity == CampActivity.SLEEP && busy) { continue; }
@@ -741,6 +773,26 @@ final class CampLife {
 		}
 		Errand stroll = errand(ground, body, CampActivity.WANDER);
 		return stroll == null ? null : take(body, stroll);
+	}
+
+	private static final Set<CampActivity> ON_GUARD = java.util.EnumSet.of(CampActivity.WATCH, CampActivity.LOOKOUT, CampActivity.PATROL);
+
+	/**
+	 * In a stronghold somebody mostly keeps an eye open, one of them by day and more by night. Nobody is told to: whoever has
+	 * nothing better to do goes, if they feel like it, so now and then there is nobody at all.
+	 */
+	private Errand post(PopulationGroup group, Ground ground, List<Crossed> company, Crossed body, CampRoutine.Situation now, java.util.SplittableRandom dice) {
+		if (group.settlement() != Settlement.STRONGHOLD || !ground.built() || ground.camp().siege || company.size() < 3 || ON_GUARD.contains(now.last()) || dice.nextInt(4) == 0) { return null; }
+		int wanted = company.size() / 4 + (CampRoutine.night(now.hour()) || now.planning() ? 1 : 0);
+		for (Crossed other : company) {
+			Errand errand = this.errands.get(other.getUuid());
+			if (other != body && errand != null && ON_GUARD.contains(errand.activity)) { wanted--; }
+		}
+		if (wanted <= 0) { return null; }
+		int roll = dice.nextInt(5);
+		CampActivity duty = roll < 2 && !now.brute() ? CampActivity.LOOKOUT : roll < 4 ? CampActivity.WATCH : CampActivity.PATROL;
+		Errand errand = errand(ground, body, duty);
+		return errand == null && duty == CampActivity.LOOKOUT ? errand(ground, body, CampActivity.WATCH) : errand;
 	}
 
 	private static final Set<CampActivity> FIRESIDE = java.util.EnumSet.of(CampActivity.SIT, CampActivity.WARM, CampActivity.EAT);
@@ -879,9 +931,10 @@ final class CampLife {
 			Collections.shuffle(spots, new java.util.Random(this.random().nextLong()));
 			// A log is better than the ground.
 			if (this.random().nextInt(3) > 0) { spots.sort(java.util.Comparator.comparing(spot -> spot.posture() != CampPosture.SEAT)); }
+			if (leads(ground.camp(), body)) { spots.sort(java.util.Comparator.comparing(spot -> spot.part() != CampPlan.Part.HALL)); }
 			int refused = 0;
 			for (ActivitySpot spot : spots) {
-				if (!ready(ground.camp(), spot.part()) || !inPlace(ground.camp(), print, spot, activity)) { continue; }
+				if (theirsAlone(ground.camp(), body, spot) || !ready(ground.camp(), spot.part()) || !inPlace(ground.camp(), print, spot, activity)) { continue; }
 				Vec3d place = CampLayout.turn(spot.x(), spot.y(), spot.z(), ground.facing()).add(ground.middle());
 				if (!print.grounds(spot.x(), spot.z())) {
 					// Outside the ground is as it was.
@@ -925,6 +978,16 @@ final class CampLife {
 		if (errand == null) { return false; }
 		take(body, errand);
 		return true;
+	}
+
+	private boolean leads(PopulationCamp camp, Crossed body) {
+		PopulationGroup owner = this.state.group(camp.owner);
+		return owner != null && body.getUuid().equals(owner.leaderId());
+	}
+
+	/** The bed and the seat in the hall are taken, whether anybody is in them or not. */
+	private boolean theirsAlone(PopulationCamp camp, Crossed body, ActivitySpot spot) {
+		return spot.part() == CampPlan.Part.HALL && (spot.posture() == CampPosture.LIE || spot.posture() == CampPosture.SEAT) && !leads(camp, body);
 	}
 
 	/** Nobody carves a fence that is not there yet. */
@@ -1051,14 +1114,33 @@ final class CampLife {
 		return false;
 	}
 
-	/** There is a fence around a camp and one way through it. In front of the entrance for whoever is inside, otherwise null. */
+	/**
+	 * There is a fence around a camp and one way through it. In front of the entrance for whoever is inside, otherwise null.
+	 * Where there are two walls it is the next stretch of the way out, because nobody finds all of it at once.
+	 */
 	BlockPos gate(Crossed body) {
 		for (PopulationCamp camp : this.state.camps) {
 			if (!camp.grounds(body.getX(), body.getZ()) || Math.abs(body.getY() - camp.y) > 4.0D) { continue; }
+			List<BlockPos> ways = ways(camp);
+			int depth = ways.isEmpty() ? 0 : camp.depth(body.getX(), body.getZ());
+			if (depth == 2) { return ways.get(1); }
+			if (depth == 1 && apart(ways.get(0), body.getPos()) > 6.0D * 6.0D) { return ways.get(0); }
 			BlockPos front = front(camp);
 			if (front != null) { return front; }
 		}
 		return null;
+	}
+
+	/** The way into a camp with more than one wall, from the outside. Empty for any other, and while somebody has put something there. */
+	private List<BlockPos> ways(PopulationCamp camp) {
+		if (!camp.built || camp.blueprint().ways().isEmpty() || !this.world.isChunkLoaded(ChunkPos.toLong(camp.middle()))) { return List.of(); }
+		List<BlockPos> ways = new ArrayList<>();
+		for (Vec3d plan : camp.blueprint().ways()) {
+			BlockPos at = BlockPos.ofFloored(CampLayout.turn(plan.x, 0.0D, plan.z, camp.facing).add(Vec3d.of(camp.middle())));
+			if (!CrossedNavigationHelper.isValidGroundPos(this.world, at)) { return List.of(); }
+			ways.add(at);
+		}
+		return ways;
 	}
 
 	/** Within the fence, not just near the camp. */
@@ -1133,7 +1215,7 @@ final class CampLife {
 		PopulationCamp camp = null;
 		for (PopulationCamp candidate : this.state.camps) {
 			if (candidate.built && candidate.distanceSquared(body.getX(), body.getZ()) < (candidate.reach() + PASSAGE_REACH) * (candidate.reach() + PASSAGE_REACH) && Math.abs(target.getY() - candidate.y) < 9.0D
-					&& Math.abs(body.getY() - candidate.y) < 9.0D && candidate.inside(body.getX(), body.getZ()) != candidate.inside(target.getX(), target.getZ())) { camp = candidate; }
+					&& Math.abs(body.getY() - candidate.y) < 9.0D && candidate.depth(body.getX(), body.getZ()) != candidate.depth(target.getX(), target.getZ())) { camp = candidate; }
 		}
 		if (camp == null) {
 			this.passages.remove(body.getUuid());
@@ -1153,6 +1235,8 @@ final class CampLife {
 		if (reachable(body, target.getBlockPos())) { return null; }
 		BlockPos front = front(camp);
 		if (front == null) { return null; }
+		BlockPos stretch = stretch(camp, front, body, target);
+		if (stretch != null) { return stretch; }
 		if (apart(front, body.getPos()) < 2.5D * 2.5D) {
 			passage.quiet = now + 200L;
 			return null;
@@ -1173,6 +1257,26 @@ final class CampLife {
 			}
 		}
 		passage.quiet = now + 60L;
+		return null;
+	}
+
+	/** Through two walls: as far along the way between them as can be seen from here. Null where there is only one, or nothing nearer. */
+	private BlockPos stretch(PopulationCamp camp, BlockPos front, Crossed body, LivingEntity target) {
+		List<BlockPos> ways = ways(camp);
+		if (ways.isEmpty()) { return null; }
+		List<BlockPos> all = new ArrayList<>(ways);
+		all.add(0, front);
+		int from = camp.depth(body.getX(), body.getZ());
+		int to = camp.depth(target.getX(), target.getZ());
+		// The front is outside, the next two are between the walls and the last one is inside of both.
+		int first = from < to ? to == 2 ? 3 : 2 : to == 0 ? 0 : 2;
+		int step = from < to ? -1 : 1;
+		for (int i = first; i >= 0 && i < all.size(); i += step) {
+			// Not back to where they have come from.
+			if (from < to ? i < from : i > from + 1) { return null; }
+			if (apart(all.get(i), body.getPos()) < 2.0D * 2.0D) { return null; }
+			if (reachable(body, all.get(i))) { return all.get(i); }
+		}
 		return null;
 	}
 
