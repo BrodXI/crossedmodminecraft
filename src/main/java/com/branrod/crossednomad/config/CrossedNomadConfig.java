@@ -328,8 +328,8 @@ public final class CrossedNomadConfig {
 		public int maxGroupSize = 16;
 		/** They put their camps up themselves, bit by bit. Off: a camp stands complete as soon as it stands. */
 		public boolean constructionEnabled = true;
-		/** Days eight people need for a complete camp if they never run short of anything. The main say in how many are unfinished. */
-		public double constructionDays = 2.0D;
+		/** Days eight people need for a complete camp (it was constructionDays before they built in phases) if they never run short of anything. The main say in how many are unfinished. */
+		public double buildingDays = 0.25D;
 		/** Supplies a complete camp takes, out of what is stored there. */
 		public double constructionSupplies = 10.0D;
 		/** Days of upkeep nobody builds with. */
@@ -337,7 +337,7 @@ public final class CrossedNomadConfig {
 		/** Bands in land nobody has seen before have lived there for up to this many days already. */
 		public double settledDays = 12.0D;
 		/** How many work on it at the same time. */
-		public int maxBuilders = 3;
+		public int builders = 5;
 		/** Share of the camps that are cut into a hillside, if there is one. */
 		public double hiddenShare = 0.25D;
 		/** Chance per day that a band with plenty adds something to a camp that was finished. */
@@ -346,11 +346,11 @@ public final class CrossedNomadConfig {
 		private void validate() {
 			this.minGroupSize = clampInt(this.minGroupSize, 5, 2, 30);
 			this.maxGroupSize = Math.max(this.minGroupSize, clampInt(this.maxGroupSize, 16, 2, 50));
-			this.constructionDays = clampDouble(this.constructionDays, 2.0D, 0.05D, 365.0D);
+			this.buildingDays = clampDouble(this.buildingDays, 0.25D, 0.05D, 365.0D);
 			this.constructionSupplies = clampDouble(this.constructionSupplies, 10.0D, 0.0D, 1000.0D);
 			this.constructionReserveDays = clampDouble(this.constructionReserveDays, 1.0D, 0.0D, 100.0D);
 			this.settledDays = clampDouble(this.settledDays, 12.0D, 0.0D, 365.0D);
-			this.maxBuilders = clampInt(this.maxBuilders, 3, 1, 8);
+			this.builders = clampInt(this.builders, 5, 1, 8);
 			this.hiddenShare = clampDouble(this.hiddenShare, 0.25D, 0.0D, 1.0D);
 			this.expansionChancePerDay = clampDouble(this.expansionChancePerDay, 0.15D, 0.0D, 1.0D);
 		}

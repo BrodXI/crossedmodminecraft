@@ -282,6 +282,7 @@ public final class PopulationDirector {
 		this.ticks++;
 		lookForWays();
 		if (this.ticks % PULSE_TICKS == 0L) { pulse(); }
+		if (this.ticks % PULSE_TICKS == PULSE_TICKS / 2) { this.camps.hands(); }
 		if (this.ticks % STEP_TICKS == STEP_TICKS / 2) { this.engine.step(STEP_TICKS); }
 		if (this.ticks % 10L == 3L) {
 			this.villages.registerFound();
@@ -1500,6 +1501,33 @@ public final class PopulationDirector {
 		return List.of();
 	}
 
+	/** The same for a board that is a block of its own and has to be found on the plan of its camp first. */
+	public List<Text> readBoardAt(BlockPos pos, PlayerEntity reader) {
+		PopulationCamp camp = reader.getWorld() == this.world ? owner(pos, this.world.getBlockState(pos)) : null;
+		return camp == null ? List.of() : readBoard(camp.middle(), reader);
+	}
+
+	/** The inhabited camp this block is a part of, or null. */
+	private PopulationCamp owner(BlockPos pos, net.minecraft.block.BlockState state) {
+		for (PopulationCamp camp : this.state.camps()) { if (camp.built() && !camp.abandoned() && camp.owns(pos, state)) { return camp; } }
+		return null;
+	}
+
+	/** Nobody takes their own home apart to get somewhere faster. Once they have left it, it is only wood. */
+	public static boolean protectsFromCrossed(net.minecraft.world.World world, BlockPos pos, net.minecraft.block.BlockState state) {
+		for (PopulationDirector director : DIRECTORS) { if (director.world == world && director.owner(pos, state) != null) { return true; } }
+		return false;
+	}
+
+	/** Where to go first on the way to somebody on the other side of a camp's wall, or null if there is nothing to go around. */
+	public static BlockPos passage(Crossed body, net.minecraft.entity.LivingEntity target) {
+		for (PopulationDirector director : DIRECTORS) {
+			BlockPos way = director.world == body.getWorld() ? director.camps.passage(body, target) : null;
+			if (way != null) { return way; }
+		}
+		return null;
+	}
+
 	/** Null while records and bodies agree; otherwise the first disagreement. */
 	public String checkConsistency() {
 		String records = this.engine.checkConsistency();
@@ -1556,7 +1584,7 @@ public final class PopulationDirector {
 		if (building) {
 			camp.plan = com.branrod.crossednomad.camp.CampPlan.home(random.nextInt(), size);
 			this.engine.economy().receive(crew, 0.0D, camp.plan.total() * this.config.get().camps.constructionSupplies + 4.0D, PopulationState.Flow.BROUGHT);
-			this.camps.found(camp, crew, new com.branrod.crossednomad.camp.CampSite.Place(middle, net.minecraft.util.math.Direction.fromHorizontal(random.nextInt(4))), com.branrod.crossednomad.camp.CampPlan.Shape.OPEN);
+			this.camps.found(camp, crew, new com.branrod.crossednomad.camp.CampSite.Place(middle, com.branrod.crossednomad.camp.CampSite.facing(this.world, middle, camp.plan.blueprint(), random.nextInt(4))), com.branrod.crossednomad.camp.CampPlan.Shape.OPEN);
 		} else {
 			this.camps.build(camp, crew, middle);
 		}
@@ -1600,8 +1628,9 @@ public final class PopulationDirector {
 	private String construction(PopulationCamp camp) {
 		if (camp.plan == null) { return ""; }
 		var stage = camp.stage();
+		int[] phase = camp.phase();
 		return String.format(java.util.Locale.ROOT, " | %s%s, %d of %d steps stand", camp.finished() ? "finished" : String.format(java.util.Locale.ROOT, "%.0f%% built", 100.0D * camp.progress()),
-				stage == null ? "" : ", at the " + stage.name().toLowerCase(java.util.Locale.ROOT), camp.placed.cardinality(), camp.plan.steps().size())
+				stage == null ? "" : ", phase " + phase[0] + " of " + phase[1] + " (" + stage.name().toLowerCase(java.util.Locale.ROOT) + (camp.started(stage) ? "" : ", not begun") + ")", camp.placed.cardinality(), camp.plan.steps().size())
 				+ (camp.plan.shape() == com.branrod.crossednomad.camp.CampPlan.Shape.HILLSIDE ? ", in a hillside" : "");
 	}
 

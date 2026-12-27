@@ -1,0 +1,15 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "crossed_nomad:block/weathered_boards_0"
+      },
+      {
+        "model": "crossed_nomad:block/weathered_boards_1"
+      },
+      {
+        "model": "crossed_nomad:block/weathered_boards_2"
+      }
+    ]
+  }
+}

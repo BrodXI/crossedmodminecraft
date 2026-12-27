@@ -1,0 +1,184 @@
+{
+  "variants": {
+    "design=0,facing=south,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_0_0"
+    },
+    "design=0,facing=west,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_0_0",
+      "y": 90
+    },
+    "design=0,facing=north,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_0_0",
+      "y": 180
+    },
+    "design=0,facing=east,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_0_0",
+      "y": 270
+    },
+    "design=0,facing=south,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_0_1"
+    },
+    "design=0,facing=west,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_0_1",
+      "y": 90
+    },
+    "design=0,facing=north,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_0_1",
+      "y": 180
+    },
+    "design=0,facing=east,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_0_1",
+      "y": 270
+    },
+    "design=0,facing=south,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_0_2"
+    },
+    "design=0,facing=west,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_0_2",
+      "y": 90
+    },
+    "design=0,facing=north,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_0_2",
+      "y": 180
+    },
+    "design=0,facing=east,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_0_2",
+      "y": 270
+    },
+    "design=0,facing=south,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_0_3"
+    },
+    "design=0,facing=west,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_0_3",
+      "y": 90
+    },
+    "design=0,facing=north,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_0_3",
+      "y": 180
+    },
+    "design=0,facing=east,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_0_3",
+      "y": 270
+    },
+    "design=1,facing=south,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_1_0"
+    },
+    "design=1,facing=west,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_1_0",
+      "y": 90
+    },
+    "design=1,facing=north,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_1_0",
+      "y": 180
+    },
+    "design=1,facing=east,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_1_0",
+      "y": 270
+    },
+    "design=1,facing=south,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_1_1"
+    },
+    "design=1,facing=west,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_1_1",
+      "y": 90
+    },
+    "design=1,facing=north,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_1_1",
+      "y": 180
+    },
+    "design=1,facing=east,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_1_1",
+      "y": 270
+    },
+    "design=1,facing=south,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_1_2"
+    },
+    "design=1,facing=west,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_1_2",
+      "y": 90
+    },
+    "design=1,facing=north,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_1_2",
+      "y": 180
+    },
+    "design=1,facing=east,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_1_2",
+      "y": 270
+    },
+    "design=1,facing=south,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_1_3"
+    },
+    "design=1,facing=west,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_1_3",
+      "y": 90
+    },
+    "design=1,facing=north,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_1_3",
+      "y": 180
+    },
+    "design=1,facing=east,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_1_3",
+      "y": 270
+    },
+    "design=2,facing=south,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_2_0"
+    },
+    "design=2,facing=west,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_2_0",
+      "y": 90
+    },
+    "design=2,facing=north,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_2_0",
+      "y": 180
+    },
+    "design=2,facing=east,quarter=0": {
+      "model": "crossed_nomad:block/raider_banner_2_0",
+      "y": 270
+    },
+    "design=2,facing=south,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_2_1"
+    },
+    "design=2,facing=west,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_2_1",
+      "y": 90
+    },
+    "design=2,facing=north,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_2_1",
+      "y": 180
+    },
+    "design=2,facing=east,quarter=1": {
+      "model": "crossed_nomad:block/raider_banner_2_1",
+      "y": 270
+    },
+    "design=2,facing=south,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_2_2"
+    },
+    "design=2,facing=west,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_2_2",
+      "y": 90
+    },
+    "design=2,facing=north,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_2_2",
+      "y": 180
+    },
+    "design=2,facing=east,quarter=2": {
+      "model": "crossed_nomad:block/raider_banner_2_2",
+      "y": 270
+    },
+    "design=2,facing=south,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_2_3"
+    },
+    "design=2,facing=west,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_2_3",
+      "y": 90
+    },
+    "design=2,facing=north,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_2_3",
+      "y": 180
+    },
+    "design=2,facing=east,quarter=3": {
+      "model": "crossed_nomad:block/raider_banner_2_3",
+      "y": 270
+    }
+  }
+}

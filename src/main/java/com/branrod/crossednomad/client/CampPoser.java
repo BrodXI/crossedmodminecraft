@@ -61,7 +61,8 @@ final class CampPoser {
 
 	/** The pose for this moment, or null when there is nothing to add. Asked before the body is placed and before it is bent. */
 	private static Shown show(Crossed body, float age) {
-		CampActivity activity = body.getCampActivity();
+		// Hands and feet on a ladder are the ordinary climbing, see CrossedMotion.
+		CampActivity activity = body.getCampActivity() == CampActivity.CLIMB ? CampActivity.NONE : body.getCampActivity();
 		CampPosture posture = body.getCampPosture();
 		Shown shown = SHOWN.get(body);
 		if (shown == null) {
@@ -299,7 +300,7 @@ final class CampPoser {
 	private static void act(float[] v, CampActivity activity, CampPosture posture, float t, float breath, float a, float b, float c) {
 		boolean low = posture != CampPosture.STAND;
 		switch (activity) {
-			case NONE -> { }
+			case NONE, CLIMB -> { }
 			case SIT, TEND_FIRE -> {
 				float warm = activity == CampActivity.SIT ? now(t, 310.0F, a, 0.4F) : 0.0F;
 				float rub = 0.14F * wave(t, 9.0F, b);
@@ -529,6 +530,46 @@ final class CampPoser {
 				add(v, Value.LEAN, 0.1F * point);
 				set(v, Value.NOD, 0.08F + 0.08F * (1.0F - point));
 				set(v, Value.SHAKE, 0.55F * now(t, 130.0F, a + 0.3F, 0.2F));
+			}
+			case WARM -> {
+				// Hands out over it, rubbed together now and then, and from one foot to the other.
+				float rub = now(t, 210.0F, a, 0.3F) * wave(t, 8.0F, 0.0F);
+				float shift = wave(t, 150.0F, b);
+				main(v, -1.18F + 0.14F * rub, 0.3F + 0.2F * now(t, 210.0F, a, 0.3F), 0.0F, -0.4F, 1.0F);
+				off(v, -1.12F - 0.14F * rub, 0.3F + 0.2F * now(t, 210.0F, a, 0.3F), 0.0F, -0.4F, 1.0F);
+				add(v, Value.LEAN, 0.1F);
+				add(v, Value.SWAY, 0.05F * shift);
+				set(v, Value.NOD, 0.22F);
+				float turned = now(t, 520.0F, c, 0.14F);
+				mix(v, Value.NOD, -0.05F, turned);
+				add(v, Value.SHAKE, 0.5F * turned * (c > 0.5F ? 1.0F : -1.0F));
+			}
+			case MARK -> {
+				// One finger, drawn down the board; then a step back with the head to one side.
+				float stroke = MathHelper.fractionalPart(t / 46.0F + a);
+				float down = smooth(MathHelper.clamp(stroke / 0.55F, 0.0F, 1.0F));
+				float back = now(t, 138.0F, a + 0.3F, 0.22F);
+				off(v, MathHelper.lerp(down, -1.95F, -1.15F), 0.12F + 0.05F * wave(t, 9.0F, 0.0F), 0.0F, -0.25F, 1.0F);
+				off(v, -0.4F, 0.1F, 0.1F, -0.7F, back);
+				main(v, -0.5F, 0.3F, 0.05F, -0.6F, 1.0F);
+				add(v, Value.LEAN, 0.14F * (1.0F - back) - 0.05F * back);
+				set(v, Value.NOD, MathHelper.lerp(back, MathHelper.lerp(down, -0.12F, 0.18F), 0.0F));
+				set(v, Value.TILT, 0.24F * back);
+			}
+			case WATCH, LOOKOUT -> {
+				// A hand over the eyes, and the other one on whatever is there to lean on.
+				float shade = now(t, 340.0F, a, 0.34F);
+				if (activity == CampActivity.LOOKOUT) {
+					main(v, -0.95F, 0.1F, 0.12F, -0.35F, 1.0F);
+					add(v, Value.LEAN, 0.16F);
+				}
+				off(v, -2.25F, 0.55F, 0.05F, -1.25F, shade);
+				add(v, Value.SWAY, 0.03F * wave(t, 210.0F, b));
+				set(v, Value.NOD, 0.02F);
+			}
+			case PATROL -> {
+				set(v, Value.ARMS, 0.1F);
+				add(v, Value.SHAKE, 0.55F * wave(t, 120.0F, a));
 			}
 			case LISTEN -> {
 				if (!low) {

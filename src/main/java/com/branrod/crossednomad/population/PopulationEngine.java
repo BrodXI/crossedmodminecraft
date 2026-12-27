@@ -1588,7 +1588,9 @@ public final class PopulationEngine {
 		camp.plan = camp.siege ? CampPlan.bivouac(dice.nextInt()) : CampPlan.home(dice.nextInt(), group.size());
 		if (camp.siege) { return; }
 		// Nobody works all day every day.
-		camp.work = Math.min(camp.plan.total(), group.settled / settings.constructionDays * pace(group) * (0.35D + 0.45D * dice.nextDouble()));
+		camp.work = Math.min(camp.plan.total(), group.settled / settings.buildingDays * pace(group) * (0.35D + 0.45D * dice.nextDouble()));
+		// Whoever comes across it finds something that is done, however much more there is to come.
+		camp.roundToPhase();
 		group.settled = 0.0D;
 	}
 
@@ -1608,14 +1610,16 @@ public final class PopulationEngine {
 		if (camp.plan == null || group.foraging) { return; }
 		CrossedNomadConfig.Camps settings = this.config.get().camps;
 		if (!camp.finished()) {
-			double done = elapsed / (double) DAY / settings.constructionDays * pace(group);
-			camp.labour = Math.min(MOST_LABOUR + done, camp.labour + done);
+			double done = elapsed / (double) DAY / settings.buildingDays * pace(group);
+			// Never less than the next thing takes, or it could never be begun.
+			double most = Math.max(MOST_LABOUR, camp.nextShare());
+			camp.labour = Math.min(most + done, camp.labour + done);
 			if (!this.byHand.test(group, camp)) {
 				boolean before = camp.finished();
 				camp.labour -= this.economy.build(group, camp, Math.min(camp.labour, camp.plan.total() - camp.work));
 				finishedNow(camp, before);
 			}
-			camp.labour = Math.min(MOST_LABOUR, camp.labour);
+			camp.labour = Math.min(most, camp.labour);
 			return;
 		}
 		if (camp.siege || !settings.constructionEnabled || group.size() < 7 || !this.economy.prosperous(group, camp) || this.economy.spare(group, camp) < 1.0D
@@ -1650,7 +1654,7 @@ public final class PopulationEngine {
 	}
 
 	private boolean affordable(PopulationGroup group, PopulationCamp camp, double work) {
-		return !this.economy.enabled() || this.economy.spare(group, camp) >= work * this.config.get().camps.constructionSupplies;
+		return this.economy.affords(group, camp, work);
 	}
 
 	private void finishedNow(PopulationCamp camp, boolean before) {

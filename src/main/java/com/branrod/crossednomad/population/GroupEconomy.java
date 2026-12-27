@@ -227,17 +227,38 @@ final class GroupEconomy {
 		return Math.max(0.0D, camp.supplies - (camp.siege ? 0.0D : upkeepPerDay(group, camp) * camps().constructionReserveDays));
 	}
 
-	/** Turns supplies into up to {@code work} worth of camp. Returns how much of it there was enough for. */
+	/** Sees to it that there is material for the phase that so much work leads into, all of it or none. */
+	private boolean stock(PopulationGroup group, PopulationCamp camp, double work) {
+		// Whatever has been worked for was there.
+		camp.stocked = Math.max(camp.stocked, camp.work);
+		if (camp.stocked > work + 1.0E-9D) { return true; }
+		double cost = price(camp, work);
+		if (cost > spare(group, camp)) { return false; }
+		camp.supplies = Math.max(0.0D, camp.supplies - cost);
+		this.state.book(Flow.BUILT, 0.0D, cost);
+		camp.stocked = camp.phaseEnd(work);
+		return true;
+	}
+
+	/** Supplies still to be found before the phase after that much work can be begun. */
+	private double price(PopulationCamp camp, double work) {
+		return enabled() ? Math.max(0.0D, camp.phaseEnd(work) - Math.max(camp.stocked, camp.work)) * camps().constructionSupplies : 0.0D;
+	}
+
+	/** Whether that much more could be put up with what lies here. */
+	boolean affords(PopulationGroup group, PopulationCamp camp, double work) {
+		double stocked = Math.max(camp.stocked, camp.work);
+		double wanted = camp.work + work;
+		// To the end of a phase and not a splinter further.
+		return stocked >= wanted - 1.0E-9D || price(camp, wanted - 1.0E-6D) <= spare(group, camp);
+	}
+
+	/** Puts up to {@code work} worth of labour into the camp. Returns how much of it there was material for. */
 	double build(PopulationGroup group, PopulationCamp camp, double work) {
-		double price = enabled() ? camps().constructionSupplies : 0.0D;
-		if (price > 0.0D) {
-			work = Math.min(work, spare(group, camp) / price);
-			if (work <= 0.0D) { return 0.0D; }
-			camp.supplies -= work * price;
-			this.state.book(Flow.BUILT, 0.0D, work * price);
-		}
-		camp.work += work;
-		return work;
+		double before = camp.work;
+		double goal = before + work;
+		while (camp.work < goal - 1.0E-9D && stock(group, camp, camp.work)) { camp.work = Math.min(goal, camp.stocked); }
+		return camp.work - before;
 	}
 
 	/** What a band takes along from home to put up a camp for a few nights, as far as they can carry it. */

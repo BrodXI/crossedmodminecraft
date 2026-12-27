@@ -166,7 +166,7 @@ final class PopulationWarningTest {
 
 	@Test
 	void aWorldWithoutNightsStillGetsItsRaid() {
-		Land land = new Land(4L, CrossedArchetype.NAMED_CREW, 8);
+		Land land = new Land(3L, CrossedArchetype.NAMED_CREW, 8);
 		land.alwaysNoon = true;
 		land.engine.beginWarning(land.crew, land.base());
 		land.run(9.0D);

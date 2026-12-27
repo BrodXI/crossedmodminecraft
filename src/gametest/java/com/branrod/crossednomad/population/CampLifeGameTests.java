@@ -584,7 +584,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 		context.runAtEveryTick(() -> {
 			if (context.getTick() <= 121 || !site.camp.built) { return; }
 			BlockPos middle = site.camp.middle();
-			boolean stands = CampSite.burning(site.world, middle, site.camp.facing);
+			boolean stands = CampSite.burning(site.world, site.camp.place(), site.camp.blueprint());
 			int people = site.crew.size();
 			String fault = site.director.checkConsistency();
 			CrossedNomad.LOGGER.info("[Camp] put up at {} facing {}, {} people", middle.subtract(site.middle).toShortString(), site.camp.facing, people);

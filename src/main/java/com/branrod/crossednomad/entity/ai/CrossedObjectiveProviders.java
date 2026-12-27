@@ -47,6 +47,21 @@ public final class CrossedObjectiveProviders {
 				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
 	}
 
+	/** Whoever hangs on a ladder of their camp has to get off it first. Their {@code CampRole} moves them; everybody else keeps still. */
+	private static TraversalObjective ladder(Crossed mob) {
+		return !mob.getCampRole().climbing() ? null : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, mob.getBlockPos(), 4.0D, false, 1.0D);
+	}
+
+	/**
+	 * There is a camp's wall between them and whoever they are after, and no walk around it has been found. They know where
+	 * the gate is, so that is where they go first. With any complete way there this stays out of it.
+	 */
+	private static TraversalObjective passage(Crossed mob, LivingEntity target) {
+		if (mob.isWithdrawing()) { return null; }
+		BlockPos way = com.branrod.crossednomad.population.PopulationDirector.passage(mob, target);
+		return way == null ? null : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, way, 1.0D, false, mob.getTraversalPursuitSpeed(target));
+	}
+
 	/** Whoever has been given something to wreck is excused from keeping formation. */
 	private static CrossedObjectiveProvider unlessWrecking(CrossedObjectiveProvider formation) {
 		return new CrossedObjectiveProvider() {
@@ -154,12 +169,12 @@ public final class CrossedObjectiveProviders {
 		return new CrossedObjectiveProvider() {
 			@Override
 			public TraversalObjective currentObjective(Crossed mob) {
-				return pursuit(mob, TargetSnapshot.capture(mob, false));
+				return aroundOrStraight(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
 			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
-				return pursuit(mob, targetSnapshot);
+				return aroundOrStraight(mob, targetSnapshot);
 			}
 		};
 	}
@@ -176,6 +191,13 @@ public final class CrossedObjectiveProviders {
 				return mob.isWithdrawing() ? null : formation(mob, targetSnapshot);
 			}
 		};
+	}
+
+	/** Down from the ladder first, then through the gate if there is no other way, and otherwise straight after them. */
+	private static TraversalObjective aroundOrStraight(Crossed mob, TargetSnapshot targetSnapshot) {
+		TraversalObjective first = ladder(mob);
+		if (first == null && targetSnapshot.target() != null) { first = passage(mob, targetSnapshot.target()); }
+		return first != null ? first : pursuit(mob, targetSnapshot);
 	}
 
 	private static TraversalObjective pursuit(Crossed mob, TargetSnapshot targetSnapshot) {

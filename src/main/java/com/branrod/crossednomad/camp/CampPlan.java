@@ -10,6 +10,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.branrod.crossednomad.structure.Blueprint;
+import com.branrod.crossednomad.structure.BuildPiece;
+import com.branrod.crossednomad.structure.LegacyCamp;
+import com.branrod.crossednomad.structure.Structures;
+
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 
@@ -19,6 +24,9 @@ import net.minecraft.util.math.BlockPos;
  * saved, so a camp goes on tomorrow with the very step it stopped at today.
  *
  * <p>Work is counted in shares of the complete camp on open ground, which is 1.</p>
+ *
+ * <p>What the parts look like comes from the {@link Blueprint} of its design. The steps that are cut here, from the one
+ * model there was at first, are what a plan without a design means.</p>
  */
 public final class CampPlan {
 	/** Ordinals are saved: add new ones at the end. */
@@ -54,7 +62,7 @@ public final class CampPlan {
 	}
 
 	/** A few blocks somebody can put up in one go. Either pieces or columns, never both. */
-	public record Step(int id, Part part, List<CampLayout.Piece> pieces, List<Column> columns, double share) {
+	public record Step(int id, Part part, List<BuildPiece> pieces, List<Column> columns, double share) {
 		public int cells() { return this.pieces.size() + this.columns.size(); }
 
 		/** The middle of it on the plan, in blocks. */
@@ -71,6 +79,9 @@ public final class CampPlan {
 		}
 	}
 
+	/** What a band builds now. */
+	private static final String OPEN_DESIGN = "raider_camp";
+	private static final String HILLSIDE_DESIGN = "hillside_hideout";
 	private static final int TILE = 4;
 	private static final int MOST_PIECES = 6;
 	private static final Set<Part> SITE_ONLY = EnumSet.of(Part.GROUND, Part.HEARTH);
@@ -84,10 +95,16 @@ public final class CampPlan {
 	private final int seed;
 	private final Shape shape;
 	private final EnumSet<Part> parts;
+	/** Which kind of structure, or empty for the first camp there was. */
+	private final String design;
 	private List<Step> order;
 	private double total;
 
-	public CampPlan(int seed, Shape shape, Set<Part> parts) {
+	/** A camp of the first kind. */
+	public CampPlan(int seed, Shape shape, Set<Part> parts) { this("", seed, shape, parts); }
+
+	public CampPlan(String design, int seed, Shape shape, Set<Part> parts) {
+		this.design = design;
 		this.seed = seed;
 		this.shape = shape;
 		this.parts = EnumSet.copyOf(parts);
@@ -98,6 +115,8 @@ public final class CampPlan {
 		} else {
 			this.parts.remove(Part.SCREEN);
 		}
+		// What a design does not have, nobody can want.
+		if (!design.isEmpty()) { this.parts.removeIf(part -> blueprint().steps(part).isEmpty()); }
 	}
 
 	/** What a band of this size sets out to build to live in. */
@@ -109,29 +128,40 @@ public final class CampPlan {
 			parts.add((seed & 4) == 0 ? Part.TOWER : Part.CROSS);
 			if ((seed & 8) == 0) { parts.addAll(EnumSet.of(Part.BOARD, Part.TOWER, Part.CROSS)); }
 		}
-		return new CampPlan(seed, Shape.OPEN, parts);
+		return new CampPlan(OPEN_DESIGN, seed, Shape.OPEN, parts);
 	}
 
+	/** Everything a structure of this kind can have, as if it had stood for a while. */
+	public static CampPlan whole(String design, int seed) { return new CampPlan(design, seed, Structures.get(design).shape(), EnumSet.allOf(Part.class)); }
+
 	/** Somewhere to sleep and to plan for the few nights before an attack. */
-	public static CampPlan bivouac(int seed) { return new CampPlan(seed, Shape.OPEN, EnumSet.of(Part.BOARD, Part.SHELTER)); }
+	public static CampPlan bivouac(int seed) { return new CampPlan(OPEN_DESIGN, seed, Shape.OPEN, EnumSet.of(Part.BOARD, Part.SHELTER)); }
 
 	public int seed() { return this.seed; }
 	public Shape shape() { return this.shape; }
 	public Set<Part> parts() { return Collections.unmodifiableSet(this.parts); }
 
-	public CampPlan in(Shape shape) { return shape == this.shape ? this : new CampPlan(this.seed, shape, this.parts); }
+	public String design() { return this.design; }
+
+	/** What it looks like. */
+	public Blueprint blueprint() { return this.design.isEmpty() ? LegacyCamp.of(this.shape) : Structures.draw(this.design, this.seed); }
+
+	/** The same people's camp on other ground. */
+	public CampPlan in(Shape shape) {
+		return shape == this.shape ? this : new CampPlan(this.design.isEmpty() ? "" : shape == Shape.HILLSIDE ? HILLSIDE_DESIGN : OPEN_DESIGN, this.seed, shape, this.parts);
+	}
 
 	/** The same camp with more to it. */
 	public CampPlan with(Set<Part> more) {
 		EnumSet<Part> all = EnumSet.copyOf(this.parts);
 		all.addAll(more);
-		return new CampPlan(this.seed, this.shape, all);
+		return new CampPlan(this.design, this.seed, this.shape, all);
 	}
 
 	/** Something they could still add, or null when there is nothing left to want. */
 	public Part next() {
 		for (Part part : sequence()) {
-			if (part != Part.SCREEN && !this.parts.contains(part) && !(this.shape == Shape.HILLSIDE && CONSPICUOUS.contains(part))) { return part; }
+			if (part != Part.SCREEN && !this.parts.contains(part) && !blueprint().steps(part).isEmpty() && !(this.shape == Shape.HILLSIDE && CONSPICUOUS.contains(part))) { return part; }
 		}
 		return null;
 	}
@@ -153,13 +183,17 @@ public final class CampPlan {
 			List<Step> all = new ArrayList<>();
 			for (Part part : sequence()) {
 				if (!this.parts.contains(part)) { continue; }
-				List<Step> steps = new ArrayList<>(BY_PART.get(part));
+				List<Step> steps = new ArrayList<>(blueprint().steps(part));
 				if (part == Part.GROUND && this.shape == Shape.HILLSIDE) {
-					steps.removeIf(step -> step.columns().stream().noneMatch(CampPlan::inTerrace));
+					if (this.design.isEmpty()) { steps.removeIf(step -> step.columns().stream().noneMatch(CampPlan::inTerrace)); }
 					// Into the hill from the front, so that nobody ever stands in a hole.
 					steps.sort(Comparator.comparingDouble((Step step) -> -step.middleZ()).thenComparingInt(Step::id));
 				}
-				if (part == Part.FENCE && (this.seed & 32) != 0) { Collections.reverse(steps); }
+				if (part == Part.FENCE && (this.seed & 32) != 0) {
+					Collections.reverse(steps);
+					// Either way round, what hangs on the fence comes after what it hangs on.
+					steps.sort(Comparator.comparing(step -> step.pieces().get(0).attached()));
+				}
 				all.addAll(steps);
 			}
 			this.order = List.copyOf(all);
@@ -262,8 +296,8 @@ public final class CampPlan {
 		}
 	}
 
-	private static void add(Part part, List<CampLayout.Piece> pieces, List<Column> columns, double share) {
-		Step step = new Step(STEPS.size(), part, pieces, columns, share);
+	private static void add(Part part, List<? extends BuildPiece> pieces, List<Column> columns, double share) {
+		Step step = new Step(STEPS.size(), part, List.copyOf(pieces), columns, share);
 		STEPS.add(step);
 		BY_PART.get(part).add(step);
 	}
@@ -275,12 +309,16 @@ public final class CampPlan {
 		int mask = 0;
 		for (Part part : this.parts) { mask |= 1 << part.ordinal(); }
 		nbt.putInt("Parts", mask);
+		if (!this.design.isEmpty()) { nbt.putString("Design", this.design); }
 		return nbt;
 	}
+
+	/** Whether this is something that can still be drawn. Another mod's design is gone when that mod is. */
+	public static boolean known(NbtCompound nbt) { return nbt.getString("Design").isEmpty() || Structures.get(nbt.getString("Design")) != null; }
 
 	public static CampPlan fromNbt(NbtCompound nbt) {
 		EnumSet<Part> parts = EnumSet.noneOf(Part.class);
 		for (Part part : Part.values()) { if ((nbt.getInt("Parts") >> part.ordinal() & 1) != 0) { parts.add(part); } }
-		return new CampPlan(nbt.getInt("Seed"), nbt.getByte("Shape") == 1 ? Shape.HILLSIDE : Shape.OPEN, parts.isEmpty() ? SITE_ONLY : parts);
+		return new CampPlan(nbt.getString("Design"), nbt.getInt("Seed"), nbt.getByte("Shape") == 1 ? Shape.HILLSIDE : Shape.OPEN, parts.isEmpty() ? SITE_ONLY : parts);
 	}
 }

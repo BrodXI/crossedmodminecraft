@@ -820,7 +820,8 @@ import net.minecraft.util.math.MathHelper;
 	 * climb or exact terrain edit remains owned by its normal executor. */
 	@Override
 	public void move(MovementType movementType, Vec3d movement) {
-		if (movementType == MovementType.SELF
+		// Somebody on their way onto or off a ladder has looked at every rung of it.
+		if (movementType == MovementType.SELF && !this.campRole.climbing()
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
 				&& control.mustBrakeUncertifiedPhysicalStep(movement)) {
 			Vec3d velocity = this.getVelocity();
@@ -1355,6 +1356,12 @@ import net.minecraft.util.math.MathHelper;
 	@Override
 	public void playAmbientSound() {
 		if (getCampActivity() != CampActivity.SLEEP) { super.playAmbientSound(); }
+	}
+
+	@Override
+	public void remove(RemovalReason reason) {
+		if (!this.getWorld().isClient && reason.shouldDestroy()) { this.campRole.vacate(); }
+		super.remove(reason);
 	}
 
 	/** Only for {@link CampRole}. */

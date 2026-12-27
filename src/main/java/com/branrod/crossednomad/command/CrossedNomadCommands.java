@@ -15,9 +15,14 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import com.branrod.crossednomad.camp.CampSite;
+import com.branrod.crossednomad.structure.Structures;
+import net.minecraft.command.CommandSource;
+import net.minecraft.util.math.Direction;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -86,6 +91,14 @@ public final class CrossedNomadCommands {
 										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), true))))
 						.then(CommandManager.literal("info")
 								.executes(context -> executeCampInfo(context.getSource()))))
+				.then(CommandManager.literal("structure")
+						.requires(source -> source.hasPermissionLevel(2))
+						.then(CommandManager.literal("place")
+								.then(CommandManager.argument("design", StringArgumentType.word())
+										.suggests((context, builder) -> CommandSource.suggestMatching(Structures.all().keySet(), builder))
+										.executes(context -> executeStructurePlace(context.getSource(), StringArgumentType.getString(context, "design"), context.getSource().getWorld().getRandom().nextInt(1 << 20)))
+										.then(CommandManager.argument("seed", IntegerArgumentType.integer(0))
+												.executes(context -> executeStructurePlace(context.getSource(), StringArgumentType.getString(context, "design"), IntegerArgumentType.getInteger(context, "seed")))))))
 				.then(CommandManager.literal("raid")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("start")
@@ -165,6 +178,19 @@ public final class CrossedNomadCommands {
 		source.sendFeedback(() -> Text.literal(at == null ? "No level natural ground for a camp ahead of you. Turn around or go on a little."
 				: "A crew of " + size + " camps at " + at.toShortString() + "."), at != null);
 		return at == null ? 0 : size;
+	}
+
+	/** Empty, around where one stands, with the entrance on the side one is looking from. */
+	private static int executeStructurePlace(ServerCommandSource source, String design, int seed) {
+		if (!PressureSettings.areDebugHuntCommandsEnabled()) { return commandDisabled(source, "Hunt debug commands"); }
+		if (Structures.get(design) == null) {
+			source.sendError(Text.literal("There is no structure called " + design + "."));
+			return 0;
+		}
+		CampSite.Place place = new CampSite.Place(BlockPos.ofFloored(source.getPosition()), Direction.fromRotation(source.getRotation().y).getOpposite());
+		int missing = CampSite.raise(source.getWorld(), place, Structures.draw(design, seed));
+		source.sendFeedback(() -> Text.literal("Put up " + design + " " + seed + " at " + place.middle().toShortString() + (missing == 0 ? "." : ", without " + missing + " parts something is in the way of.")), true);
+		return 1;
 	}
 
 	private static int executeCampInfo(ServerCommandSource source) throws CommandSyntaxException {

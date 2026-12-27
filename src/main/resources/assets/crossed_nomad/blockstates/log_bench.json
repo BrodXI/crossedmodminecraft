@@ -1,0 +1,11 @@
+{
+  "variants": {
+    "axis=x": {
+      "model": "crossed_nomad:block/log_bench"
+    },
+    "axis=z": {
+      "model": "crossed_nomad:block/log_bench",
+      "y": 90
+    }
+  }
+}

@@ -71,13 +71,13 @@ final class CampConstructionTest {
 
 	@Test
 	void everyPieceOfTheCampBelongsToExactlyOneStep() {
-		Set<CampLayout.Piece> pieces = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+		Set<Object> pieces = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 		double shares = 0.0D;
 		for (int id = 0; id < CampPlan.count(); id++) {
 			CampPlan.Step step = CampPlan.step(id);
 			assertEquals(id, step.id());
 			assertTrue(step.cells() > 0 && step.cells() <= 16, step.part() + " in bounded portions, not " + step.cells());
-			for (CampLayout.Piece piece : step.pieces()) { assertTrue(pieces.add(piece), "twice: " + piece.at()); }
+			for (var piece : step.pieces()) { assertTrue(pieces.add(piece), "twice: " + piece.at()); }
 			if (step.part() != Part.SCREEN) { shares += step.share(); }
 		}
 		assertEquals(CampLayout.pieces().size(), pieces.size());
@@ -119,7 +119,7 @@ final class CampConstructionTest {
 		land.pass(days);
 		double gained = camp.work - poor;
 		assertTrue(gained > 0.05D, "it goes on once there is wood again, not " + gained);
-		assertTrue(gained <= days / land.config.camps.constructionDays + 0.05D, "but time does not pile up while they wait: " + gained);
+		assertTrue(gained <= days / land.config.camps.buildingDays + 0.05D, "but time does not pile up while they wait: " + gained);
 
 		land.deliver(40.0D);
 		land.pass(4.0D);
@@ -136,7 +136,7 @@ final class CampConstructionTest {
 		for (int seed = 0; seed < 40; seed++) {
 			Land land = new Land(100L + seed, 8);
 			land.config.camps.scavengingEnabled = true;
-			land.config.camps.constructionDays = 6.0D;
+			land.config.camps.buildingDays = 6.0D;
 			land.pass(0.1D);
 			land.deliver(60.0D);
 			PopulationCamp camp = land.camp();
@@ -165,12 +165,13 @@ final class CampConstructionTest {
 		land.pass(1.0D);
 		assertEquals(before, camp.work, 1.0E-9D, "with bodies there nothing builds itself");
 		CampPlan.Step first = camp.plan.steps().stream().filter(step -> !camp.placed.get(step.id())).findFirst().orElseThrow();
-		double supplies = camp.supplies;
-		// What was paid for before anybody was there to see it counts.
+		// Nothing is paid for yet, but half of the first step was worked for before anybody was there to see it.
 		camp.work = first.share() / 2.0D;
+		camp.stocked = 0.0D;
+		double supplies = camp.supplies;
 		assertTrue(land.engine.begin(land.band, camp, first));
 		double paid = supplies - camp.supplies;
-		assertEquals(first.share() / 2.0D * land.config.camps.constructionSupplies, paid, 1.0E-9D);
+		assertEquals((camp.share(first.part()) - first.share() / 2.0D) * land.config.camps.constructionSupplies, paid, 1.0E-9D, "the material for all of the phase is laid out at once");
 		assertTrue(land.engine.begin(land.band, camp, first), "whoever takes over goes on");
 		assertEquals(supplies - paid, camp.supplies, 1.0E-9D, "without paying again");
 		int more = 0;
@@ -179,9 +180,51 @@ final class CampConstructionTest {
 		assertNull(land.engine.checkConsistency());
 	}
 
+	/** What a player saw: a fire and two beds without a roof, for days, because the wood had run out in the middle of it. */
+	@Test
+	void whoeverRunsShortStopsBetweenTwoPhasesAndNeverInOne() {
+		int stopped = 0;
+		for (int seed = 0; seed < 60; seed++) {
+			Land land = new Land(500L + seed, 5 + seed % 8);
+			land.pass(0.1D);
+			land.deliver(seed * 0.17D);
+			PopulationCamp camp = land.camp();
+			// Those who starve move away in the end. What they leave behind is no ruin either.
+			land.pass(6.0D);
+			double done = 0.0D;
+			boolean between = camp.work < 1.0E-6D;
+			for (Part part : camp.plan.steps().stream().map(CampPlan.Step::part).distinct().toList()) {
+				done += camp.share(part);
+				between |= Math.abs(done - camp.work) < 1.0E-6D;
+			}
+			assertTrue(between, "seed " + seed + " stands still in the middle of a phase, at " + camp.work);
+			if (!camp.finished()) { stopped++; }
+			assertNull(land.engine.checkConsistency());
+		}
+		assertTrue(stopped > 10, "some of them do run short: " + stopped);
+	}
+
+	@Test
+	void aCampFoundInOldLandIsBetweenTwoPhases() {
+		int begun = 0;
+		for (int seed = 0; seed < 80; seed++) {
+			Land land = new Land(900L + seed, 8);
+			land.band.settled = seed * 0.02D;
+			land.engine.step(100L);
+			PopulationCamp camp = land.camp();
+			camp.built = true;
+			double work = camp.work;
+			camp.roundToPhase();
+			assertEquals(work, camp.work, 0.02D);
+			if (camp.work > 0.0D && !camp.finished()) { begun++; }
+		}
+		assertTrue(begun > 5, "not all or nothing: " + begun);
+	}
+
 	@Test
 	void aSiteIsRememberedInTheMiddleOfAStep() {
 		Land land = new Land(3L, 9);
+		land.config.camps.buildingDays = 2.0D;
 		land.deliver(12.0D);
 		land.pass(0.8D);
 		PopulationCamp camp = land.camp();
@@ -246,7 +289,7 @@ final class CampConstructionTest {
 	void mostCampsAreFinishedAndSomeAreNot() {
 		var worlds = ConstructionSimulation.play(6, 60, SurvivalSimulation.Survivor.ORDINARY, config -> { });
 		double finished = worlds.stream().mapToDouble(ConstructionSimulation.World::finishedShare).average().orElse(0.0D);
-		assertTrue(finished > 0.6D && finished < 0.92D, "of all homes " + finished + " stand complete");
+		assertTrue(finished > 0.85D && finished < 0.99D, "of all homes " + finished + " stand complete");
 		for (var world : worlds) { assertNull(world.simulation().engine.checkConsistency()); }
 	}
 }

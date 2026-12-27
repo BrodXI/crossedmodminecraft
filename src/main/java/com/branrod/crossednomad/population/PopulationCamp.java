@@ -2,12 +2,19 @@ package com.branrod.crossednomad.population;
 
 import java.util.UUID;
 
+import java.util.List;
+
+import com.branrod.crossednomad.camp.CampLayout;
 import com.branrod.crossednomad.camp.CampPlan;
 import com.branrod.crossednomad.camp.CampSite;
+import com.branrod.crossednomad.structure.Blueprint;
+import com.branrod.crossednomad.structure.LegacyCamp;
 
+import net.minecraft.block.BlockState;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 
 /** The place a crew lives at, or camps at before an attack. The record exists long before anybody comes near enough to see it. */
 public final class PopulationCamp {
@@ -42,6 +49,8 @@ public final class PopulationCamp {
 	CampPlan plan;
 	/** All the work and material that has gone into it so far, in the measure of the plan. Never goes down. */
 	double work;
+	/** How much of the plan there is material for on the site. Always for whole phases, so nothing is left half done for want of wood. */
+	double stocked;
 	/** Work their hands are owed: time that has passed and has not been used yet. */
 	double labour;
 	/** Steps of the plan that are out there in the world. Whatever is worked but not placed appears once nobody looks, or is put up by hand. */
@@ -79,6 +88,52 @@ public final class PopulationCamp {
 		return true;
 	}
 
+	/** A phase is one part of the plan, and is finished before the next one begins. */
+	private List<CampPlan.Part> phases() { return this.plan.steps().stream().map(CampPlan.Step::part).distinct().toList(); }
+
+	/** Where the phase ends that so much work is in the middle of. */
+	double phaseEnd(double work) {
+		double end = 0.0D;
+		for (CampPlan.Part part : phases()) {
+			end += share(part);
+			if (end > work + 1.0E-6D) { return end; }
+		}
+		return end;
+	}
+
+	double share(CampPlan.Part part) { return this.plan.steps().stream().filter(step -> step.part() == part).mapToDouble(CampPlan.Step::share).sum(); }
+
+	/** Whether anything of that part is out there already. */
+	boolean started(CampPlan.Part part) {
+		for (CampPlan.Step step : this.plan.steps()) { if (step.part() == part && (this.placed.get(step.id()) || this.begun.containsKey(step.id()))) { return true; } }
+		return false;
+	}
+
+	/** As much work as makes whole phases, the nearest number of them. */
+	void roundToPhase() {
+		double end = phaseEnd(this.work);
+		double start = 0.0D;
+		for (CampPlan.Part part : phases()) {
+			if (start + share(part) > this.work + 1.0E-6D) { break; }
+			start += share(part);
+		}
+		this.work = this.work - start < end - this.work ? start : end;
+		this.stocked = this.work;
+	}
+
+	/** The most that any one thing takes that nobody has begun yet. */
+	double nextShare() {
+		double most = 0.0D;
+		for (CampPlan.Step step : this.plan.steps()) { if (!this.placed.get(step.id()) && !this.begun.containsKey(step.id())) { most = Math.max(most, step.share()); } }
+		return most + 1.0E-6D;
+	}
+
+	/** Which phase they are at and how many there are, both from one, or null when everything stands. */
+	public int[] phase() {
+		CampPlan.Part stage = stage();
+		return stage == null ? null : new int[] {phases().indexOf(stage) + 1, phases().size()};
+	}
+
 	/** What they are at, or null when it is finished. */
 	public CampPlan.Part stage() {
 		if (this.plan == null) { return null; }
@@ -92,6 +147,41 @@ public final class PopulationCamp {
 		double open = this.work;
 		for (CampPlan.Step step : this.plan.steps()) { if (this.placed.get(step.id()) || this.begun.containsKey(step.id())) { open -= step.share(); } }
 		return open;
+	}
+
+	/** What stands here, or is going to, on paper. */
+	public Blueprint blueprint() { return this.plan == null ? LegacyCamp.OPEN : this.plan.blueprint(); }
+
+	/** A point in the world, on the plan of this camp. */
+	Vec3d onPlan(double px, double pz) { return CampLayout.unturn(px - (int) this.x, pz - (int) this.z, this.facing); }
+
+	/** Whether something is so near that the plan has to be asked. */
+	private boolean around(double px, double pz) { return this.built && distanceSquared(px, pz) < 18.0D * 18.0D; }
+
+	/** Behind the wall. */
+	boolean inside(double px, double pz) {
+		if (!around(px, pz)) { return false; }
+		Vec3d at = onPlan(px, pz);
+		return blueprint().inside(at.x, at.z);
+	}
+
+	/** On ground that has been levelled for it, walls included. */
+	boolean grounds(double px, double pz) {
+		if (!around(px, pz)) { return false; }
+		Vec3d at = onPlan(px, pz);
+		return blueprint().grounds(at.x, at.z);
+	}
+
+	/** So close that the camp is in the way. */
+	boolean near(double px, double pz) {
+		if (!around(px, pz)) { return false; }
+		Vec3d at = onPlan(px, pz);
+		return blueprint().near(at.x, at.z);
+	}
+
+	/** Whether this very block is part of the camp, and still what it was put there as. */
+	boolean owns(BlockPos pos, BlockState state) {
+		return around(pos.getX(), pos.getZ()) && pos.getY() >= this.y && blueprint().expected(CampLayout.unturn(pos.subtract(middle()), this.facing)) == state.getBlock();
 	}
 
 	CampSite.Place place() { return new CampSite.Place(middle(), this.facing); }
@@ -132,6 +222,7 @@ public final class PopulationCamp {
 		if (this.plan != null) {
 			nbt.put("Plan", this.plan.writeNbt());
 			nbt.putDouble("Work", this.work);
+			nbt.putDouble("Stocked", this.stocked);
 			nbt.putDouble("Labour", this.labour);
 			nbt.putByteArray("Placed", this.placed.toByteArray());
 			nbt.putIntArray("Begun", this.begun.entrySet().stream().flatMapToInt(entry -> java.util.stream.IntStream.of(entry.getKey(), entry.getValue())).toArray());
@@ -157,13 +248,14 @@ public final class PopulationCamp {
 		camp.neglect = nbt.getDouble("Neglect");
 		long[] barren = nbt.getLongArray("Barren");
 		for (int i = 0; i + 1 < barren.length; i += 2) { camp.barren.put(barren[i], barren[i + 1]); }
-		if (nbt.contains("Plan")) {
+		if (nbt.contains("Plan") && CampPlan.known(nbt.getCompound("Plan"))) {
 			camp.plan = CampPlan.fromNbt(nbt.getCompound("Plan"));
 			camp.work = nbt.getDouble("Work");
+			camp.stocked = Math.max(camp.work, nbt.getDouble("Stocked"));
 			camp.labour = nbt.getDouble("Labour");
 			camp.placed.or(java.util.BitSet.valueOf(nbt.getByteArray("Placed")));
 			int[] begun = nbt.getIntArray("Begun");
-			for (int i = 0; i + 1 < begun.length; i += 2) { if (begun[i] >= 0 && begun[i] < CampPlan.count()) { camp.begun.put(begun[i], begun[i + 1]); } }
+			for (int i = 0; i + 1 < begun.length; i += 2) { if (begun[i] >= 0 && begun[i] < camp.blueprint().steps().size()) { camp.begun.put(begun[i], begun[i + 1]); } }
 			camp.ground = nbt.getByteArray("Ground").clone();
 		}
 		return camp;
