@@ -314,7 +314,8 @@ public final class CrossedObjectiveProviders {
 					|| !namedCrew && (currentTarget != null || mob.getCohesionState() == CohesionState.CHAOTIC)) {
 			return false;
 		}
-		return mob.squaredDistanceTo(leader) <= LEADER_ASSIST_DISTANCE_SQUARED && validTarget(mob, leaderTarget);
+		return mob.squaredDistanceTo(leader) <= LEADER_ASSIST_DISTANCE_SQUARED && validTarget(mob, leaderTarget)
+				&& !mob.hasGivenUpOn(leaderTarget);
 	}
 
 	static double genericRejoinDistanceSquared(CohesionState state) {

@@ -1,5 +1,12 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-27 - GIVING UP A CHASE HOLDS, NOT INSTALLED
+
+- **Dot, `final-2` on `bcecb61`, FAIL:** retreat, controlled stale pursuit, pursuit in sight and cost passed. In an extra run a stuck Named gave the player up five times and had them back one tick later each time, while another Named was fighting the player.
+- **Cause:** a follower takes over its leader's target whenever it picks an objective, and a leader takes over any player a member sees. Neither asked whether that person had just given up. Reproduced both ways in `StalledPursuitGameTests` (player back unseen for 458 of 458 ticks).
+- **Fix:** `Crossed.hasGivenUpOn`: for two minutes the crew cannot hand the same player back (leader's target, shared sighting, change of focus, call for help) unless they see the player themselves. Their own senses are untouched, and nobody else's pursuit ends.
+- **Left as it is:** raids assign defenders on their own terms (`RaidDestruction`) and end a stalemate themselves. After the two minutes the crew may hand the player over again. Why that Named had no way from (-17.4, 92, -54.6) is not known.
+
 ## 2026-12-26 - EVERYTHING TOGETHER ON PULL REQUEST 6, NOT INSTALLED, NOT MERGED
 
 Branch `claude/busy-ride-ypql9k`: pull requests 1, 2, 4, 5 and 7. The default branch is unchanged; merging waits for the user.

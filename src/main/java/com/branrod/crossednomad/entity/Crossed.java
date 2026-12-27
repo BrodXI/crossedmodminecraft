@@ -101,6 +101,8 @@ import net.minecraft.util.math.MathHelper;
 	/** How long somebody stands still, without a way to a player they do not see, before that pursuit is over. */
 	private static final int PURSUIT_PATIENCE_TICKS = 1200;
 	private static final double PURSUIT_STAND_RADIUS = 3.0D;
+	/** How long nobody talks them back into a pursuit they have just given up. */
+	private static final int PURSUIT_GIVEN_UP_TICKS = 2400;
 	private static final int LAST_KNOWN_TARGET_MEMORY_INTERVAL_TICKS = 40;
 	private static final int PRIORITY_TARGET_RECHECK_TICKS = 10;
 	private static final int PRIORITY_PLAYER_PATH_RECHECK_TICKS = 40;
@@ -174,6 +176,8 @@ import net.minecraft.util.math.MathHelper;
 	private UUID pursuedPlayerUuid;
 	private Vec3d pursuitStand;
 	private int pursuitStandSince;
+	private UUID givenUpPlayerUuid;
+	private int givenUpUntil;
 	private double roamArrival = ROAM_ARRIVAL;
 	private double roamSpeed = 1.0D;
 	private boolean withdrawing;
@@ -3278,7 +3282,15 @@ import net.minecraft.util.math.MathHelper;
 		}
 		if (this.age - this.pursuitStandSince < PURSUIT_PATIENCE_TICKS) { return false; }
 		this.pursuitStand = null;
+		this.givenUpPlayerUuid = player.getUuid();
+		this.givenUpUntil = this.age + PURSUIT_GIVEN_UP_TICKS;
 		return true;
+	}
+
+	/** Others may still see the player. Whoever has just given up takes them over again only once they see them too; own senses are not affected. */
+	public boolean hasGivenUpOn(LivingEntity target) {
+		return target != null && this.age < this.givenUpUntil && target.getUuid().equals(this.givenUpPlayerUuid)
+				&& !this.getVisibilityCache().canSee(target);
 	}
 
 	private boolean isTooFarFromDirectPlayerTarget(PlayerEntity player) {

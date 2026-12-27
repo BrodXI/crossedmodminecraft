@@ -81,7 +81,7 @@ final class CrewCommand {
 	/** One pair of eyes serves the crew: the leader takes up a player a member can see right now. */
 	private static void adoptSighting(NamedCrewCrossedEntity leader, List<NamedCrewCrossedEntity> crew) {
 		crew.stream()
-				.filter(member -> member.getTarget() instanceof PlayerEntity player && canEngage(leader, player)
+				.filter(member -> member.getTarget() instanceof PlayerEntity player && canEngage(leader, player) && !leader.hasGivenUpOn(player)
 						&& member.getVisibilityCache().canSee(player))
 				.min(Comparator.comparingDouble(leader::squaredDistanceTo))
 				.ifPresent(member -> leader.setTarget(member.getTarget()));
@@ -110,7 +110,7 @@ final class CrewCommand {
 		for (NamedCrewCrossedEntity member : crew) {
 			LivingEntity own = member.getTarget();
 			if (own != null && own != focus && member.getCrewIntelligence().tactical()
-					&& member.squaredDistanceTo(own) > ENGAGED_DISTANCE_SQUARED && canEngage(member, focus)) {
+					&& member.squaredDistanceTo(own) > ENGAGED_DISTANCE_SQUARED && canEngage(member, focus) && !member.hasGivenUpOn(focus)) {
 				member.setTarget(focus);
 			}
 		}
@@ -188,7 +188,7 @@ final class CrewCommand {
 					|| member.getCrewRole() == CrewRole.GUARD
 							&& member.squaredDistanceTo(own) > ENGAGED_DISTANCE_SQUARED;
 			if (own != attacker && free && member.squaredDistanceTo(leader) <= RALLY_RANGE_SQUARED
-					&& member.canTrackLiveTarget(attacker)) {
+					&& member.canTrackLiveTarget(attacker) && !member.hasGivenUpOn(attacker)) {
 				member.setTarget(attacker);
 			}
 		}
