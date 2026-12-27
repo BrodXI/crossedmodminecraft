@@ -26,7 +26,7 @@ import net.minecraft.util.math.Vec3d;
 
 /** Every structure that can be drawn holds together, can be walked through and has room for what its people do there. */
 final class StructureLayoutTest {
-	private static final List<String> DESIGNS = List.of("raider_camp", "hillside_hideout", "scout_post");
+	private static final List<String> DESIGNS = List.of("raider_camp", "hillside_hideout", "scout_post", "encampment_scattered", "encampment_pack");
 	private static final int SEEDS = 250;
 
 	@Test
