@@ -8,7 +8,7 @@ Reported: the animation does not match their speed and they feel too stiff. Clie
 - **Feet:** `CrossedMotion.tread` keeps every boot on its spot in the world until it steps, also while the body starts, turns, moves sideways or stops (`bootsHoldTheirSpotWhateverTheBodyDoes`).
 - **Cause, stiffness:** the torso was one rigid box. It is now cut at the waist (people and armor), the hips turn against the shoulders, shoulders follow the arms, and the springs are softer except during a blow.
 - **Brute:** keeps his authored run, whose stride already fits his speed.
-- **Tests:** client tests 22/22. The full build with all GameTests was still running at this commit.
+- **Tests:** full build green in one unsharded run: JUnit 825/825 (2 new), GameTests 711/711. JAR `crossednomad-0.1.1.jar`, SHA-256 `32b07b726893e6fc1e640c557fefc2c0179394e25dbd7f7e7be5d4ec4c39c665`.
 - **Seen in the client (software renderer):** walk, chase, idle, attack, hurt, death, jump, swim, climb, armor, camp.
 - **Not checked:** real GPU, shaders, Sodium, several players, play by hand.
 
