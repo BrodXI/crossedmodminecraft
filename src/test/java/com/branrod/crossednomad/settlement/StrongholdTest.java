@@ -72,6 +72,21 @@ final class StrongholdTest {
 		}
 	}
 
+	/** Whoever leaves goes to the front first. If that were still ground of the camp, they would stand there for good. */
+	@Test
+	void whoeverStandsInFrontIsOutside() {
+		for (String design : BOTH) {
+			for (int seed = 0; seed < 100; seed++) {
+				Blueprint print = Structures.draw(design, seed);
+				for (net.minecraft.util.math.Vec3d front : print.fronts()) {
+					for (int i = 0; i < 16; i++) {
+						for (double off : new double[] {0.0D, 1.5D, 3.0D}) { assertFalse(print.grounds(front.x + Math.cos(i * Math.PI / 8.0D) * off, front.z + Math.sin(i * Math.PI / 8.0D) * off), design + " " + seed + ": three steps from " + front); }
+					}
+				}
+			}
+		}
+	}
+
 	/** Not one place with another coat of paint: walls, yards and where things are differ. */
 	@Test
 	void noTwoAreAlike() {

@@ -1280,6 +1280,9 @@ final class CampLife {
 		long next;
 		/** They have been at the gate and it did not help, so until then they try whatever else they can think of. */
 		long quiet;
+		/** What they are on the way to, and where the other one was when that was settled. */
+		private BlockPos held;
+		private Vec3d seen;
 	}
 
 	/** How far outside the ground of a camp. */
@@ -1325,6 +1328,23 @@ final class CampLife {
 	}
 
 	private BlockPos around(PopulationCamp camp, Crossed body, LivingEntity target, Passage passage, long now) {
+		if (holds(camp, body, target, passage)) { return passage.held; }
+		BlockPos way = ahead(camp, body, target, passage, now);
+		passage.held = way;
+		passage.seen = target.getPos();
+		return way;
+	}
+
+	/**
+	 * Between two walls there is often more than one way, and which is the shorter one changes with every step. Whoever is on
+	 * one of them stays on it until they are there, or they turn around for good. Unless the other one has moved on.
+	 */
+	private boolean holds(PopulationCamp camp, Crossed body, LivingEntity target, Passage passage) {
+		return passage.held != null && !ways(camp).isEmpty() && passage.seen.squaredDistanceTo(target.getPos()) < 4.0D * 4.0D && body.squaredDistanceTo(target) > 8.0D * 8.0D
+				&& apart(passage.held, body.getPos()) >= 2.5D * 2.5D && reachable(body, passage.held);
+	}
+
+	private BlockPos ahead(PopulationCamp camp, Crossed body, LivingEntity target, Passage passage, long now) {
 		if (reachable(body, target.getBlockPos())) { return null; }
 		if (between(camp, body, target)) { return along(camp, body, camp.onPlan(target.getX(), target.getZ()), passage, now); }
 		BlockPos front = front(camp);

@@ -131,7 +131,7 @@ public final class StrongholdComponents {
 			gate.block(x, 0, 3, POINT);
 		}
 		for (int[] at : new int[][] {{-2, 3}, {4, 3}, {-5, 2}, {7, 2}}) { gate.stake(at[0], at[1]); }
-		for (double[] at : new double[][] {{1.5D, 7.5D}, {0.5D, 7.5D}, {2.5D, 7.5D}, {1.5D, 6.5D}, {1.5D, 8.5D}}) { gate.front(at[0], at[1]); }
+		for (double[] at : new double[][] {{1.5D, 10.5D}, {0.5D, 10.5D}, {2.5D, 10.5D}, {1.5D, 9.5D}, {1.5D, 11.5D}}) { gate.front(at[0], at[1]); }
 		// One who looks out, one who hangs around, and what is to be had outside.
 		gate.spot(0.4D, 0.0D, 1.5D).look(5.0D, 1.2D, 12.0D).posture(CampPosture.STAND).use(WATCH, SLOUCH);
 		gate.spot(2.6D, 0.0D, -0.7D).look(0.0D, 1.2D, 9.0D).posture(CampPosture.STAND).use(WATCH, SLOUCH);
@@ -291,7 +291,10 @@ public final class StrongholdComponents {
 		nest.spot(1.5D, 5.0D, 0.5D).look(1.5D, 4.0D, -16.0D).posture(CampPosture.STAND).of(1, 4, 2).up(new BlockPos(1, 0, 3), new BlockPos(1, 0, 2), 5, new BlockPos(1, 5, 1)).use(LOOKOUT);
 	}
 
-	/** Five rungs against a trunk, with nothing in the way of whoever climbs. */
+	/**
+	 * Five rungs against a trunk, with nothing in the way of whoever climbs. The posts beside it are there so that the shortest way from
+	 * one end of the yard to the other never goes past behind them: nobody may walk through a ladder, and they would stand still.
+	 */
 	private static void ladder(Canvas canvas, int x, int trunk) {
 		for (int up = 0; up < 7; up++) {
 			canvas.keep(x, up, trunk + 1);
@@ -300,6 +303,10 @@ public final class StrongholdComponents {
 		for (int up = 5; up < 7; up++) { canvas.keep(x, up, trunk); }
 		column(canvas, x, trunk, 0, 4, POST);
 		for (int y = 0; y < 5; y++) { canvas.attach(x, y, trunk + 1, BlockSpec.of("minecraft:ladder", "facing", "south"), false); }
+		for (int side : new int[] {-1, 1}) {
+			canvas.block(x + side, 0, trunk + 1, POST);
+			canvas.block(x + side, 1, trunk + 1, POINT);
+		}
 		canvas.worn(x, trunk + 1, 2);
 		canvas.worn(x, trunk + 2, 2);
 	}
@@ -327,7 +334,8 @@ public final class StrongholdComponents {
 			hall.block(x, 1, 1, BlockSpec.of(walls + "_boards"));
 			hall.block(x, 2, 1, RAIL);
 			hall.block(x, 3, 1, BlockSpec.of(walls + "_boards"));
-			hall.block(x, 1, 2, RAIL);
+			// Two of them, or the shortest way out leads from the bed over the top.
+			for (int y = 1; y < 3; y++) { hall.block(x, y, 2, RAIL); }
 			column(hall, x, 3, 1, 4, LASHED);
 			hall.attach(x, 5, 3, skull(dice), true);
 		}
@@ -436,8 +444,8 @@ public final class StrongholdComponents {
 				for (int x : new int[] {0, 4}) { column(show, x, 0, 0, 3, POST); }
 				for (int x = 0; x < 5; x++) { show.block(x, 3, 0, BEAM); }
 				for (int x = 1; x < 4; x++) {
-					int links = dice.nextInt(3);
-					for (int down = 0; down < links; down++) { show.attach(x, 2 - down, 0, CHAIN, true); }
+					// One link and no more: what hangs down to their heads is in the way of a walk.
+					if (dice.nextInt(3) > 0) { show.attach(x, 2, 0, CHAIN, true); }
 				}
 				show.block(1, 0, 2, BlockSpec.of("minecraft:cauldron"));
 				show.block(3, 0, 2, BlockSpec.of("charred_log", "axis", "x"));

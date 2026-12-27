@@ -226,23 +226,80 @@ public final class StrongholdGameTests implements FabricGameTest {
 	private static void clearBodies(Site site) { site.bodies.clear(); }
 
 	/**
-	 * A walk is thrown away as a whole if one block of it holds anything one could bump into, however small. So what a plan
-	 * calls open ground has nothing of the kind on it, except for ladders, which nobody can do without.
+	 * A walk is thrown away as a whole if one block of it is no place to stand on, and whoever has one on the shortest way does
+	 * not go at all. So wherever vanilla would lead a walk on the ground, around the camp and inside of it, there has to be
+	 * room for a body. A ladder has none, so it stands where no way leads past.
 	 */
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_open", tickLimit = 100, required = true)
-	public void nothingLiesInTheWayOnOpenGround(TestContext context) {
-		java.util.Set<String> faults = new java.util.TreeSet<>();
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_open", tickLimit = 400, required = true)
+	public void whereverTheShortestWayGoesOneCanWalk(TestContext context) {
+		Map<String, Integer> faults = new java.util.TreeMap<>();
 		for (String design : List.of(LARGE, SMALL)) {
-			for (int seed = 0; seed < 250; seed++) {
-				for (var cell : com.branrod.crossednomad.structure.Structures.draw(design, seed).cells().entrySet()) {
-					if (cell.getValue().solid() || cell.getKey().getY() > 1) { continue; }
-					BlockState state = cell.getValue().specs().get(0).state(Direction.SOUTH);
-					if (!state.isOf(Blocks.LADDER) && !state.getCollisionShape(net.minecraft.world.EmptyBlockView.INSTANCE, BlockPos.ORIGIN).isEmpty()) { faults.add(state.getBlock() + " in " + design); }
+			for (int seed = 0; seed < 24; seed++) {
+				Site site = stand(context, design, seed * 31 + 5, Direction.fromHorizontal(seed), 1);
+				Crossed walker = site.bodies.get(0);
+				int reach = site.camp.reach() + 3;
+				java.util.Set<BlockPos> been = new java.util.HashSet<>();
+				java.util.ArrayDeque<BlockPos> open = new java.util.ArrayDeque<>(List.of(at(site, BlockPos.ofFloored(site.camp.blueprint().fronts().get(0)))));
+				while (!open.isEmpty()) {
+					BlockPos from = open.poll();
+					for (Direction side : Direction.Type.HORIZONTAL) {
+						for (int up = -1; up <= 1; up++) {
+							BlockPos feet = from.offset(side).up(up);
+							if (feet.getY() > site.middle.getY() + 1) { continue; }
+							if (Math.hypot(feet.getX() - site.middle.getX(), feet.getZ() - site.middle.getZ()) > reach || !leads(walker, feet) || !been.add(feet)) { continue; }
+							open.add(feet);
+							if (com.branrod.crossednomad.util.CrossedNavigationHelper.isValidGroundPos(site.world, feet)) { continue; }
+							// Whoever climbs goes there on purpose. It must not lie between two places one can walk to.
+							if (site.world.getBlockState(feet).isOf(Blocks.LADDER) && Direction.Type.HORIZONTAL.stream().filter(next -> leads(walker, feet.offset(next)) || leads(walker, feet.up().offset(next))).count() <= 1L) { continue; }
+							faults.merge(design + ": " + name(site, feet) + " under " + name(site, feet.up()) + " on " + name(site, feet.down()) + " at " + (feet.getY() - site.middle.getY()), 1, Integer::sum);
+						}
+					}
 				}
+				site.clear();
 			}
 		}
 		context.assertTrue(faults.isEmpty(), "" + faults);
 		context.complete();
+	}
+
+	/** From wherever they stand the shortest way to the next gate, and out of the last one, is one they may go as a whole. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_ways", tickLimit = 400, required = true)
+	public void fromEverywhereThereIsAWayToTheNextGate(TestContext context) {
+		List<String> faults = new ArrayList<>();
+		for (String design : List.of(LARGE, SMALL)) {
+			for (int seed = 0; seed < 24; seed++) { ways(context, design, seed * 31 + 12, faults); }
+		}
+		context.assertTrue(faults.isEmpty(), faults.size() + ": " + faults.stream().limit(6).toList());
+		context.complete();
+	}
+
+	private static void ways(TestContext context, String design, int seed, List<String> faults) {
+		Site site = stand(context, design, seed, Direction.fromHorizontal(seed), 1);
+		Crossed walker = site.bodies.get(0);
+		Blueprint print = site.camp.blueprint();
+		for (CampPlan.Column from : print.yard()) {
+			if (Math.floorMod(from.x() + 2 * from.z(), 5) != 0 || print.expected(new BlockPos(from.x(), 0, from.z())) != null || print.expected(new BlockPos(from.x(), 1, from.z())) != null) { continue; }
+			walker.refreshPositionAndAngles(at(site, new BlockPos(from.x(), 0, from.z())), 0.0F, 0.0F);
+			walker.setOnGround(true);
+			Vec3d gate = print.depth(from.x() + 0.5D, from.z() + 0.5D) == 2 ? print.ways().get(1) : print.fronts().get(0);
+			BlockPos to = at(site, BlockPos.ofFloored(gate));
+			var path = com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(walker, to, 0);
+			// Too far for one search is for the next stretch to solve. What there is of it has to be fit to walk.
+			if (path == null) { faults.add(design + " " + seed + ": none from " + from); }
+			for (int i = 0; path != null && i < path.getLength(); i++) {
+				BlockPos node = path.getNodePos(i);
+				if (com.branrod.crossednomad.util.CrossedNavigationHelper.isValidGroundPos(site.world, node)) { continue; }
+				faults.add(design + " " + seed + ": " + name(site, node) + " under " + name(site, node.up()) + " on " + name(site, node.down()) + " at " + (node.getY() - site.middle.getY()) + " on the way from " + from);
+				break;
+			}
+		}
+		site.clear();
+	}
+
+	private static String name(Site site, BlockPos pos) { return net.minecraft.registry.Registries.BLOCK.getId(site.world.getBlockState(pos).getBlock()).getPath(); }
+
+	private static boolean leads(Crossed walker, BlockPos feet) {
+		return net.minecraft.entity.ai.pathing.LandPathNodeMaker.getLandNodeType(walker, feet.toImmutable()) == net.minecraft.entity.ai.pathing.PathNodeType.WALKABLE;
 	}
 
 	// ---------------------------------------------------------------- in and out

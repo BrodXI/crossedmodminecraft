@@ -81,6 +81,22 @@ public final class CampEntryGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_encampment", tickLimit = 700, required = true)
 	public void aSurvivorBehindAnEncampmentIsReached(TestContext context) { out(context, "encampment_pack", Direction.SOUTH, 5, 180.0D); }
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_low", tickLimit = 1300, required = true)
+	public void aSurvivorBesideALowWallIsReached(TestContext context) { out(context, "named_holdfast", Direction.WEST, 136, -90.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_steps", tickLimit = 1300, required = true)
+	public void aSurvivorBesideTheStepsIsReached(TestContext context) { out(context, "named_holdfast", Direction.EAST, 150, 90.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_yards", tickLimit = 1300, required = true)
+	public void aSurvivorBesideBothYardsIsReached(TestContext context) { out(context, "named_stronghold", Direction.SOUTH, 157, -90.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_corner", tickLimit = 1300, required = true)
+	public void aSurvivorBesideTheFarCornerIsReached(TestContext context) { out(context, "named_holdfast", Direction.EAST, 178, -90.0D); }
+
+	/** From here the way over the wall and the way out of the gate are equally long, and they used to turn around in the gate for good. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_turning", tickLimit = 1300, required = true)
+	public void nobodyKeepsTurningAroundInTheGate(TestContext context) { out(context, "named_stronghold", Direction.EAST, 305, 180.0D); }
+
 	/** @param turn how far round from the gate the survivor stands, in degrees */
 	private static void out(TestContext context, String design, Direction facing, int seed, double turn) {
 		Site site = StructureGameTests.stand(context, design, seed, facing, 6);
@@ -93,7 +109,7 @@ public final class CampEntryGameTests implements FabricGameTest {
 			home[i] = new int[] {at.x(), at.z()};
 		}
 		Vec3d gate = print.fronts().get(0);
-		enter(context, site, home, print.around(Math.atan2(gate.z, gate.x) + Math.toRadians(turn)).multiply(1.1D), design.equals("named_stronghold") ? 1200L : 600L);
+		enter(context, site, home, print.around(Math.atan2(gate.z, gate.x) + Math.toRadians(turn)).multiply(1.1D), design.startsWith("named_") ? 1200L : 600L);
 	}
 
 	/** @param outside where they stand, on the plan of the camp */
