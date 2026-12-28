@@ -416,6 +416,36 @@ public final class EncampmentGameTests implements FabricGameTest {
 				});
 	}
 
+	/** With one foot on the edge of the campfire they burn like in the middle of it, so they had better know. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "encampment_embers", tickLimit = 300, required = true)
+	public void nobodyStaysOnTheEdgeOfTheFire(TestContext context) { embers(context, Encampment.SCATTERED, CrossedArchetype.SCATTERED); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_embers", tickLimit = 300, required = true)
+	public void nobodyStaysOnTheEdgeOfTheFireInACamp(TestContext context) { embers(context, "raider_camp", CrossedArchetype.HUNTER); }
+
+	private static void embers(TestContext context, String design, CrossedArchetype tier) {
+		Site site = stand(context, 0, tier, 4, design, 6, Direction.WEST);
+		Guest guest = watcher(site);
+		site.world.setTimeOfDay(1000L);
+		BlockPos fire = at(site, site.camp.blueprint().fire());
+		when(context, site, 250L,
+				tick -> {
+					if (tick < 20) { return false; }
+					Direction[] sides = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
+					for (int i = 0; i < 4; i++) {
+						Vec3d edge = Vec3d.ofBottomCenter(fire).add(0.78D * sides[i].getOffsetX(), 0.4375D, 0.78D * sides[i].getOffsetZ());
+						if (site.world.isSpaceEmpty(site.bodies.get(i).getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(edge).contract(0.01D))) { site.bodies.get(i).refreshPositionAndAngles(edge.x, edge.y, edge.z, 0.0F, 0.0F); }
+					}
+					return true;
+				},
+				tick -> {
+					if (tick < 200) { return false; }
+					for (Crossed body : site.bodies) { context.assertTrue(body.isAlive() && body.getHealth() > body.getMaxHealth() - 6.0F, "off the fire: " + body.getHealth() + " at " + body.getPos().subtract(Vec3d.ofBottomCenter(fire))); }
+					guest.leave();
+					return true;
+				});
+	}
+
 	/** Half of it is up when the world is saved. It goes on from there and nothing is put up twice or forgotten. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "encampment_reload", tickLimit = 12100, required = true)
 	public void savedInTheMiddleOfItTheyGoOn(TestContext context) {

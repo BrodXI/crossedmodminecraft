@@ -607,7 +607,7 @@ final class CampLife {
 			if (role.alarmed()) {
 				drop(body);
 				body.setRoamDestination(null, 1.0D);
-				if (body.getTarget() == null && !role.steppingOut() && burns(body.getPos())) { stepOut(body); }
+				if (body.getTarget() == null && !role.steppingOut() && burns(body)) { stepOut(body); }
 				continue;
 			}
 			if (role.rising() || role.steppingOut()) { continue; }
@@ -1415,7 +1415,7 @@ final class CampLife {
 		PopulationCamp walled = null;
 		for (PopulationCamp camp : this.state.camps) { if (camp.grounds(body.getX(), body.getZ()) && !ways(camp).isEmpty()) { walled = camp; } }
 		// Between two walls the next gate may be farther than they can think, and that is no corner.
-		if (!body.isOnGround() || body.age < 2 || !burns(body.getPos()) && (free(body) || walled != null && strolls(body))) {
+		if (!body.isOnGround() || body.age < 2 || !burns(body) && (free(body) || walled != null && strolls(body))) {
 			this.tries.remove(body.getUuid());
 			return false;
 		}
@@ -1510,6 +1510,18 @@ final class CampLife {
 	}
 
 	private boolean burns(Vec3d at) { return CampPieceBlock.Fire.burnsAt(this.world, at); }
+
+	/** A campfire burns whoever touches it, with one foot on its edge as well as in the middle. */
+	private boolean burns(Crossed body) {
+		if (burns(body.getPos())) { return true; }
+		Box box = body.getBoundingBox().contract(1.0E-7D);
+		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), body.getBlockY(), MathHelper.floor(box.minZ), MathHelper.floor(box.maxX), body.getBlockY(), MathHelper.floor(box.maxZ))) {
+			var state = this.world.getBlockState(pos);
+			// The one of the first camps only burns in the middle.
+			if (!(state.getBlock() instanceof CampPieceBlock.Fire) && net.minecraft.block.CampfireBlock.isLitCampfire(state)) { return true; }
+		}
+		return false;
+	}
 
 
 	/** The nearest open block that can be walked to and from which this place is only a few steps away. */
