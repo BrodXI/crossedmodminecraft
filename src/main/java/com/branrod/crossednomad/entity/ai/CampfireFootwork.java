@@ -28,32 +28,55 @@ final class CampfireFootwork {
 				|| movement.horizontalLengthSquared() > 2.25D
 				|| !mob.getCampRole().resident() && this.watch <= 0
 				|| !(mob.getWorld() instanceof ServerWorld world)
-				|| !mob.isOnGround() || mob.isInFluid() || mob.hasVehicle()
-				|| movement.y > 0.1D) { return movement; }
+				|| mob.isInFluid() || mob.hasVehicle()
+				|| Math.abs(movement.y) > 0.60D) { return movement; }
+		var traversal = mob.getTraversalGoal();
+		if (traversal != null && (traversal.isCommittedPhysicalEdgeTransition() || traversal.isTerrainServiceSteering())) {
+			return movement;
+		}
 		// A survivor can knock an actor onto the fire. Do not turn hostile hits into immunity.
 		var source = mob.getRecentDamageSource();
 		if (mob.hurtTime > 0 && source != null && !source.isOf(DamageTypes.CAMPFIRE)) { return movement; }
 		Vec3d at = mob.getPos();
 		if (!loaded(world, mob.getBoundingBox().expand(Math.max(Math.abs(movement.x), Math.abs(movement.z)), 0,
 				Math.max(Math.abs(movement.x), Math.abs(movement.z)))) || hot(world, mob, at, 0)) { return movement; }
-		if (clearOfFire(world, mob, at, movement.x, movement.z)) { return movement; }
+		if (clearOfFire(world, mob, at, movement.x, movement.y, movement.z)) { return movement; }
 		notice();
 		this.detour = true;
+		// A falling actor directly above the fire may still move off it before
+		// landing. Never brake that possible escape by trapping it above the hearth.
+		if (hot(world, mob, at.add(0, Math.min(0, movement.y), 0), 0)) { return movement; }
 		// Slow at the flame's edge and keep any safe tangential motion. Never move farther or
 		// higher than vanilla travel requested; collision, gravity and all damage remain live.
-		boolean x = clearOfFire(world, mob, at, movement.x, 0);
-		boolean z = clearOfFire(world, mob, at, 0, movement.z);
+		boolean x = clearOfFire(world, mob, at, movement.x, movement.y, 0);
+		boolean z = clearOfFire(world, mob, at, 0, movement.y, movement.z);
 		if (x && z) { if (Math.abs(movement.x) > Math.abs(movement.z)) { z = false; } else { x = false; } }
 		return new Vec3d(x ? movement.x : 0, movement.y, z ? movement.z : 0);
 	}
 
-	private static boolean clearOfFire(ServerWorld world, Crossed mob, Vec3d at, double dx, double dz) {
-		// At most the length of one ordinary physical step. Reject unknown samples conservatively.
+	private static boolean clearOfFire(ServerWorld world, Crossed mob, Vec3d at, double dx, double dy, double dz) {
+		// Vanilla resolves the axes independently against rails, pots and other
+		// blocks. A straight diagonal ray alone does not certify the axis-clipped
+		// end position. Sweep the actual union, including an ordinary hop/landing's Y.
+		Box start = mob.getBoundingBox().contract(EPS);
+		Box swept = start.union(start.offset(dx, dy, dz));
+		if (!loaded(world, swept)) { return false; }
+		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(swept.minX), MathHelper.floor(swept.minY), MathHelper.floor(swept.minZ),
+				MathHelper.floor(swept.maxX), MathHelper.floor(swept.maxY), MathHelper.floor(swept.maxZ))) {
+			var state = world.getBlockState(pos);
+			if (!(state.getBlock() instanceof CampPieceBlock.Fire) && CampfireBlock.isLitCampfire(state)) { return false; }
+		}
+		// Legacy hearths only burn at their central flames; retain their authored
+		// centre-radius checks rather than treating the entire old prop as fire.
 		int n = Math.max(1, (int) Math.ceil(Math.hypot(dx, dz) / 0.20D));
 		if (n > 16) { return false; }
 		for (int i = 1; i <= n; i++) {
-			if (hot(world, mob, at.add(dx * i / n, 0, dz * i / n), 0)) { return false; }
+			if (CampPieceBlock.Fire.burnsAt(world, at.add(dx * i / n, dy * i / n, dz * i / n))) { return false; }
 		}
+		// Legacy center may lie beside the rectangular sample but still be
+		// reachable by an axis-clipped horizontal component.
+		if (CampPieceBlock.Fire.burnsAt(world, at.add(dx, dy, 0))
+				|| CampPieceBlock.Fire.burnsAt(world, at.add(0, dy, dz))) { return false; }
 		return true;
 	}
 
@@ -161,9 +184,8 @@ final class CampfireFootwork {
 	private static boolean hot(ServerWorld world, Crossed mob, Vec3d at, double margin) {
 		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(margin, 0, margin).contract(EPS);
 		if (!loaded(world, box)) { return true; } // Unknown is never a certified cool destination.
-		int y = MathHelper.floor(box.minY);
-		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), y, MathHelper.floor(box.minZ),
-				MathHelper.floor(box.maxX), y, MathHelper.floor(box.maxZ))) {
+		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), MathHelper.floor(box.minY), MathHelper.floor(box.minZ),
+				MathHelper.floor(box.maxX), MathHelper.floor(box.maxY), MathHelper.floor(box.maxZ))) {
 			var state = world.getBlockState(pos);
 			if (state.getBlock() instanceof CampPieceBlock.Fire) {
 				// The old multi-cell hearth only burns its authored central flames.
