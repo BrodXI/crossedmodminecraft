@@ -24,6 +24,7 @@ import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewNames;
 import com.branrod.crossednomad.marking.BaseMarkings;
 import com.branrod.crossednomad.marking.MarkDesign;
+import com.branrod.crossednomad.settlement.EncampmentStay;
 import com.branrod.crossednomad.settlement.Settlement;
 import com.branrod.crossednomad.structure.ActivitySpot;
 import com.branrod.crossednomad.structure.BlockSpec;
@@ -1307,6 +1308,9 @@ final class CampLife {
 		if (same && now < passage.next) { return passage.way; }
 		PopulationCamp camp = null;
 		for (PopulationCamp candidate : this.state.camps) {
+			// Encampments have no enclosing wall: their "yard" is just an irregular patch of
+			// trampled ground. Its edge is not a gate that a pursuer must go through.
+			if (EncampmentStay.built(candidate.plan)) { continue; }
 			if (candidate.beside(body.getX(), body.getZ(), PASSAGE_REACH) && Math.abs(target.getY() - candidate.y) < 9.0D
 					&& Math.abs(body.getY() - candidate.y) < 9.0D && (candidate.depth(body.getX(), body.getZ()) != candidate.depth(target.getX(), target.getZ()) || between(candidate, body, target))) { camp = candidate; }
 		}
