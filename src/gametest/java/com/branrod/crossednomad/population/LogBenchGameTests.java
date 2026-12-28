@@ -59,6 +59,7 @@ public final class LogBenchGameTests implements FabricGameTest {
 			use(first, pos);
 			seat = first.getVehicle();
 			context.assertTrue(seat != null, "empty-hand use must mount the player");
+			context.assertTrue(first.getHorizontalFacing() == Direction.NORTH, "sitter should initially face out over the nearest long edge");
 			seat.updatePassengerPosition(first);
 			Vec3d hip = first.getPos().add(first.getVehicleAttachmentPos(seat));
 			context.assertTrue(hip.distanceTo(Vec3d.ofBottomCenter(pos).add(0, LogBenchBlock.SEAT, 0)) < 0.02,
@@ -142,6 +143,28 @@ public final class LogBenchGameTests implements FabricGameTest {
 			resident.discard();
 		}
 		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE)
+	public void rotatedLogFacesTheOtherWayAndChangedHeadroomReleasesPlayer(TestContext context) {
+		BlockPos pos = setup(context);
+		context.getWorld().setBlockState(pos, StructureBlocks.LOG_BENCH.getDefaultState().with(LogBenchBlock.AXIS, Direction.Axis.Z));
+		Guest guest = Guest.join(context, pos.east().south());
+		Entity seat;
+		try {
+			use(guest.player(), pos);
+			seat = guest.player().getVehicle();
+			context.assertTrue(seat != null && guest.player().getHorizontalFacing() == Direction.EAST,
+					"the other log orientation should seat toward the approaching side");
+			context.getWorld().setBlockState(pos.up(), Blocks.STONE.getDefaultState());
+		} catch (Throwable t) { guest.close(); throw t; }
+		context.runAtTick(3, () -> {
+			try (guest) {
+				context.assertTrue(!guest.player().hasVehicle() && seat.isRemoved(), "a newly blocked seat failed to release its occupant");
+				context.assertTrue(context.getWorld().isSpaceEmpty(guest.player().getBoundingBox().contract(1e-5)), "release inside a solid block");
+				context.complete();
+			}
+		});
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_seat_logout")
