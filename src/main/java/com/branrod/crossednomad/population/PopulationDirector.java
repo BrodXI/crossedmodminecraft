@@ -763,7 +763,10 @@ public final class PopulationDirector {
 					}
 					walkIntoCamp(group, camp, body);
 				} else if (near) {
-					body.getCampRole().cancelHomeward();
+					if (!rummaging && camp.built && this.engine.staying(group, camp) && body.getTarget() == null
+							&& this.pursuedFromHome.get(body.getUuid()) == camp && this.camps.inside(camp, body)) {
+						body.getCampRole().completeHomeward();
+					} else { body.getCampRole().cancelHomeward(); }
 					this.camps.clearHomeEntry(body);
 					if (body.getTarget() == null) { this.pursuedFromHome.remove(body.getUuid()); }
 					this.stragglers.remove(body.getUuid());

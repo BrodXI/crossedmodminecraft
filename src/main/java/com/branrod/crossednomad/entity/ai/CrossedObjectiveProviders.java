@@ -91,6 +91,7 @@ public final class CrossedObjectiveProviders {
 	private static TraversalObjective homeward(Crossed mob) {
 		if (!mob.getCampRole().prioritizesHomeward()) { return null; }
 		TraversalObjective route = roaming(mob);
+		if (route != null) { mob.getCampRole().admitHomewardTravel(); }
 		// A temporarily obstructed gate or an in-flight route search has no certified destination yet.
 		// Wait on the current ground for the director's next pulse, rather than taking an unrelated clue.
 		return route != null ? route : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, mob.getBlockPos(), 4.0D, false, 1.0D);

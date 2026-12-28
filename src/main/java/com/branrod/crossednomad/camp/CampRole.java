@@ -62,6 +62,7 @@ public final class CampRole {
 	private boolean resident;
 	// A physical return order is renewed by the population director, never saved or transferred on folding.
 	private long homewardUntil = -1L;
+	private boolean homewardTravelAdmitted;
 	private Vec3d place;
 	private float yaw;
 	/** What they look at now and then. */
@@ -95,11 +96,28 @@ public final class CampRole {
 	public boolean orderHome(int leaseTicks) {
 		long now = this.mob.getWorld().getTime();
 		boolean first = this.homewardUntil < now;
+		if (first) { this.homewardTravelAdmitted = false; }
 		this.homewardUntil = now + leaseTicks;
 		return first;
 	}
 
-	public void cancelHomeward() { this.homewardUntil = -1L; }
+	public void cancelHomeward() {
+		this.homewardUntil = -1L;
+		this.homewardTravelAdmitted = false;
+	}
+
+	/** This lease supplied a real route rather than merely waiting for one. */
+	public void admitHomewardTravel() { this.homewardTravelAdmitted = true; }
+
+	/** Called only when the director observes its original pursuer physically enter its own yard.
+	 * The old search has yielded to a real homeward route and must not start alarming the returned resident again. */
+	public void completeHomeward() {
+		if (this.homewardTravelAdmitted && prioritizesHomeward() && this.mob.getActiveRaidId() == null
+				&& !this.mob.hasActiveHuntingPartyInvestigation() && this.mob.hasActiveLastKnownTargetSearch()) {
+			this.mob.clearLastKnownTargetSearch();
+		}
+		cancelHomeward();
+	}
 
 	public boolean homewardOrdered() { return this.homewardUntil >= this.mob.getWorld().getTime(); }
 

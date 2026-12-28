@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.population;
 
 import java.util.List;
+import java.util.UUID;
 
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.ai.CrossedObjectiveProvider;
@@ -10,6 +11,7 @@ import com.branrod.crossednomad.population.CampLifeGameTests.Guest;
 import com.branrod.crossednomad.population.CampLifeGameTests.Site;
 import com.branrod.crossednomad.registry.ModEntities;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
@@ -54,6 +56,63 @@ public final class ResidentReturnGameTests implements FabricGameTest {
 			guest.leave();
 			guard.discard();
 		}
+		context.complete();
+	}
+
+	/** The director's completed physical-return handoff is tested separately from the real movement regression.
+	 * A genuine admitted route consumes stale search, but a wait-only lease, fresh sighting or separate hunt does not. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "resident_return_completion")
+	public void completedHomewardTravelOnlyRetiresSupersededSearch(TestContext context) {
+		Crossed guard = context.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(1, 2, 1));
+		guard.setAiDisabled(true);
+		List<CrossedObjectiveProvider> providers = CrossedObjectiveProviders.defaults();
+		BlockPos home = guard.getBlockPos();
+		BlockPos clue = home.east(10);
+		try {
+			guard.startLastKnownTargetSearch(clue);
+			guard.getCampRole().orderHome(40);
+			guard.setRoamDestination(null, 1.0D);
+			context.assertTrue(winsAt(providers, guard, TraversalObjective.Kind.ACTIVITY, home),
+					"waiting on current ground must not resume stale investigation");
+			guard.getCampRole().completeHomeward();
+			context.assertTrue(guard.hasActiveLastKnownTargetSearch(), "a lease without a real route consumed search evidence");
+
+			guard.getCampRole().orderHome(40);
+			guard.setRoamDestination(home, 1.0D);
+			context.assertTrue(winsAt(providers, guard, TraversalObjective.Kind.ACTIVITY, home), "homeward travel did not supersede stale search");
+			guard.getCampRole().completeHomeward();
+			context.assertTrue(!guard.hasActiveLastKnownTargetSearch() && !guard.getCampRole().alarmed(),
+					"completed homeward travel left abandoned search alarming the resident");
+
+			guard.startLastKnownTargetSearch(clue);
+			guard.setHuntingPartyInvestigationTarget(clue, 600L);
+			guard.getCampRole().orderHome(40);
+			context.assertTrue(winsAt(providers, guard, TraversalObjective.Kind.ACTIVITY, home), "fixture did not admit homeward travel");
+			guard.getCampRole().completeHomeward();
+			context.assertTrue(guard.hasActiveLastKnownTargetSearch() && guard.hasActiveHuntingPartyInvestigation(),
+					"arrival erased evidence belonging to a separate active hunt");
+			guard.clearHuntingPartyInvestigation();
+			guard.clearLastKnownTargetSearch();
+
+			// Use the same persisted genuinely player-bound evidence shape as the existing direct-search priority tests.
+			NbtCompound saved = new NbtCompound();
+			guard.writeCustomDataToNbt(saved);
+			saved.putInt("LastKnownTargetX", clue.getX());
+			saved.putInt("LastKnownTargetY", clue.getY());
+			saved.putInt("LastKnownTargetZ", clue.getZ());
+			saved.putUuid("LastKnownTargetPlayer", UUID.randomUUID());
+			saved.putLong("LastKnownTargetPlayerRevision", 1L);
+			saved.putLong("LastKnownTargetSeenAt", context.getWorld().getTime());
+			saved.putLong("LastKnownTargetSearchUntil", context.getWorld().getTime()+300L);
+			guard.readCustomDataFromNbt(saved);
+			guard.setRoamDestination(home, 1.0D);
+			guard.getCampRole().orderHome(40);
+			context.assertTrue(guard.hasRecentDirectPlayerSearchEvidence(120L)
+					&& winsAt(providers, guard, TraversalObjective.Kind.SEARCH, clue),
+					"fresh player evidence must outrank homeward travel");
+			guard.getCampRole().completeHomeward();
+			context.assertTrue(guard.hasRecentDirectPlayerSearchEvidence(120L), "arrival erased a fresh player sighting");
+		} finally { guard.discard(); }
 		context.complete();
 	}
 

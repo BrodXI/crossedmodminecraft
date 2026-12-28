@@ -354,6 +354,9 @@ public final class StrongholdGameTests implements FabricGameTest {
 		Set<UUID> firstInside = new HashSet<>(), nearPursuers = new HashSet<>(), returned = new HashSet<>();
 		Map<UUID,Vec3d> last = new HashMap<>();
 		Map<UUID,Long> firstCalm = new HashMap<>(), routineSince = new HashMap<>();
+		Map<UUID,Long> firstReentry = new HashMap<>(), firstRoutine = new HashMap<>(), longestRoutine = new HashMap<>();
+		CrossedNomad.LOGGER.info("[NearReturn] fixture middle={} reach={} timeOfDay={} insidePrey={} rearPrey={}",
+				site.middle, site.camp.reach(), site.world.getTimeOfDay(), inside.subtract(middle), rear.subtract(middle));
 		when(context, site, 2420, tick -> {
 			standAt(prey, inside);
 			if (tick < 600) { return false; }
@@ -382,6 +385,7 @@ public final class StrongholdGameTests implements FabricGameTest {
 			for (Crossed body : site.bodies) {
 				if (nearPursuers.contains(body.getUuid())) {
 					context.assertTrue(body.distanceTo(prey.player()) >= 90.0, "invalid controlled escape separation");
+					CrossedNomad.LOGGER.info("[NearReturn] escape at rear tick={} {}", tick, returnObservation(site,body));
 				}
 			}
 			return true;
@@ -393,21 +397,46 @@ public final class StrongholdGameTests implements FabricGameTest {
 				Vec3d before = last.put(id, body.getPos());
 				context.assertTrue(before.distanceTo(body.getPos()) <= 2.0, "discontinuous return of " + id);
 				if (body.getTarget() == null) { firstCalm.putIfAbsent(id, tick); }
-				boolean routine = firstCalm.containsKey(id) && body.getTarget() == null && depthOf(site, body) > 0
-						&& Math.abs(body.getY()-middle.y) < 4.0 && body.getCampActivity() != CampActivity.NONE;
+				boolean reentered = depthOf(site, body) > 0 && Math.abs(body.getY()-middle.y) < 4.0;
+				if (reentered && firstReentry.putIfAbsent(id, tick) == null) {
+					CrossedNomad.LOGGER.info("[NearReturn] first actual inside at {} {}", tick, returnObservation(site,body));
+				}
+				boolean routine = firstCalm.containsKey(id) && body.getTarget() == null && reentered && body.getCampActivity() != CampActivity.NONE;
 				if (routine) {
+					firstRoutine.putIfAbsent(id, tick);
 					long since = routineSince.computeIfAbsent(id, unused -> tick);
+					longestRoutine.merge(id, tick-since+1, Math::max);
 					if (tick-since >= 19) { returned.add(id); }
 				} else { routineSince.remove(id); }
+				if (tick == 1 || tick % 200 == 0) {
+					CrossedNomad.LOGGER.info("[NearReturn] recovery tick={} {}", tick, returnObservation(site,body));
+				}
 			}
 			if (tick == 2400) {
 				context.assertTrue(returned.containsAll(nearPursuers), "near-exterior originals never physically came back to a routine: " + nearPursuers
-						+ "; returned=" + returned + "; calm=" + firstCalm + "; positions=" + last);
+						+ "; returned=" + returned + "; calm=" + firstCalm + "; reentered=" + firstReentry + "; firstRoutine=" + firstRoutine
+						+ "; longestRoutine=" + longestRoutine + "; final=" + site.bodies.stream().filter(b -> nearPursuers.contains(b.getUuid())).map(b -> returnObservation(site,b)).toList());
 			}
 			if (!returned.containsAll(nearPursuers)) { return false; }
-			CrossedNomad.LOGGER.info("[NearReturn] {} original near-exterior pursuers physically returned, first target-clear at {}", returned.size(), firstCalm);
+			CrossedNomad.LOGGER.info("[NearReturn] {} original near-exterior pursuers physically returned, first target-clear at {}, reentered at {}, first routine at {}, longestRoutine={}",
+					returned.size(), firstCalm, firstReentry, firstRoutine, longestRoutine);
 			prey.leave(); witness.leave(); return true;
 		});
+	}
+
+	private static String returnObservation(Site site, Crossed body) {
+		var role = body.getCampRole();
+		Vec3d local = site.camp.onPlan(body.getX(), body.getZ());
+		BlockPos feet = body.getBlockPos();
+		return "original=" + body.getUuid() + " tier=" + body.getArchetype() + " relative=" + body.getPos().subtract(Vec3d.of(site.middle))
+				+ " plan=" + local + " depth=" + depthOf(site,body) + " hp=" + body.getHealth()
+				+ " target=" + (body.getTarget() == null ? "none" : body.getTarget().getUuid())
+				+ " roam=" + body.getRoamDestination() + " navIdle=" + body.getNavigation().isIdle()
+				+ " routine=" + body.getCampActivity() + " roleActivity=" + role.activity() + " business=" + site.director.campBusiness(body)
+				+ " homeward=" + role.homewardOrdered() + " resident=" + role.resident()
+				+ " rising=" + role.rising() + " steppingOut=" + role.steppingOut() + " settled=" + role.settled()
+				+ " standing=" + site.world.getBlockState(feet) + " ground=" + site.world.getBlockState(feet.down())
+				+ " objective=" + site.crew.objective() + " timeOfDay=" + site.world.getTimeOfDay() + " terrain=" + body.getTerrainDebugSummary();
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_facings", tickLimit = 400, required = true)
