@@ -169,6 +169,12 @@ public final class PopulationCamp {
 		return this.built && away < FARTHEST * FARTHEST && (away < 18.0D * 18.0D || away < (reach() + 5.0D) * (reach() + 5.0D));
 	}
 
+	/** Not farther than this from its edge. The plan is only asked for when they are near, there may be hundreds of camps. */
+	boolean beside(double px, double pz, double farther) {
+		double away = distanceSquared(px, pz);
+		return this.built && away < (FARTHEST + farther) * (FARTHEST + farther) && away < (reach() + farther) * (reach() + farther);
+	}
+
 	/** Behind the wall. */
 	boolean inside(double px, double pz) {
 		if (!around(px, pz)) { return false; }

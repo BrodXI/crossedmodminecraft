@@ -15,6 +15,7 @@ public class CrossedPlayerTargetGoal extends ActiveTargetGoal<PlayerEntity> {
 	private static final int MAX_TICKS_WITHOUT_VISIBILITY = 200;
 	private final Crossed crossed;
 	private PlayerEntity startedTarget;
+	private final WayAroundMemory wayAround = new WayAroundMemory();
 
 	public CrossedPlayerTargetGoal(Crossed mob, int reciprocalChance) {
 		super(mob, PlayerEntity.class, reciprocalChance, true, false, target -> canNoticePlayer(mob, target));
@@ -25,15 +26,20 @@ public class CrossedPlayerTargetGoal extends ActiveTargetGoal<PlayerEntity> {
 	@Override
 	public void start() {
 		super.start();
+		this.wayAround.seen();
 		this.startedTarget = this.crossed.getTarget() instanceof PlayerEntity player ? player : null;
 	}
 
 	@Override
 	public boolean shouldContinue() {
-		return (this.startedTarget != null
+		if (this.startedTarget != null
 				&& this.crossed.getTarget() == this.startedTarget
-				&& this.crossed.isTerrainAccessActiveFor(this.startedTarget))
-				|| super.shouldContinue();
+				&& this.crossed.isTerrainAccessActiveFor(this.startedTarget)) { return true; }
+		if (super.shouldContinue()) {
+			this.wayAround.seen();
+			return true;
+		}
+		return this.wayAround.goesOn(this.crossed, this.startedTarget);
 	}
 
 	@Override

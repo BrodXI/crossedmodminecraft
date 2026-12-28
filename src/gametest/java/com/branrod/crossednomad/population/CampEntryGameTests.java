@@ -97,6 +97,52 @@ public final class CampEntryGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_exit_turning", tickLimit = 1300, required = true)
 	public void nobodyKeepsTurningAroundInTheGate(TestContext context) { out(context, "named_stronghold", Direction.EAST, 305, 180.0D); }
 
+	/**
+	 * Nobody tells them anything here: they notice the survivor themselves, with the weapons they own, and lose sight when the
+	 * survivor is behind the wall all of a sudden. Seen in play: out of five one came, the others had given up on the way out.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_natural_holdfast", tickLimit = 2000, required = true)
+	public void whoeverHasSeenSomebodyInsideComesOutAfterThem(TestContext context) { natural(context, "named_holdfast", 1384700458, Direction.WEST, 5, new Vec3d(2.5D, 0.0D, -1.5D), new Vec3d(18.5D, 0.0D, 0.5D)); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_natural_stronghold", tickLimit = 2000, required = true)
+	public void whoeverHasSeenSomebodyInTheLargeOneComesOutAsWell(TestContext context) { natural(context, "named_stronghold", 1657278379, Direction.NORTH, 8, new Vec3d(1.5D, 0.0D, 2.5D), new Vec3d(-0.5D, 0.0D, 20.5D)); }
+
+	/** @param inside where the survivor stands first, and {@code behind} where after that, seen from the middle in the world and not on the plan */
+	static void natural(TestContext context, String design, int seed, Direction facing, int people, Vec3d inside, Vec3d behind) {
+		Site site = StructureGameTests.stand(context, design, seed, facing, people);
+		long clock = site.world.getTimeOfDay();
+		site.world.setTimeOfDay(1000L);
+		Vec3d middle = Vec3d.of(site.middle);
+		Guest guest = Guest.join(site.world, middle.add(inside), GameMode.SURVIVAL);
+		guest.player().addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 6000, 4));
+		Map<UUID, Long> met = new HashMap<>();
+		Set<UUID> before = new HashSet<>();
+		boolean[] done = {false};
+		context.runAtEveryTick(() -> {
+			long tick = context.getTick();
+			if (done[0]) { return; }
+			boolean out = tick >= 600L;
+			Vec3d at = middle.add(out ? behind : inside);
+			guest.player().refreshPositionAndAngles(at.x, at.y, at.z, 0.0F, 0.0F);
+			for (Crossed body : site.bodies) {
+				if (!out && body.getTarget() == guest.player()) { before.add(body.getUuid()); }
+				// What they saw a moment ago is not worth anything. Near enough through a wall does not count, and whoever has a bow need not come any closer than to see.
+				if (tick >= 620L && !body.isRemoved() && (body.canUseRangedAttack() ? body.canShootRangedTarget(guest.player()) : body.canSee(guest.player()) && body.squaredDistanceTo(at) < 9.0D)) { met.putIfAbsent(body.getUuid(), tick - 600L); }
+			}
+			if (tick < 1900L && !(out && met.keySet().containsAll(before))) { return; }
+			done[0] = true;
+			CrossedNomad.LOGGER.info("[Natural] {} {}: {} had seen them, {} came out, after {}", design, seed, before.size(), met.size(), met.values());
+			List<String> left = site.bodies.stream().filter(body -> before.contains(body.getUuid()) && !met.containsKey(body.getUuid())).map(body -> body.getPos().subtract(middle) + (body.getTarget() == null ? " gave up" : " still after them")).toList();
+			guest.leave();
+			site.clear();
+			site.world.setTimeOfDay(clock + tick);
+			context.assertTrue(before.size() >= people - 1, "only " + before.size() + " noticed anybody");
+			// Out of 168 in 24 camps one was held up with a crossbow somewhere outside. Of five nobody may be missing, of eight one.
+			context.assertTrue(left.size() <= people / 8, "never came out: " + left);
+			context.complete();
+		});
+	}
+
 	/** @param turn how far round from the gate the survivor stands, in degrees */
 	private static void out(TestContext context, String design, Direction facing, int seed, double turn) {
 		Site site = StructureGameTests.stand(context, design, seed, facing, 6);

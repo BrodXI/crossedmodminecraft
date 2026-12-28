@@ -1532,6 +1532,12 @@ public final class PopulationDirector {
 		return null;
 	}
 
+	/** Whether they are on their way around a camp's wall to this one, or were a moment ago. */
+	public static boolean isGoingAround(Crossed body, net.minecraft.entity.LivingEntity target) {
+		for (PopulationDirector director : DIRECTORS) { if (director.world == body.getWorld() && director.camps.goingAround(body, target)) { return true; } }
+		return false;
+	}
+
 	/** Null while records and bodies agree; otherwise the first disagreement. */
 	public String checkConsistency() {
 		String records = this.engine.checkConsistency();

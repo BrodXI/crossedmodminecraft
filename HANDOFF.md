@@ -14,9 +14,16 @@ Branch `claude/sharp-gates-c5lz4a`; `claude/named-stronghold` and `claude/scatte
   - *A head on a stake stopped them:* vanilla led walks through it and the check for a safe walk refused them all (`HeadStakeBlock.canPathfindThrough`).
   - *A party coming home* was sent back to the front out of a deep gate (`PopulationDirector.comeIn`).
   - *Burned to death on the edge of the campfire:* the check for standing in the fire looked at the middle of the body only, the game burns whoever touches it (`CampLife.burns`). It happened in 9 of 36 runs of an encampment with half of it broken, and in none of 36 since.
+- **Dot, `tiers-1` on `c8b5efd`, FAIL:** looks, damage, building with a restart, a camp from `ac059c1` and tick times passed. Fixed since:
+  - *Four of five stayed inside when the survivor was suddenly behind the wall.* They forgot whom they were after: ten seconds without seeing somebody is less than the way out takes, and for a Pack the far gate was also beyond the distance it follows. Whoever is really on the way around now goes on for up to 30 seconds more and 24 blocks farther (`WayAroundMemory`). The older tests gave them their target, which nobody ever forgets. With natural noticing and their own weapons 167 of 168 came out, in 24 camps of three kinds; before, about a quarter of those in strongholds did not.
+  - *Work per camp in the world while chasing:* only camps nearby are asked for their plan now (`PopulationCamp.beside`).
+  - Not reproduced: somebody standing in front of a holdfast for 127 seconds. In 15 camps over 8000 ticks nobody stood for more than 130 ticks, and 24 of 24 parties came home within 545.
+  - Not finished by Dot: finding an encampment by exploring without commands.
 - **Changed tests:** `CampConstructionTest` asks for steps only in the parts the first camp model has; the five parts of the stronghold must be empty there.
 - **Known and left alone:** in `raider_camp` the foot of the tower ladder is in the way of a walk; designs that are out never change. Vanilla now and then calls a good cell blocked and that path is refused. A single failed path search during a chase around a camp takes up to 17 to 36 ms.
-- **Tests:** JUnit 865/865. GameTests 779/780 (cloud, three groups): `everybodyWalksOutOfEveryCornerThemselves` failed at one bed of the first camp model. It is rare and older than this work: repeated alone it failed in 1 of 40 runs, and in 1 of 20 at the same bed before the stronghold fixes. Cause unknown, not fixed. New camps do not use that model.
+- **Tests:** JUnit 865/865. GameTests 781/782 in the last full run (cloud, three groups). Two rare failures are known, neither explained nor fixed:
+  - `thoseShutInOpenOneFenceAndLeave` failed in that run, and alone in 2 of 100 runs against 0 of 80 before the pursuit fix. There is no camp in that test, and without one the fix does nothing.
+  - `everybodyWalksOutOfEveryCornerThemselves` at one bed of the first camp model, in the full run before; alone 1 of 40, and 1 of 20 before the stronghold fixes. New camps do not use that model.
 - **Not checked:** a real play session, two players over a real network, a real older save.
 
 ## 2026-12-27 - CAMPS REBUILT ON A STRUCTURE FRAMEWORK, NOT INSTALLED

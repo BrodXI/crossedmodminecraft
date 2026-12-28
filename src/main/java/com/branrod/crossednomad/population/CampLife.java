@@ -1283,6 +1283,8 @@ final class CampLife {
 		/** What they are on the way to, and where the other one was when that was settled. */
 		private BlockPos held;
 		private Vec3d seen;
+		/** When they last knew where to go. */
+		private long knew = Long.MIN_VALUE / 2L;
 	}
 
 	/** How far outside the ground of a camp. */
@@ -1300,7 +1302,7 @@ final class CampLife {
 		if (same && now < passage.next) { return passage.way; }
 		PopulationCamp camp = null;
 		for (PopulationCamp candidate : this.state.camps) {
-			if (candidate.built && candidate.distanceSquared(body.getX(), body.getZ()) < (candidate.reach() + PASSAGE_REACH) * (candidate.reach() + PASSAGE_REACH) && Math.abs(target.getY() - candidate.y) < 9.0D
+			if (candidate.beside(body.getX(), body.getZ(), PASSAGE_REACH) && Math.abs(target.getY() - candidate.y) < 9.0D
 					&& Math.abs(body.getY() - candidate.y) < 9.0D && (candidate.depth(body.getX(), body.getZ()) != candidate.depth(target.getX(), target.getZ()) || between(candidate, body, target))) { camp = candidate; }
 		}
 		if (camp == null) {
@@ -1314,7 +1316,16 @@ final class CampLife {
 		}
 		passage.next = now + 10L + this.random().nextInt(8);
 		passage.way = now < passage.quiet || !body.isOnGround() ? null : around(camp, body, target, passage, now);
+		if (passage.way != null) { passage.knew = now; }
 		return passage.way;
+	}
+
+	/** Long enough for a jump, a shove, or a look at which way is shorter. */
+	private static final long HESITATION = 80L;
+
+	boolean goingAround(Crossed body, LivingEntity target) {
+		Passage passage = this.passages.get(body.getUuid());
+		return passage != null && target.getUuid().equals(passage.target) && this.world.getTime() - passage.knew < HESITATION;
 	}
 
 	/** Both are outside and the camp is in the way, as for whoever has just come out of the gate after somebody behind it. */

@@ -3812,6 +3812,7 @@ import net.minecraft.util.math.MathHelper;
 	private static final class RememberingTargetGoal<T extends LivingEntity> extends ActiveTargetGoal<T> {
 		private final Crossed crossed;
 		private LivingEntity startedTarget;
+		private final com.branrod.crossednomad.entity.ai.WayAroundMemory wayAround = new com.branrod.crossednomad.entity.ai.WayAroundMemory();
 
 		private RememberingTargetGoal(
 				Crossed mob,
@@ -3827,15 +3828,20 @@ import net.minecraft.util.math.MathHelper;
 		@Override
 		public void start() {
 			super.start();
+			this.wayAround.seen();
 			this.startedTarget = this.crossed.getTarget();
 		}
 
 		@Override
 		public boolean shouldContinue() {
-			return (this.startedTarget != null
+			if (this.startedTarget != null
 					&& this.crossed.getTarget() == this.startedTarget
-					&& this.crossed.isTerrainAccessActiveFor(this.startedTarget))
-					|| super.shouldContinue();
+					&& this.crossed.isTerrainAccessActiveFor(this.startedTarget)) { return true; }
+			if (super.shouldContinue()) {
+				this.wayAround.seen();
+				return true;
+			}
+			return this.wayAround.goesOn(this.crossed, this.startedTarget);
 		}
 
 		@Override
