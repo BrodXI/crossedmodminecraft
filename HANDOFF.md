@@ -1,11 +1,23 @@
 # Crossed Nomad - Claude Handoff
 
-## 2026-12-27 - GROUNDWORK FOR THREE TIERS OF SETTLEMENT, NOT INSTALLED
+## 2026-12-28 - THREE TIERS OF SETTLEMENT, NOT INSTALLED
 
-- `settlement/` decides by who leads a band whether it settles, what it builds and what it rather does; the existing camp is the middle tier and unchanged. Sites may be larger than 13 blocks. [Settlements](docs/SETTLEMENTS.md).
-- The upper tier (Named crews) and the lower one (Scattered and Pack) are being built on branches `claude/named-stronghold` and `claude/scattered-encampment` and come together on `claude/sharp-gates-c5lz4a`.
-- `/crossednomad camp spawn|build <size>` now puts a band behind a Hunter there; the kind can be named after the size.
-- Tests: GameTests 734/734 (cloud, three groups), JUnit 838/838.
+Branch `claude/sharp-gates-c5lz4a`; `claude/named-stronghold` and `claude/scattered-encampment` are merged into it. Overview and measured comparison: [Settlements](docs/SETTLEMENTS.md).
+
+- **Lower tier, new:** bands led by a Scattered or a Pack stop somewhere for a few days: [Encampments](docs/ENCAMPMENT.md). About one lived in per 1000 x 1000 blocks from the first day on; it can be switched off (`camps.encampmentsEnabled`).
+- **Middle tier:** the camp as it was, for bands led by a Hunter. Not redesigned.
+- **Upper tier, new:** Named crews live behind two walls: [Stronghold](docs/STRONGHOLD.md).
+- **Who lives where** follows from who leads (`PopulationGroup.settlement()`) and is not saved. Camps that already stand stay what they are.
+- `/crossednomad camp spawn|build <size> [scattered|pack|base|stronghold]`; without a kind it is a base behind a Hunter.
+- **Faults found on the way, also in the middle tier**, each with a test that failed first:
+  - *Stuck in the gateway:* with a survivor beside or behind the camp, those who came out were on the same side of the wall as the survivor and nobody told them to go round (`CampLife.between`, `along`).
+  - *A head on a stake stopped them:* vanilla led walks through it and the check for a safe walk refused them all (`HeadStakeBlock.canPathfindThrough`).
+  - *A party coming home* was sent back to the front out of a deep gate (`PopulationDirector.comeIn`).
+  - *Burned to death on the edge of the campfire:* the check for standing in the fire looked at the middle of the body only, the game burns whoever touches it (`CampLife.burns`). It happened in 9 of 36 runs of an encampment with half of it broken, and in none of 36 since.
+- **Changed tests:** `CampConstructionTest` asks for steps only in the parts the first camp model has; the five parts of the stronghold must be empty there.
+- **Known and left alone:** in `raider_camp` the foot of the tower ladder is in the way of a walk; designs that are out never change. Vanilla now and then calls a good cell blocked and that path is refused. A single failed path search during a chase around a camp takes up to 17 to 36 ms.
+- **Tests:** JUnit 865/865. GameTests 779/780 (cloud, three groups): `everybodyWalksOutOfEveryCornerThemselves` failed at one bed of the first camp model. It is rare and older than this work: repeated alone it failed in 1 of 40 runs, and in 1 of 20 at the same bed before the stronghold fixes. Cause unknown, not fixed. New camps do not use that model.
+- **Not checked:** a real play session, two players over a real network, a real older save.
 
 ## 2026-12-27 - CAMPS REBUILT ON A STRUCTURE FRAMEWORK, NOT INSTALLED
 
