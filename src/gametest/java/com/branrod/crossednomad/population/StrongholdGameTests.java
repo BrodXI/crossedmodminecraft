@@ -339,6 +339,77 @@ public final class StrongholdGameTests implements FabricGameTest {
 		});
 	}
 
+	/** A pending HOME order must also be established when a real chase ends just outside the walls, before the
+	 * old distance-based catch-up predicate would have considered the resident absent from camp. The player
+	 * is deliberately staged clear of detection to isolate recovery; only the resident's own movement counts. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_near_observed_return", tickLimit = 3950, required = true)
+	public void originalsThatPursuedJustBeyondTheRearWallActuallyComeBackInside(TestContext context) {
+		Site site = regressionSite(context, SMALL, 1054594798, Direction.WEST, 5, 130);
+		Vec3d middle = Vec3d.of(site.middle);
+		CampPlan.Column yard = openYard(site).getFirst();
+		Vec3d inside = Vec3d.ofBottomCenter(at(site, new BlockPos(yard.x(), 0, yard.z())));
+		Vec3d rear = middle.add(site.camp.reach()+8.5, 0, 0.5);
+		Guest prey = survivor(site, inside);
+		Guest witness = Guest.join(site.world, middle.add(24.5, 10, 2.5), GameMode.CREATIVE);
+		Set<UUID> firstInside = new HashSet<>(), nearPursuers = new HashSet<>(), returned = new HashSet<>();
+		Map<UUID,Vec3d> last = new HashMap<>();
+		Map<UUID,Long> firstCalm = new HashMap<>(), routineSince = new HashMap<>();
+		when(context, site, 2420, tick -> {
+			standAt(prey, inside);
+			if (tick < 600) { return false; }
+			for (Crossed body : site.bodies) {
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original during inside pursuit");
+				if (body.getTarget() == prey.player() && depthOf(site, body) > 0) {
+					firstInside.add(body.getUuid());
+				}
+			}
+			context.assertTrue(!firstInside.isEmpty(), "no original acquired a survivor inside");
+			return true;
+		}, tick -> {
+			standAt(prey, rear);
+			for (Crossed body : site.bodies) {
+				double radius = Math.hypot(body.getX()-middle.x, body.getZ()-middle.z);
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original during rear chase");
+				if (firstInside.contains(body.getUuid()) && body.getTarget() == prey.player() && depthOf(site, body) == 0
+						&& radius > site.camp.reach()+1 && radius <= site.camp.reach()+14.0) {
+					nearPursuers.add(body.getUuid()); last.put(body.getUuid(), body.getPos());
+				}
+			}
+			if (tick >= 800) { context.assertTrue(!nearPursuers.isEmpty(), "no original physically pursued outside within the near exterior band"); }
+			if (nearPursuers.isEmpty()) { return false; }
+			Vec3d escaped = middle.add(128.5, 0, 0.5);
+			standAt(prey, escaped);
+			for (Crossed body : site.bodies) {
+				if (nearPursuers.contains(body.getUuid())) {
+					context.assertTrue(body.distanceTo(prey.player()) >= 90.0, "invalid controlled escape separation");
+				}
+			}
+			return true;
+		}, tick -> {
+			for (Crossed body : site.bodies) {
+				UUID id = body.getUuid();
+				if (!nearPursuers.contains(id)) { continue; }
+				context.assertTrue(site.world.getEntity(id) == body && body.isAlive(), "original vanished or folded before a real return: " + id);
+				Vec3d before = last.put(id, body.getPos());
+				context.assertTrue(before.distanceTo(body.getPos()) <= 2.0, "discontinuous return of " + id);
+				if (body.getTarget() == null) { firstCalm.putIfAbsent(id, tick); }
+				boolean routine = firstCalm.containsKey(id) && body.getTarget() == null && depthOf(site, body) > 0
+						&& Math.abs(body.getY()-middle.y) < 4.0 && body.getCampActivity() != CampActivity.NONE;
+				if (routine) {
+					long since = routineSince.computeIfAbsent(id, unused -> tick);
+					if (tick-since >= 19) { returned.add(id); }
+				} else { routineSince.remove(id); }
+			}
+			if (tick == 2400) {
+				context.assertTrue(returned.containsAll(nearPursuers), "near-exterior originals never physically came back to a routine: " + nearPursuers
+						+ "; returned=" + returned + "; calm=" + firstCalm + "; positions=" + last);
+			}
+			if (!returned.containsAll(nearPursuers)) { return false; }
+			CrossedNomad.LOGGER.info("[NearReturn] {} original near-exterior pursuers physically returned, first target-clear at {}", returned.size(), firstCalm);
+			prey.leave(); witness.leave(); return true;
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_facings", tickLimit = 400, required = true)
 	public void everyFacingStandsAndHolds(TestContext context) {
 		List<String> faults = new ArrayList<>();

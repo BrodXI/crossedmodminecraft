@@ -89,7 +89,11 @@ public final class CrossedObjectiveProviders {
 
 	/** A targetless resident returning from outside the grounds takes its actual walking route before ambient distractions. */
 	private static TraversalObjective homeward(Crossed mob) {
-		return mob.getCampRole().prioritizesHomeward() ? roaming(mob) : null;
+		if (!mob.getCampRole().prioritizesHomeward()) { return null; }
+		TraversalObjective route = roaming(mob);
+		// A temporarily obstructed gate or an in-flight route search has no certified destination yet.
+		// Wait on the current ground for the director's next pulse, rather than taking an unrelated clue.
+		return route != null ? route : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, mob.getBlockPos(), 4.0D, false, 1.0D);
 	}
 
 	/** Everyday travel of the living population. Never builds or breaks anything. */

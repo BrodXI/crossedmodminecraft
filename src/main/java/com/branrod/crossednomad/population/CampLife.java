@@ -731,6 +731,8 @@ final class CampLife {
 		this.tries.keySet().retainAll(present);
 		this.lost.keySet().retainAll(present);
 		this.passages.values().removeIf(passage -> passage.next + 600L < this.world.getTime());
+		this.homeEntries.keySet().retainAll(present);
+		this.homeEntries.values().removeIf(entry -> entry.used + 200L < this.world.getTime());
 	}
 
 	private Errand think(PopulationGroup group, Ground ground, List<Crossed> company, Crossed body, long now) {
@@ -1299,6 +1301,7 @@ final class CampLife {
 	 */
 	BlockPos passage(Crossed body, LivingEntity target) {
 		long now = this.world.getTime();
+		if (this.homeEntries.remove(body.getUuid()) != null) { forgetPursuit(body); }
 		Passage passage = this.passages.get(body.getUuid());
 		boolean same = passage != null && target.getUuid().equals(passage.target);
 		if (same && now < passage.next) { return passage.way; }
@@ -1512,6 +1515,69 @@ final class CampLife {
 			}
 			return null;
 		}
+		return null;
+	}
+
+	/** The return crossing is independent of fighting: never restore a pursuit stage as a resident walks inward. */
+	private static final class HomeEntry {
+		final PopulationCamp camp;
+		GateExit route;
+		long retry;
+		long used;
+
+		HomeEntry(PopulationCamp camp) { this.camp = camp; }
+	}
+
+	private final Map<UUID, HomeEntry> homeEntries = new HashMap<>();
+
+	void clearHomeEntry(Crossed body) { this.homeEntries.remove(body.getUuid()); }
+
+	void forgetPursuit(Crossed body) { this.passages.remove(body.getUuid()); }
+
+	boolean entering(Crossed body, PopulationCamp camp) {
+		HomeEntry entry = this.homeEntries.get(body.getUuid());
+		return entry != null && entry.camp == camp && body.getTarget() == null && !inside(camp, body);
+	}
+
+	/**
+	 * Fallback for returning residents only, when the ordinary direct walk to a yard stand could
+	 * not be found. Use the same real gate aisles in reverse order, but retain independent
+	 * progress. Stop once inside the outer yard; normal camp errands may then choose the inner yard.
+	 * Null with an active entry means neither aisle currently offers a validated next step.
+	 */
+	BlockPos returnStep(PopulationCamp camp, Crossed body) {
+		forgetPursuit(body);
+		if (body.getTarget() != null || inside(camp, body) || !camp.built || camp.blueprint().ways().size() != 3) {
+			clearHomeEntry(body);
+			return null;
+		}
+		long now = this.world.getTime();
+		HomeEntry entry = this.homeEntries.get(body.getUuid());
+		if (entry == null || entry.camp != camp) {
+			entry = new HomeEntry(camp);
+			this.homeEntries.put(body.getUuid(), entry);
+		}
+		entry.used = now;
+		if (now < entry.retry) { return null; }
+		if (entry.route == null) {
+			BlockPos apron = front(camp);
+			if (apron == null) { entry.retry = now + 40L; return null; }
+			GateExit out = exit(camp, apron, body, 1);
+			BlockPos screen = waypoint(camp, camp.blueprint().ways().get(0));
+			Direction forward = camp.facing, side = forward.rotateYClockwise();
+			double dx = body.getX() - (screen.getX() + 0.5D), dz = body.getZ() - (screen.getZ() + 0.5D);
+			double along = dx * forward.getOffsetX() + dz * forward.getOffsetZ();
+			double across = dx * side.getOffsetX() + dz * side.getOffsetZ();
+			// If this is a resumed entry in the throat, do not send them back out to the apron.
+			int stage = Math.abs(across) <= 3.5D && along >= 2.5D && along <= 7.0D ? (along <= 6.0D ? 2 : 1) : 0;
+			entry.route = new GateExit(new BlockPos[] {apron, out.route[4], out.route[3], out.route[2], screen},
+					new BlockPos[] {out.otherAisle[1], out.otherAisle[0]}, stage);
+		}
+		BlockPos step = exitStep(entry.route, body, now);
+		if (step != null) { return step; }
+		// No forced crossing or impossible goal. Wait briefly for congestion/obstruction to change.
+		entry.route = null;
+		entry.retry = now + 40L;
 		return null;
 	}
 

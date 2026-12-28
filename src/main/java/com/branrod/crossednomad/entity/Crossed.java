@@ -842,6 +842,10 @@ import net.minecraft.util.math.MathHelper;
 	 * climb or exact terrain edit remains owned by its normal executor. */
 	@Override
 	public void move(MovementType movementType, Vec3d movement) {
+		if (movementType == MovementType.SELF && !this.campRole.climbing()
+				&& this.getMoveControl() instanceof CrossedGroundMoveControl footwork) {
+			movement = footwork.avoidCampfireStep(movement);
+		}
 		// Somebody on their way onto or off a ladder has looked at every rung of it.
 		if (movementType == MovementType.SELF && !this.campRole.climbing()
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control

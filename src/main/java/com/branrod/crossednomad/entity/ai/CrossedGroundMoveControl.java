@@ -45,6 +45,11 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	/** Genuine damage only arms a short local watch; it is never cancelled or reduced. */
 	public void noticeCampfireContact() { this.campfireFootwork.notice(); }
 
+	/** Apply local ground footwork after actual travel has combined movement inputs. */
+	public Vec3d avoidCampfireStep(Vec3d movement) {
+		return this.campfireFootwork.avoidEntry(this.mob, movement);
+	}
+
 	/** The traversal Goal's swim steering owns this tick's chase through water. */
 	public boolean isSwimPursuitActive() { return this.mob.isSwimPursuing() && this.mob.isTouchingWater(); }
 
