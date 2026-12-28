@@ -1455,7 +1455,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setMarching(boolean marching) {
 		this.marching = marching;
 		LivingEntity prey = super.getTarget();
-		if (marching && isAnimalTarget(prey) && !recentAnimalAttacker(prey)) { super.setTarget(null); }
+		if (marching && isAnimalTarget(prey) && !defendingAgainstAnimal(prey)) { super.setTarget(null); }
 	}
 
 	/**
@@ -1489,7 +1489,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setSettled(boolean settled) {
 		this.settled = settled;
 		LivingEntity prey = super.getTarget();
-		if (settled && isAnimalTarget(prey) && !recentAnimalAttacker(prey)) { super.setTarget(null); }
+		if (settled && isAnimalTarget(prey) && !defendingAgainstAnimal(prey)) { super.setTarget(null); }
 	}
 
 	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
@@ -1628,7 +1628,7 @@ import net.minecraft.util.math.MathHelper;
 			}
 			return false;
 		}
-		if (isAnimalTarget(target) && !recentAnimalAttacker(target) && !canHuntForFood(target)) { return false; }
+		if (isAnimalTarget(target) && !defendingAgainstAnimal(target) && !canHuntForFood(target)) { return false; }
 		if (this.withdrawing && !isCorneredBy(target) || RaidDestruction.leftToOthers(this, target)) {
 			return false;
 		}
@@ -1681,7 +1681,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setTarget(LivingEntity target) {
 		LivingEntity previous = super.getTarget();
 		// A secondary food target (including crew propagation) must never interrupt an existing priority fight.
-		if (isAnimalTarget(target) && !recentAnimalAttacker(target)
+		if (isAnimalTarget(target) && !defendingAgainstAnimal(target)
 				&& (previous instanceof PlayerEntity || previous instanceof GolemEntity || isPriorityCivilian(previous))
 				&& canTrackLiveTarget(previous)) { return; }
 		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
@@ -3626,12 +3626,12 @@ import net.minecraft.util.math.MathHelper;
 		return false;
 	}
 
-	private static boolean isAnimalTarget(LivingEntity target) {
+	static boolean isAnimalTarget(LivingEntity target) {
 		return target instanceof PassiveEntity && !isPriorityCivilian(target)
 				|| target instanceof WaterCreatureEntity;
 	}
 
-	private boolean recentAnimalAttacker(LivingEntity target) {
+	boolean defendingAgainstAnimal(LivingEntity target) {
 		return this.getAttacker() == target && this.age - this.getLastAttackedTime() < 100;
 	}
 
@@ -3644,7 +3644,7 @@ import net.minecraft.util.math.MathHelper;
 
 	/** A death invalidates getTarget(); only the raw target of the existing hunt can yield food. */
 	public boolean isFoodKill(LivingEntity victim) {
-		return super.getTarget() == victim && !recentAnimalAttacker(victim) && canHuntForFood(victim);
+		return super.getTarget() == victim && !defendingAgainstAnimal(victim) && canHuntForFood(victim);
 	}
 
 	private boolean canTargetPassive(LivingEntity target) {
