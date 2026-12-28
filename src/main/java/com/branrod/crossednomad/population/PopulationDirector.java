@@ -35,13 +35,16 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents;
+import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnReason;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
@@ -239,6 +242,33 @@ public final class PopulationDirector {
 
 	/** The overworld's population, or null while no server runs. */
 	public static PopulationDirector get() { return primary; }
+
+	/** Resolve the actual live body: pending adoptions, stale chunk copies and folded members cannot hunt for a group. */
+	private static PopulationDirector ownerOfBody(Crossed body) {
+		for (PopulationDirector director : DIRECTORS) {
+			if (director.world == body.getWorld() && director.body(body.getUuid()) == body) { return director; }
+		}
+		return null;
+	}
+
+	public static boolean needsMeat(Crossed body) {
+		PopulationDirector director = ownerOfBody(body);
+		return director != null && director.engine.needsMeat(director.state.groupOf(body.getUuid()));
+	}
+
+	/** Consume only whole items from the actual victim's loot roll, up to the group's carrying capacity. */
+	public static void harvestMeat(Crossed hunter, ItemStack drop) {
+		if (!drop.isIn(ItemTags.MEAT) || !drop.contains(DataComponentTypes.FOOD)) { return; }
+		PopulationDirector director = ownerOfBody(hunter);
+		PopulationGroup group = director == null ? null : director.state.groupOf(hunter.getUuid());
+		if (group == null || !director.engine.needsMeat(group)) { return; }
+		GroupEconomy economy = director.engine.economy();
+		double room = economy.needPerDay(group) * economy.settings().carryDays - group.food();
+		int count = Math.min(drop.getCount(), (int) Math.floor((room + 1.0E-9D) / GroupEconomy.FOOD_PER_ITEM));
+		if (count <= 0) { return; }
+		drop.decrement(count);
+		director.engine.plundered(hunter.getUuid(), count * GroupEconomy.FOOD_PER_ITEM, 0.0D);
+	}
 
 	/** For tests: a population of its own that ignores everybody it did not create or adopt. */
 	public static void attach(PopulationDirector director) { DIRECTORS.add(director); }
