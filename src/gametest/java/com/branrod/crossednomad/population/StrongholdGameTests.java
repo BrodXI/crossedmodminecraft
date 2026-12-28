@@ -227,6 +227,108 @@ public final class StrongholdGameTests implements FabricGameTest {
 		});
 	}
 
+	/**
+	 * A deliberate handoff fixture: the stick-bearing Pack has really noticed a nearby survivor.
+	 * Moving only that survivor beyond the Pack's local path budget must not produce an opposite
+	 * front waypoint merely because the irregular trampled-yard depth changed.
+	 * The separate chase test below uses the actual native rear distance.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pack_open_gate_admission", tickLimit = 360, required = true)
+	public void unwalledPackNeverUsesAnOppositeFrontForARealTarget(TestContext context) {
+		Site site = regressionSite(context, "encampment_pack", -244220248, Direction.NORTH, 8, 0);
+		Vec3d middle = Vec3d.of(site.middle);
+		Crossed focus = site.bodies.get(6);
+		focus.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.STICK));
+		Vec3d start = middle.add(-0.5, 0.0, -1.5);
+		focus.refreshPositionAndAngles(start.x, start.y, start.z, 0.0F, 0.0F);
+		Vec3d inside = middle.add(-1.5, 0.0, -1.5);
+		Vec3d behind = middle.add(-0.5, 0.0, 31.5);
+		Guest guest = survivor(site, inside);
+		when(context, site, 300, tick -> {
+			standAt(guest, inside);
+			if (tick >= 200) {
+				context.assertTrue(focus.isOnGround() && focus.getTarget() == guest.player() && depthOf(site, focus) > 0,
+						"invalid fixture: the real Pack never acquired the nearby survival player inside the open footprint");
+			}
+			if (!focus.isOnGround() || focus.getTarget() != guest.player() || depthOf(site, focus) == 0) { return false; }
+			// Test isolation: discard only the previous wayfinder cache before this controlled handoff,
+			// without clearing or assigning a target or changing any physical actor state.
+			site.director.camps.forgetPursuit(focus);
+			standAt(guest, behind);
+			BlockPos front = site.director.camps.front(site.camp.x, site.camp.z);
+			context.assertTrue(front != null && front.getZ() < site.middle.getZ()
+					&& guest.player().getZ() > site.middle.getZ(),
+					"invalid layout: expected an opposite-side entrance marker and behind target");
+			context.assertTrue(!site.director.camps.reachable(focus, guest.player().getBlockPos())
+					&& site.director.camps.reachable(focus, front),
+					"invalid precondition: test requires the real rear stand outside the short path budget and the opposite front reachable");
+			context.assertTrue(focus.getTarget() == guest.player(), "real target was lost before handoff observation");
+			BlockPos wrong = site.director.camps.passage(focus, guest.player());
+			context.assertTrue(wrong == null, "open encampment fabricated a gate detour to " + wrong
+					+ ", opposite front=" + front + ", real target=" + guest.player().getBlockPos());
+			guest.leave();
+			return true;
+		});
+	}
+
+	/**
+	 * The fixed native camp layout and exact rear stand from the R4 gameplay failure. All eight
+	 * original Pack entities walk by production AI, with one deliberately selected stick-bearing
+	 * melee actor reproducing the failed archetype; other equipment remains stock.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pack_open_rear_chase", tickLimit = 1680, required = true)
+	public void eightPackResidentsActuallyReachARearSurvivorAroundScrapShelters(TestContext context) {
+		Site site = regressionSite(context, "encampment_pack", -244220248, Direction.NORTH, 8, 0);
+		Vec3d middle = Vec3d.of(site.middle), inside = middle.add(-1.5, 0.0, -1.5), rear = middle.add(-0.5, 0.0, 14.5);
+		Crossed focus = site.bodies.get(6);
+		focus.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.STICK));
+		Guest guest = survivor(site, inside);
+		Set<UUID> noticed = new HashSet<>(), reached = new HashSet<>();
+		Map<UUID, Integer> frontTicks = new HashMap<>();
+		Map<UUID, Double> nearest = new HashMap<>();
+		BlockPos front = site.director.camps.front(site.camp.x, site.camp.z);
+		context.assertTrue(front != null && front.getZ() < site.middle.getZ(), "invalid opposite-front fixture");
+		when(context, site, 800, tick -> {
+			standAt(guest, inside);
+			for (Crossed body : site.bodies) {
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original during inside pursuit");
+				if (body.getTarget() == guest.player()) { noticed.add(body.getUuid()); }
+			}
+			// Match the native inside settling window, then require all eight actually engaged
+			// at the controlled rear transfer, including the selected melee actor behind the scraps.
+			if (tick < 750) { return false; }
+			if (tick >= 795) {
+				context.assertTrue(site.bodies.stream().allMatch(body -> body.getTarget() == guest.player())
+						&& depthOf(site, focus) > 0, "invalid fixture: mixed melee equipment never fully engaged inside; noticed=" + noticed);
+			}
+			return depthOf(site, focus) > 0 && site.bodies.stream().allMatch(body -> body.getTarget() == guest.player());
+		}, tick -> {
+			standAt(guest, rear);
+			for (Crossed body : site.bodies) {
+				UUID id = body.getUuid();
+				context.assertTrue(site.world.getEntity(id) == body && body.isAlive(), "lost original during rear pursuit " + id);
+				var path = body.getNavigation().getCurrentPath();
+				if (path != null && !path.isFinished() && front.equals(path.getTarget())) {
+					frontTicks.merge(id, 1, Integer::sum);
+				}
+				double horizontal = Math.hypot(body.getX() - rear.x, body.getZ() - rear.z);
+				nearest.merge(id, horizontal, Math::min);
+				boolean melee = horizontal <= 2.5 && Math.abs(body.getY() - rear.y) <= 1.5 && body.canSee(guest.player());
+				boolean ranged = body.isHoldingRangedWeapon() && body.canShootRangedTarget(guest.player())
+						&& body.squaredDistanceTo(guest.player()) <= body.getRangedAttackRangeSquared();
+				if (body.getTarget() == guest.player() && depthOf(site, body) == 0 && (melee || ranged)) { reached.add(id); }
+			}
+			if (tick < 800 && reached.size() < 8) { return false; }
+			CrossedNomad.LOGGER.info("[PackOpenRear] original contact={} / 8; focusReached={}; opposite-front path ticks={}; nearest horizontal={}",
+					reached.size(), reached.contains(focus.getUuid()), frontTicks, nearest);
+			context.assertTrue(reached.size() == 8 && reached.contains(focus.getUuid()),
+					"not all original pursuers reached the real rear player; focusReached=" + reached.contains(focus.getUuid())
+					+ "; reached=" + reached.size() + "/8; frontTicks=" + frontTicks + "; nearest=" + nearest);
+			guest.leave();
+			return true;
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_base_fire", tickLimit = 1660, required = true)
 	public void baseResidentsChasingNearALitHearthStayAlive(TestContext context) { fireChase(context, false, true); }
 
