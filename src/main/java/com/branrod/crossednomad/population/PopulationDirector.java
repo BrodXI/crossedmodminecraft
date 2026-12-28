@@ -1576,6 +1576,12 @@ public final class PopulationDirector {
 		return null;
 	}
 
+	/** Players yield an assigned bench even while its resident is walking to it. Called only on bench interaction. */
+	public static boolean reservedLogBench(ServerWorld world, BlockPos pos) {
+		for (PopulationDirector director : DIRECTORS) { if (director.world == world && director.camps.reservedLogBench(pos)) { return true; } }
+		return false;
+	}
+
 	/** Nobody takes their own home apart to get somewhere faster. Once they have left it, it is only wood. */
 	public static boolean protectsFromCrossed(net.minecraft.world.World world, BlockPos pos, net.minecraft.block.BlockState state) {
 		for (PopulationDirector director : DIRECTORS) { if (director.world == world && director.owner(pos, state) != null) { return true; } }

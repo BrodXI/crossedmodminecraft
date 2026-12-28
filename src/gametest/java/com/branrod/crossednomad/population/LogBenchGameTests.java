@@ -13,9 +13,9 @@ import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
@@ -63,7 +63,10 @@ public final class LogBenchGameTests implements FabricGameTest {
 		context.assertTrue(!seat.getType().isSaveable(), "empty helper must not survive a world reload");
 		use(next, pos);
 		context.assertTrue(next.getVehicle() == null && first.getVehicle() == seat, "a second player stole the seat");
-		first.stopRiding();
+		first.setSneaking(true);
+		first.tickRiding();
+		context.assertTrue(!first.hasVehicle(), "vanilla sneak input did not dismount");
+		context.assertTrue(context.getWorld().isSpaceEmpty(first.getBoundingBox().contract(1.0E-5)), "dismount landed in solid blocks");
 		context.runAtTick(3, () -> {
 			context.assertTrue(seat.isRemoved(), "dismount left an orphan seat");
 			use(next, pos);
@@ -99,6 +102,10 @@ public final class LogBenchGameTests implements FabricGameTest {
 		use(player, pos);
 		context.assertTrue(!player.hasVehicle(), "player was seated inside a solid ceiling");
 		player.getWorld().removeBlock(pos.up(), false);
+		player.setStackInHand(Hand.OFF_HAND, new ItemStack(Items.TORCH));
+		use(player, pos);
+		context.assertTrue(!player.hasVehicle(), "empty main hand intercepted an off-hand item");
+		player.setStackInHand(Hand.OFF_HAND, ItemStack.EMPTY);
 		player.setSneaking(true);
 		use(player, pos);
 		context.assertTrue(!player.hasVehicle(), "sneaking must opt out of sitting");
@@ -138,6 +145,7 @@ public final class LogBenchGameTests implements FabricGameTest {
 			guest.use(pos, ItemStack.EMPTY);
 			seat = guest.player().getVehicle();
 			context.assertTrue(seat != null, "connected player never mounted");
+			context.assertTrue(!guest.player().writeNbt(new NbtCompound()).contains("RootVehicle"), "a transient seat leaked into player data");
 		} finally { guest.leave(); }
 		context.runAtTick(4, () -> {
 			context.assertTrue(seat.isRemoved(), "disconnect left a helper entity");

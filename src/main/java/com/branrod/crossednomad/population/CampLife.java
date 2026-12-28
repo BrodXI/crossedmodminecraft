@@ -31,6 +31,7 @@ import com.branrod.crossednomad.structure.BlockSpec;
 import com.branrod.crossednomad.structure.Blueprint;
 import com.branrod.crossednomad.structure.BuildPiece;
 import com.branrod.crossednomad.structure.block.CotBlock;
+import com.branrod.crossednomad.structure.block.LogSeatEntity;
 import com.branrod.crossednomad.structure.block.StructureFurniture;
 import com.branrod.crossednomad.structure.block.TallyBoardBlock;
 import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
@@ -1012,8 +1013,17 @@ final class CampLife {
 		BlockPos at = camp.middle().add(CampLayout.turn(spot.anchor(), camp.facing));
 		BlockState state = this.world.getBlockState(at);
 		if (!state.isOf(print.expected(spot.anchor()))) { return false; }
+		if (spot.posture() == CampPosture.SEAT && LogSeatEntity.occupied(this.world, at)) { return false; }
 		if (activity == CampActivity.MARK && state.contains(TallyBoardBlock.MARKS) && state.get(TallyBoardBlock.MARKS) == TallyBoardBlock.MOST) { return false; }
 		return !(state.getBlock() instanceof CotBlock) || CotBlock.head(this.world, at) != null && !CotBlock.occupied(this.world, at);
+	}
+
+	/** Errands claim their seat as soon as they are accepted, before the resident reaches the bench. */
+	boolean reservedLogBench(BlockPos pos) {
+		for (Errand errand : this.errands.values()) {
+			if (errand.posture == CampPosture.SEAT && errand.place != null && pos.equals(BlockPos.ofFloored(errand.place))) { return true; }
+		}
+		return false;
 	}
 
 	/** A player has made themselves comfortable there. */
