@@ -174,7 +174,11 @@ public final class CampLifeGameTests implements FabricGameTest {
 
 	record Guest(ServerPlayerEntity player, EmbeddedChannel channel) {
 		static Guest join(ServerWorld world, Vec3d at, GameMode mode) {
-			var client = ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(), "camp-guest"), false);
+			return join(world, at, mode, "camp-guest");
+		}
+
+		static Guest join(ServerWorld world, Vec3d at, GameMode mode, String name) {
+			var client = ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(), name), false);
 			var player = new ServerPlayerEntity(world.getServer(), world, client.gameProfile(), client.syncedOptions());
 			var connection = new ClientConnection(NetworkSide.SERVERBOUND);
 			var channel = new EmbeddedChannel(connection);

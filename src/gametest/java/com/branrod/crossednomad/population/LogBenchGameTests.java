@@ -8,8 +8,6 @@ import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.registry.ModEntities;
 import com.branrod.crossednomad.registry.StructureBlocks;
 import com.branrod.crossednomad.structure.block.LogBenchBlock;
-import com.mojang.authlib.GameProfile;
-import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.Entity;
@@ -37,11 +35,14 @@ public final class LogBenchGameTests implements FabricGameTest {
 		return pos;
 	}
 
-	private static FakePlayer player(TestContext context, BlockPos bench) {
-		FakePlayer player = FakePlayer.get(context.getWorld(), new GameProfile(UUID.randomUUID(), "bench-test"));
-		player.changeGameMode(GameMode.SURVIVAL);
-		player.refreshPositionAndAngles(bench.getX()+0.5, bench.getY(), bench.getZ()-0.5, 0, 0);
-		return player;
+	/** Fabric's FakePlayer deliberately refuses every startRiding call. Use real server players with in-memory connections. */
+	private record Guest(CampLifeGameTests.Guest connection) implements AutoCloseable {
+		static Guest join(TestContext context, BlockPos pos) {
+			return new Guest(CampLifeGameTests.Guest.join(context.getWorld(), Vec3d.ofBottomCenter(pos.north()), GameMode.SURVIVAL,
+					"bench-" + UUID.randomUUID().toString().substring(0, 8)));
+		}
+		ServerPlayerEntity player() { return connection.player(); }
+		@Override public void close() { connection.leave(); }
 	}
 
 	private static void use(ServerPlayerEntity player, BlockPos pos) {
@@ -52,26 +53,29 @@ public final class LogBenchGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE)
 	public void emptyHandSeatsOnePlayerAtTheLogAndDismountFreesIt(TestContext context) {
 		BlockPos pos = setup(context);
-		FakePlayer first = player(context, pos), next = player(context, pos);
-		use(first, pos);
-		Entity seat = first.getVehicle();
-		context.assertTrue(seat != null, "empty-hand use must mount the player");
-		seat.updatePassengerPosition(first);
-		Vec3d hip = first.getPos().add(first.getVehicleAttachmentPos(seat));
-		context.assertTrue(hip.distanceTo(Vec3d.ofBottomCenter(pos).add(0, LogBenchBlock.SEAT, 0)) < 0.02,
-				"riding anchor must align with the visible top of the log: " + hip);
-		context.assertTrue(!seat.getType().isSaveable(), "empty helper must not survive a world reload");
-		use(next, pos);
-		context.assertTrue(next.getVehicle() == null && first.getVehicle() == seat, "a second player stole the seat");
-		first.setSneaking(true);
-		first.tickRiding();
-		context.assertTrue(!first.hasVehicle(), "vanilla sneak input did not dismount");
-		context.assertTrue(context.getWorld().isSpaceEmpty(first.getBoundingBox().contract(1.0E-5)), "dismount landed in solid blocks");
-		context.runAtTick(3, () -> {
-			context.assertTrue(seat.isRemoved(), "dismount left an orphan seat");
+		Entity seat;
+		try (Guest a = Guest.join(context, pos); Guest b = Guest.join(context, pos)) {
+			ServerPlayerEntity first = a.player(), next = b.player();
+			use(first, pos);
+			seat = first.getVehicle();
+			context.assertTrue(seat != null, "empty-hand use must mount the player");
+			seat.updatePassengerPosition(first);
+			Vec3d hip = first.getPos().add(first.getVehicleAttachmentPos(seat));
+			context.assertTrue(hip.distanceTo(Vec3d.ofBottomCenter(pos).add(0, LogBenchBlock.SEAT, 0)) < 0.02,
+					"riding anchor must align with the visible top of the log: " + hip);
+			context.assertTrue(!seat.getType().isSaveable(), "seat must not survive a world reload");
+			use(next, pos);
+			context.assertTrue(next.getVehicle() == null && first.getVehicle() == seat, "a second player stole the seat");
+			first.setSneaking(true);
+			first.tickRiding();
+			context.assertTrue(!first.hasVehicle(), "vanilla sneak input did not dismount");
+			context.assertTrue(context.getWorld().isSpaceEmpty(first.getBoundingBox().contract(1.0E-5)), "dismount landed in solid blocks");
 			use(next, pos);
 			context.assertTrue(next.hasVehicle(), "seat was not released after dismount");
 			next.stopRiding();
+		}
+		context.runAtTick(3, () -> {
+			context.assertTrue(seat.isRemoved(), "dismount left an orphan seat");
 			context.complete();
 		});
 	}
@@ -79,40 +83,42 @@ public final class LogBenchGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE)
 	public void breakingASeatedLogDismountsItsPassenger(TestContext context) {
 		BlockPos pos = setup(context);
-		FakePlayer player = player(context, pos);
-		use(player, pos);
-		Entity seat = player.getVehicle();
-		context.assertTrue(seat != null, "player never sat");
-		context.getWorld().breakBlock(pos, false);
-		context.runAtTick(3, () -> {
+		try (Guest guest = Guest.join(context, pos)) {
+			ServerPlayerEntity player = guest.player();
+			use(player, pos);
+			Entity seat = player.getVehicle();
+			context.assertTrue(seat != null, "player never sat");
+			context.getWorld().breakBlock(pos, false);
 			context.assertTrue(!player.hasVehicle() && seat.isRemoved(), "breaking the log must clear the ride");
-			context.complete();
-		});
+		}
+		context.complete();
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE)
 	public void sittingDoesNotStealItemOrSneakInteractions(TestContext context) {
 		BlockPos pos = setup(context);
-		FakePlayer player = player(context, pos);
-		player.setStackInHand(Hand.MAIN_HAND, new ItemStack(Items.COBBLESTONE));
-		use(player, pos);
-		context.assertTrue(!player.hasVehicle() && player.getWorld().getBlockState(pos.up()).isOf(Blocks.COBBLESTONE),
-				"using a block on a bench must still place it");
-		player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
-		use(player, pos);
-		context.assertTrue(!player.hasVehicle(), "player was seated inside a solid ceiling");
-		player.getWorld().removeBlock(pos.up(), false);
-		player.setStackInHand(Hand.OFF_HAND, new ItemStack(Items.TORCH));
-		use(player, pos);
-		context.assertTrue(!player.hasVehicle(), "empty main hand intercepted an off-hand item");
-		player.setStackInHand(Hand.OFF_HAND, ItemStack.EMPTY);
-		player.setSneaking(true);
-		use(player, pos);
-		context.assertTrue(!player.hasVehicle(), "sneaking must opt out of sitting");
-		player.setSneaking(false);
-		player.getWorld().setBlockState(pos, Blocks.OAK_LOG.getDefaultState());
-		use(player, pos);
-		context.assertTrue(!player.hasVehicle(), "ordinary world logs must preserve their behavior");
+		try (Guest guest = Guest.join(context, pos)) {
+			ServerPlayerEntity player = guest.player();
+			player.setStackInHand(Hand.MAIN_HAND, new ItemStack(Items.COBBLESTONE));
+			use(player, pos);
+			context.assertTrue(!player.hasVehicle() && player.getWorld().getBlockState(pos.up()).isOf(Blocks.COBBLESTONE),
+					"using a block on a bench must still place it");
+			player.setStackInHand(Hand.MAIN_HAND, ItemStack.EMPTY);
+			use(player, pos);
+			context.assertTrue(!player.hasVehicle(), "player was seated inside a solid ceiling");
+			player.getWorld().removeBlock(pos.up(), false);
+			player.setStackInHand(Hand.OFF_HAND, new ItemStack(Items.TORCH));
+			use(player, pos);
+			context.assertTrue(!player.hasVehicle(), "empty main hand intercepted an off-hand item");
+			player.setStackInHand(Hand.OFF_HAND, ItemStack.EMPTY);
+			player.setSneaking(true);
+			use(player, pos);
+			context.assertTrue(!player.hasVehicle(), "sneaking must opt out of sitting");
+			player.setSneaking(false);
+			player.getWorld().setBlockState(pos, Blocks.OAK_LOG.getDefaultState());
+			use(player, pos);
+			context.assertTrue(!player.hasVehicle(), "ordinary world logs must preserve their behavior");
+		}
 		context.complete();
 	}
 
@@ -126,13 +132,15 @@ public final class LogBenchGameTests implements FabricGameTest {
 		resident.setPosition(place);
 		context.getWorld().spawnEntity(resident);
 		resident.setCampPose(CampActivity.SIT, CampPosture.SEAT);
-		FakePlayer player = player(context,pos);
-		use(player, pos);
-		context.assertTrue(!player.hasVehicle(), "player took a resident's occupied bench");
-		use(player, adjacent);
-		context.assertTrue(player.hasVehicle(), "the adjacent unoccupied bench was refused");
-		player.stopRiding();
-		resident.discard();
+		try (Guest guest = Guest.join(context, pos)) {
+			ServerPlayerEntity player = guest.player();
+			use(player, pos);
+			context.assertTrue(!player.hasVehicle(), "player took a resident's occupied bench");
+			use(player, adjacent);
+			context.assertTrue(player.hasVehicle(), "the adjacent unoccupied bench was refused");
+			player.stopRiding();
+			resident.discard();
+		}
 		context.complete();
 	}
 
@@ -149,10 +157,10 @@ public final class LogBenchGameTests implements FabricGameTest {
 		} finally { guest.leave(); }
 		context.runAtTick(4, () -> {
 			context.assertTrue(seat.isRemoved(), "disconnect left a helper entity");
-			FakePlayer replacement = player(context,pos);
-			use(replacement,pos);
-			context.assertTrue(replacement.hasVehicle(), "logged-out player still occupies the log");
-			replacement.stopRiding();
+			try (Guest back = Guest.join(context, pos)) {
+				use(back.player(), pos);
+				context.assertTrue(back.player().hasVehicle(), "logged-out player still occupies the log");
+			}
 			context.complete();
 		});
 	}
