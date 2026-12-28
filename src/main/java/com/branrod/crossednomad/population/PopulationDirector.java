@@ -655,6 +655,7 @@ public final class PopulationDirector {
 		List<Crossed> here = new ArrayList<>();
 		for (Crossed body : present) {
 			PopulationMember member = group.member(body.getUuid());
+			if (!staying || body.getTarget() != null) { body.getCampRole().cancelHomeward(); }
 			// Left behind out of sight, or led by somebody who has already gone: they catch up as records.
 			if ((leaderAway || (staying ? home.distanceSquared(body.getX(), body.getZ()) : body.squaredDistanceTo(lead)) > 96.0D * 96.0D) && body.getTarget() == null
 					&& this.terrain.nearestSurvivorSquared(body.getX(), body.getZ()) > STRAGGLER_RANGE * STRAGGLER_RANGE
@@ -733,7 +734,17 @@ public final class PopulationDirector {
 				double dz = body.getZ() - z;
 				// From up on the hill nobody gets at the work, and would only keep others from it.
 				boolean near = work ? dx * dx + dz * dz <= square(camp.reach() + 7.0D) && Math.abs(body.getY() - camp.y) <= 5.0D : dx * dx + dz * dz <= square(rummaging ? 28.0D : camp.reach() + 15.0D);
-				if (near) {
+				boolean returning = !rummaging && camp.built && this.engine.staying(group, camp) && body.getTarget() == null
+						&& (!near || body.getCampRole().homewardOrdered() && !this.camps.inside(camp, body));
+				if (returning) {
+					// Near the camp is not back inside it. Finish the same physical gate entry the scavengers use.
+					if (body.getCampRole().orderHome(2 * PULSE_TICKS)) {
+						this.stragglers.remove(body.getUuid());
+						body.setRoamDestination(null, 1.0D);
+					}
+					walkIntoCamp(group, camp, body);
+				} else if (near) {
+					body.getCampRole().cancelHomeward();
 					this.stragglers.remove(body.getUuid());
 					there.add(body);
 				} else {
@@ -765,20 +776,25 @@ public final class PopulationDirector {
 				body.setRoamDestination(null, 1.0D);
 				continue;
 			}
-			BlockPos front = this.camps.front(camp.x, camp.z);
-			BlockPos now = body.getRoamDestination();
-			// In the gate they may be too far from the front already. Whoever is on the way in is not called back out.
-			boolean goingIn = now != null && camp.grounds(body.getX(), body.getZ()) && this.camps.inside(camp, now);
-			if (front == null || !goingIn && !body.getBlockPos().isWithinDistance(front, 6.0D)) {
-				catchUp(party, body, camp.x, camp.z);
-			} else if (this.camps.onTheirWay(body)) {
-				if (now == null || !this.camps.inside(camp, now) || body.getNavigation().isIdle()) {
-					BlockPos spot = this.camps.wayIn(camp, body);
-					body.setRoamDestination(spot == null ? front : spot, 0.95D);
-				}
-			}
+			walkIntoCamp(party, camp, body);
 		}
 		if (!inside.isEmpty()) { this.camps.live(party, camp, inside, this.ticks); }
+	}
+
+	/** Ordinary navigation to the entrance followed by a reachable spot inside; no record changes or relocation. */
+	private void walkIntoCamp(PopulationGroup party, PopulationCamp camp, Crossed body) {
+		BlockPos front = this.camps.front(camp.x, camp.z);
+		BlockPos now = body.getRoamDestination();
+		// In the gate they may be too far from the front already. Whoever is on the way in is not called back out.
+		boolean goingIn = now != null && camp.grounds(body.getX(), body.getZ()) && this.camps.inside(camp, now);
+		if (front == null || !goingIn && !body.getBlockPos().isWithinDistance(front, 6.0D)) {
+			catchUp(party, body, camp.x, camp.z);
+		} else if (this.camps.onTheirWay(body)) {
+			if (now == null || !this.camps.inside(camp, now) || body.getNavigation().isIdle()) {
+				BlockPos spot = this.camps.wayIn(camp, body);
+				body.setRoamDestination(spot == null ? front : spot, 0.95D);
+			}
+		}
 	}
 
 	/** Out there somebody may be held up for good. The others do not wait for them for ever. */

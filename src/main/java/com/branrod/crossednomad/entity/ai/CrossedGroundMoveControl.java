@@ -40,6 +40,10 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private float airSpeed;
 	private long steeredAt = Long.MIN_VALUE;
 	private double certifiedReach;
+	private final CampfireFootwork campfireFootwork = new CampfireFootwork();
+
+	/** Genuine damage only arms a short local watch; it is never cancelled or reduced. */
+	public void noticeCampfireContact() { this.campfireFootwork.notice(); }
 
 	/** The traversal Goal's swim steering owns this tick's chase through water. */
 	public boolean isSwimPursuitActive() { return this.mob.isSwimPursuing() && this.mob.isTouchingWater(); }
@@ -125,6 +129,23 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			this.mob.setSprinting(false);
 		}
 		this.airSpeed = 0.0F;
+		Vec3d cool = this.campfireFootwork.steer(this.mob);
+		if (cool != null) {
+			// Override only this tick's heading. The pursuit goal, path, melee/ranged attack
+			// and target stay live; knockback, gravity and collision still use vanilla travel.
+			double x = this.targetX, y = this.targetY, z = this.targetZ, oldSpeed = this.speed;
+			State previous = this.state;
+			this.filteredSpeed = 0.0D;
+			super.moveTo(cool.x, cool.y, cool.z, 1.0D);
+			this.state = State.MOVE_TO;
+			super.tick();
+			this.targetX = x;
+			this.targetY = y;
+			this.targetZ = z;
+			this.speed = oldSpeed;
+			this.state = previous;
+			return;
+		}
 		if (traversal != null && followSwim(traversal)) { return; }
 		CrossedPursuitSteering.Command steering = traversal == null ? null : traversal.steerPursuit();
 		// A distant runner's certified sprint segment outranks following the same path node by node. The

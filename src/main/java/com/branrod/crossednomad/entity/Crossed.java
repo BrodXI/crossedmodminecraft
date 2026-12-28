@@ -51,6 +51,8 @@ import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.passive.GolemEntity;
@@ -318,6 +320,26 @@ import net.minecraft.util.math.MathHelper;
 	}
 
 	public CrossedTraversalGoal getTraversalGoal() { return this.traversalGoal; }
+
+	@Override
+	public boolean damage(DamageSource source, float amount) {
+		float healthBefore = this.getHealth();
+		boolean applied = super.damage(source, amount);
+		if (applied && this.getWorld() instanceof ServerWorld world) {
+			if (this.isAlive() && source.isOf(DamageTypes.CAMPFIRE)
+					&& this.getMoveControl() instanceof CrossedGroundMoveControl control) {
+				control.noticeCampfireContact();
+			}
+			// Opt-in QA only: an overlapping bounding box alone does not establish what hurt an actor.
+			if (this.getCommandTags().contains("crossed_damage_probe")) {
+				CrossedNomad.LOGGER.info("[CrossedDamage] tick={} uuid={} source={} campfire={} hpBefore={} hpAfter={} pos={}",
+						world.getTime(), this.getUuid(),
+						source.getTypeRegistryEntry().getKey().map(key -> key.getValue().toString()).orElse(source.getName()),
+						source.isOf(DamageTypes.CAMPFIRE), healthBefore, this.getHealth(), this.getPos());
+			}
+		}
+		return applied;
+	}
 
 		@Override
 		public void tick() {

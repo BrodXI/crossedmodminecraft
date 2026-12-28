@@ -60,6 +60,8 @@ public final class CampRole {
 	private BlockPos bed;
 	private boolean foraging;
 	private boolean resident;
+	// A physical return order is renewed by the population director, never saved or transferred on folding.
+	private long homewardUntil = -1L;
 	private Vec3d place;
 	private float yaw;
 	/** What they look at now and then. */
@@ -88,6 +90,24 @@ public final class CampRole {
 	public void setForaging(boolean foraging) { this.foraging = foraging; }
 
 	public boolean resident() { return this.resident; }
+
+	/** True only on the handoff: the previous roam waypoint may belong to an entirely different job. */
+	public boolean orderHome(int leaseTicks) {
+		long now = this.mob.getWorld().getTime();
+		boolean first = this.homewardUntil < now;
+		this.homewardUntil = now + leaseTicks;
+		return first;
+	}
+
+	public void cancelHomeward() { this.homewardUntil = -1L; }
+
+	public boolean homewardOrdered() { return this.homewardUntil >= this.mob.getWorld().getTime(); }
+
+	/** Fresh first-hand evidence gets a short search; ordinary ambient clues cannot redirect a returning resident. */
+	public boolean prioritizesHomeward() {
+		return homewardOrdered() && !this.foraging && this.mob.getTarget() == null
+				&& !this.mob.hasRecentDirectPlayerSearchEvidence(120L);
+	}
 
 	public void setResident(boolean resident) {
 		this.resident = resident;

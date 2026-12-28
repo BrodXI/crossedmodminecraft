@@ -62,7 +62,7 @@ public final class CampLifeGameTests implements FabricGameTest {
 		final BlockPos middle;
 		final PopulationState state = new PopulationState();
 		final CrossedNomadConfig config = CrossedNomadConfig.createDefault();
-		final SplittableRandom random = new SplittableRandom(SEEDS.getAndIncrement());
+		final SplittableRandom random;
 		final int road;
 		Direction gate = Direction.SOUTH;
 		PopulationDirector director;
@@ -71,6 +71,11 @@ public final class CampLifeGameTests implements FabricGameTest {
 		final List<Crossed> bodies = new ArrayList<>();
 
 		Site(TestContext context, int road) {
+			this(context, road, SEEDS.getAndIncrement());
+		}
+
+		Site(TestContext context, int road, long seed) {
+			this.random = new SplittableRandom(seed);
 			this.world = context.getWorld();
 			this.middle = context.getAbsolutePos(new BlockPos(4, 60, 4));
 			this.road = road;
@@ -109,10 +114,14 @@ public final class CampLifeGameTests implements FabricGameTest {
 		}
 
 		void inhabit(int size, boolean standing) {
+			inhabit(size, standing, i -> i < 3 ? CrossedArchetype.NAMED_CREW : i < 6 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK);
+		}
+
+		void inhabit(int size, boolean standing, java.util.function.IntFunction<CrossedArchetype> tiers) {
 			this.config.camps.scavengingEnabled = false;
 			this.director = new PopulationDirector(this.world, this.state, () -> this.config, 1L, true);
 			this.crew = new PopulationGroup(PopulationSeeder.uuid(this.random), this.middle.getX(), this.middle.getZ(), 0L);
-			for (int i = 0; i < size; i++) { PopulationSeeder.add(this.crew, i < 3 ? CrossedArchetype.NAMED_CREW : i < 6 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK, this.random); }
+			for (int i = 0; i < size; i++) { PopulationSeeder.add(this.crew, tiers.apply(i), this.random); }
 			this.crew.crew = true;
 			this.crew.leader();
 			this.state.add(this.crew);

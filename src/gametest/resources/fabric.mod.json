@@ -15,6 +15,7 @@
       "com.branrod.crossednomad.population.CampEntryGameTests",
       "com.branrod.crossednomad.population.StructureGameTests",
       "com.branrod.crossednomad.population.StrongholdGameTests",
+      "com.branrod.crossednomad.population.ResidentReturnGameTests",
       "com.branrod.crossednomad.population.CampConstructionGameTests",
       "com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
       "com.branrod.crossednomad.gametest.CrossedBaseMigrationSaveCompatGameTests",

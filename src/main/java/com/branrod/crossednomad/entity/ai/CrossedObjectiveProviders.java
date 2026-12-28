@@ -42,7 +42,7 @@ public final class CrossedObjectiveProviders {
 
 	public static List<CrossedObjectiveProvider> defaults() {
 		return List.of(pursuitProvider(), unlessWrecking(formationProvider()), CrossedObjectiveProviders::wrecking, CrossedObjectiveProviders::withdrawal,
-				CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
+				CrossedObjectiveProviders::homeward, CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
 				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
 	}
@@ -85,6 +85,11 @@ public final class CrossedObjectiveProviders {
 	/** Leaving a fight outranks everything, keeping formation included, except whoever keeps hitting them. */
 	private static TraversalObjective withdrawal(Crossed mob) {
 		return mob.isWithdrawing() ? roaming(mob) : null;
+	}
+
+	/** A targetless resident returning from outside the grounds takes its actual walking route before ambient distractions. */
+	private static TraversalObjective homeward(Crossed mob) {
+		return mob.getCampRole().prioritizesHomeward() ? roaming(mob) : null;
 	}
 
 	/** Everyday travel of the living population. Never builds or breaks anything. */
@@ -216,7 +221,7 @@ public final class CrossedObjectiveProviders {
 		Crossed leader = CrossedTraversalGuidance.leader(mob);
 		// At home everybody goes about their own business. The camp holds them together, not the leader. Whoever is out
 		// scavenging walks with the party; their crew's leader may well have stayed at home.
-		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging()) && targetSnapshot.target() == null) {
+		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging() || mob.getCampRole().prioritizesHomeward()) && targetSnapshot.target() == null) {
 			return null;
 		}
 		double distance = mob.squaredDistanceTo(leader);

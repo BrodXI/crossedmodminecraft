@@ -1276,6 +1276,8 @@ final class CampLife {
 	/** What somebody has found out about the way to whoever they are after. */
 	private static final class Passage {
 		UUID target;
+		PopulationCamp camp;
+		GateExit exit;
 		BlockPos way;
 		long next;
 		/** They have been at the gate and it did not help, so until then they try whatever else they can think of. */
@@ -1309,8 +1311,9 @@ final class CampLife {
 			this.passages.remove(body.getUuid());
 			return null;
 		}
-		if (!same) {
+		if (!same || passage.camp != camp) {
 			passage = new Passage();
+			passage.camp = camp;
 			passage.target = target.getUuid();
 			this.passages.put(body.getUuid(), passage);
 		}
@@ -1339,6 +1342,41 @@ final class CampLife {
 	}
 
 	private BlockPos around(PopulationCamp camp, Crossed body, LivingEntity target, Passage passage, long now) {
+		// An exit is a physical crossing, not three independent destinations to reconsider at every step.
+		int depth = camp.depth(body.getX(), body.getZ());
+		if (camp.built && camp.blueprint().ways().size() == 3 && camp.depth(target.getX(), target.getZ()) == 0
+				&& (depth > 0 || passage.exit != null)) {
+			boolean visible = body.getVisibilityCache().canSee(target);
+			// A successful stand-alone probe to an unseen player's block does not mean the pursuit goal
+			// is actually following it. Prefer a verified live direct route or a short/visible attack.
+			BlockPos targetFeet = target.getBlockPos();
+			if ((visible || body.squaredDistanceTo(target) <= 8.0D * 8.0D) && reachable(body, targetFeet)
+					|| passage.exit == null && followingSafeExitPath(body, targetFeet)) {
+				passage.exit = null;
+				passage.held = null;
+				return null;
+			}
+			if (passage.exit == null) {
+				BlockPos outerFront = front(camp);
+				if (outerFront != null) { passage.exit = exit(camp, outerFront, body, depth); }
+			}
+			if (passage.exit != null) {
+				GateExit exit = passage.exit;
+				BlockPos next = exitStep(exit, body, now);
+				passage.held = null;
+				if (next != null) { return next; }
+				if (exit.stage < exit.route.length) {
+					// No valid crossing right now. Normal pursuit can try a breached wall; retry the gate later.
+					passage.quiet = now + 35L;
+					passage.exit = null;
+					return null;
+				}
+				// The apron is physically reached. Outside routing can now take over.
+				passage.exit = null;
+			}
+		} else {
+			passage.exit = null;
+		}
 		if (holds(camp, body, target, passage)) { return passage.held; }
 		BlockPos way = ahead(camp, body, target, passage, now);
 		passage.held = way;
@@ -1375,6 +1413,106 @@ final class CampLife {
 		BlockPos way = stride(camp, body, to);
 		if (way == null) { passage.quiet = now + 60L; }
 		return way;
+	}
+
+	/**
+	 * Inner sill, inner exit, near/far end of the outer screen's side aisle, gate throat, outer apron.
+	 * The screen is five solid blocks wide; the old centre staging point is on its blocked face.
+	 * Floor-transform the blueprint column before adding offsets so WEST/NORTH facings match construction.
+	 */
+	private static final class GateExit {
+		final BlockPos[] route;
+		final BlockPos[] otherAisle;
+		int stage;
+		boolean changedSide;
+		BlockPos selected;
+		double closest;
+		long checkProgressBy;
+
+		GateExit(BlockPos[] route, BlockPos[] otherAisle, int stage) {
+			this.route = route;
+			this.otherAisle = otherAisle;
+			this.stage = stage;
+		}
+	}
+
+	private static GateExit exit(PopulationCamp camp, BlockPos front, Crossed body, int depth) {
+		List<Vec3d> plan = camp.blueprint().ways();
+		BlockPos innerSill = waypoint(camp, plan.get(2)), innerExit = waypoint(camp, plan.get(1));
+		BlockPos screen = waypoint(camp, plan.get(0));
+		Direction out = camp.facing, side = out.rotateYClockwise();
+		BlockPos left = screen.offset(side, -3), right = screen.offset(side, 3);
+		double l = apart(left, body.getPos()), r = apart(right, body.getPos());
+		boolean useLeft = l < r || (l == r && (body.getUuid().getLeastSignificantBits() & 1L) == 0);
+		BlockPos near = useLeft ? left : right, other = useLeft ? right : left;
+		int stage = depth >= 2 ? 0 : 2;
+		// A new pursuit can start in the gate throat. Do not pull this actor back behind the screen.
+		double x = body.getX() - (screen.getX() + 0.5D), z = body.getZ() - (screen.getZ() + 0.5D);
+		double forward = x * out.getOffsetX() + z * out.getOffsetZ(), lateral = x * side.getOffsetX() + z * side.getOffsetZ();
+		if (depth < 2 && Math.abs(lateral) <= 3.5D && forward >= 2.5D) { stage = forward >= 5.0D ? 5 : 4; }
+		return new GateExit(new BlockPos[] {innerSill, innerExit, near, near.offset(out, 3), screen.offset(out, 6), front},
+				new BlockPos[] {other, other.offset(out, 3)}, stage);
+	}
+
+	private static BlockPos waypoint(PopulationCamp camp, Vec3d plan) {
+		return BlockPos.ofFloored(CampLayout.turn(plan.x, 0.0D, plan.z, camp.facing).add(Vec3d.of(camp.middle())));
+	}
+
+	private boolean exitStand(Crossed body, BlockPos pos) {
+		return this.world.isChunkLoaded(ChunkPos.toLong(pos)) && CrossedNavigationHelper.isValidGroundPos(this.world, pos)
+				&& !burns(Vec3d.ofBottomCenter(pos)) && room(body, pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+	}
+
+	/** Revalidate the exact remaining live path rather than launch another search for the same milestone. */
+	private static boolean followingSafeExitPath(Crossed body, BlockPos goal) {
+		var live = body.getNavigation().getCurrentPath();
+		return live != null && !live.isFinished() && live.reachesTarget() && live.getEnd() != null
+				&& goal.equals(live.getEnd().getBlockPos()) && CrossedNavigationHelper.isEntireTerrainSafePath(body, live, body.getMaximumPlannedDrop());
+	}
+
+	private BlockPos exitStep(GateExit exit, Crossed body, long now) {
+		while (exit.stage < exit.route.length) {
+			BlockPos goal = exit.route[exit.stage];
+			double distance = body.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(goal));
+			// Use actual 3-D arrival and the ordinary traversal objective's one-block tolerance.
+			boolean stand = exitStand(body, goal);
+			if (distance <= 1.0D && stand) {
+				exit.stage++;
+				exit.selected = null;
+				continue;
+			}
+			if (stand) {
+				boolean chosen = goal.equals(exit.selected);
+				boolean advancing = !chosen || Math.sqrt(distance) + 0.5D < exit.closest;
+				if (advancing) { exit.closest = Math.sqrt(distance); exit.checkProgressBy = now + 80L; }
+				if (now < exit.checkProgressBy && (chosen && followingSafeExitPath(body, goal) || reachable(body, goal))) {
+					exit.selected = goal;
+					return goal;
+				}
+			}
+			// If the approach is obstructed, try the *next* milestone via a real safe path; do not
+			// invalidate the entire route because one marked column was changed after construction.
+			if (exit.stage + 1 < exit.route.length) {
+				BlockPos next = exit.route[exit.stage + 1];
+				if (exitStand(body, next) && reachable(body, next)) {
+					exit.stage++;
+					exit.selected = next;
+					exit.closest = Math.sqrt(body.getPos().squaredDistanceTo(Vec3d.ofBottomCenter(next)));
+					exit.checkProgressBy = now + 80L;
+					return next;
+				}
+			}
+			// Try the other physical screen aisle once. Keep the same forward milestone.
+			if (!exit.changedSide && (exit.stage == 2 || exit.stage == 3)) {
+				exit.changedSide = true;
+				exit.route[2] = exit.otherAisle[0];
+				exit.route[3] = exit.otherAisle[1];
+				exit.selected = null;
+				continue;
+			}
+			return null;
+		}
+		return null;
 	}
 
 	/** The next stretch around the outside of a camp. {@code to} is on its plan. */
