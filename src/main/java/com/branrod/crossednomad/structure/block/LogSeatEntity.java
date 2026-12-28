@@ -4,6 +4,7 @@ import com.branrod.crossednomad.camp.CampPosture;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.population.PopulationDirector;
 import com.branrod.crossednomad.registry.ModEntities;
+import net.minecraft.block.BlockState;
 import net.minecraft.entity.Dismounting;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityPose;
@@ -36,16 +37,27 @@ public final class LogSeatEntity extends Entity {
 				|| PopulationDirector.reservedLogBench(world, pos)
 				|| !world.getEntitiesByClass(Crossed.class, new Box(pos), crossed -> crossed.isAlive()
 						&& crossed.getCampPosture() == CampPosture.SEAT && pos.equals(crossed.getBlockPos())).isEmpty()
-				|| !world.isSpaceEmpty(player.getDimensions(EntityPose.STANDING).getBoxAt(top).contract(1.0E-5))) {
+				|| !clearAbove(world, player, top)) {
 			return false;
 		}
 		LogSeatEntity seat = new LogSeatEntity(ModEntities.LOG_SEAT, world);
 		seat.setPosition(top);
-		seat.setYaw(player.getYaw());
+		Direction.Axis axis = world.getBlockState(pos).get(LogBenchBlock.AXIS);
+		Direction outward = axis == Direction.Axis.X
+				? (player.getZ() < top.z ? Direction.NORTH : Direction.SOUTH)
+				: (player.getX() < top.x ? Direction.WEST : Direction.EAST);
+		seat.setYaw(outward.asRotation());
 		if (!world.spawnEntity(seat)) { return false; }
-		if (!player.startRiding(seat)) { seat.discard(); return false; }
-		seat.updatePassengerPosition(player);
+		float oldYaw = player.getYaw();
+		player.setYaw(seat.getYaw()); // Vanilla sends position and initial yaw together on a successful mount.
+		if (!player.startRiding(seat)) { player.setYaw(oldYaw); seat.discard(); return false; }
+		player.setHeadYaw(seat.getYaw());
+		player.setBodyYaw(seat.getYaw()); // Initial position only: free look after the player sits down.
 		return true;
+	}
+
+	private static boolean clearAbove(World world, PlayerEntity player, Vec3d top) {
+		return Dismounting.canPlaceEntityAt(world, player, player.getDimensions(EntityPose.STANDING).getBoxAt(top).contract(1.0E-5));
 	}
 
 	public static boolean occupied(World world, BlockPos pos) {
@@ -63,7 +75,13 @@ public final class LogSeatEntity extends Entity {
 	@Override public void tick() {
 		super.tick();
 		// The anchor never travels, burns, falls or enters a portal.
-		if (!getWorld().isClient && (!hasPassengers() || !(getWorld().getBlockState(getBlockPos()).getBlock() instanceof LogBenchBlock))) {
+		if (getWorld().isClient) { return; }
+		BlockPos pos = getBlockPos();
+		BlockState state = getWorld().getBlockState(pos);
+		if (!(getFirstPassenger() instanceof PlayerEntity player) || !(state.getBlock() instanceof LogBenchBlock)
+				|| state.get(LogBenchBlock.AXIS) == getHorizontalFacing().getAxis()
+				|| ((!getWorld().getBlockState(pos.up()).isAir() || !getWorld().getBlockState(pos.up(2)).isAir())
+						&& !clearAbove(getWorld(), player, getPos()))) {
 			removeAllPassengers();
 			discard();
 		}

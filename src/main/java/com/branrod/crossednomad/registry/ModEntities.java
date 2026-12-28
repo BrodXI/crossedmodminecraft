@@ -29,7 +29,7 @@ public final class ModEntities {
 	public static final EntityType<LogSeatEntity> LOG_SEAT = Registry.register(Registries.ENTITY_TYPE, id("log_seat"),
 			EntityType.Builder.<LogSeatEntity>create(LogSeatEntity::new, SpawnGroup.MISC)
 					.dimensions(0.1F, 0.05F).passengerAttachments(0.0F).disableSaving().disableSummon().makeFireImmune()
-					.maxTrackingRange(10).build(null));
+					.maxTrackingRange(32).build(null));
 
 	private ModEntities() {
 	}
