@@ -304,9 +304,20 @@ public final class CampLifeGameTests implements FabricGameTest {
 		int[] busy = {0};
 		int[] seated = {0};
 		Map<Crossed, Integer> shoved = new HashMap<>();
+		Map<Crossed, Integer> burning = new HashMap<>();
+		CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
 		context.runAtEveryTick(() -> {
 			int began = 0;
 			for (Crossed body : site.bodies) {
+				int flames = com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, body.getPos()) ? burning.merge(body, 1, Integer::sum) : 0;
+				if (flames == 0) { burning.remove(body); }
+				if (flames == 1 || flames > 40 && flames <= 60 || flames > 0 && flames % 100 == 0) {
+					var role = body.getCampRole();
+					CrossedNomad.LOGGER.info("[Flames] {} ticks: {} at {} {} velocity {} out {} | {}{}{}{}{}{}{} target {} health {} hurt {}", flames, body.getArchetype(), body.getPos().subtract(Vec3d.of(site.middle)),
+							body.isOnGround() ? "ground" : "air", body.getVelocity(), life.wayOut(body) == null ? null : life.wayOut(body).subtract(site.middle).toShortString(), site.director.campBusiness(body),
+							role.resident() ? " resident" : "", role.steppingOut() ? " stepping" : "", role.alarmed() ? " alarmed" : "", role.aloft() ? " aloft" : "", role.rising() ? " rising" : "",
+							role.homewardOrdered() ? " homeward" : "", body.getTarget(), body.getHealth(), body.hurtTime);
+				}
 				context.assertTrue(body.isAlive() && !body.isRemoved(), "nobody dies of living here " + body.getRemovalReason() + body.getHealth() + body.getPos().subtract(Vec3d.of(site.middle)) + body.getRecentDamageSource());
 				Vec3d last = before.put(body, body.getPos());
 				context.assertTrue(last == null || last.distanceTo(body.getPos()) < 0.7D, "nobody may teleport");
