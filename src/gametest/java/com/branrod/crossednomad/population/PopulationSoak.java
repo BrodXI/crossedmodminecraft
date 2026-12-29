@@ -65,6 +65,7 @@ public final class PopulationSoak implements ModInitializer {
 	private int visited;
 	private volatile Approach approach;
 	private final ConstructionSoak construction = new ConstructionSoak();
+	private final TierSoak tiers = new TierSoak();
 	private int approaches = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
 	private int arrived;
 	private boolean placed;
@@ -102,6 +103,10 @@ public final class PopulationSoak implements ModInitializer {
 				CrossedNomad.LOGGER.info("[Soak] tick {} {} died of {} at {} ({} blocks away){}", this.tick, crossed.getArchetype(), source.getName(),
 						crossed.getBlockPos().toShortString(), (int) crossed.distanceTo(this.player), this.raiders.contains(crossed.getUuid()) ? " RAIDER" : "");
 			}
+		});
+		net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+			if (entity == this.player && source.getAttacker() instanceof Crossed by) { this.tiers.struck(by); }
+			return true;
 		});
 		ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
 			if (entity instanceof Crossed crossed && this.player != null && crossed.age == 0) { sawAppear(crossed); }
@@ -234,6 +239,7 @@ public final class PopulationSoak implements ModInitializer {
 			visitNextVillage(world);
 		}
 		if (SCENARIO.contains("construction")) { this.construction.tick(world, director, this.player, this.tick); }
+		if (SCENARIO.contains("tiers") && !this.tiers.tick(world, director, this.player, this.tick, took)) { this.tick = Math.max(this.tick, TICKS); }
 		if (SCENARIO.contains("raid")) { watchRaid(world, director); }
 		if (SCENARIO.contains("approach") && this.tick > 400) { watchApproach(world, director); }
 		this.maxBodies = Math.max(this.maxBodies, director.bodyCount());
@@ -471,6 +477,9 @@ public final class PopulationSoak implements ModInitializer {
 				state.groups().size(), director.bodyCount(), this.maxBodies, this.appeared, this.appearedInSight,
 				this.appeared == 0 ? -1.0D : this.closest, this.fault));
 		CrossedNomad.LOGGER.info("[Soak] METRICS {}", counters);
+		java.util.Map<String, Integer> camps = new java.util.TreeMap<>();
+		for (PopulationCamp camp : state.camps()) { camps.merge((camp.plan == null ? "no plan" : camp.plan.design()) + (camp.built() ? " built" : "") + (camp.abandoned() ? " deserted" : ""), 1, Integer::sum); }
+		CrossedNomad.LOGGER.info("[Soak] CAMPS {}", camps);
 		if (SCENARIO.contains("approach")) {
 			CrossedNomad.LOGGER.info("[Soak] APPROACHES arrived={} meanTicks={}", this.arrived, this.approachTicks / Math.max(1, this.arrived));
 		}

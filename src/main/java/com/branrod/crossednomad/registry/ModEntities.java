@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.registry;
 
 import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.structure.block.LogSeatEntity;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.HunterCrossedEntity;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
@@ -24,6 +25,11 @@ public final class ModEntities {
 	public static final EntityType<PackCrossedEntity> PACK_CROSSED = registerType("pack_crossed", PackCrossedEntity::new);
 	public static final EntityType<HunterCrossedEntity> HUNTER_CROSSED = registerType("hunter_crossed", HunterCrossedEntity::new);
 	public static final EntityType<NamedCrewCrossedEntity> NAMED_CREW_CROSSED = registerType("named_crew_crossed", NamedCrewCrossedEntity::new);
+
+	public static final EntityType<LogSeatEntity> LOG_SEAT = Registry.register(Registries.ENTITY_TYPE, id("log_seat"),
+			EntityType.Builder.<LogSeatEntity>create(LogSeatEntity::new, SpawnGroup.MISC)
+					.dimensions(0.1F, 0.05F).passengerAttachments(0.0F).disableSaving().disableSummon().makeFireImmune()
+					.maxTrackingRange(32).build(null));
 
 	private ModEntities() {
 	}

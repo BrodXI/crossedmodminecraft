@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/stairs",
+  "textures": {
+    "bottom": "crossed_nomad:block/structure/weathered_boards_0",
+    "top": "crossed_nomad:block/structure/weathered_boards_0",
+    "side": "crossed_nomad:block/structure/weathered_boards_0"
+  }
+}

@@ -160,10 +160,10 @@ final class ConstructionSoak {
 		world.getChunkManager().updatePosition(player);
 		CrossedNomad.LOGGER.info("[Soak] a band of 8 begins at {}", middle.toShortString());
 		if (FAST.isEmpty()) { return; }
-		com.branrod.crossednomad.config.ConfigManager.get().camps.constructionDays = Double.parseDouble(FAST);
+		com.branrod.crossednomad.config.ConfigManager.get().camps.buildingDays = Double.parseDouble(FAST);
 		director.engine().economy().receive(this.crew, 0.0D, 20.0D, Flow.BROUGHT);
 		for (CampPlan.Part part : List.of(CampPlan.Part.SHELTER, CampPlan.Part.FENCE)) {
-			BlockPos wall = middle.add(CampLayout.turn(CampPlan.of(part).get(1).pieces().get(0).at(), this.camp.facing));
+			BlockPos wall = middle.add(CampLayout.turn(this.camp.plan.blueprint().steps(part).get(1).pieces().get(0).at(), this.camp.facing));
 			world.setBlockState(wall, net.minecraft.block.Blocks.OAK_PLANKS.getDefaultState());
 			this.planks.add(wall);
 		}
@@ -273,7 +273,7 @@ final class ConstructionSoak {
 		BlockPos found = CampSite.find(world, x, z, REACH);
 		if (found == null) { return; }
 		ConfigManager.get().camps.scavengingEnabled = false;
-		ConfigManager.get().camps.constructionDays = 0.1D;
+		ConfigManager.get().camps.buildingDays = 0.1D;
 		player.changeGameMode(net.minecraft.world.GameMode.CREATIVE);
 		int px = found.getX() + 24;
 		player.refreshPositionAndAngles(px + 0.5D, world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING, px, found.getZ()) + 4.0D, found.getZ() + 0.5D, 90.0F, 10.0F);

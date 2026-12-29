@@ -282,6 +282,33 @@ public class NamedCrewCrossedEntity extends Crossed {
 		return hurt;
 	}
 
+	/** A real, local order, deliberately transient: it may never outlive the issuer or become a food hunt. */
+	private UUID rallyAnimal;
+	private UUID rallyIssuer;
+	private int rallySince;
+
+	void answerRally(NamedCrewCrossedEntity leader, LivingEntity attacker) {
+		if (isAnimalTarget(attacker)) {
+			this.rallyAnimal = attacker.getUuid();
+			this.rallyIssuer = leader.getUuid();
+			this.rallySince = this.age;
+		}
+		if (canTrackLiveTarget(attacker)) {
+			setTarget(attacker);
+		} else if (isAnimalTarget(attacker)) {
+			this.rallyAnimal = null;
+		}
+	}
+
+	@Override
+	boolean defendingAgainstAnimal(LivingEntity target) {
+		if (super.defendingAgainstAnimal(target)) { return true; }
+		if (!target.getUuid().equals(this.rallyAnimal) || this.age - this.rallySince >= 100
+				|| !this.rallyIssuer.equals(getCrewLeaderUuid()) || hasBrokenCohesion()) { return false; }
+		Crossed leader = getCrewLeader();
+		return leader != null && leader.getAttacker() == target && leader.age - leader.getLastAttackedTime() < 100;
+	}
+
 	void receiveOrder(CrewCommand.Order order) {
 		this.crewOrder = order;
 	}

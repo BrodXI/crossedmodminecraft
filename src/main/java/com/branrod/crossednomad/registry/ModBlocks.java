@@ -31,7 +31,7 @@ public final class ModBlocks {
 			camp().luminance(state -> state.get(CampPieceBlock.Fire.LIT) ? 14 : 0)));
 	public static final BlockEntityType<CampCrateBlockEntity> CAMP_CRATE_ENTITY = Registry.register(
 			Registries.BLOCK_ENTITY_TYPE, id("camp_crate"),
-			BlockEntityType.Builder.create(CampCrateBlockEntity::new, CAMP_CRATE).build(null));
+			BlockEntityType.Builder.create(CampCrateBlockEntity::new, CAMP_CRATE, StructureBlocks.SUPPLY_CRATE).build(null));
 
 	/** Set by raiders. Has no item and drops nothing. */
 	public static final Block RAID_FIRE = Registry.register(Registries.BLOCK, id("raid_fire"), new com.branrod.crossednomad.raid.RaidFireBlock(
@@ -42,8 +42,7 @@ public final class ModBlocks {
 	}
 
 	/** Loads the class, which registers the blocks. */
-	public static void register() {
-	}
+	public static void register() { StructureBlocks.register(); }
 
 	private static AbstractBlock.Settings camp() {
 		return AbstractBlock.Settings.create().mapColor(MapColor.BROWN).strength(1.8F, 3.0F).sounds(BlockSoundGroup.WOOD).nonOpaque()

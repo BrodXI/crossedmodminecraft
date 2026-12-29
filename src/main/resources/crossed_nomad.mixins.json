@@ -9,6 +9,7 @@
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
 		"FabricLandPathRegistryLookupMixin",
+		"HuntedMeatMixin",
 		"MoveControlAccessor",
 		"NativePathContextCallbackMixin",
 		"PistonBlockMarkingMixin",

@@ -3,7 +3,9 @@ package com.branrod.crossednomad.entity.ai;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
+import net.minecraft.block.DoorBlock;
 import net.minecraft.entity.ai.control.MoveControl;
 import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.player.PlayerEntity;
@@ -38,6 +40,15 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private float airSpeed;
 	private long steeredAt = Long.MIN_VALUE;
 	private double certifiedReach;
+	private final CampfireFootwork campfireFootwork = new CampfireFootwork();
+
+	/** Genuine damage only arms a short local watch; it is never cancelled or reduced. */
+	public void noticeCampfireContact() { this.campfireFootwork.notice(); }
+
+	/** Apply local ground footwork after actual travel has combined movement inputs. */
+	public Vec3d avoidCampfireStep(Vec3d movement) {
+		return this.campfireFootwork.avoidEntry(this.mob, movement);
+	}
 
 	/** The traversal Goal's swim steering owns this tick's chase through water. */
 	public boolean isSwimPursuitActive() { return this.mob.isSwimPursuing() && this.mob.isTouchingWater(); }
@@ -123,6 +134,23 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			this.mob.setSprinting(false);
 		}
 		this.airSpeed = 0.0F;
+		Vec3d cool = this.campfireFootwork.steer(this.mob);
+		if (cool != null) {
+			// Override only this tick's heading. The pursuit goal, path, melee/ranged attack
+			// and target stay live; knockback, gravity and collision still use vanilla travel.
+			double x = this.targetX, y = this.targetY, z = this.targetZ, oldSpeed = this.speed;
+			State previous = this.state;
+			this.filteredSpeed = 0.0D;
+			super.moveTo(cool.x, cool.y, cool.z, 1.0D);
+			this.state = State.MOVE_TO;
+			super.tick();
+			this.targetX = x;
+			this.targetY = y;
+			this.targetZ = z;
+			this.speed = oldSpeed;
+			this.state = previous;
+			return;
+		}
 		if (traversal != null && followSwim(traversal)) { return; }
 		CrossedPursuitSteering.Command steering = traversal == null ? null : traversal.steerPursuit();
 		// A distant runner's certified sprint segment outranks following the same path node by node. The
@@ -430,6 +458,10 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				&& CrossedSwimPursuit.safeShoreEntry(this.mob, world, probe)) {
 			return false;
 		}
+		// The top of a bench or a slab is the floor of the cell above it. No higher than an ordinary step it is ground
+		// like any other, for whoever walks along it as well as for whoever stands before it.
+		double raised = CrossedMotionModel.safeParkourStandY(world, probe.up(), this.mob.getWidth());
+		if (Double.isFinite(raised) && raised - this.mob.getY() <= CrossedGroundCorridor.STEP_HEIGHT) { return false; }
 		for (int drop = 0; drop <= Math.max(0, this.mob.getMaximumPlannedDrop()); drop++) {
 			BlockPos stand = probe.down(drop);
 			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
@@ -441,6 +473,13 @@ public final class CrossedGroundMoveControl extends MoveControl {
 					&& CrossedNavigationHelper.isSafeSwimmableNode(this.mob, stand)) {
 				return false;
 			}
+		}
+		// Nor is an open doorway one. The leaf leaves no room for a whole body in the middle of the cell, which is all that
+		// was wrong with it; there is a floor, and the frame can only stop somebody.
+		if (world.isChunkLoaded(new ChunkPos(probe).toLong()) && world.getBlockState(probe).getBlock() instanceof DoorBlock && world.getBlockState(probe).get(DoorBlock.OPEN)
+				&& world.getBlockState(probe.down()).isFullCube(world, probe.down())
+				&& !CrossedTerrainGeometry.isHazardous(world.getBlockState(probe.down()))) {
+			return false;
 		}
 		// A solid, adjacent step with a proven upper stand is not a
 		// canopy void. The earlier y/downward-only check silently froze Named

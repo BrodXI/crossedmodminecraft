@@ -4,9 +4,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
 import com.branrod.crossednomad.debug.CrossedDebugManager;
+import com.branrod.crossednomad.entity.CrossedArchetype;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
 import com.branrod.crossednomad.population.PopulationDirector;
 import com.branrod.crossednomad.pressure.ActivitySign;
@@ -15,9 +17,15 @@ import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import com.branrod.crossednomad.camp.CampSite;
+import com.branrod.crossednomad.structure.Structures;
+import net.minecraft.command.CommandSource;
+import net.minecraft.util.math.Direction;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -76,16 +84,18 @@ public final class CrossedNomadCommands {
 								.executes(context -> sendLines(context.getSource(), PopulationDirector.get() == null ? List.of() : PopulationDirector.get().crewLines()))))
 				.then(CommandManager.literal("camp")
 						.requires(source -> source.hasPermissionLevel(2))
-						.then(CommandManager.literal("spawn")
-								.executes(context -> executeCampSpawn(context.getSource(), 9, false))
-								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 16))
-										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), false))))
-						.then(CommandManager.literal("build")
-								.executes(context -> executeCampSpawn(context.getSource(), 9, true))
-								.then(CommandManager.argument("size", IntegerArgumentType.integer(2, 16))
-										.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), true))))
+						.then(campSpawn("spawn", false))
+						.then(campSpawn("build", true))
 						.then(CommandManager.literal("info")
 								.executes(context -> executeCampInfo(context.getSource()))))
+				.then(CommandManager.literal("structure")
+						.requires(source -> source.hasPermissionLevel(2))
+						.then(CommandManager.literal("place")
+								.then(CommandManager.argument("design", StringArgumentType.word())
+										.suggests((context, builder) -> CommandSource.suggestMatching(Structures.all().keySet(), builder))
+										.executes(context -> executeStructurePlace(context.getSource(), StringArgumentType.getString(context, "design"), context.getSource().getWorld().getRandom().nextInt(1 << 20)))
+										.then(CommandManager.argument("seed", IntegerArgumentType.integer(0))
+												.executes(context -> executeStructurePlace(context.getSource(), StringArgumentType.getString(context, "design"), IntegerArgumentType.getInteger(context, "seed")))))))
 				.then(CommandManager.literal("raid")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("start")
@@ -96,6 +106,18 @@ public final class CrossedNomadCommands {
 								.executes(context -> executeRaidStatus(context.getSource())))
 						.then(CommandManager.literal("stop")
 								.executes(context -> executeRaidStop(context.getSource())))));
+	}
+
+	/** Whose settlement it is to be, by the name of the kind that leads them. A Hunter leads the ordinary base. */
+	private static final Map<String, CrossedArchetype> SETTLERS = Map.of("scattered", CrossedArchetype.SCATTERED, "pack", CrossedArchetype.PACK,
+			"base", CrossedArchetype.HUNTER, "stronghold", CrossedArchetype.NAMED_CREW);
+
+	private static LiteralArgumentBuilder<ServerCommandSource> campSpawn(String name, boolean building) {
+		var size = CommandManager.argument("size", IntegerArgumentType.integer(2, 16))
+				.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), building, CrossedArchetype.HUNTER));
+		SETTLERS.forEach((kind, leader) -> size.then(CommandManager.literal(kind)
+				.executes(context -> executeCampSpawn(context.getSource(), IntegerArgumentType.getInteger(context, "size"), building, leader))));
+		return CommandManager.literal(name).executes(context -> executeCampSpawn(context.getSource(), 9, building, CrossedArchetype.HUNTER)).then(size);
 	}
 
 	private static int executePopulation(ServerCommandSource source) {
@@ -157,14 +179,27 @@ public final class CrossedNomadCommands {
 		return crew.size();
 	}
 
-	private static int executeCampSpawn(ServerCommandSource source, int size, boolean building) throws CommandSyntaxException {
+	private static int executeCampSpawn(ServerCommandSource source, int size, boolean building, CrossedArchetype leader) throws CommandSyntaxException {
 		ServerPlayerEntity player = source.getPlayerOrThrow();
 		if (!PressureSettings.areDebugHuntCommandsEnabled()) { return commandDisabled(source, "Hunt debug commands"); }
 		BlockPos at = PopulationDirector.get() == null || player.getServerWorld() != player.getServer().getOverworld() ? null
-				: PopulationDirector.get().settleInFrontOf(player, size, building);
+				: PopulationDirector.get().settleInFrontOf(player, size, building, leader);
 		source.sendFeedback(() -> Text.literal(at == null ? "No level natural ground for a camp ahead of you. Turn around or go on a little."
-				: "A crew of " + size + " camps at " + at.toShortString() + "."), at != null);
+				: "A band of " + size + " camps at " + at.toShortString() + "."), at != null);
 		return at == null ? 0 : size;
+	}
+
+	/** Empty, around where one stands, with the entrance on the side one is looking from. */
+	private static int executeStructurePlace(ServerCommandSource source, String design, int seed) {
+		if (!PressureSettings.areDebugHuntCommandsEnabled()) { return commandDisabled(source, "Hunt debug commands"); }
+		if (Structures.get(design) == null) {
+			source.sendError(Text.literal("There is no structure called " + design + "."));
+			return 0;
+		}
+		CampSite.Place place = new CampSite.Place(BlockPos.ofFloored(source.getPosition()), Direction.fromRotation(source.getRotation().y).getOpposite());
+		int missing = CampSite.raise(source.getWorld(), place, Structures.draw(design, seed));
+		source.sendFeedback(() -> Text.literal("Put up " + design + " " + seed + " at " + place.middle().toShortString() + (missing == 0 ? "." : ", without " + missing + " parts something is in the way of.")), true);
+		return 1;
 	}
 
 	private static int executeCampInfo(ServerCommandSource source) throws CommandSyntaxException {

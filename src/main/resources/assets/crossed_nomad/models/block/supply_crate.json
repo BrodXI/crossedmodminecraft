@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "crossed_nomad:block/structure/supply_crate_side",
+    "north": "crossed_nomad:block/structure/supply_crate_front",
+    "south": "crossed_nomad:block/structure/supply_crate_side",
+    "west": "crossed_nomad:block/structure/supply_crate_side",
+    "east": "crossed_nomad:block/structure/supply_crate_front",
+    "up": "crossed_nomad:block/structure/supply_crate_top",
+    "down": "crossed_nomad:block/structure/supply_crate_top"
+  }
+}

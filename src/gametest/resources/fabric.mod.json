@@ -12,6 +12,11 @@
       "com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
       "com.branrod.crossednomad.population.MarkingVisitGameTests",
       "com.branrod.crossednomad.population.CampLifeGameTests",
+      "com.branrod.crossednomad.population.CampEntryGameTests",
+      "com.branrod.crossednomad.population.StructureGameTests",
+      "com.branrod.crossednomad.population.LogBenchGameTests",
+      "com.branrod.crossednomad.population.StrongholdGameTests",
+      "com.branrod.crossednomad.population.ResidentReturnGameTests",
       "com.branrod.crossednomad.population.CampConstructionGameTests",
       "com.branrod.crossednomad.gametest.CrossedTierDropGameTests",
       "com.branrod.crossednomad.gametest.CrossedBaseMigrationSaveCompatGameTests",
@@ -73,6 +78,7 @@
       "com.branrod.crossednomad.gametest.NamedCrewDirectPursuitGameTests",
       "com.branrod.crossednomad.gametest.CrossedSwimPursuitGameTests",
       "com.branrod.crossednomad.entity.NamedCrewHierarchyGameTests",
+      "com.branrod.crossednomad.population.EncampmentGameTests",
       "com.branrod.crossednomad.marking.BaseMarkingGameTests"
     ]
   },
