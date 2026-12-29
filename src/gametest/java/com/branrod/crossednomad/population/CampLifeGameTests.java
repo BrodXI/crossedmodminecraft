@@ -759,6 +759,9 @@ public final class CampLifeGameTests implements FabricGameTest {
 			// Seen in a full run.
 			corners.add(Vec3d.of(site.middle).add(3.6037D, 0.0D, -5.3963D));
 			corners.add(Vec3d.of(site.middle).add(3.9926D, 0.0D, -5.0074D));
+			// Where one stood in the flames until he died, and where one never got away from.
+			corners.add(Vec3d.of(site.middle).add(-0.34337096102535725D, 0.625D, -0.1401913829613477D));
+			corners.add(Vec3d.of(site.middle).add(3.851143174804747D, 0.28125D, -0.2839399427175522D));
 			for (double x = -7.0D; x <= 7.0D; x += 0.4D) {
 				for (double z = -7.0D; z <= 7.0D; z += 0.4D) {
 					for (double y : new double[] {0.0D, 0.3D, 0.5D, 0.5625D, 0.625D}) {

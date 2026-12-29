@@ -198,6 +198,7 @@ public final class StrongholdGameTests implements FabricGameTest {
 		Vec3d origin = Vec3d.of(site.middle), inside = origin.add(-1.5, 0, 2.5), rear = origin.add(-0.5, 0, 20.5);
 		Guest guest = survivor(site, inside);
 		Set<UUID> noticed = new HashSet<>(), startedInside = new HashSet<>(), exited = new HashSet<>(), reached = new HashSet<>();
+		for (Crossed body : site.bodies) { body.addCommandTag("crossed_damage_probe"); }
 		when(context, site, 810, tick -> {
 			standAt(guest, inside);
 			for (Crossed body : site.bodies) { if (body.getTarget() == guest.player()) { noticed.add(body.getUuid()); } }
@@ -339,6 +340,35 @@ public final class StrongholdGameTests implements FabricGameTest {
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_cold_fire", tickLimit = 1660, required = true)
 	public void anUnlitHearthDoesNotSuppressOrdinaryCombatDamage(TestContext context) { fireChase(context, false, false); }
+
+	/**
+	 * Seen in repeats of the chase above: somebody pressed against the side of the hearth crept onto its edge by less than
+	 * a ten-thousandth of a block. The guard called that clear of the fire, the game did not, and they burned.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_fire_sliver", tickLimit = 20, required = true)
+	public void nobodyCreepsOntoTheEdgeOfTheHearth(TestContext context) {
+		for (int x = 0; x < 8; x++) { for (int z = 0; z < 8; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.STONE); } }
+		BlockPos hearth = new BlockPos(4, 2, 4);
+		context.setBlockState(hearth, Blocks.CAMPFIRE.getDefaultState().with(Properties.LIT, true));
+		Box fire = new Box(context.getAbsolutePos(hearth));
+		Crossed body = context.spawnEntity(com.branrod.crossednomad.registry.ModEntities.PACK_CROSSED, new BlockPos(4, 2, 6));
+		body.setAiDisabled(true);
+		body.getCampRole().setResident(true);
+		List<String> burned = new ArrayList<>();
+		for (double gap : new double[] {0.0D, 0.00002D, 0.00005D}) {
+			for (double creep : new double[] {0.000005D, 0.00006D, 0.00009D, 0.0005D}) {
+				if (creep <= gap) { continue; }
+				body.refreshPositionAndAngles(fire.getCenter().x, fire.minY, fire.maxZ + body.getWidth() / 2.0D + gap, 0.0F, 0.0F);
+				body.move(net.minecraft.entity.MovementType.SELF, new Vec3d(0.0D, -0.0784D, 0.0D));
+				body.move(net.minecraft.entity.MovementType.SELF, new Vec3d(0.0D, -0.0784D, -creep));
+				// The very box the game looks for burning blocks in.
+				if (body.getBoundingBox().contract(1.0E-7D).intersects(fire)) { burned.add("gap " + gap + " creep " + creep + " at " + (body.getZ() - fire.maxZ) + " y " + (body.getY() - fire.minY)); }
+			}
+		}
+		body.discard();
+		context.assertTrue(burned.isEmpty(), "in the fire: " + burned);
+		context.complete();
+	}
 
 	private static void fireChase(TestContext context, boolean pack, boolean lit) {
 		Site site = regressionSite(context, pack ? "encampment_pack" : "raider_camp", pack ? 1728877079 : -1908226025, pack ? Direction.SOUTH : Direction.NORTH, 8, 0);
