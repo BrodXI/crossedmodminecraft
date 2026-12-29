@@ -32,6 +32,8 @@ Melee and ranged goals hold LOOK only; movement stays with traversal. Range and 
 
 Before the shot `entity/ai/CrossedFireLane.java` weighs how likely the arrow hits a teammate (arc, spread, where they are going) against how likely it hits the target. If a teammate is in the way they keep aiming. After half a second `CrossedTraversalGoal.moveToClearFireLane` walks to a better place around the target. After about 50 ticks they may shoot at somebody a teammate is fighting; their own target, memory and movement stay as they are. With no place at all for 60 ticks they walk in on foot. Damage between Crossed is not switched off.
 
+For animals they only hold fire. Walking nearer would start the patience with prey out of reach (`Crossed.tickPrey`) again.
+
 ## Regression risks
 
 - Extra visibility checks can break the one-observation-per-tick contract for assigned hunts.
