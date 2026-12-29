@@ -203,7 +203,9 @@ public final class StrongholdGameTests implements FabricGameTest {
 			for (Crossed body : site.bodies) { if (body.getTarget() == guest.player()) { noticed.add(body.getUuid()); } }
 			if (tick < 800) { return false; }
 			for (Crossed body : site.bodies) {
-				context.assertTrue(body.isAlive() && body.getTarget() == guest.player(), "original not engaged at transfer: " + body.getUuid() + " ever noticed=" + noticed);
+				context.assertTrue(body.isAlive() && body.getTarget() == guest.player(), "original not engaged at transfer: " + body.getUuid() + " " + body.getArchetype()
+						+ " health=" + body.getHealth() + " from=" + body.getRecentDamageSource() + " target=" + body.getTarget() + " givenUp=" + body.hasGivenUpOn(guest.player())
+						+ " depth=" + depthOf(site, body) + " at=" + body.getPos().subtract(origin) + " ever noticed=" + noticed);
 				if (depthOf(site, body) > 0) { startedInside.add(body.getUuid()); }
 			}
 			context.assertTrue(site.bodies.stream().anyMatch(b -> b.getArchetype() == CrossedArchetype.PACK && startedInside.contains(b.getUuid())), "no melee Pack starting behind the walls");
@@ -347,6 +349,9 @@ public final class StrongholdGameTests implements FabricGameTest {
 		for (Crossed body : site.bodies) { body.addCommandTag("crossed_damage_probe"); }
 		Map<UUID,Float> health = new HashMap<>();
 		Map<UUID,Integer> burns = new HashMap<>();
+		// The last steps before each burn: how somebody got into the fire.
+		Map<UUID,java.util.ArrayDeque<String>> steps = new HashMap<>();
+		List<String> into = new ArrayList<>();
 		Set<UUID> reacquired = new HashSet<>(); boolean[] occupied = {false}, cleared = {false};
 		when(context, site, 820, tick -> {
 			standAt(guest, prey);
@@ -379,7 +384,13 @@ public final class StrongholdGameTests implements FabricGameTest {
 				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original " + id + " damage=" + body.getRecentDamageSource() + " campfireHits=" + burns);
 				float old = health.put(id, body.getHealth());
 				var source = body.getRecentDamageSource();
-				if (body.getHealth() < old && source != null && source.isOf(DamageTypes.CAMPFIRE)) { burns.merge(id, 1, Integer::sum); }
+				if (body.getHealth() < old && source != null && source.isOf(DamageTypes.CAMPFIRE)) {
+					burns.merge(id, 1, Integer::sum);
+					into.add("tick " + tick + " " + id + " " + steps.get(id));
+				}
+				var last = steps.computeIfAbsent(id, unused -> new java.util.ArrayDeque<>());
+				if (last.size() == 8) { last.removeFirst(); }
+				last.add(body.getPos().subtract(Vec3d.ofBottomCenter(fire)) + (body.isOnGround() ? " ground" : " air") + (body.hurtTime > 0 ? " hurt" : ""));
 				if (body.getTarget() == guest.player()) { reacquired.add(id); }
 			}
 			if (focus.getTarget() == guest.player() && !focus.getBoundingBox().intersects(new Box(fire))) { cleared[0] = true; }
@@ -390,7 +401,7 @@ public final class StrongholdGameTests implements FabricGameTest {
 			if (tick == 40 && lit) { context.assertTrue(occupied[0] && cleared[0], "active pursuer never physically cleared the raised hearth while still engaged"); }
 			if (tick < 800) { return false; }
 			context.assertTrue(occupied[0] && reacquired.contains(focus.getUuid()), "no valid engaged fire exposure");
-			context.assertTrue(burns.values().stream().allMatch(n -> n <= (lit ? 1 : 0)), "repeated confirmed campfire damage, lit=" + lit + " hits=" + burns);
+			context.assertTrue(burns.values().stream().allMatch(n -> n <= (lit ? 1 : 0)), "repeated confirmed campfire damage, lit=" + lit + " hits=" + burns + " " + into);
 			guest.leave(); return true;
 		});
 	}
@@ -1084,7 +1095,8 @@ public final class StrongholdGameTests implements FabricGameTest {
 			}
 			context.assertTrue(intruder[0] == null, "" + intruder[0]);
 			if (seen.size() == 4) { return true; }
-			context.assertTrue(tick < 2400L, "only this: " + seen);
+			context.assertTrue(tick < 2400L, "only this: " + seen + ", the leader " + (leader == null ? "is gone" : leader.getCampActivity() + " " + leader.getPos().subtract(Vec3d.of(site.middle))
+					+ " " + site.director.campBusiness(leader) + " target " + leader.getTarget()));
 			if (tick - sent[0] > 300L) {
 				sent[0] = tick;
 				Crossed other = site.bodies.stream().filter(body -> body != leader).findFirst().orElseThrow();
