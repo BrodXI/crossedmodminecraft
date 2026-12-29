@@ -5150,7 +5150,8 @@ public final class CrossedTraversalGoal extends Goal {
 
 	/** A teammate has been in the way for a moment: a few steps around the target instead of waiting for them to go. */
 	private boolean moveToClearFireLane(LivingEntity target, long now) {
-		if (this.mob.getHeldFireTicks(target) < FIRE_LANE_PATIENCE_TICKS || !(this.mob.getWorld() instanceof ServerWorld world)) { return false; }
+		// Not for food: every step nearer to an animal out of reach would start their patience with it again.
+		if (Crossed.isAnimalTarget(target) || this.mob.getHeldFireTicks(target) < FIRE_LANE_PATIENCE_TICKS || !(this.mob.getWorld() instanceof ServerWorld world)) { return false; }
 		Path live = this.mob.getNavigation().getCurrentPath();
 		if (this.ownedRangedReposition && live != null && !live.isFinished() && isSafe(live)) {
 			resetEscalationEvidence();

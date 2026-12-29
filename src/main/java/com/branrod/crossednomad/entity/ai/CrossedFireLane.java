@@ -27,8 +27,8 @@ import net.minecraft.world.RaycastContext;
 public final class CrossedFireLane {
 	/** So likely may an arrow hit a teammate whatever it does to the target. */
 	private static final double MAX_RISK = 0.07D;
-	/** A good shot is worth a little more: one teammate for five hits on the target. */
-	private static final double MAX_RISK_FOR_A_HIT = 0.2D;
+	/** A good shot is worth a little more: about one teammate for seven hits on somebody who stands still. */
+	private static final double MAX_RISK_FOR_A_HIT = 0.15D;
 	/** Wherever somebody walks on purpose has to be better than just good enough. */
 	private static final double BETTER = 0.75D;
 	private static final double DRAG = 0.99D;
@@ -87,26 +87,20 @@ public final class CrossedFireLane {
 		double speed = shooter.getArrowSpeed();
 		double stray = STRAY * shooter.getRangedInaccuracy();
 		double reach = launch.subtract(target.getPos()).horizontalLength();
-		// Whoever runs is easily missed, and then it flies on.
-		Vec3d targetLater = later(target, reach, speed);
-		double missesTarget = 1.0D - Math.min(chanceOn(shooter, launch, target), hitChance(launch, aim, speed, stray, targetLater, target.getWidth(), target.getHeight()));
+		double missesTarget = 1.0D - chanceOn(shooter, launch, target);
 		double risk = 0.0D;
 		for (Crossed other : others) {
 			Vec3d at = other.getPos();
 			double away = launch.subtract(at).horizontalLength();
 			if (away > reach + BEYOND_TARGET) { continue; }
-			Vec3d later = later(other, away, speed);
+			// Where they are when it gets there, if they go on like this. It only sets off in the tick after the shot.
+			Vec3d later = at.add(new Vec3d(other.getX() - other.prevX, 0.0D, other.getZ() - other.prevZ).multiply(1.0D + away / speed));
 			double chance = Math.max(hitChance(launch, aim, speed, stray, at, other.getWidth(), other.getHeight()),
 					hitChance(launch, aim, speed, stray, later, other.getWidth(), other.getHeight()));
 			if (away > reach) { chance *= missesTarget; }
 			if (chance > 0.005D && (!seen || shooter.getVisibilityCache().canSee(other))) { risk += chance; }
 		}
 		return risk;
-	}
-
-	/** Where they are when an arrow gets there, if they go on like this. It only sets off in the tick after the shot. */
-	private static Vec3d later(LivingEntity one, double away, double speed) {
-		return one.getPos().add(new Vec3d(one.getX() - one.prevX, 0.0D, one.getZ() - one.prevZ).multiply(1.0D + away / speed));
 	}
 
 	/** How likely an arrow aimed that way passes through a body with its feet there. */

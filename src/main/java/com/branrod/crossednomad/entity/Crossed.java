@@ -3656,7 +3656,7 @@ import net.minecraft.util.math.MathHelper;
 		return false;
 	}
 
-	static boolean isAnimalTarget(LivingEntity target) {
+	public static boolean isAnimalTarget(LivingEntity target) {
 		return target instanceof PassiveEntity && !isPriorityCivilian(target)
 				|| target instanceof WaterCreatureEntity;
 	}
