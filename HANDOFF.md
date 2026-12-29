@@ -11,6 +11,7 @@ Reported: the animation does not match their speed and they feel too stiff. Clie
 - **Tests:** full build green in one unsharded run: JUnit 825/825 (2 new), GameTests 711/711. JAR `crossednomad-0.1.1.jar`, SHA-256 `32b07b726893e6fc1e640c557fefc2c0179394e25dbd7f7e7be5d4ec4c39c665`.
 - **Seen in the client (software renderer):** walk, chase, idle, attack, hurt, death, jump, swim, climb, armor, camp.
 - **Found in review, 2026-12-29, fixed:** on `ebaa196` a swimmer's arms no longer went with the speed, and now and then skipped half a stroke: whoever is off the ground does not stride, and the stride clock was set back every frame. It now runs on there (`swimmersStrokeAsFastAsTheySwim`, red before). The JAR hash above is from before this fix.
+- **Swimming reworked, 2026-12-29:** strong swimmers now do a full crawl: each arm goes all the way round, forward over the water with a high elbow and back below it, with the shoulders rolling, legs stretched out and a flutter kick. The strokes have their own clock (`State.stroke`), about 2 blocks a round at chase speed. The arm angle is kept as cosine and sine (`RIGHT_STROKE`, `LEFT_STROKE`), because an angle would jump once a round. Swimming speed itself is unchanged (0.70 of the running speed). `swimmersReachOverTheWaterAndPullBelowIt` covers it. Not yet seen in the real client.
 - **Not checked:** real GPU, shaders, Sodium, several players, play by hand.
 
 ## 2026-12-27 - GIVING UP A CHASE HOLDS, NOT INSTALLED

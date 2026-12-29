@@ -111,35 +111,44 @@ class CrossedMotionTest {
 		}
 	}
 
-	/** A swimmer has no boots on the ground, but the strokes still go with the speed, and never skip half a round. */
+	/** A crawl: every hand comes forward over the water and goes back below it, about two blocks a round at a chase. */
 	@Test
-	void swimmersStrokeAsFastAsTheySwim() {
+	void swimmersReachOverTheWaterAndPullBelowIt() {
 		for (long body = 0; body < 40; body++) {
-			float slow = strokes(body, 0.05F);
-			float fast = strokes(body, 0.15F);
-			assertTrue(slow > 5.0F && fast > slow * 1.3F, "strokes in 100 ticks: " + slow + " slow, " + fast + " fast, body " + body);
+			int chase = rounds(body, 0.18F);
+			int slow = rounds(body, 0.04F);
+			assertTrue(chase >= 7 && chase <= 10, chase + " rounds in 100 ticks of a chase, body " + body);
+			assertTrue(slow >= 2 && slow < chase, slow + " rounds in 100 ticks when slow, body " + body);
 		}
 	}
 
-	private static float strokes(long body, float speed) {
+	private int rounds(long body, float speed) {
 		CrossedMotion.State state = new CrossedMotion.State(body);
 		float age = walk(state, 0.0F, speed, 20.0F);
-		float sum = 0.0F;
-		for (int frame = 0; frame < 800; frame++) {
-			float before = state.phase;
+		Vector3f last = null;
+		boolean over = false;
+		int rounds = 0;
+		for (int frame = 0; frame < 560; frame++) {
 			CrossedMotion.Input in = ground(age += 0.25F);
 			in.ground = false;
 			in.water = true;
 			in.swim = Math.min(1.0F, frame / 28.0F);
 			in.front = speed * 0.25F;
 			state.advance(in);
-			if (frame < 400) { continue; }
-			float gone = state.phase - before;
-			gone -= Math.floor(gone);
-			assertTrue(gone < 0.1F, "skips " + gone + " of a stroke at speed " + speed);
-			sum += gone;
+			this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+			if (frame < 160) { continue; }
+			// He lies level: what is behind the back is up, and the head is in front.
+			Vector3f hand = hand(this.root, "right");
+			if (last != null) {
+				assertTrue(hand.distance(last) < 6.0F, "the hand jumps " + hand.distance(last) + " px in a quarter of a tick");
+				if (hand.z > 5.0F) { assertTrue(hand.y < last.y + 0.05F, "goes back over the water, body " + body); }
+				if (hand.z < -6.0F) { assertTrue(hand.y > last.y - 0.05F, "comes forward below the water, body " + body); }
+			}
+			if (hand.z > 5.0F && !over) { over = true; rounds++; }
+			if (hand.z < -6.0F) { over = false; }
+			last = hand;
 		}
-		return sum;
+		return rounds;
 	}
 
 	@Test
