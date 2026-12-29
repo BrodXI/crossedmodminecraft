@@ -15,6 +15,8 @@ import net.minecraft.util.math.Vec3d;
 final class CampfireFootwork {
 	private static final int DIRECTIONS = 8;
 	private static final double EPS = 1.0E-4D;
+	/** The margin the game itself looks for burning blocks with. With a wider one, whoever is pressed against the hearth creeps in. */
+	private static final double TOUCH = 1.0E-7D;
 	private int watch;
 	private int retryAfter;
 	private Vec3d step;
@@ -24,7 +26,7 @@ final class CampfireFootwork {
 	void notice() { this.watch = 60; }
 
 	Vec3d avoidEntry(Crossed mob, Vec3d movement) {
-		if (movement.horizontalLengthSquared() < EPS * EPS
+		if (movement.horizontalLengthSquared() < TOUCH * TOUCH
 				|| movement.horizontalLengthSquared() > 2.25D
 				|| !mob.getCampRole().resident() && this.watch <= 0
 				|| !(mob.getWorld() instanceof ServerWorld world)
@@ -58,7 +60,7 @@ final class CampfireFootwork {
 		// Vanilla resolves the axes independently against rails, pots and other
 		// blocks. A straight diagonal ray alone does not certify the axis-clipped
 		// end position. Sweep the actual union, including an ordinary hop/landing's Y.
-		Box start = mob.getBoundingBox().contract(EPS);
+		Box start = mob.getBoundingBox().contract(TOUCH);
 		Box swept = start.union(start.offset(dx, dy, dz));
 		if (!loaded(world, swept)) { return false; }
 		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(swept.minX), MathHelper.floor(swept.minY), MathHelper.floor(swept.minZ),
@@ -182,7 +184,7 @@ final class CampfireFootwork {
 	}
 
 	private static boolean hot(ServerWorld world, Crossed mob, Vec3d at, double margin) {
-		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(margin, 0, margin).contract(EPS);
+		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(margin, 0, margin).contract(TOUCH);
 		if (!loaded(world, box)) { return true; } // Unknown is never a certified cool destination.
 		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), MathHelper.floor(box.minY), MathHelper.floor(box.minZ),
 				MathHelper.floor(box.maxX), MathHelper.floor(box.maxY), MathHelper.floor(box.maxZ))) {
