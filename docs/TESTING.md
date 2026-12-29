@@ -71,7 +71,7 @@ python3 tools/pursuit_bench/analyze.py before=/dir/a after=/dir/b
 bash gradlew runPopulationSoak -Psoak=raid -Psoak.ticks=9000 -Psoak.seed=11
 ```
 
-Scenarios: `walk`, `villages`, `raid`, `construction` and `construction-live` (camps on natural land, `docs/CAMP_LIFE.md`), and `off-walk` (population disabled, for tick-time comparison). The run's world under `build/run/soak-<name>` is deleted and regenerated each time unless `-Psoak.keep` is given, which also makes it a restart check.
+Scenarios: `walk`, `villages`, `raid`, `construction` and `construction-live` (camps on natural land, `docs/CAMP_LIFE.md`), `tiers` and `tiers-build` (every kind of settlement on natural land, lived in and attacked, or built by hand; read the `[Soak] TIER` lines), and `off-walk` (population disabled, for tick-time comparison). On GitHub the manual GameTest workflow runs any of them (`soak`, `soak_options`), and chosen test classes repeatedly (`gametest_classes`, `repeat`). The run's world under `build/run/soak-<name>` is deleted and regenerated each time unless `-Psoak.keep` is given, which also makes it a restart check.
 
 ## Parkour acceptance evidence
 
