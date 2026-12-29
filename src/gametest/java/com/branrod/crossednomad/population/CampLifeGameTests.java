@@ -753,35 +753,43 @@ public final class CampLifeGameTests implements FabricGameTest {
 	}
 
 	/** One of a named crew stood in the flames until they died, still looking for whoever they had been after. */
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_flames_searching", tickLimit = 900, required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_flames_searching", tickLimit = 1400, required = true)
 	public void whoeverStillSearchesGetsOutOfTheFireToo(TestContext context) {
 		Site site = new Site(context, 0);
 		site.inhabit(8, true);
-		double[][] spots = {{-0.34337096102535725D, 0.625D, -0.1401913829613477D}, {0.3D, 0.625D, 0.2D}, {0.0D, 0.5625D, 0.9D}, {-0.5D, 0.375D, 1.2D}};
+		Crossed body = site.bodies.stream().filter(one -> one.getArchetype() == CrossedArchetype.NAMED_CREW).findFirst().orElseThrow();
+		CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
+		List<Vec3d> all = new ArrayList<>();
+		// Where it happened, and everywhere else in the flames that has room for somebody.
+		all.add(Vec3d.of(site.middle).add(-0.34337096102535725D, 0.625D, -0.1401913829613477D));
+		for (double x = -0.9D; x <= 0.9D; x += 0.1D) {
+			for (double z = -0.3D; z <= 1.6D; z += 0.1D) {
+				for (double y : new double[] {0.375D, 0.5D, 0.5625D, 0.625D}) {
+					Vec3d at = Vec3d.of(site.middle).add(x, y, z);
+					if (com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, at) && life.fits(body, at, true)) { all.add(at); }
+				}
+			}
+		}
+		context.assertTrue(all.size() >= 8, "room in the fire: " + all.size());
 		List<String> stuck = new ArrayList<>();
-		int[] burned = {0};
-		for (int i = 0; i < spots.length; i++) {
-			double[] spot = spots[i];
-			context.runAtTick(20 + i * 200, () -> {
-				Crossed body = site.bodies.stream().filter(one -> one.getArchetype() == CrossedArchetype.NAMED_CREW).findFirst().orElseThrow();
+		for (int i = 0; i < 12; i++) {
+			Vec3d spot = all.get(i == 0 ? 0 : 1 + (i - 1) * (all.size() - 2) / 10);
+			context.runAtTick(20 + i * 100, () -> {
 				body.setHealth(body.getMaxHealth());
 				body.getCampRole().stop();
 				body.startLastKnownTargetSearch(site.middle.add(20, 0, 0));
-				body.refreshPositionAndAngles(site.middle.getX() + spot[0], site.middle.getY() + spot[1], site.middle.getZ() + spot[2], 0.0F, 0.0F);
-				if (com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, body.getPos())) { burned[0]++; }
+				body.refreshPositionAndAngles(spot.x, spot.y, spot.z, 0.0F, 0.0F);
 			});
-			context.runAtTick(20 + i * 200 + 100, () -> {
-				Crossed body = site.bodies.stream().filter(one -> one.getArchetype() == CrossedArchetype.NAMED_CREW).findFirst().orElseThrow();
+			context.runAtTick(20 + i * 100 + 90, () -> {
 				if (!body.isAlive() || com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, body.getPos())) {
-					stuck.add(java.util.Arrays.toString(spot) + " now " + body.getPos().subtract(Vec3d.of(site.middle)) + " health " + body.getHealth() + " searching " + body.hasActiveLastKnownTargetSearch()
-							+ " stepping " + body.getCampRole().steppingOut() + " target " + body.getTarget() + " " + site.director.campBusiness(body));
+					stuck.add(spot.subtract(Vec3d.of(site.middle)) + " now " + body.getPos().subtract(Vec3d.of(site.middle)) + " health " + body.getHealth() + " searching " + body.hasActiveLastKnownTargetSearch()
+							+ " ground " + body.isOnGround() + " stepping " + body.getCampRole().steppingOut() + " out " + life.wayOut(body) + " target " + body.getTarget());
 				}
 			});
 		}
-		context.runAtTick(840, () -> {
+		context.runAtTick(1300, () -> {
 			site.clear();
-			context.assertTrue(burned[0] > 0, "starts in the fire");
-			context.assertTrue(stuck.isEmpty(), "" + stuck);
+			context.assertTrue(stuck.isEmpty(), stuck.size() + " of 12: " + stuck);
 			context.complete();
 		});
 	}
