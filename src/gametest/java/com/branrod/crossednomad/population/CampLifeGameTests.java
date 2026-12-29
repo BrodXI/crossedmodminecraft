@@ -304,9 +304,20 @@ public final class CampLifeGameTests implements FabricGameTest {
 		int[] busy = {0};
 		int[] seated = {0};
 		Map<Crossed, Integer> shoved = new HashMap<>();
+		Map<Crossed, Integer> burning = new HashMap<>();
+		CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
 		context.runAtEveryTick(() -> {
 			int began = 0;
 			for (Crossed body : site.bodies) {
+				int flames = com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, body.getPos()) ? burning.merge(body, 1, Integer::sum) : 0;
+				if (flames == 0) { burning.remove(body); }
+				if (flames == 1 || flames > 40 && flames <= 60 || flames > 0 && flames % 100 == 0) {
+					var role = body.getCampRole();
+					CrossedNomad.LOGGER.info("[Flames] {} ticks: {} at {} {} velocity {} out {} | {}{}{}{}{}{}{} target {} health {} hurt {}", flames, body.getArchetype(), body.getPos().subtract(Vec3d.of(site.middle)),
+							body.isOnGround() ? "ground" : "air", body.getVelocity(), life.wayOut(body) == null ? null : life.wayOut(body).subtract(site.middle).toShortString(), site.director.campBusiness(body),
+							role.resident() ? " resident" : "", role.steppingOut() ? " stepping" : "", role.alarmed() ? " alarmed" : "", role.aloft() ? " aloft" : "", role.rising() ? " rising" : "",
+							role.homewardOrdered() ? " homeward" : "", body.getTarget(), body.getHealth(), body.hurtTime);
+				}
 				context.assertTrue(body.isAlive() && !body.isRemoved(), "nobody dies of living here " + body.getRemovalReason() + body.getHealth() + body.getPos().subtract(Vec3d.of(site.middle)) + body.getRecentDamageSource());
 				Vec3d last = before.put(body, body.getPos());
 				context.assertTrue(last == null || last.distanceTo(body.getPos()) < 0.7D, "nobody may teleport");
@@ -741,6 +752,48 @@ public final class CampLifeGameTests implements FabricGameTest {
 		});
 	}
 
+	/** One of a named crew stood in the flames until they died, still looking for whoever they had been after. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_flames_searching", tickLimit = 1400, required = true)
+	public void whoeverStillSearchesGetsOutOfTheFireToo(TestContext context) {
+		Site site = new Site(context, 0);
+		site.inhabit(8, true);
+		Crossed body = site.bodies.stream().filter(one -> one.getArchetype() == CrossedArchetype.NAMED_CREW).findFirst().orElseThrow();
+		CampLife life = new CampLife(site.world, site.state, null, () -> site.config);
+		List<Vec3d> all = new ArrayList<>();
+		// Where it happened, and everywhere else in the flames that has room for somebody.
+		all.add(Vec3d.of(site.middle).add(-0.34337096102535725D, 0.625D, -0.1401913829613477D));
+		for (double x = -0.9D; x <= 0.9D; x += 0.1D) {
+			for (double z = -0.3D; z <= 1.6D; z += 0.1D) {
+				for (double y : new double[] {0.375D, 0.5D, 0.5625D, 0.625D}) {
+					Vec3d at = Vec3d.of(site.middle).add(x, y, z);
+					if (com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, at) && life.fits(body, at, true)) { all.add(at); }
+				}
+			}
+		}
+		context.assertTrue(all.size() >= 8, "room in the fire: " + all.size());
+		List<String> stuck = new ArrayList<>();
+		for (int i = 0; i < 12; i++) {
+			Vec3d spot = all.get(i == 0 ? 0 : 1 + (i - 1) * (all.size() - 2) / 10);
+			context.runAtTick(20 + i * 100, () -> {
+				body.setHealth(body.getMaxHealth());
+				body.getCampRole().stop();
+				body.startLastKnownTargetSearch(site.middle.add(20, 0, 0));
+				body.refreshPositionAndAngles(spot.x, spot.y, spot.z, 0.0F, 0.0F);
+			});
+			context.runAtTick(20 + i * 100 + 90, () -> {
+				if (!body.isAlive() || com.branrod.crossednomad.camp.CampPieceBlock.Fire.burnsAt(site.world, body.getPos())) {
+					stuck.add(spot.subtract(Vec3d.of(site.middle)) + " now " + body.getPos().subtract(Vec3d.of(site.middle)) + " health " + body.getHealth() + " searching " + body.hasActiveLastKnownTargetSearch()
+							+ " ground " + body.isOnGround() + " stepping " + body.getCampRole().steppingOut() + " out " + life.wayOut(body) + " target " + body.getTarget());
+				}
+			});
+		}
+		context.runAtTick(1300, () -> {
+			site.clear();
+			context.assertTrue(stuck.isEmpty(), stuck.size() + " of 12: " + stuck);
+			context.complete();
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "camp_ways_out", tickLimit = 4000, required = true)
 	public void everybodyWalksOutOfEveryCornerThemselves(TestContext context) {
 		Site site = new Site(context, 0);
@@ -759,6 +812,9 @@ public final class CampLifeGameTests implements FabricGameTest {
 			// Seen in a full run.
 			corners.add(Vec3d.of(site.middle).add(3.6037D, 0.0D, -5.3963D));
 			corners.add(Vec3d.of(site.middle).add(3.9926D, 0.0D, -5.0074D));
+			// Where one stood in the flames until he died, and where one never got away from.
+			corners.add(Vec3d.of(site.middle).add(-0.34337096102535725D, 0.625D, -0.1401913829613477D));
+			corners.add(Vec3d.of(site.middle).add(3.851143174804747D, 0.28125D, -0.2839399427175522D));
 			for (double x = -7.0D; x <= 7.0D; x += 0.4D) {
 				for (double z = -7.0D; z <= 7.0D; z += 0.4D) {
 					for (double y : new double[] {0.0D, 0.3D, 0.5D, 0.5625D, 0.625D}) {

@@ -198,12 +198,15 @@ public final class StrongholdGameTests implements FabricGameTest {
 		Vec3d origin = Vec3d.of(site.middle), inside = origin.add(-1.5, 0, 2.5), rear = origin.add(-0.5, 0, 20.5);
 		Guest guest = survivor(site, inside);
 		Set<UUID> noticed = new HashSet<>(), startedInside = new HashSet<>(), exited = new HashSet<>(), reached = new HashSet<>();
+		for (Crossed body : site.bodies) { body.addCommandTag("crossed_damage_probe"); }
 		when(context, site, 810, tick -> {
 			standAt(guest, inside);
 			for (Crossed body : site.bodies) { if (body.getTarget() == guest.player()) { noticed.add(body.getUuid()); } }
 			if (tick < 800) { return false; }
 			for (Crossed body : site.bodies) {
-				context.assertTrue(body.isAlive() && body.getTarget() == guest.player(), "original not engaged at transfer: " + body.getUuid() + " ever noticed=" + noticed);
+				context.assertTrue(body.isAlive() && body.getTarget() == guest.player(), "original not engaged at transfer: " + body.getUuid() + " " + body.getArchetype()
+						+ " health=" + body.getHealth() + " from=" + body.getRecentDamageSource() + " target=" + body.getTarget() + " givenUp=" + body.hasGivenUpOn(guest.player())
+						+ " depth=" + depthOf(site, body) + " at=" + body.getPos().subtract(origin) + " ever noticed=" + noticed);
 				if (depthOf(site, body) > 0) { startedInside.add(body.getUuid()); }
 			}
 			context.assertTrue(site.bodies.stream().anyMatch(b -> b.getArchetype() == CrossedArchetype.PACK && startedInside.contains(b.getUuid())), "no melee Pack starting behind the walls");
@@ -338,6 +341,35 @@ public final class StrongholdGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_cold_fire", tickLimit = 1660, required = true)
 	public void anUnlitHearthDoesNotSuppressOrdinaryCombatDamage(TestContext context) { fireChase(context, false, false); }
 
+	/**
+	 * Seen in repeats of the chase above: somebody pressed against the side of the hearth crept onto its edge by less than
+	 * a ten-thousandth of a block. The guard called that clear of the fire, the game did not, and they burned.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_fire_sliver", tickLimit = 20, required = true)
+	public void nobodyCreepsOntoTheEdgeOfTheHearth(TestContext context) {
+		for (int x = 0; x < 8; x++) { for (int z = 0; z < 8; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.STONE); } }
+		BlockPos hearth = new BlockPos(4, 2, 4);
+		context.setBlockState(hearth, Blocks.CAMPFIRE.getDefaultState().with(Properties.LIT, true));
+		Box fire = new Box(context.getAbsolutePos(hearth));
+		Crossed body = context.spawnEntity(com.branrod.crossednomad.registry.ModEntities.PACK_CROSSED, new BlockPos(4, 2, 6));
+		body.setAiDisabled(true);
+		body.getCampRole().setResident(true);
+		List<String> burned = new ArrayList<>();
+		for (double gap : new double[] {0.0D, 0.00002D, 0.00005D}) {
+			for (double creep : new double[] {0.000005D, 0.00006D, 0.00009D, 0.0005D}) {
+				if (creep <= gap) { continue; }
+				body.refreshPositionAndAngles(fire.getCenter().x, fire.minY, fire.maxZ + body.getWidth() / 2.0D + gap, 0.0F, 0.0F);
+				body.move(net.minecraft.entity.MovementType.SELF, new Vec3d(0.0D, -0.0784D, 0.0D));
+				body.move(net.minecraft.entity.MovementType.SELF, new Vec3d(0.0D, -0.0784D, -creep));
+				// The very box the game looks for burning blocks in.
+				if (body.getBoundingBox().contract(1.0E-7D).intersects(fire)) { burned.add("gap " + gap + " creep " + creep + " at " + (body.getZ() - fire.maxZ) + " y " + (body.getY() - fire.minY)); }
+			}
+		}
+		body.discard();
+		context.assertTrue(burned.isEmpty(), "in the fire: " + burned);
+		context.complete();
+	}
+
 	private static void fireChase(TestContext context, boolean pack, boolean lit) {
 		Site site = regressionSite(context, pack ? "encampment_pack" : "raider_camp", pack ? 1728877079 : -1908226025, pack ? Direction.SOUTH : Direction.NORTH, 8, 0);
 		BlockPos fire = at(site, site.camp.blueprint().fire());
@@ -347,6 +379,9 @@ public final class StrongholdGameTests implements FabricGameTest {
 		for (Crossed body : site.bodies) { body.addCommandTag("crossed_damage_probe"); }
 		Map<UUID,Float> health = new HashMap<>();
 		Map<UUID,Integer> burns = new HashMap<>();
+		// The last steps before each burn: how somebody got into the fire.
+		Map<UUID,java.util.ArrayDeque<String>> steps = new HashMap<>();
+		List<String> into = new ArrayList<>();
 		Set<UUID> reacquired = new HashSet<>(); boolean[] occupied = {false}, cleared = {false};
 		when(context, site, 820, tick -> {
 			standAt(guest, prey);
@@ -379,7 +414,13 @@ public final class StrongholdGameTests implements FabricGameTest {
 				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original " + id + " damage=" + body.getRecentDamageSource() + " campfireHits=" + burns);
 				float old = health.put(id, body.getHealth());
 				var source = body.getRecentDamageSource();
-				if (body.getHealth() < old && source != null && source.isOf(DamageTypes.CAMPFIRE)) { burns.merge(id, 1, Integer::sum); }
+				if (body.getHealth() < old && source != null && source.isOf(DamageTypes.CAMPFIRE)) {
+					burns.merge(id, 1, Integer::sum);
+					into.add("tick " + tick + " " + id + " " + steps.get(id));
+				}
+				var last = steps.computeIfAbsent(id, unused -> new java.util.ArrayDeque<>());
+				if (last.size() == 8) { last.removeFirst(); }
+				last.add(body.getPos().subtract(Vec3d.ofBottomCenter(fire)) + (body.isOnGround() ? " ground" : " air") + (body.hurtTime > 0 ? " hurt" : ""));
 				if (body.getTarget() == guest.player()) { reacquired.add(id); }
 			}
 			if (focus.getTarget() == guest.player() && !focus.getBoundingBox().intersects(new Box(fire))) { cleared[0] = true; }
@@ -390,7 +431,7 @@ public final class StrongholdGameTests implements FabricGameTest {
 			if (tick == 40 && lit) { context.assertTrue(occupied[0] && cleared[0], "active pursuer never physically cleared the raised hearth while still engaged"); }
 			if (tick < 800) { return false; }
 			context.assertTrue(occupied[0] && reacquired.contains(focus.getUuid()), "no valid engaged fire exposure");
-			context.assertTrue(burns.values().stream().allMatch(n -> n <= (lit ? 1 : 0)), "repeated confirmed campfire damage, lit=" + lit + " hits=" + burns);
+			context.assertTrue(burns.values().stream().allMatch(n -> n <= (lit ? 1 : 0)), "repeated confirmed campfire damage, lit=" + lit + " hits=" + burns + " " + into);
 			guest.leave(); return true;
 		});
 	}
@@ -524,6 +565,45 @@ public final class StrongholdGameTests implements FabricGameTest {
 					returned.size(), firstCalm, firstReentry, firstRoutine, longestRoutine);
 			prey.leave(); witness.leave(); return true;
 		});
+	}
+
+	/** Seen after a chase: up on the edge of a bench, with the middle beside it, one of them never went anywhere again. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_bench_edge", tickLimit = 700, required = true)
+	public void whoeverStandsOnTheEdgeOfABenchWalksOn(TestContext context) {
+		Site site = regressionSite(context, SMALL, 1054594798, Direction.WEST, 5, 130);
+		Vec3d edge = Vec3d.of(site.middle).add(-0.16444003582000732D, 0.5625D, 7.913052074611187D);
+		Guest witness = Guest.join(site.world, Vec3d.of(site.middle).add(24.5D, 10.0D, 2.5D), GameMode.CREATIVE);
+		Crossed body = site.bodies.getFirst();
+		when(context, site, 660, tick -> {
+			if (tick < 40) { return false; }
+			body.getCampRole().stop();
+			body.setVelocity(Vec3d.ZERO);
+			body.refreshPositionAndAngles(edge.x, edge.y, edge.z, 0.0F, 0.0F);
+			for (BlockPos pos : BlockPos.iterate(BlockPos.ofFloored(edge).add(-1, 0, -1), BlockPos.ofFloored(edge).add(1, 0, 1))) {
+				CrossedNomad.LOGGER.info("[BenchEdge] {} {}", pos.subtract(site.middle).toShortString(), site.world.getBlockState(pos));
+			}
+			return true;
+		}, tick -> {
+			double gone = body.getPos().distanceTo(edge);
+			if (tick <= 24 || tick % 50 == 0) {
+				BlockPos roam = body.getRoamDestination();
+				var path = body.getNavigation().getCurrentPath();
+				var fresh = roam == null ? null : com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(body, roam, 0);
+				CrossedNomad.LOGGER.info("[BenchEdge] {} gone {} velocity {} yaw {} command {} live {} fresh {} safe {} {}", tick, gone, body.getVelocity(), body.getYaw(), body.getMoveControl().isMoving(),
+						path == null ? null : path.getCurrentNodeIndex() + "/" + path.getLength() + " " + nodes(site, path), fresh == null ? null : fresh.reachesTarget() + " " + nodes(site, fresh),
+						fresh != null && com.branrod.crossednomad.util.CrossedNavigationHelper.isEntireTerrainSafePath(body, fresh, body.getMaximumPlannedDrop()), returnObservation(site, body));
+			}
+			if (gone > 1.5D) { witness.leave(); return true; }
+			if (tick >= 600) { witness.leave(); }
+			context.assertTrue(tick < 600, "still on the edge of the bench, " + gone + " away: " + returnObservation(site, body));
+			return false;
+		});
+	}
+
+	private static String nodes(Site site, net.minecraft.entity.ai.pathing.Path path) {
+		StringBuilder all = new StringBuilder();
+		for (int i = 0; i < Math.min(5, path.getLength()); i++) { all.append(path.getNodePos(i).subtract(site.middle).toShortString()).append("; "); }
+		return all.toString();
 	}
 
 	private static String returnObservation(Site site, Crossed body) {
@@ -1084,7 +1164,8 @@ public final class StrongholdGameTests implements FabricGameTest {
 			}
 			context.assertTrue(intruder[0] == null, "" + intruder[0]);
 			if (seen.size() == 4) { return true; }
-			context.assertTrue(tick < 2400L, "only this: " + seen);
+			context.assertTrue(tick < 2400L, "only this: " + seen + ", the leader " + (leader == null ? "is gone" : leader.getCampActivity() + " " + leader.getPos().subtract(Vec3d.of(site.middle))
+					+ " " + site.director.campBusiness(leader) + " target " + leader.getTarget()));
 			if (tick - sent[0] > 300L) {
 				sent[0] = tick;
 				Crossed other = site.bodies.stream().filter(body -> body != leader).findFirst().orElseThrow();

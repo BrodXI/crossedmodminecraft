@@ -103,7 +103,7 @@ final class TierSoak {
 		}
 		if (this.stage == Stage.AFTERWARDS && now % 600 == 0 && now < this.stage.ticks) { say(director, player, now, "so far"); }
 		if (now < this.stage.ticks) { return true; }
-		say(director, player, now, this.stage == Stage.BUILDING ? "NOT FINISHED, missing " + missing(world) : "END");
+		say(director, player, now, this.stage == Stage.BUILDING ? "NOT FINISHED, missing " + missing(world) : this.stage == Stage.LIVING || this.stage == Stage.AFTERWARDS ? "END, missing " + missing(world) : "END");
 		switch (this.stage) {
 			case LIVING -> {
 				Blueprint print = this.camp.blueprint();
@@ -163,7 +163,7 @@ final class TierSoak {
 				next(player);
 				return;
 			}
-			this.place = world.getSpawnPos().add(this.random.nextInt(-4000, 4000), 0, this.random.nextInt(-4000, 4000));
+			this.place = even(world);
 			player.changeGameMode(GameMode.CREATIVE);
 			player.setNoGravity(true);
 			stand(world, player, this.place.getX() + 0.5D, this.place.getZ() + 0.5D);
@@ -188,6 +188,31 @@ final class TierSoak {
 		begin(this.building ? Stage.BUILDING : Stage.LIVING, tick);
 		CrossedNomad.LOGGER.info("[Soak] TIER {} {} with {} at {} after {} places on {}, facing {}, {} of them there, missing {}", kind.name(), this.camp.plan.design(), kind.size(), middle.toShortString(),
 				this.tried, world.getBiome(middle).getIdAsString(), this.camp.facing, this.people.stream().filter(id -> director.body(id) != null).count(), this.building ? "all of it" : missing(world));
+	}
+
+	/**
+	 * Somewhere from which the land ahead looks dry and even, going by the generator alone: making land only to find it
+	 * under water took most of a run. Whether they can really settle there is still up to the game.
+	 */
+	private BlockPos even(ServerWorld world) {
+		var generator = world.getChunkManager().getChunkGenerator();
+		var noise = world.getChunkManager().getNoiseConfig();
+		BlockPos at = null;
+		for (int attempt = 0; attempt < 400; attempt++) {
+			at = world.getSpawnPos().add(this.random.nextInt(-4000, 4000), 0, this.random.nextInt(-4000, 4000));
+			int least = Integer.MAX_VALUE;
+			int most = Integer.MIN_VALUE;
+			for (int i = 0; i < 17 && most - least <= 3 || i == 0; i++) {
+				double out = i == 0 ? 0.0D : i % 2 == 0 ? 24.0D : 12.0D;
+				int x = at.getX() + (int) (Math.cos(i * Math.PI / 8.0D) * out);
+				int z = at.getZ() + 48 + (int) (Math.sin(i * Math.PI / 8.0D) * out);
+				int floor = generator.getHeight(x, z, Heightmap.Type.OCEAN_FLOOR_WG, world, noise);
+				least = Math.min(least, floor);
+				most = Math.max(most, generator.getHeight(x, z, Heightmap.Type.WORLD_SURFACE_WG, world, noise));
+			}
+			if (most - least <= 3) { return at; }
+		}
+		return at;
 	}
 
 	/** How many blocks of the plan are not there, and the first few of them. */

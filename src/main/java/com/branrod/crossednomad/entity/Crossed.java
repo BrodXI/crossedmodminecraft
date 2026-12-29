@@ -857,8 +857,9 @@ import net.minecraft.util.math.MathHelper;
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl footwork) {
 			movement = footwork.avoidCampfireStep(movement);
 		}
-		// Somebody on their way onto or off a ladder has looked at every rung of it.
-		if (movementType == MovementType.SELF && !this.campRole.climbing()
+		// Somebody on their way onto or off a ladder has looked at every rung of it, and whoever steps out of a corner or
+		// out of the fire at every step to where they are going.
+		if (movementType == MovementType.SELF && !this.campRole.climbing() && !this.campRole.steppingOut()
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
 				&& control.mustBrakeUncertifiedPhysicalStep(movement)) {
 			Vec3d velocity = this.getVelocity();

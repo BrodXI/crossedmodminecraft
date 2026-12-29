@@ -64,7 +64,7 @@ concurrency:
 jobs:
   gametest:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.soak != '' && 180 || 90 }}
     env:
       CROSSED_CANDIDATE: ${{ inputs.candidate }}
     steps:

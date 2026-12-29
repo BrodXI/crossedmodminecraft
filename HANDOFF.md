@@ -2,7 +2,7 @@
 
 ## 2026-12-29 - CROSSBOWS NO LONGER SHOOT THROUGH TEAMMATES, NOT INSTALLED
 
-Branch `claude/project-thread-yvqst0`, on top of the camp branch `claude/project-thread-uylqap` (`3e7df2d`). How it works: [Targeting and combat](docs/domains/targeting-combat.md).
+Branch `claude/project-thread-yvqst0`, on top of the camp branch `claude/project-thread-uylqap`; the numbers here are from its state `3e7df2d`. How it works: [Targeting and combat](docs/domains/targeting-combat.md).
 
 - **Cause:** whoever had a line of sight to the target shot. Nobody asked who else stood in the way, and the sight check looks through bodies. Friendly fire itself is unchanged: an arrow that hits a teammate still hurts.
 - **Now** (`CrossedFireLane`): before each shot they reckon how likely the arrow, with its arc and spread, hits a teammate. If it is too likely they keep aiming, walk to a clear place around the target after half a second, go in closer if there is none, and after two and a half seconds shoot at somebody a teammate is fighting, if that way is free. Whom they are after stays the same. `CrossedTraversalGoal` still does all the walking.
@@ -21,6 +21,28 @@ Branch `claude/project-thread-yvqst0`, on top of the camp branch `claude/project
 - **Limits:** when a closed ring stands round a player who does not move, there is no safe shot and none is fired; only blades hurt there. Shooters cannot tell how fast a player is running, so about one arrow in six still hits a teammate in a moving crowd.
 - `namedCrewLeaderReachesRaisedGravelBankWithoutKnockback` failed once in a full run on an earlier version and passed 5 of 5 alone and in two later full runs. No teammate is in that test. Not explained.
 - **Not checked:** a real client, several real players, the user's worlds.
+
+## 2026-12-29 - THREE TIERS, CHECKED AND WITH DOT'S LATER FIXES, NOT INSTALLED
+
+Branch `claude/project-thread-uylqap` = `claude/sharp-gates-c5lz4a` (93260dc) + `dot/camp-fixes` (bc7b10f) + what follows. What the tiers are is in the entry below.
+
+- **From Dot:** footwork around a lit campfire (`CampfireFootwork`), out through the gate and home again after a chase, players can sit on a log bench, animals are hunted only while a band has food for less than two days.
+- **Found by repeating the tests, each fixed after a test that failed first:**
+  - *Burned at the edge of the hearth:* whoever was pressed against it crept in, because the check allowed a thousand times more than the game does (`CampfireFootwork.TOUCH`; `nobodyCreepsOntoTheEdgeOfTheHearth`).
+  - *A shut-in band gave up instead of opening the fence:* this explains `thoseShutInOpenOneFenceAndLeave`. Pressed against a fence, the middle of the leader is over the fence, both sides counted as in reach, and so nobody was shut in (`RaidDestruction.footing`; `whoeverIsPressedAgainstTheFenceStillOpensIt`).
+  - *A named crew member froze on a bench,* or in front of one, while searching for a lost survivor: the brake against stepping into a void did not know the top of a bench as ground (`CrossedGroundMoveControl.isUnsupportedPursuitStep`; `whoeverSearchesOnABenchWalksAlongItAndUpOntoIt`).
+  - *Burned to death in the hearth of the first camp model:* the same brake held whoever was stepping out of the flames while still searching (`Crossed.move`; `whoeverStillSearchesGetsOutOfTheFireToo`).
+- **Test setup changed, limits and assertions not:** `NamedCrewWaterPostExitObservationGameTests` waits for its chunk like its sister test; that was the random failure of `preservesNativePursuitOnSameDryBank`. Several tests say more when they fail.
+- **Simulations on natural land** (`tiers`, `tiers-build`, see `docs/TESTING.md`; dedicated server, one scripted survivor who cannot be killed; Actions 52606154988, 52606161340, 52606167579 on `7f099cc`). A survivor inside, behind the camp, then running away:
+  - All five kinds found a place, noticed the survivor, came out after them and stopped at the end. Twice a kind lost people: all four of a scattered band and four of eight in a base. Causes: explosions (4, probably creepers), a potion (2, probably a witch), arrows (2). Nobody burned.
+  - A minute or three later most were back on their ground: pack 7 and 8 of 8, base 7 of 8, holdfast 5 and 4 of 5, stronghold 9 and 9 of 9. One scattered band was out of sight by the end and not followed further. The four who were left of the base stood outside it, about 155 blocks from the survivor.
+  - Mean tick 2 to 6 ms while they lived and fought. While running through new land 4 to 22 ms, the worst single tick 409 ms, probably land being generated.
+  - Built by hand: scattered 8685 ticks, pack 6246, base 9897, holdfast 22,162, all without a missing block. **The stronghold was not finished after 26,000 ticks** (187 of 294 steps; most of the time went into levelling uneven ground).
+- **Fails now and then, not fixed here:**
+  - `nineOriginalResidentsReachARearSurvivorOutsideBothWalls`, 13 of 73 repeats and the last full run: one of nine dies in the crowd around the survivor. Mostly arrows of their own hunters; the crossbow fix is on `claude/project-thread-yvqst0` (pull request 10).
+  - `theOthersGoOnWithoutWhoeverIsTrapped` 4 of 271, `everybodyWalksOutOfEveryCornerThemselves` 2 of 271 (first camp model only), `aBandThatFindsItDesertedLivesThere` 1 of 24. Causes not found.
+- **Tests:** full run on `adb0e8e` (Actions 52616778255): JUnit passed, GameTests 807 of 808; the one was `nineOriginalResidentsReachARearSurvivorOutsideBothWalls`. Before the four fixes, on `aa8ef59`, 803 of 803 (52595726330); it had fewer tests.
+- **Not checked:** a real play session, two players over a real network, a real older save, the seat pose and sitting down in a real client.
 
 ## 2026-12-28 - THREE TIERS OF SETTLEMENT, NOT INSTALLED
 
@@ -43,7 +65,7 @@ Branch `claude/sharp-gates-c5lz4a`; `claude/named-stronghold` and `claude/scatte
   - Not finished by Dot: finding an encampment by exploring without commands.
 - **Changed tests:** `CampConstructionTest` asks for steps only in the parts the first camp model has; the five parts of the stronghold must be empty there.
 - **Known and left alone:** in `raider_camp` the foot of the tower ladder is in the way of a walk; designs that are out never change. Vanilla now and then calls a good cell blocked and that path is refused. A single failed path search during a chase around a camp takes up to 17 to 36 ms.
-- **Tests:** JUnit 865/865. GameTests 781/782 in the last full run (cloud, three groups). Two rare failures are known, neither explained nor fixed:
+- **Tests:** JUnit 865/865. GameTests 781/782 in the last full run (cloud, three groups). Two rare failures were known, neither explained nor fixed (the first is explained and fixed in the entry above):
   - `thoseShutInOpenOneFenceAndLeave` failed in that run, and alone in 2 of 100 runs against 0 of 80 before the pursuit fix. There is no camp in that test, and without one the fix does nothing.
   - `everybodyWalksOutOfEveryCornerThemselves` at one bed of the first camp model, in the full run before; alone 1 of 40, and 1 of 20 before the stronghold fixes. New camps do not use that model.
 - **Not checked:** a real play session, two players over a real network, a real older save.
