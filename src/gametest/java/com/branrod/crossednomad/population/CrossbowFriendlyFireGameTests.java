@@ -136,7 +136,12 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 			keep(this.people, this.guests);
 			for (int i = 0; i < this.guests.size(); i++) {
 				Vec3d spot = this.spots.get(i);
-				this.guests.get(i).player().refreshPositionAndAngles(spot.x, spot.y, spot.z, 0.0F, 0.0F);
+				var player = this.guests.get(i).player();
+				Vec3d before = player.getPos();
+				player.refreshPositionAndAngles(spot.x, spot.y, spot.z, 0.0F, 0.0F);
+				// Others can see that somebody who really walks is moving.
+				player.prevX = before.x;
+				player.prevZ = before.z;
 			}
 		}
 

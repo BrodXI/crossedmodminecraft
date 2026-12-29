@@ -87,20 +87,26 @@ public final class CrossedFireLane {
 		double speed = shooter.getArrowSpeed();
 		double stray = STRAY * shooter.getRangedInaccuracy();
 		double reach = launch.subtract(target.getPos()).horizontalLength();
-		double missesTarget = 1.0D - chanceOn(shooter, launch, target);
+		// Whoever runs is easily missed, and then it flies on.
+		Vec3d targetLater = later(target, reach, speed);
+		double missesTarget = 1.0D - Math.min(chanceOn(shooter, launch, target), hitChance(launch, aim, speed, stray, targetLater, target.getWidth(), target.getHeight()));
 		double risk = 0.0D;
 		for (Crossed other : others) {
 			Vec3d at = other.getPos();
 			double away = launch.subtract(at).horizontalLength();
 			if (away > reach + BEYOND_TARGET) { continue; }
-			// Where they are when it gets there, if they go on like this.
-			Vec3d later = at.add(new Vec3d(other.getX() - other.prevX, 0.0D, other.getZ() - other.prevZ).multiply(away / speed));
+			Vec3d later = later(other, away, speed);
 			double chance = Math.max(hitChance(launch, aim, speed, stray, at, other.getWidth(), other.getHeight()),
 					hitChance(launch, aim, speed, stray, later, other.getWidth(), other.getHeight()));
 			if (away > reach) { chance *= missesTarget; }
 			if (chance > 0.005D && (!seen || shooter.getVisibilityCache().canSee(other))) { risk += chance; }
 		}
 		return risk;
+	}
+
+	/** Where they are when an arrow gets there, if they go on like this. It only sets off in the tick after the shot. */
+	private static Vec3d later(LivingEntity one, double away, double speed) {
+		return one.getPos().add(new Vec3d(one.getX() - one.prevX, 0.0D, one.getZ() - one.prevZ).multiply(1.0D + away / speed));
 	}
 
 	/** How likely an arrow aimed that way passes through a body with its feet there. */
