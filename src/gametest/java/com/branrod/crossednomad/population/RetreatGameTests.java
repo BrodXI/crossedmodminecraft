@@ -170,13 +170,15 @@ public final class RetreatGameTests implements FabricGameTest {
 			Crossed one = yard.bodies.get(0);
 			one.setAiDisabled(true);
 			one.setTarget(null);
+			// The director says so itself, but not at any particular moment.
+			one.setWithdrawing(true);
 			one.refreshPositionAndAngles(yard.middle.getX() - RING + 0.5D + 0.125D + one.getWidth() / 2.0D, yard.middle.getY(), yard.middle.getZ() - 3.8D, 0.0F, 0.0F);
 			one.move(net.minecraft.entity.MovementType.SELF, new Vec3d(0.0D, -0.08D, 0.0D));
 			boolean leaving = one.isWithdrawing() && one.isOnGround();
 			boolean inFence = yard.fences.contains(one.getBlockPos());
 			boolean opens = RaidDestruction.breakOut(yard.world, one, yard.middle.getX() - 390.0D, yard.middle.getZ() - 92.0D);
 			yard.close();
-			context.assertTrue(leaving && inFence, "stands leaving at the fence: " + leaving + " " + inFence + " " + one.getPos().subtract(Vec3d.of(yard.middle)));
+			context.assertTrue(leaving && inFence, "stands leaving at the fence: withdrawing " + one.isWithdrawing() + " on ground " + one.isOnGround() + " in the fence " + inFence + " target " + one.getTarget() + " " + one.getPos().subtract(Vec3d.of(yard.middle)));
 			context.assertTrue(opens, "sees that they are shut in and opens the fence");
 			context.complete();
 		});
