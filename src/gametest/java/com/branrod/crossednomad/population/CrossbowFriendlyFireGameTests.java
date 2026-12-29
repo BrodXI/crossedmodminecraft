@@ -1,0 +1,340 @@
+package com.branrod.crossednomad.population;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.camp.CampPlan;
+import com.branrod.crossednomad.entity.CrewRole;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.gametest.GameTestEntityAccess;
+import com.branrod.crossednomad.population.CampLifeGameTests.Guest;
+import com.branrod.crossednomad.population.CampLifeGameTests.Site;
+import com.branrod.crossednomad.registry.ModEntities;
+
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
+import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.projectile.PersistentProjectileEntity;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.GameMode;
+
+/** Whoever shoots looks who else is in the way, and is still somebody to be afraid of. Hits are counted where the damage is dealt. */
+public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
+	private static final int PLENTY = 100_000;
+
+	private record Hit(UUID by, UUID on, boolean arrow, float damage) {}
+
+	private static final List<Hit> HITS = new ArrayList<>();
+	/** Every arrow that got to somebody, also in the half second after another hit in which vanilla lets nothing hurt them. */
+	private static final List<UUID> REACHED = new ArrayList<>();
+	private static boolean listening;
+	private static long tickStarted;
+	private static double lastTickMillis;
+
+	private static synchronized void listen() {
+		HITS.clear();
+		REACHED.clear();
+		if (listening) { return; }
+		listening = true;
+		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
+			// An arrow that bounces off somebody who cannot be hurt just then may come back to whoever shot it.
+			if (source.getAttacker() != null && source.getAttacker() != entity) {
+				HITS.add(new Hit(source.getAttacker().getUuid(), entity.getUuid(), source.getSource() instanceof PersistentProjectileEntity, taken));
+			}
+		});
+		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+			if (source.getSource() instanceof PersistentProjectileEntity && source.getAttacker() != entity) {
+				REACHED.add(entity.getUuid());
+			}
+			return true;
+		});
+		ServerTickEvents.START_SERVER_TICK.register(server -> tickStarted = System.nanoTime());
+		ServerTickEvents.END_SERVER_TICK.register(server -> lastTickMillis = (System.nanoTime() - tickStarted) / 1.0e6D);
+	}
+
+	/** Level ground, some of them, and one or two they are after. */
+	private static final class Range {
+		final Site site;
+		final List<Crossed> people = new ArrayList<>();
+		final List<Guest> guests = new ArrayList<>();
+		final List<Vec3d> spots = new ArrayList<>();
+		final List<Double> millis = new ArrayList<>();
+
+		Range(TestContext context) {
+			listen();
+			this.site = new Site(context, 0);
+			this.site.world.setTimeOfDay(1000L);
+		}
+
+		Vec3d at(double x, double z) { return Vec3d.ofBottomCenter(this.site.middle).add(x, 0.0D, z); }
+
+		Guest guest(double x, double z) {
+			Guest guest = Guest.join(this.site.world, at(x, z), GameMode.SURVIVAL);
+			this.guests.add(guest);
+			this.spots.add(at(x, z));
+			return guest;
+		}
+
+		Crossed person(EntityType<? extends Crossed> type, double x, double z, Item weapon) {
+			Crossed person = type.create(this.site.world);
+			Vec3d at = at(x, z);
+			person.refreshPositionAndAngles(at.x, at.y, at.z, 0.0F, 0.0F);
+			this.site.world.spawnEntity(person);
+			GameTestEntityAccess.clearTargetGoals(person);
+			person.setPersistent();
+			// Whoever takes on that role gets a weapon of their own with it, so it comes first.
+			if (weapon == Items.CROSSBOW && type == ModEntities.NAMED_CREW_CROSSED) { person.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED); }
+			person.equipStack(EquipmentSlot.MAINHAND, new ItemStack(weapon));
+			if (weapon == Items.CROSSBOW) {
+				person.setRangedShotsRemaining(PLENTY);
+			}
+			person.setTarget(this.guests.get(0).player());
+			this.people.add(person);
+			return person;
+		}
+
+		/** Somebody who only stands there. */
+		Crossed bystander(double x, double z) {
+			Crossed person = person(ModEntities.PACK_CROSSED, x, z, Items.IRON_AXE);
+			person.setAiDisabled(true);
+			return person;
+		}
+
+		void wall(int x, int z, net.minecraft.block.Block block, int height) {
+			for (int up = 0; up < height; up++) { this.site.world.setBlockState(this.site.middle.add(x, up, z), block.getDefaultState(), 3); }
+		}
+
+		/** Nobody dies here, and the survivor stands where the test wants them. */
+		void keep() {
+			this.millis.add(lastTickMillis);
+			keep(this.people, this.guests);
+			for (int i = 0; i < this.guests.size(); i++) {
+				Vec3d spot = this.spots.get(i);
+				this.guests.get(i).player().refreshPositionAndAngles(spot.x, spot.y, spot.z, 0.0F, 0.0F);
+			}
+		}
+
+		static void keep(List<Crossed> people, List<Guest> guests) {
+			people.forEach(person -> person.setHealth(person.getMaxHealth()));
+			for (Guest guest : guests) {
+				guest.player().setHealth(guest.player().getMaxHealth());
+				guest.player().getHungerManager().setFoodLevel(10);
+			}
+		}
+
+		void close() {
+			this.guests.forEach(Guest::leave);
+			for (Entity arrow : this.site.world.getEntitiesByClass(PersistentProjectileEntity.class, new Box(this.site.middle).expand(64.0D), arrow -> true)) { arrow.discard(); }
+			this.site.clear();
+		}
+	}
+
+	private static int arrowsOn(Entity victim) { return (int) HITS.stream().filter(hit -> hit.arrow && hit.on.equals(victim.getUuid())).count(); }
+
+	private static int reached(Entity one) { return (int) REACHED.stream().filter(one.getUuid()::equals).count(); }
+
+	private static int reachedAmong(List<Crossed> people) { return people.stream().mapToInt(CrossbowFriendlyFireGameTests::reached).sum(); }
+
+	private static int arrowsAmong(List<Crossed> people) { return people.stream().mapToInt(CrossbowFriendlyFireGameTests::arrowsOn).sum(); }
+
+	private static int shots(List<Crossed> people) { return people.stream().filter(Crossed::isHoldingCrossbowWeapon).mapToInt(person -> PLENTY - person.getRangedShotsRemaining()).sum(); }
+
+	private interface Step { boolean done(int tick); }
+
+	/** Whatever happens, nothing and nobody is left behind. */
+	private static void run(TestContext context, Range range, Step step) {
+		boolean[] over = {false};
+		int[] tick = {0};
+		context.runAtEveryTick(() -> {
+			if (over[0]) { return; }
+			try {
+				range.keep();
+				over[0] = step.done(tick[0]++);
+			} catch (RuntimeException failure) {
+				over[0] = true;
+				range.close();
+				throw failure;
+			}
+			if (over[0]) {
+				range.close();
+				context.complete();
+			}
+		});
+	}
+
+	// ---------------------------------------------------------------- one shooter
+
+	/** A passage one block wide with a teammate in the middle of it: nothing to do but wait, and to shoot once they are gone. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_passage", tickLimit = 2000, required = true)
+	public void nobodyShootsThroughATeammateInAPassage(TestContext context) {
+		Range range = new Range(context);
+		for (int z = -2; z <= 11; z++) { range.wall(-1, z, Blocks.STONE, 3); range.wall(1, z, Blocks.STONE, 3); }
+		range.wall(0, -2, Blocks.STONE, 3);
+		Guest guest = range.guest(0, 8);
+		Crossed shooter = range.person(ModEntities.HUNTER_CROSSED, 0, 0, Items.CROSSBOW);
+		Crossed mate = range.bystander(0, 4);
+		run(context, range, tick -> {
+			if (tick < 1100) { return false; }
+			if (tick == 1100) {
+				CrossedNomad.LOGGER.info("[FriendlyFire] passage: {} shots, {} on the teammate, {} on the player", shots(range.people), arrowsOn(mate), arrowsOn(guest.player()));
+				context.assertTrue(arrowsOn(mate) == 0, "FIRST WRONG TRANSITION: shot with a teammate in the line of fire, hit them " + arrowsOn(mate) + " times");
+				mate.discard();
+				return false;
+			}
+			context.assertTrue(tick < 1800, "the way is free and nobody comes: " + shots(range.people) + " shots, at " + shooter.getPos());
+			return HITS.stream().anyMatch(hit -> hit.on.equals(guest.player().getUuid()));
+		});
+	}
+
+	/** The same on open ground: they take a step to the side and shoot past. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_open", tickLimit = 1500, required = true)
+	public void onOpenGroundTheyStepAsideAndShootPast(TestContext context) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 9);
+		Crossed shooter = range.person(ModEntities.HUNTER_CROSSED, 0, 0, Items.CROSSBOW);
+		Crossed second = range.person(ModEntities.NAMED_CREW_CROSSED, 0, 18, Items.CROSSBOW);
+		List<Crossed> mates = List.of(range.bystander(0, 4), range.bystander(0, 14));
+		int[] first = {-1};
+		run(context, range, tick -> {
+			if (first[0] < 0 && arrowsOn(guest.player()) > 0) { first[0] = tick; }
+			if (tick < 1300) { return false; }
+			CrossedNomad.LOGGER.info("[FriendlyFire] open ground: {} shots, {} on teammates, {} on the player, the first after {}, they went to {} and {}", shots(range.people), arrowsAmong(mates), arrowsOn(guest.player()), first[0],
+					shooter.getPos().subtract(range.at(0, 0)), second.getPos().subtract(range.at(0, 18)));
+			context.assertTrue(arrowsAmong(mates) <= 1, "shot past them, and hit them " + arrowsAmong(mates) + " times");
+			context.assertTrue(arrowsOn(guest.player()) >= 3, "two of them hit the player only " + arrowsOn(guest.player()) + " times");
+			return true;
+		});
+	}
+
+	/** Shut in, with a teammate in front of the one they are after: they help somebody else instead, and keep their target. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_other", tickLimit = 1500, required = true)
+	public void whoeverCannotShootTheirOwnHelpsATeammate(TestContext context) {
+		Range range = new Range(context);
+		for (int x = -1; x <= 1; x++) { for (int z = -1; z <= 1; z++) { if (x != 0 || z != 0) { range.wall(x, z, Blocks.COBBLESTONE_WALL, 1); } } }
+		Guest own = range.guest(0, 8);
+		Guest other = range.guest(10, 0);
+		Crossed shooter = range.person(ModEntities.HUNTER_CROSSED, 0, 0, Items.CROSSBOW);
+		Crossed mate = range.bystander(0, 4);
+		Crossed fighter = range.bystander(11, 5);
+		fighter.setTarget(other.player());
+		run(context, range, tick -> {
+			context.assertTrue(tick < 5 || shooter.getTarget() == own.player(), "whom they are after stays the same");
+			if (tick < 1300) { return false; }
+			CrossedNomad.LOGGER.info("[FriendlyFire] somebody else: {} shots, {} on teammates, {} on their own, {} on the other", shots(range.people), arrowsOn(mate) + arrowsOn(fighter), arrowsOn(own.player()), arrowsOn(other.player()));
+			context.assertTrue(arrowsOn(mate) + arrowsOn(fighter) == 0, "hit teammates");
+			context.assertTrue(arrowsOn(other.player()) > 0, "the other one was in the open the whole time");
+			return true;
+		});
+	}
+
+	/** Teammates off to the side and behind are no reason to wait. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_clear", tickLimit = 1500, required = true)
+	public void aFreeLineIsShotAsOftenAsBefore(TestContext context) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 9);
+		range.person(ModEntities.HUNTER_CROSSED, 0, 0, Items.CROSSBOW);
+		List<Crossed> mates = List.of(range.bystander(4, 5), range.bystander(-4, 5), range.bystander(0, -2));
+		run(context, range, tick -> {
+			if (tick < 1300) { return false; }
+			CrossedNomad.LOGGER.info("[FriendlyFire] free line: {} shots, {} on teammates, {} on the player", shots(range.people), arrowsAmong(mates), arrowsOn(guest.player()));
+			context.assertTrue(shots(range.people) >= 6, "only " + shots(range.people) + " shots in 1300 ticks");
+			return true;
+		});
+	}
+
+	// ---------------------------------------------------------------- many of them
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_crowd_1", tickLimit = 2600, required = true)
+	public void aCrowdAroundSomebodyStanding(TestContext context) { crowd(context, "standing", 0.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_crowd_2", tickLimit = 2600, required = true)
+	public void aCrowdAroundSomebodyStandingAgain(TestContext context) { crowd(context, "standing again", 0.0D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_crowd_3", tickLimit = 2600, required = true)
+	public void aCrowdAroundSomebodyRunning(TestContext context) { crowd(context, "running", 0.16D); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_crowd_4", tickLimit = 2600, required = true)
+	public void aCrowdAroundSomebodyRunningAgain(TestContext context) { crowd(context, "running again", 0.16D); }
+
+	/** Four with crossbows behind five who close in, for two minutes. */
+	private static void crowd(TestContext context, String name, double pace) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 5);
+		for (int i = 0; i < 4; i++) { range.person(i % 2 == 0 ? ModEntities.HUNTER_CROSSED : ModEntities.NAMED_CREW_CROSSED, -3 + 2 * i, -8, Items.CROSSBOW); }
+		for (int i = 0; i < 5; i++) { range.person(ModEntities.PACK_CROSSED, -4 + 2 * i, -3, Items.IRON_AXE); }
+		run(context, range, tick -> {
+			if (pace > 0.0D) { range.spots.set(0, range.at(5.0D * Math.sin(tick * pace / 5.0D), 5.0D * Math.cos(tick * pace / 5.0D))); }
+			if (tick < 2400) { return false; }
+			report("crowd, " + name, range.people, guest, range.millis);
+			judge(context, range.people, guest);
+			return true;
+		});
+	}
+
+	/** Nine at home in a real stronghold, four of them with crossbows, and somebody by the fire. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_stronghold", tickLimit = 2600, required = true)
+	public void nineInAStrongholdAndASurvivorInTheYard(TestContext context) {
+		listen();
+		Site site = StrongholdGameTests.stand(context, StrongholdGameTests.LARGE, 8, Direction.SOUTH, 9);
+		site.world.setTimeOfDay(1000L);
+		CampPlan.Column near = StrongholdGameTests.openYard(site).get(0);
+		Vec3d prey = Vec3d.ofBottomCenter(StrongholdGameTests.at(site, new BlockPos(near.x(), 0, near.z())));
+		Guest guest = Guest.join(site.world, prey, GameMode.SURVIVAL);
+		for (int i = 0; i < site.bodies.size(); i++) {
+			Crossed body = site.bodies.get(i);
+			boolean shoots = i >= 2 && i <= 5;
+			if (i == 2) { body.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED); }
+			body.equipStack(EquipmentSlot.MAINHAND, new ItemStack(shoots ? Items.CROSSBOW : Items.IRON_AXE));
+			body.equipStack(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+			if (shoots) { body.setRangedShotsRemaining(PLENTY); }
+		}
+		List<Double> millis = new ArrayList<>();
+		StrongholdGameTests.when(context, site, 2450L, tick -> {
+			millis.add(lastTickMillis);
+			Range.keep(site.bodies, List.of(guest));
+			guest.player().refreshPositionAndAngles(prey.x, prey.y, prey.z, 0.0F, 0.0F);
+			if (tick % 40 == 5) { site.bodies.forEach(body -> { if (body.getTarget() == null) { body.setTarget(guest.player()); } }); }
+			if (tick < 2400) { return false; }
+			report("stronghold", site.bodies, guest, millis);
+			guest.leave();
+			judge(context, site.bodies, guest);
+			return true;
+		});
+	}
+
+	private static void report(String name, List<Crossed> people, Guest guest, List<Double> millis) {
+		UUID player = guest.player().getUuid();
+		float harm = (float) HITS.stream().filter(hit -> hit.arrow && people.stream().anyMatch(one -> one.getUuid().equals(hit.on))).mapToDouble(Hit::damage).sum();
+		long blows = HITS.stream().filter(hit -> !hit.arrow && hit.on.equals(player)).count();
+		List<Double> sorted = millis.stream().sorted().toList();
+		CrossedNomad.LOGGER.info("[FriendlyFire] {}: {} shots, {} reached teammates, {} hurt them ({} damage), {} reached the player, {} hurt them, {} blows on the player, tick median {} ms, p95 {} ms", name, shots(people), reachedAmong(people), arrowsAmong(people), String.format(Locale.ROOT, "%.1f", harm),
+				reached(guest.player()), arrowsOn(guest.player()), blows, String.format(Locale.ROOT, "%.2f", sorted.get(sorted.size() / 2)), String.format(Locale.ROOT, "%.2f", sorted.get((int) (sorted.size() * 0.95D))));
+	}
+
+	private static void judge(TestContext context, List<Crossed> people, Guest guest) {
+		int mates = arrowsAmong(people);
+		context.assertTrue(mates <= 8, "FIRST WRONG TRANSITION: shot into teammates, " + mates + " hits in two minutes");
+		long hurt = HITS.stream().filter(hit -> hit.on.equals(guest.player().getUuid())).count();
+		context.assertTrue(hurt >= 100, "the player was hurt only " + hurt + " times in two minutes");
+		for (Crossed one : people) {
+			// Who hurts somebody in a closed ring first is chance. That they are in it is not.
+			context.assertTrue(!one.isHoldingCrossbowWeapon() || one.isDedicatedRangedRole() || one.getRangedShotsRemaining() < PLENTY || one.distanceTo(guest.player()) < 4.0F,
+					"stood by with a crossbow, " + one.distanceTo(guest.player()) + " away, for two minutes");
+		}
+	}
+}

@@ -53,7 +53,7 @@ import net.minecraft.world.GameMode;
 
 /** Where a Named crew lives: that it stands, that everybody gets in and out, and that all of it is used. */
 public final class StrongholdGameTests implements FabricGameTest {
-	private static final String LARGE = "named_stronghold";
+	static final String LARGE = "named_stronghold";
 	private static final String SMALL = "named_holdfast";
 	/** Farther than any wall and the ground around it. */
 	private static final int OUT = 32;
@@ -81,7 +81,7 @@ public final class StrongholdGameTests implements FabricGameTest {
 		each(site, -8, 14, pos -> { if (!site.world.getBlockState(pos).isAir()) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState(), 18); } });
 	}
 
-	private static Site stand(TestContext context, String design, int seed, Direction facing, int people) {
+	static Site stand(TestContext context, String design, int seed, Direction facing, int people) {
 		Site site = land(context, people, facing);
 		found(site, design, seed);
 		return site;
@@ -96,14 +96,14 @@ public final class StrongholdGameTests implements FabricGameTest {
 	}
 
 	/** Nothing stands there, the nearest to the fire first. */
-	private static List<CampPlan.Column> openYard(Site site) {
+	static List<CampPlan.Column> openYard(Site site) {
 		Blueprint print = site.camp.blueprint();
 		java.util.function.ToDoubleFunction<CampPlan.Column> away = at -> Math.hypot(at.x() - print.fire().getX(), at.z() - print.fire().getZ());
 		return print.yard().stream().filter(at -> print.expected(new BlockPos(at.x(), 0, at.z())) == null && print.expected(new BlockPos(at.x(), 1, at.z())) == null && away.applyAsDouble(at) > 1.9D)
 				.sorted(java.util.Comparator.comparingDouble(away)).toList();
 	}
 
-	private static BlockPos at(Site site, BlockPos plan) { return site.middle.add(CampLayout.turn(plan, site.gate)); }
+	static BlockPos at(Site site, BlockPos plan) { return site.middle.add(CampLayout.turn(plan, site.gate)); }
 
 	/** What ought to be there and is not. */
 	private static List<String> missing(Site site) {
@@ -120,10 +120,10 @@ public final class StrongholdGameTests implements FabricGameTest {
 		return missing;
 	}
 
-	private interface Then { boolean go(long tick); }
+	interface Then { boolean go(long tick); }
 
 	/** One stage after another. Whatever happens, nothing is left behind. */
-	private static void when(TestContext context, Site site, long limit, Then... stages) {
+	static void when(TestContext context, Site site, long limit, Then... stages) {
 		long clock = site.world.getTimeOfDay();
 		int[] stage = {0};
 		long[] since = {0L};
