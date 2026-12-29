@@ -16,6 +16,10 @@ A third "after" run read 72,836, but it had one more server connected (`ccd_sess
 
 These sessions had 10 fewer upfront tools. The session that was audited had all 12 upfront. Its saving in `/context` units is an **estimate**: about 14.1K of 45.8K, leaving about 31.7K.
 
+**Rechecked 2026-12-29** in a project thread, same Claude Code version: the environment tools, `set_session_tags`, `watch_url`, `unwatch_url`, `get_trigger` and `get_event` were already deferred, and two more were not offered at all. Only `publish_version` was still upfront, so there the saving is nearer its estimated 1.4K. Other kinds of session were not measured again.
+
+The four environment tools were taken off the deny list that day. A session needs them to ask the user for a blocked host, such as `maven.fabricmc.net`, without which the mod does not build. The measurements above and the token estimates below are from before that.
+
 ## What loads, and why
 
 Tool search is on and working. It already keeps the 96 deferred tools' definitions out of context, so disabling those saves only their names.
@@ -36,11 +40,11 @@ Token figures are estimates in `/context` units (definition length, scaled to th
 
 | Tool | Before | After | Saving | Reason |
 | --- | --- | --- | --- | --- |
-| `create_environment` | upfront | removed | ~4,470 | one environment is already set up; edit it in the app |
-| `update_environment` | upfront | removed | ~3,510 | same |
-| `get_environment` | upfront | removed | ~1,540 | mainly serves the two above |
+| `create_environment` | upfront | removed, restored 2026-12-29 | ~4,470 | one environment is already set up; edit it in the app |
+| `update_environment` | upfront | removed, restored 2026-12-29 | ~3,510 | same |
+| `get_environment` | upfront | removed, restored 2026-12-29 | ~1,540 | mainly serves the two above |
 | `publish_version` (Artifacts) | upfront | removed | ~1,430 | `publish_files` and `edit_version` cover it |
-| `switch_environment` | upfront | removed | ~920 | same as the environment tools |
+| `switch_environment` | upfront | removed, restored 2026-12-29 | ~920 | same as the environment tools |
 | `offer_new_repository` | upfront | removed | ~510 | this project has its repository |
 | `watch_url`, `unwatch_url` | upfront | removed | ~490 | artifact webhooks, unused |
 | `resolve_project_session` | upfront | removed | ~460 | unused |
