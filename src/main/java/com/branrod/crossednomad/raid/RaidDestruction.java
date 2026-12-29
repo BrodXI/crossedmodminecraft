@@ -450,28 +450,8 @@ public final class RaidDestruction {
 		return false;
 	}
 
-	/**
-	 * The cell whose floor they stand on. Pressed against a fence the middle of the body is over the fence itself, and from
-	 * its top both sides are in reach.
-	 */
-	private static BlockPos footing(ServerWorld world, Crossed mob) {
-		BlockPos at = mob.getBlockPos();
-		if (CrossedNavigationHelper.isValidGroundPos(world, at)) { return at; }
-		Box box = mob.getBoundingBox();
-		BlockPos best = at;
-		double nearest = Double.POSITIVE_INFINITY;
-		for (BlockPos pos : BlockPos.iterate(BlockPos.ofFloored(box.minX, mob.getY(), box.minZ), BlockPos.ofFloored(box.maxX, mob.getY(), box.maxZ))) {
-			double far = Math.hypot(pos.getX() + 0.5D - mob.getX(), pos.getZ() + 0.5D - mob.getZ());
-			if (far < nearest && CrossedNavigationHelper.isValidGroundPos(world, pos) && Math.abs(CrossedTerrainGeometry.findStandY(world, pos, mob.getWidth()) - mob.getY()) < 0.6D) {
-				nearest = far;
-				best = pos.toImmutable();
-			}
-		}
-		return best;
-	}
-
 	private static Errand wayOut(ServerWorld world, Crossed mob, Live live, double goalX, double goalZ, long now) {
-		Map<BlockPos, Double> ground = around(world, live, footing(world, mob), null, mob.getWidth());
+		Map<BlockPos, Double> ground = around(world, live, mob.getBlockPos(), null, mob.getWidth());
 		if (ground == null) { return null; }
 		RaidOperation.Site site = site(world, mob);
 		record Gap(BlockPos near, BlockPos fence, BlockPos far, double cost) {
