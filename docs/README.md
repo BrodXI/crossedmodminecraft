@@ -6,6 +6,7 @@ These files hold durable project knowledge that should be available to both huma
 - `TESTING.md` - unit versus GameTest strategy and validation workflow.
 - `DEPLOYMENT.md` - verified Prism deployment procedure and safety rules.
 - `AI_WORKFLOW.md` - what belongs in GitHub and how local/cloud AI work should be divided.
+- `MCP_CONTEXT.md` - which Claude Code tools load upfront, what was removed, measurements, rollback.
 - `SURVIVAL_SYSTEMS_2026-12-25.md` - raid destruction, food, world age, Named crews: rules, settings, measurements.
 
 ## Domain guides
