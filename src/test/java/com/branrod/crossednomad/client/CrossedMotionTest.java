@@ -111,6 +111,37 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** A swimmer has no boots on the ground, but the strokes still go with the speed, and never skip half a round. */
+	@Test
+	void swimmersStrokeAsFastAsTheySwim() {
+		for (long body = 0; body < 40; body++) {
+			float slow = strokes(body, 0.05F);
+			float fast = strokes(body, 0.15F);
+			assertTrue(slow > 5.0F && fast > slow * 1.3F, "strokes in 100 ticks: " + slow + " slow, " + fast + " fast, body " + body);
+		}
+	}
+
+	private static float strokes(long body, float speed) {
+		CrossedMotion.State state = new CrossedMotion.State(body);
+		float age = walk(state, 0.0F, speed, 20.0F);
+		float sum = 0.0F;
+		for (int frame = 0; frame < 800; frame++) {
+			float before = state.phase;
+			CrossedMotion.Input in = ground(age += 0.25F);
+			in.ground = false;
+			in.water = true;
+			in.swim = Math.min(1.0F, frame / 28.0F);
+			in.front = speed * 0.25F;
+			state.advance(in);
+			if (frame < 400) { continue; }
+			float gone = state.phase - before;
+			gone -= Math.floor(gone);
+			assertTrue(gone < 0.1F, "skips " + gone + " of a stroke at speed " + speed);
+			sum += gone;
+		}
+		return sum;
+	}
+
 	@Test
 	void everyStateStaysFiniteAndNothingSnaps() {
 		for (long body = 0; body < 40; body++) {
