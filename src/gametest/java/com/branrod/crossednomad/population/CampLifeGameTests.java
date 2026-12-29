@@ -359,8 +359,18 @@ public final class CampLifeGameTests implements FabricGameTest {
 		Set<Integer> looked = new java.util.HashSet<>();
 		Map<Crossed, Boolean> idle = new HashMap<>();
 		Map<Crossed, Integer> fighting = new HashMap<>();
+		Map<Crossed, Float> health = new HashMap<>();
+		// Who or what hurt them, and how much in all.
+		Map<String, Float> hurt = new java.util.TreeMap<>();
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
+			for (Crossed body : site.bodies) {
+				Float before = health.put(body, body.getHealth());
+				if (before == null || before <= body.getHealth()) { continue; }
+				var source = body.getRecentDamageSource();
+				String cause = source == null ? "unknown" : source.getName() + (source.getAttacker() == null ? "" : " by " + source.getAttacker().getType().getUntranslatedName());
+				hurt.merge((body.isAlive() ? "" : "died of ") + cause, before - body.getHealth(), Float::sum);
+			}
 			// He turns up while they are in the middle of things.
 			if (came[0] == 0L && tick >= 400 && site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 4) {
 				came[0] = tick;
@@ -392,10 +402,11 @@ public final class CampLifeGameTests implements FabricGameTest {
 			if (tick > came[0] + 460 && calm[0] < 0 && site.bodies.stream().filter(body -> body.getCampActivity() != CampActivity.NONE).count() >= 5) {
 				calm[0] = (int) (tick - came[0]) - 400;
 				CrossedNomad.LOGGER.info("[Camp] back to normal after {} ticks", calm[0]);
+				CrossedNomad.LOGGER.info("[Camp] hurt meanwhile: {}", hurt);
 				String fault = site.director.checkConsistency();
 				long alive = site.bodies.stream().filter(Crossed::isAlive).count();
 				site.clear();
-				context.assertEquals(alive, 8L, "nobody died of their own people or the fire");
+				context.assertEquals(alive, 8L, "nobody died of their own people or the fire " + hurt);
 				context.assertTrue(calm[0] > 160, "nobody forgets that quickly");
 				context.assertTrue(fault == null, "" + fault);
 				context.complete();
