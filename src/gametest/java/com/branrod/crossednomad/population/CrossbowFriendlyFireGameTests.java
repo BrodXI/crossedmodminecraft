@@ -9,6 +9,7 @@ import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.camp.CampPlan;
 import com.branrod.crossednomad.entity.CrewRole;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.ai.CrossedFireLane;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.population.CampLifeGameTests.Guest;
 import com.branrod.crossednomad.population.CampLifeGameTests.Site;
@@ -324,6 +325,33 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		List<Double> sorted = millis.stream().sorted().toList();
 		CrossedNomad.LOGGER.info("[FriendlyFire] {}: {} shots, {} reached teammates, {} hurt them ({} damage), {} reached the player, {} hurt them, {} blows on the player, tick median {} ms, p95 {} ms", name, shots(people), reachedAmong(people), arrowsAmong(people), String.format(Locale.ROOT, "%.1f", harm),
 				reached(guest.player()), arrowsOn(guest.player()), blows, String.format(Locale.ROOT, "%.2f", sorted.get(sorted.size() / 2)), String.format(Locale.ROOT, "%.2f", sorted.get((int) (sorted.size() * 0.95D))));
+	}
+
+	/** What looking costs: once per shot, every other tick while somebody waits, and about once a second for a better place. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_cost", tickLimit = 200, required = true)
+	public void lookingWhoIsInTheWayCostsNextToNothing(TestContext context) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 5);
+		Crossed shooter = range.person(ModEntities.HUNTER_CROSSED, 0, -8, Items.CROSSBOW);
+		for (int i = 0; i < 40; i++) { range.bystander(-5 + i % 10, -6 + 2 * (i / 10)); }
+		run(context, range, tick -> {
+			if (tick < 5) { return false; }
+			long[] spent = new long[2];
+			int times = 2000;
+			for (int i = 0; i < 2 * times; i++) {
+				// The first half only warms up.
+				if (i == times) { spent = new long[2]; }
+				long start = System.nanoTime();
+				CrossedFireLane.isClear(shooter, guest.player());
+				long between = System.nanoTime();
+				CrossedFireLane.findClearStand(shooter, guest.player());
+				spent[0] += between - start;
+				spent[1] += System.nanoTime() - between;
+			}
+			CrossedNomad.LOGGER.info("[FriendlyFire] cost among 40 teammates: {} us to look, {} us to find a better place", spent[0] / times / 1000.0D, spent[1] / times / 1000.0D);
+			context.assertTrue(spent[0] / times < 200_000L && spent[1] / times < 2_000_000L, "looking takes " + spent[0] / times + " ns, finding a place " + spent[1] / times + " ns");
+			return true;
+		});
 	}
 
 	private static void judge(TestContext context, List<Crossed> people, Guest guest) {
