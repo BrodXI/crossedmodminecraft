@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import com.branrod.crossednomad.population.PopulationDirector;
 import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.camp.CampPosture;
 import com.branrod.crossednomad.camp.CampRole;
@@ -51,8 +52,11 @@ import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.WaterCreatureEntity;
 import net.minecraft.entity.passive.GolemEntity;
 import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.passive.VillagerEntity;
@@ -68,6 +72,8 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.tag.TagKey;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
@@ -187,6 +193,8 @@ import net.minecraft.util.math.MathHelper;
 	private double preyClosest;
 	private float preyHealth;
 	private int preySince;
+	/** Only meat-bearing, adult animals are candidates for a food hunt. */
+	private static final TagKey<EntityType<?>> FOOD_PREY = TagKey.of(RegistryKeys.ENTITY_TYPE, Identifier.of(CrossedNomad.MOD_ID, "food_prey"));
 	/** Animals out of reach, and until when they are left alone. */
 	private final Map<UUID, Integer> forgonePrey = new HashMap<>();
 	private UUID crewId;
@@ -318,6 +326,26 @@ import net.minecraft.util.math.MathHelper;
 	}
 
 	public CrossedTraversalGoal getTraversalGoal() { return this.traversalGoal; }
+
+	@Override
+	public boolean damage(DamageSource source, float amount) {
+		float healthBefore = this.getHealth();
+		boolean applied = super.damage(source, amount);
+		if (applied && this.getWorld() instanceof ServerWorld world) {
+			if (this.isAlive() && source.isOf(DamageTypes.CAMPFIRE)
+					&& this.getMoveControl() instanceof CrossedGroundMoveControl control) {
+				control.noticeCampfireContact();
+			}
+			// Opt-in QA only: an overlapping bounding box alone does not establish what hurt an actor.
+			if (this.getCommandTags().contains("crossed_damage_probe")) {
+				CrossedNomad.LOGGER.info("[CrossedDamage] tick={} uuid={} source={} campfire={} hpBefore={} hpAfter={} pos={}",
+						world.getTime(), this.getUuid(),
+						source.getTypeRegistryEntry().getKey().map(key -> key.getValue().toString()).orElse(source.getName()),
+						source.isOf(DamageTypes.CAMPFIRE), healthBefore, this.getHealth(), this.getPos());
+			}
+		}
+		return applied;
+	}
 
 		@Override
 		public void tick() {
@@ -820,6 +848,10 @@ import net.minecraft.util.math.MathHelper;
 	 * climb or exact terrain edit remains owned by its normal executor. */
 	@Override
 	public void move(MovementType movementType, Vec3d movement) {
+		if (movementType == MovementType.SELF && !this.campRole.climbing()
+				&& this.getMoveControl() instanceof CrossedGroundMoveControl footwork) {
+			movement = footwork.avoidCampfireStep(movement);
+		}
 		// Somebody on their way onto or off a ladder has looked at every rung of it.
 		if (movementType == MovementType.SELF && !this.campRole.climbing()
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
@@ -1423,7 +1455,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setMarching(boolean marching) {
 		this.marching = marching;
 		LivingEntity prey = super.getTarget();
-		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
+		if (marching && isAnimalTarget(prey) && !defendingAgainstAnimal(prey)) { super.setTarget(null); }
 	}
 
 	/**
@@ -1457,7 +1489,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setSettled(boolean settled) {
 		this.settled = settled;
 		LivingEntity prey = super.getTarget();
-		if (settled && prey instanceof PassiveEntity && !isPriorityCivilian(prey) && this.getAttacker() != prey) { super.setTarget(null); }
+		if (settled && isAnimalTarget(prey) && !defendingAgainstAnimal(prey)) { super.setTarget(null); }
 	}
 
 	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
@@ -1596,6 +1628,7 @@ import net.minecraft.util.math.MathHelper;
 			}
 			return false;
 		}
+		if (isAnimalTarget(target) && !defendingAgainstAnimal(target) && !canHuntForFood(target)) { return false; }
 		if (this.withdrawing && !isCorneredBy(target) || RaidDestruction.leftToOthers(this, target)) {
 			return false;
 		}
@@ -1646,8 +1679,12 @@ import net.minecraft.util.math.MathHelper;
 
 	@Override
 	public void setTarget(LivingEntity target) {
-		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
 		LivingEntity previous = super.getTarget();
+		// A secondary food target (including crew propagation) must never interrupt an existing priority fight.
+		if (isAnimalTarget(target) && !defendingAgainstAnimal(target)
+				&& (previous instanceof PlayerEntity || previous instanceof GolemEntity || isPriorityCivilian(previous))
+				&& canTrackLiveTarget(previous)) { return; }
+		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
 		if (previous != valid) { this.traversalTargetRevision++; }
 		// Stamp player identity at the same transition that changes the live target. If A's
 		// remembered coordinate has not yet been refreshed for B, advancing the generation
@@ -3589,7 +3626,29 @@ import net.minecraft.util.math.MathHelper;
 		return false;
 	}
 
+	static boolean isAnimalTarget(LivingEntity target) {
+		return target instanceof PassiveEntity && !isPriorityCivilian(target)
+				|| target instanceof WaterCreatureEntity;
+	}
+
+	boolean defendingAgainstAnimal(LivingEntity target) {
+		return this.getAttacker() == target && this.age - this.getLastAttackedTime() < 100;
+	}
+
+	private boolean canHuntForFood(LivingEntity prey) {
+		return !this.withdrawing && !this.marching && !this.settled && !busyInCamp() && this.activeRaidId == null
+				&& !prey.isBaby() && prey.getType().isIn(FOOD_PREY)
+				&& this.getWorld().getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_LOOT)
+				&& PopulationDirector.needsMeat(this);
+	}
+
+	/** A death invalidates getTarget(); only the raw target of the existing hunt can yield food. */
+	public boolean isFoodKill(LivingEntity victim) {
+		return super.getTarget() == victim && !defendingAgainstAnimal(victim) && canHuntForFood(victim);
+	}
+
 	private boolean canTargetPassive(LivingEntity target) {
+		if (isAnimalTarget(target) && !canHuntForFood(target)) { return false; }
 		LivingEntity currentTarget = this.getTarget();
 
 		// Nobody gets up from the fire for a chicken.

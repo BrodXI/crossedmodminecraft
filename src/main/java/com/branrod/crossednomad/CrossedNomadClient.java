@@ -20,6 +20,7 @@ import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.entity.EmptyEntityRenderer;
 import net.minecraft.client.render.block.entity.BlockEntityRendererFactories;
 
 public final class CrossedNomadClient implements ClientModInitializer {
@@ -43,6 +44,7 @@ public final class CrossedNomadClient implements ClientModInitializer {
 				() -> CrossedArmorModel.create(1.0F));
 		EntityModelLayerRegistry.registerModelLayer(BruteModel.LAYER, BruteModel::createTexturedModelData);
 		CrossedPeople.registerLayers();
+		EntityRendererRegistry.register(ModEntities.LOG_SEAT, EmptyEntityRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SCATTERED_CROSSED, CrossedEntityRenderer::ordinary);
 		EntityRendererRegistry.register(ModEntities.PACK_CROSSED, CrossedEntityRenderer::ordinary);
 		EntityRendererRegistry.register(ModEntities.HUNTER_CROSSED, CrossedEntityRenderer::hunter);

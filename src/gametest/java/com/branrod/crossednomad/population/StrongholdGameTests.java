@@ -2,9 +2,11 @@ package com.branrod.crossednomad.population;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -33,10 +35,12 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EquipmentSlot;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.effect.StatusEffectInstance;
 import net.minecraft.entity.effect.StatusEffects;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.state.property.Properties;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.GameTestException;
 import net.minecraft.test.TestContext;
@@ -152,6 +156,390 @@ public final class StrongholdGameTests implements FabricGameTest {
 	private static void strays(Site site) { site.world.getEntitiesByClass(net.minecraft.entity.mob.MobEntity.class, new Box(site.middle).expand(64.0D, 24.0D, 64.0D), one -> !(one instanceof Crossed)).forEach(net.minecraft.entity.Entity::discard); }
 
 	// ---------------------------------------------------------------- that it stands
+
+	/** Fixed plans and original residents from ordinary population seeding; only the test survivor is protected.
+	 * Its resistance keeps the observation window open. Residents keep their normal equipment, health and AI. */
+	private static Site regressionSite(TestContext context, String design, int seed, Direction facing, int size, int road) {
+		Site site = new Site(context, road, seed);
+		site.gate = facing;
+		each(site, -1, -1, p -> site.world.setBlockState(p, Blocks.GRASS_BLOCK.getDefaultState(), 18));
+		each(site, 0, 13, p -> { if (!site.world.isAir(p)) { site.world.setBlockState(p, Blocks.AIR.getDefaultState(), 18); } });
+		site.inhabit(size, false, i -> design.equals("encampment_pack") ? CrossedArchetype.PACK : design.equals("raider_camp")
+				? (i < 2 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK)
+				: (i < 3 ? CrossedArchetype.NAMED_CREW : i < 6 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK));
+		site.config.camps.expansionChancePerDay = 0.0D;
+		for (int i = 0; i < size; i++) {
+			Crossed body = site.bodies.get(i);
+			body.getRandom().setSeed((long) seed + i);
+			body.refreshPositionAndAngles(at(site, new BlockPos(-4 + i, 0, 25)), 0, 0);
+		}
+		found(site, design, seed);
+		return site;
+	}
+
+	private static Guest survivor(Site site, Vec3d point) {
+		Guest guest = Guest.join(site.world, point, GameMode.SURVIVAL);
+		guest.player().addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 9000, 4));
+		return guest;
+	}
+
+	private static void standAt(Guest guest, Vec3d point) {
+		guest.player().refreshPositionAndAngles(point.x, point.y, point.z, 0, 0);
+	}
+
+	private static int depthOf(Site site, Crossed body) {
+		Vec3d local = site.camp.onPlan(body.getX(), body.getZ());
+		return site.camp.blueprint().depth(local.x, local.z);
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_mixed_rear", tickLimit = 1660, required = true)
+	public void nineOriginalResidentsReachARearSurvivorOutsideBothWalls(TestContext context) {
+		Site site = regressionSite(context, LARGE, 1271855584, Direction.NORTH, 9, 0);
+		Vec3d origin = Vec3d.of(site.middle), inside = origin.add(-1.5, 0, 2.5), rear = origin.add(-0.5, 0, 20.5);
+		Guest guest = survivor(site, inside);
+		Set<UUID> noticed = new HashSet<>(), startedInside = new HashSet<>(), exited = new HashSet<>(), reached = new HashSet<>();
+		when(context, site, 810, tick -> {
+			standAt(guest, inside);
+			for (Crossed body : site.bodies) { if (body.getTarget() == guest.player()) { noticed.add(body.getUuid()); } }
+			if (tick < 800) { return false; }
+			for (Crossed body : site.bodies) {
+				context.assertTrue(body.isAlive() && body.getTarget() == guest.player(), "original not engaged at transfer: " + body.getUuid() + " ever noticed=" + noticed);
+				if (depthOf(site, body) > 0) { startedInside.add(body.getUuid()); }
+			}
+			context.assertTrue(site.bodies.stream().anyMatch(b -> b.getArchetype() == CrossedArchetype.PACK && startedInside.contains(b.getUuid())), "no melee Pack starting behind the walls");
+			return true;
+		}, tick -> {
+			standAt(guest, rear);
+			for (Crossed body : site.bodies) {
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original " + body.getUuid());
+				if (body.getTarget() != guest.player() || depthOf(site, body) != 0) { continue; }
+				exited.add(body.getUuid());
+				double horizontal = Math.hypot(body.getX() - rear.x, body.getZ() - rear.z);
+				boolean melee = horizontal <= 2.5 && Math.abs(body.getY() - rear.y) <= 1.5 && body.canSee(guest.player());
+				boolean ranged = body.isHoldingRangedWeapon() && body.canShootRangedTarget(guest.player())
+						&& body.squaredDistanceTo(guest.player()) <= body.getRangedAttackRangeSquared();
+				if (melee || ranged) { reached.add(body.getUuid()); }
+			}
+			if (tick < 800 && reached.size() < 9) { return false; }
+			List<String> absent = site.bodies.stream().filter(b -> !reached.contains(b.getUuid())).map(b -> b.getArchetype() + ":" + b.getUuid() + " depth=" + depthOf(site,b) + " target=" + (b.getTarget() == guest.player()) + " LOS=" + b.canSee(guest.player()) + " d=" + b.distanceTo(guest.player())).toList();
+			context.assertTrue(exited.size() == 9 && reached.size() == 9, "exterior " + exited.size() + "/9; reached " + reached.size() + "/9; " + absent);
+			guest.leave(); return true;
+		});
+	}
+
+	/**
+	 * A deliberate handoff fixture: the stick-bearing Pack has really noticed a nearby survivor.
+	 * Moving only that survivor beyond the Pack's local path budget must not produce an opposite
+	 * front waypoint merely because the irregular trampled-yard depth changed.
+	 * The separate chase test below uses the actual native rear distance.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pack_open_gate_admission", tickLimit = 360, required = true)
+	public void unwalledPackNeverUsesAnOppositeFrontForARealTarget(TestContext context) {
+		Site site = regressionSite(context, "encampment_pack", -244220248, Direction.NORTH, 8, 0);
+		Vec3d middle = Vec3d.of(site.middle);
+		Crossed focus = site.bodies.get(6);
+		focus.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.STICK));
+		Vec3d start = middle.add(-0.5, 0.0, -1.5);
+		focus.refreshPositionAndAngles(start.x, start.y, start.z, 0.0F, 0.0F);
+		Vec3d inside = middle.add(-1.5, 0.0, -1.5);
+		Vec3d behind = middle.add(-0.5, 0.0, 31.5);
+		Guest guest = survivor(site, inside);
+		when(context, site, 300, tick -> {
+			standAt(guest, inside);
+			if (tick >= 200) {
+				context.assertTrue(focus.isOnGround() && focus.getTarget() == guest.player() && depthOf(site, focus) > 0,
+						"invalid fixture: the real Pack never acquired the nearby survival player inside the open footprint");
+			}
+			if (!focus.isOnGround() || focus.getTarget() != guest.player() || depthOf(site, focus) == 0) { return false; }
+			// Test isolation: discard only the previous wayfinder cache before this controlled handoff,
+			// without clearing or assigning a target or changing any physical actor state.
+			site.director.camps.forgetPursuit(focus);
+			standAt(guest, behind);
+			BlockPos front = site.director.camps.front(site.camp.x, site.camp.z);
+			context.assertTrue(front != null && front.getZ() < site.middle.getZ()
+					&& guest.player().getZ() > site.middle.getZ(),
+					"invalid layout: expected an opposite-side entrance marker and behind target");
+			context.assertTrue(!site.director.camps.reachable(focus, guest.player().getBlockPos())
+					&& site.director.camps.reachable(focus, front),
+					"invalid precondition: test requires the real rear stand outside the short path budget and the opposite front reachable");
+			context.assertTrue(focus.getTarget() == guest.player(), "real target was lost before handoff observation");
+			BlockPos wrong = site.director.camps.passage(focus, guest.player());
+			context.assertTrue(wrong == null, "open encampment fabricated a gate detour to " + wrong
+					+ ", opposite front=" + front + ", real target=" + guest.player().getBlockPos());
+			guest.leave();
+			return true;
+		});
+	}
+
+	/**
+	 * The fixed native camp layout and exact rear stand from the R4 gameplay failure. All eight
+	 * original Pack entities walk by production AI, with one deliberately selected stick-bearing
+	 * melee actor reproducing the failed archetype; other equipment remains stock.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "pack_open_rear_chase", tickLimit = 1680, required = true)
+	public void eightPackResidentsActuallyReachARearSurvivorAroundScrapShelters(TestContext context) {
+		Site site = regressionSite(context, "encampment_pack", -244220248, Direction.NORTH, 8, 0);
+		Vec3d middle = Vec3d.of(site.middle), inside = middle.add(-1.5, 0.0, -1.5), rear = middle.add(-0.5, 0.0, 14.5);
+		Crossed focus = site.bodies.get(6);
+		focus.equipStack(EquipmentSlot.MAINHAND, new ItemStack(Items.STICK));
+		Guest guest = survivor(site, inside);
+		Set<UUID> noticed = new HashSet<>(), reached = new HashSet<>();
+		Map<UUID, Integer> frontTicks = new HashMap<>();
+		Map<UUID, Double> nearest = new HashMap<>();
+		BlockPos front = site.director.camps.front(site.camp.x, site.camp.z);
+		context.assertTrue(front != null && front.getZ() < site.middle.getZ(), "invalid opposite-front fixture");
+		when(context, site, 800, tick -> {
+			standAt(guest, inside);
+			for (Crossed body : site.bodies) {
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original during inside pursuit");
+				if (body.getTarget() == guest.player()) { noticed.add(body.getUuid()); }
+			}
+			// Match the native inside settling window, then require all eight actually engaged
+			// at the controlled rear transfer, including the selected melee actor behind the scraps.
+			if (tick < 750) { return false; }
+			if (tick >= 795) {
+				context.assertTrue(site.bodies.stream().allMatch(body -> body.getTarget() == guest.player())
+						&& depthOf(site, focus) > 0, "invalid fixture: mixed melee equipment never fully engaged inside; noticed=" + noticed);
+			}
+			return depthOf(site, focus) > 0 && site.bodies.stream().allMatch(body -> body.getTarget() == guest.player());
+		}, tick -> {
+			standAt(guest, rear);
+			for (Crossed body : site.bodies) {
+				UUID id = body.getUuid();
+				context.assertTrue(site.world.getEntity(id) == body && body.isAlive(), "lost original during rear pursuit " + id);
+				var path = body.getNavigation().getCurrentPath();
+				if (path != null && !path.isFinished() && front.equals(path.getTarget())) {
+					frontTicks.merge(id, 1, Integer::sum);
+				}
+				double horizontal = Math.hypot(body.getX() - rear.x, body.getZ() - rear.z);
+				nearest.merge(id, horizontal, Math::min);
+				boolean melee = horizontal <= 2.5 && Math.abs(body.getY() - rear.y) <= 1.5 && body.canSee(guest.player());
+				boolean ranged = body.isHoldingRangedWeapon() && body.canShootRangedTarget(guest.player())
+						&& body.squaredDistanceTo(guest.player()) <= body.getRangedAttackRangeSquared();
+				if (body.getTarget() == guest.player() && depthOf(site, body) == 0 && (melee || ranged)) { reached.add(id); }
+			}
+			if (tick < 800 && reached.size() < 8) { return false; }
+			CrossedNomad.LOGGER.info("[PackOpenRear] original contact={} / 8; focusReached={}; opposite-front path ticks={}; nearest horizontal={}",
+					reached.size(), reached.contains(focus.getUuid()), frontTicks, nearest);
+			context.assertTrue(reached.size() == 8 && reached.contains(focus.getUuid()),
+					"not all original pursuers reached the real rear player; focusReached=" + reached.contains(focus.getUuid())
+					+ "; reached=" + reached.size() + "/8; frontTicks=" + frontTicks + "; nearest=" + nearest);
+			guest.leave();
+			return true;
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_base_fire", tickLimit = 1660, required = true)
+	public void baseResidentsChasingNearALitHearthStayAlive(TestContext context) { fireChase(context, false, true); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_pack_fire", tickLimit = 1660, required = true)
+	public void packResidentsChasingNearALitHearthStayAlive(TestContext context) { fireChase(context, true, true); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_cold_fire", tickLimit = 1660, required = true)
+	public void anUnlitHearthDoesNotSuppressOrdinaryCombatDamage(TestContext context) { fireChase(context, false, false); }
+
+	private static void fireChase(TestContext context, boolean pack, boolean lit) {
+		Site site = regressionSite(context, pack ? "encampment_pack" : "raider_camp", pack ? 1728877079 : -1908226025, pack ? Direction.SOUTH : Direction.NORTH, 8, 0);
+		BlockPos fire = at(site, site.camp.blueprint().fire());
+		Vec3d prey = Vec3d.of(site.middle).add(pack ? 0.5 : -1.5, 0, -0.5);
+		Crossed focus = site.bodies.stream().filter(b -> b.getArchetype() == CrossedArchetype.PACK).findFirst().orElseThrow();
+		Guest guest = survivor(site, prey);
+		for (Crossed body : site.bodies) { body.addCommandTag("crossed_damage_probe"); }
+		Map<UUID,Float> health = new HashMap<>();
+		Map<UUID,Integer> burns = new HashMap<>();
+		Set<UUID> reacquired = new HashSet<>(); boolean[] occupied = {false}, cleared = {false};
+		when(context, site, 820, tick -> {
+			standAt(guest, prey);
+			if (focus.getTarget() != guest.player()) { return false; }
+			BlockState block = site.world.getBlockState(fire);
+			context.assertTrue(block.isOf(Blocks.CAMPFIRE) && block.contains(Properties.LIT), "expected the native vanilla hearth at " + fire + ": " + block);
+			site.world.setBlockState(fire, block.with(Properties.LIT, lit), 3);
+			for (Crossed body : site.bodies) { health.put(body.getUuid(), body.getHealth()); }
+			// A single controlled starting placement AFTER real acquisition. Egress and every subsequent footstep are the mob's.
+			// Some layouts hang an actual pot over the middle. Never embed the actor in its geometry.
+			Vec3d raised = Vec3d.ofBottomCenter(fire).add(0, 0.4375, 0);
+			List<Vec3d> starts = new ArrayList<>();
+			if (!pack) { starts.add(raised); }
+			for (Direction side : Direction.Type.HORIZONTAL) {
+				starts.add(raised.add(side.getOffsetX() * 0.70, 0, side.getOffsetZ() * 0.70));
+			}
+			Vec3d start = starts.stream().filter(p -> {
+				Box box = focus.getDimensions(net.minecraft.entity.EntityPose.STANDING).getBoxAt(p).contract(0.002);
+				return box.intersects(new Box(fire)) && !site.world.getBlockCollisions(focus, box).iterator().hasNext();
+			}).findFirst().orElseThrow(() -> new GameTestException("no physically clear starting contact with hearth at " + fire));
+			focus.refreshPositionAndAngles(start.x, start.y, start.z, 0, 0);
+			occupied[0] = focus.getBoundingBox().intersects(new Box(fire));
+			return true;
+		}, tick -> {
+			standAt(guest, prey);
+			BlockState block = site.world.getBlockState(fire);
+			context.assertTrue(block.isOf(Blocks.CAMPFIRE) && block.get(Properties.LIT) == lit, "hearth state unexpectedly changed: " + block);
+			for (Crossed body : site.bodies) {
+				UUID id = body.getUuid();
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original " + id + " damage=" + body.getRecentDamageSource() + " campfireHits=" + burns);
+				float old = health.put(id, body.getHealth());
+				var source = body.getRecentDamageSource();
+				if (body.getHealth() < old && source != null && source.isOf(DamageTypes.CAMPFIRE)) { burns.merge(id, 1, Integer::sum); }
+				if (body.getTarget() == guest.player()) { reacquired.add(id); }
+			}
+			if (focus.getTarget() == guest.player() && !focus.getBoundingBox().intersects(new Box(fire))) { cleared[0] = true; }
+			if (!lit && tick == 40) {
+				float before = focus.getHealth();
+				context.assertTrue(focus.damage(site.world.getDamageSources().playerAttack(guest.player()), 4.0F) && focus.getHealth() < before, "normal melee damage must remain possible near unlit campfire");
+			}
+			if (tick == 40 && lit) { context.assertTrue(occupied[0] && cleared[0], "active pursuer never physically cleared the raised hearth while still engaged"); }
+			if (tick < 800) { return false; }
+			context.assertTrue(occupied[0] && reacquired.contains(focus.getUuid()), "no valid engaged fire exposure");
+			context.assertTrue(burns.values().stream().allMatch(n -> n <= (lit ? 1 : 0)), "repeated confirmed campfire damage, lit=" + lit + " hits=" + burns);
+			guest.leave(); return true;
+		});
+	}
+
+	/** Isolates post-escape recovery from the independent question of whether a stock survival player can outrun
+	 * this leader. The survivor is staged at a distant point after an observed chase; the pursuer is never moved
+	 * after setup. A creative witness keeps normal player visibility on the route so a folded record cannot pass. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_observed_return", tickLimit = 3550, required = true)
+	public void theOriginalPursuerPhysicallyComesHomeAfterLosingASurvivor(TestContext context) {
+		Site site = regressionSite(context, SMALL, 1054594798, Direction.WEST, 5, 150);
+		Crossed leader = site.bodies.stream().filter(b -> b.getUuid().equals(site.crew.leaderId())).findFirst().orElseThrow();
+		Vec3d middle = Vec3d.of(site.middle);
+		Vec3d start = middle.add(22.5, 0, 0.5), trail = middle.add(29.5, 0, 0.5);
+		leader.refreshPositionAndAngles(start.x, start.y, start.z, 0, 0);
+		Guest prey = survivor(site, trail);
+		Guest witness = Guest.join(site.world, middle.add(32.5, 10, 2.5), GameMode.CREATIVE);
+		double[] x = {trail.x}; long[] calmSince = {-1}, homeSince = {-1};
+		Vec3d[] last = {start};
+		when(context, site, 2420, tick -> {
+			standAt(prey, trail);
+			if (tick >= 200) { context.assertTrue(leader.getTarget() == prey.player(), "original never acquired the survivor"); }
+			return leader.getTarget() == prey.player();
+		}, tick -> {
+			// The target moves at most 0.24 blocks/tick down the empty test lane, with a short lead.
+			x[0] += Math.clamp(leader.getX() + 6.0 - x[0], 0.0, 0.24);
+			standAt(prey, new Vec3d(x[0], trail.y, trail.z));
+			context.assertTrue(leader.isAlive() && !leader.isRemoved(), "lost original during the outward chase");
+			context.assertTrue(leader.getPos().distanceTo(last[0]) <= 2.0, "pursuer jumped to its outward position");
+			last[0] = leader.getPos();
+			if (tick >= 800) { context.assertTrue(leader.getX() >= middle.x + 48, "original never physically chased outside the 48-block marker; x=" + (leader.getX()-middle.x)); }
+			if (leader.getX() < middle.x + 48 || leader.getTarget() != prey.player()) { return false; }
+			// This controlled phase starts AFTER escape; subsequent target clearance must be the real target system's.
+			Vec3d escaped = middle.add(148.5, 0, 0.5);
+			standAt(prey, escaped);
+			context.assertTrue(leader.distanceTo(prey.player()) >= 90.0, "invalid escape separation");
+			return true;
+		}, tick -> {
+			context.assertTrue(site.world.getEntity(leader.getUuid()) == leader && leader.isAlive(), "the original vanished or folded before physical return");
+			context.assertTrue(leader.getPos().distanceTo(last[0]) <= 2.0, "discontinuous homeward displacement from " + last[0] + " to " + leader.getPos());
+			last[0] = leader.getPos();
+			if (leader.getTarget() == null && calmSince[0] < 0) { calmSince[0] = tick; }
+			boolean home = calmSince[0] >= 0 && depthOf(site, leader) > 0 && Math.abs(leader.getY()-middle.y) <= 8
+					&& leader.getTarget() == null && leader.getCampActivity() != CampActivity.NONE;
+			if (!home) { homeSince[0] = -1; } else if (homeSince[0] < 0) { homeSince[0] = tick; }
+			if (tick == 2400) { context.assertTrue(homeSince[0] >= 0 && tick-homeSince[0] >= 19, "original did not spend 20 continuous ticks back inside with a routine; lost target at " + calmSince[0] + "; last=" + leader.getPos().subtract(middle) + "; activity=" + leader.getCampActivity()); }
+			if (homeSince[0] < 0 || tick-homeSince[0] < 19) { return false; }
+			prey.leave(); witness.leave(); return true;
+		});
+	}
+
+	/** A pending HOME order must also be established when a real chase ends just outside the walls, before the
+	 * old distance-based catch-up predicate would have considered the resident absent from camp. The player
+	 * is deliberately staged clear of detection to isolate recovery; only the resident's own movement counts. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_near_observed_return", tickLimit = 3950, required = true)
+	public void originalsThatPursuedJustBeyondTheRearWallActuallyComeBackInside(TestContext context) {
+		Site site = regressionSite(context, SMALL, 1054594798, Direction.WEST, 5, 130);
+		Vec3d middle = Vec3d.of(site.middle);
+		CampPlan.Column yard = openYard(site).getFirst();
+		Vec3d inside = Vec3d.ofBottomCenter(at(site, new BlockPos(yard.x(), 0, yard.z())));
+		Vec3d rear = middle.add(site.camp.reach()+8.5, 0, 0.5);
+		Guest prey = survivor(site, inside);
+		Guest witness = Guest.join(site.world, middle.add(24.5, 10, 2.5), GameMode.CREATIVE);
+		Set<UUID> firstInside = new HashSet<>(), nearPursuers = new HashSet<>(), returned = new HashSet<>();
+		Map<UUID,Vec3d> last = new HashMap<>();
+		Map<UUID,Long> firstCalm = new HashMap<>(), routineSince = new HashMap<>();
+		Map<UUID,Long> firstReentry = new HashMap<>(), firstRoutine = new HashMap<>(), longestRoutine = new HashMap<>();
+		CrossedNomad.LOGGER.info("[NearReturn] fixture middle={} reach={} timeOfDay={} insidePrey={} rearPrey={}",
+				site.middle, site.camp.reach(), site.world.getTimeOfDay(), inside.subtract(middle), rear.subtract(middle));
+		when(context, site, 2420, tick -> {
+			standAt(prey, inside);
+			if (tick < 600) { return false; }
+			for (Crossed body : site.bodies) {
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original during inside pursuit");
+				if (body.getTarget() == prey.player() && depthOf(site, body) > 0) {
+					firstInside.add(body.getUuid());
+				}
+			}
+			context.assertTrue(!firstInside.isEmpty(), "no original acquired a survivor inside");
+			return true;
+		}, tick -> {
+			standAt(prey, rear);
+			for (Crossed body : site.bodies) {
+				double radius = Math.hypot(body.getX()-middle.x, body.getZ()-middle.z);
+				context.assertTrue(body.isAlive() && !body.isRemoved(), "lost original during rear chase");
+				if (firstInside.contains(body.getUuid()) && body.getTarget() == prey.player() && depthOf(site, body) == 0
+						&& radius > site.camp.reach()+1 && radius <= site.camp.reach()+14.0) {
+					nearPursuers.add(body.getUuid()); last.put(body.getUuid(), body.getPos());
+				}
+			}
+			if (tick >= 800) { context.assertTrue(!nearPursuers.isEmpty(), "no original physically pursued outside within the near exterior band"); }
+			if (nearPursuers.isEmpty()) { return false; }
+			Vec3d escaped = middle.add(128.5, 0, 0.5);
+			standAt(prey, escaped);
+			for (Crossed body : site.bodies) {
+				if (nearPursuers.contains(body.getUuid())) {
+					context.assertTrue(body.distanceTo(prey.player()) >= 90.0, "invalid controlled escape separation");
+					CrossedNomad.LOGGER.info("[NearReturn] escape at rear tick={} {}", tick, returnObservation(site,body));
+				}
+			}
+			return true;
+		}, tick -> {
+			for (Crossed body : site.bodies) {
+				UUID id = body.getUuid();
+				if (!nearPursuers.contains(id)) { continue; }
+				context.assertTrue(site.world.getEntity(id) == body && body.isAlive(), "original vanished or folded before a real return: " + id);
+				Vec3d before = last.put(id, body.getPos());
+				context.assertTrue(before.distanceTo(body.getPos()) <= 2.0, "discontinuous return of " + id);
+				if (body.getTarget() == null) { firstCalm.putIfAbsent(id, tick); }
+				boolean reentered = depthOf(site, body) > 0 && Math.abs(body.getY()-middle.y) < 4.0;
+				if (reentered && firstReentry.putIfAbsent(id, tick) == null) {
+					CrossedNomad.LOGGER.info("[NearReturn] first actual inside at {} {}", tick, returnObservation(site,body));
+				}
+				boolean routine = firstCalm.containsKey(id) && body.getTarget() == null && reentered && body.getCampActivity() != CampActivity.NONE;
+				if (routine) {
+					firstRoutine.putIfAbsent(id, tick);
+					long since = routineSince.computeIfAbsent(id, unused -> tick);
+					longestRoutine.merge(id, tick-since+1, Math::max);
+					if (tick-since >= 19) { returned.add(id); }
+				} else { routineSince.remove(id); }
+				if (tick == 1 || tick % 200 == 0) {
+					CrossedNomad.LOGGER.info("[NearReturn] recovery tick={} {}", tick, returnObservation(site,body));
+				}
+			}
+			if (tick == 2400) {
+				context.assertTrue(returned.containsAll(nearPursuers), "near-exterior originals never physically came back to a routine: " + nearPursuers
+						+ "; returned=" + returned + "; calm=" + firstCalm + "; reentered=" + firstReentry + "; firstRoutine=" + firstRoutine
+						+ "; longestRoutine=" + longestRoutine + "; final=" + site.bodies.stream().filter(b -> nearPursuers.contains(b.getUuid())).map(b -> returnObservation(site,b)).toList());
+			}
+			if (!returned.containsAll(nearPursuers)) { return false; }
+			CrossedNomad.LOGGER.info("[NearReturn] {} original near-exterior pursuers physically returned, first target-clear at {}, reentered at {}, first routine at {}, longestRoutine={}",
+					returned.size(), firstCalm, firstReentry, firstRoutine, longestRoutine);
+			prey.leave(); witness.leave(); return true;
+		});
+	}
+
+	private static String returnObservation(Site site, Crossed body) {
+		var role = body.getCampRole();
+		Vec3d local = site.camp.onPlan(body.getX(), body.getZ());
+		BlockPos feet = body.getBlockPos();
+		return "original=" + body.getUuid() + " tier=" + body.getArchetype() + " relative=" + body.getPos().subtract(Vec3d.of(site.middle))
+				+ " plan=" + local + " depth=" + depthOf(site,body) + " hp=" + body.getHealth()
+				+ " target=" + (body.getTarget() == null ? "none" : body.getTarget().getUuid())
+				+ " roam=" + body.getRoamDestination() + " navIdle=" + body.getNavigation().isIdle()
+				+ " routine=" + body.getCampActivity() + " roleActivity=" + role.activity() + " business=" + site.director.campBusiness(body)
+				+ " homeward=" + role.homewardOrdered() + " resident=" + role.resident()
+				+ " rising=" + role.rising() + " steppingOut=" + role.steppingOut() + " settled=" + role.settled()
+				+ " standing=" + site.world.getBlockState(feet) + " ground=" + site.world.getBlockState(feet.down())
+				+ " objective=" + site.crew.objective() + " timeOfDay=" + site.world.getTimeOfDay() + " terrain=" + body.getTerrainDebugSummary();
+	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "stronghold_facings", tickLimit = 400, required = true)
 	public void everyFacingStandsAndHolds(TestContext context) {

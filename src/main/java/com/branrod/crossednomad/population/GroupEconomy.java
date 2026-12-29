@@ -21,6 +21,10 @@ final class GroupEconomy {
 	private static final double DAY = PopulationEngine.DAY;
 	/** Days of food somebody who lives at a camp keeps in their own pockets. */
 	private static final double POCKETS = 1.5D;
+	/** Below two days, food outranks supplies on a scavenging trip. */
+	static final double LOW_FOOD_DAYS = 2.0D;
+	/** One edible item, the same unit used when moving food into a camp crate. */
+	static final double FOOD_PER_ITEM = 0.4D;
 	private static final long BARREN_FOR = 4L * PopulationEngine.DAY;
 	private static final double SUPPLIES_PER_HEAD = 2.0D;
 
@@ -336,7 +340,7 @@ final class GroupEconomy {
 		double food = daysLeft(home, camp);
 		double supplies = camp.supplies / Math.max(0.01D, upkeepPerDay(home, camp));
 		// Whoever is building brings back wood and rope whenever they are not hungry.
-		return food < 2.0D ? 0.95D : supplies < 3.0D || !camp.finished() ? 0.4D : 0.8D;
+		return food < LOW_FOOD_DAYS ? 0.95D : supplies < 3.0D || !camp.finished() ? 0.4D : 0.8D;
 	}
 
 	/** The work of an outing, done at the place itself. Returns false if there was next to nothing. */

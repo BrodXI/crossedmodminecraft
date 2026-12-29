@@ -4,6 +4,11 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.ShapeContext;
 import net.minecraft.entity.ai.pathing.NavigationType;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.ActionResult;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.world.World;
 import net.minecraft.item.ItemPlacementContext;
 import net.minecraft.state.StateManager;
 import net.minecraft.state.property.EnumProperty;
@@ -25,6 +30,23 @@ public final class LogBenchBlock extends Block implements StructureFurniture {
 	public LogBenchBlock(Settings settings) {
 		super(settings);
 		this.setDefaultState(this.getDefaultState().with(AXIS, Direction.Axis.X));
+	}
+
+	@Override
+	protected ActionResult onUse(BlockState state, World world, BlockPos pos, PlayerEntity player, BlockHitResult hit) {
+		// Leave held items (including the off hand) and sneak-use to vanilla.
+		if (!player.getMainHandStack().isEmpty() || !player.getOffHandStack().isEmpty() || player.isSneaking()
+				|| player.isSpectator() || player.hasVehicle()) { return ActionResult.PASS; }
+		if (world instanceof ServerWorld server) {
+			return LogSeatEntity.sit(server, pos, player) ? ActionResult.CONSUME : ActionResult.PASS;
+		}
+		return ActionResult.SUCCESS;
+	}
+
+	@Override
+	protected void onStateReplaced(BlockState state, World world, BlockPos pos, BlockState next, boolean moved) {
+		if (!world.isClient && !next.isOf(this)) { LogSeatEntity.release(world, pos); }
+		super.onStateReplaced(state, world, pos, next, moved);
 	}
 
 	@Override

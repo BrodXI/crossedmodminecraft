@@ -1500,6 +1500,19 @@ public final class PopulationEngine {
 		return null;
 	}
 
+	/** Physical hunters share the same budget as the rest of their living group. Querying it never provisions a new member. */
+	boolean needsMeat(PopulationGroup group) {
+		if (group == null || group.food < 0.0D || !this.economy.enabled() || group.raidId != null || group.objective.evasive()) { return false; }
+		// The heaviest tier eats one unit per member-day. Most targeting queries can skip even walking the roster.
+		if (group.food >= group.size() * this.economy.settings().foodPerMemberPerDay * GroupEconomy.LOW_FOOD_DAYS) { return false; }
+		double daily = this.economy.needPerDay(group);
+		double reserve = daily * GroupEconomy.LOW_FOOD_DAYS;
+		// Skip the camp lookup when their pockets alone suffice. Don't hunt if even one food item won't fit.
+		if (group.food >= reserve || daily * this.economy.settings().carryDays - group.food + 1.0E-9D < GroupEconomy.FOOD_PER_ITEM) { return false; }
+		PopulationCamp home = campOf(group);
+		return !athome(group, home) || temporary(home) || group.food + home.food < reserve;
+	}
+
 	/** Has nothing to do but live here. */
 	public boolean athome(PopulationGroup group, PopulationCamp camp) {
 		return camp != null && group.raidId == null && camp.distanceSquared(group.x, group.z) <= AT_CAMP * AT_CAMP
