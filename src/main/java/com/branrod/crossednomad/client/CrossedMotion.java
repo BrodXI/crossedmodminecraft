@@ -292,15 +292,17 @@ final class CrossedMotion {
 			}
 			this.lastHurt = in.hurt;
 
-			if (!this.striding && this.speed > 0.45F) {
+			// Off the ground there is nothing to stand on. The clock runs on there: it drives the strokes of a swimmer.
+			boolean off = in.riding || in.swim > 0.0F || this.air > 0.6F || this.climb > 0.6F || this.tread > 0.6F;
+			if (!off && !this.striding && this.speed > 0.45F) {
 				// Off with the foot that is in the air already, or else the one farther behind.
 				boolean first = this.step[0] >= 0.0F || this.step[1] < 0.0F && behind(0) >= behind(1);
 				this.phase = first ? stance() : MathHelper.fractionalPart(stance() + 0.5F);
 			}
-			this.striding = this.speed > (this.striding ? 0.3F : 0.45F);
+			this.striding = !off && this.speed > (this.striding ? 0.3F : 0.45F);
 			this.lastPhase = this.phase;
 			this.phase = MathHelper.fractionalPart(this.phase + covered / (reach() / stance()));
-			tread(in, covered, ticks, fresh);
+			tread(in, off, covered, ticks, fresh);
 
 			pose(in);
 			// The hips take part of whatever the back does, and take it at once; the chest comes after.
@@ -435,11 +437,9 @@ final class CrossedMotion {
 		 * A boot on the ground stays on its spot in the world, whatever the body above it does, until it is lifted for the next step.
 		 * On the move the stride says when; otherwise a boot steps once it stands too far from where the pose wants it.
 		 */
-		private void tread(Input in, float covered, float ticks, boolean fresh) {
-			// Off the ground there is nothing to stand on: they come back below the body and are ready to land.
-			boolean off = in.riding || in.swim > 0.0F || this.air > 0.6F || this.climb > 0.6F || this.tread > 0.6F;
+		private void tread(Input in, boolean off, float covered, float ticks, boolean fresh) {
 			if (off) {
-				this.striding = false;
+				// They come back below the body and are ready to land.
 				covered = 0.0F;
 				for (int foot = 0; foot < 2; foot++) {
 					this.footRight[foot] += (homeRight(foot) - this.footRight[foot]) * (1.0F - (float) Math.exp(-0.5F * ticks));

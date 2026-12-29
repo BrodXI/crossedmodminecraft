@@ -10,6 +10,7 @@ Reported: the animation does not match their speed and they feel too stiff. Clie
 - **Brute:** keeps his authored run, whose stride already fits his speed.
 - **Tests:** full build green in one unsharded run: JUnit 825/825 (2 new), GameTests 711/711. JAR `crossednomad-0.1.1.jar`, SHA-256 `32b07b726893e6fc1e640c557fefc2c0179394e25dbd7f7e7be5d4ec4c39c665`.
 - **Seen in the client (software renderer):** walk, chase, idle, attack, hurt, death, jump, swim, climb, armor, camp.
+- **Found in review, 2026-12-29, fixed:** on `ebaa196` a swimmer's arms no longer went with the speed, and now and then skipped half a stroke: whoever is off the ground does not stride, and the stride clock was set back every frame. It now runs on there (`swimmersStrokeAsFastAsTheySwim`, red before). The JAR hash above is from before this fix.
 - **Not checked:** real GPU, shaders, Sodium, several players, play by hand.
 
 ## 2026-12-27 - GIVING UP A CHASE HOLDS, NOT INSTALLED
