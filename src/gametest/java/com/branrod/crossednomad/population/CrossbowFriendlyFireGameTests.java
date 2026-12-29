@@ -43,6 +43,10 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 	private static final List<Hit> HITS = new ArrayList<>();
 	/** Every arrow that got to somebody, also in the half second after another hit in which vanilla lets nothing hurt them. */
 	private static final List<UUID> REACHED = new ArrayList<>();
+	/** What they reckoned with: how likely each arrow was to hit a teammate, when it was loosed. */
+	private static final List<String> RECKONED = new ArrayList<>();
+	private static final java.util.Set<UUID> LOOSED = new java.util.HashSet<>();
+	private static double reckoned;
 	private static boolean listening;
 	private static long tickStarted;
 	private static double lastTickMillis;
@@ -50,6 +54,9 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 	private static synchronized void listen() {
 		HITS.clear();
 		REACHED.clear();
+		RECKONED.clear();
+		LOOSED.clear();
+		reckoned = 0.0D;
 		if (listening) { return; }
 		listening = true;
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, base, taken, blocked) -> {
@@ -61,6 +68,9 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
 			if (source.getSource() instanceof PersistentProjectileEntity && source.getAttacker() != entity) {
 				REACHED.add(entity.getUuid());
+				if (entity instanceof Crossed && source.getAttacker() != null) {
+					RECKONED.add(String.format(Locale.ROOT, "hit %.1f from the shooter, arrow %d old, %.0f damage", entity.distanceTo(source.getAttacker()), source.getSource().age, amount));
+				}
 			}
 			return true;
 		});
@@ -154,6 +164,17 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 	private static int arrowsAmong(List<Crossed> people) { return people.stream().mapToInt(CrossbowFriendlyFireGameTests::arrowsOn).sum(); }
 
 	private static int shots(List<Crossed> people) { return people.stream().filter(Crossed::isHoldingCrossbowWeapon).mapToInt(person -> PLENTY - person.getRangedShotsRemaining()).sum(); }
+
+	/** Notes every new arrow in a crowd. */
+	private static void reckon(Site site, Guest guest) {
+		for (PersistentProjectileEntity arrow : site.world.getEntitiesByClass(PersistentProjectileEntity.class, new Box(site.middle).expand(30.0D), arrow -> arrow.getOwner() instanceof Crossed)) {
+			if (!LOOSED.add(arrow.getUuid())) { continue; }
+			Crossed shooter = (Crossed) arrow.getOwner();
+			double risk = CrossedFireLane.risk(shooter, guest.player());
+			reckoned += risk;
+			RECKONED.add(String.format(Locale.ROOT, "shot %.1f away at risk %.2f", shooter.distanceTo(guest.player()), risk));
+		}
+	}
 
 	private interface Step { boolean done(int tick); }
 
@@ -286,6 +307,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		for (int i = 0; i < 5; i++) { range.person(ModEntities.PACK_CROSSED, -4 + 2 * i, -3, Items.IRON_AXE); }
 		run(context, range, tick -> {
 			if (pace > 0.0D) { range.spots.set(0, range.at(5.0D * Math.sin(tick * pace / 5.0D), 5.0D * Math.cos(tick * pace / 5.0D))); }
+			reckon(range.site, guest);
 			if (tick < 2400) { return false; }
 			report("crowd, " + name, range.people, guest, range.millis);
 			judge(context, range.people, guest);
@@ -316,6 +338,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 			Range.keep(site.bodies, List.of(guest));
 			guest.player().refreshPositionAndAngles(prey.x, prey.y, prey.z, 0.0F, 0.0F);
 			if (tick % 40 == 5) { site.bodies.forEach(body -> { if (body.getTarget() == null) { body.setTarget(guest.player()); } }); }
+			reckon(site, guest);
 			if (tick < 2400) { return false; }
 			report("stronghold", site.bodies, guest, millis);
 			guest.leave();
@@ -331,6 +354,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		List<Double> sorted = millis.stream().sorted().toList();
 		CrossedNomad.LOGGER.info("[FriendlyFire] {}: {} shots, {} reached teammates, {} hurt them ({} damage), {} reached the player, {} hurt them, {} blows on the player, tick median {} ms, p95 {} ms", name, shots(people), reachedAmong(people), arrowsAmong(people), String.format(Locale.ROOT, "%.1f", harm),
 				reached(guest.player()), arrowsOn(guest.player()), blows, String.format(Locale.ROOT, "%.2f", sorted.get(sorted.size() / 2)), String.format(Locale.ROOT, "%.2f", sorted.get((int) (sorted.size() * 0.95D))));
+		CrossedNomad.LOGGER.info("[FriendlyFire] {}: reckoned with {} hits on teammates; {}", name, String.format(Locale.ROOT, "%.1f", reckoned), RECKONED);
 	}
 
 	/** What looking costs: once per shot, every other tick while somebody waits, and about once a second for a better place. */
