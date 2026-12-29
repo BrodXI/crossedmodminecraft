@@ -567,6 +567,45 @@ public final class StrongholdGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Seen after a chase: up on the edge of a bench, with the middle beside it, one of them never went anywhere again. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "tiers2_bench_edge", tickLimit = 700, required = true)
+	public void whoeverStandsOnTheEdgeOfABenchWalksOn(TestContext context) {
+		Site site = regressionSite(context, SMALL, 1054594798, Direction.WEST, 5, 130);
+		Vec3d edge = Vec3d.of(site.middle).add(-0.16444003582000732D, 0.5625D, 7.913052074611187D);
+		Guest witness = Guest.join(site.world, Vec3d.of(site.middle).add(24.5D, 10.0D, 2.5D), GameMode.CREATIVE);
+		Crossed body = site.bodies.getFirst();
+		when(context, site, 660, tick -> {
+			if (tick < 40) { return false; }
+			body.getCampRole().stop();
+			body.setVelocity(Vec3d.ZERO);
+			body.refreshPositionAndAngles(edge.x, edge.y, edge.z, 0.0F, 0.0F);
+			for (BlockPos pos : BlockPos.iterate(BlockPos.ofFloored(edge).add(-1, 0, -1), BlockPos.ofFloored(edge).add(1, 0, 1))) {
+				CrossedNomad.LOGGER.info("[BenchEdge] {} {}", pos.subtract(site.middle).toShortString(), site.world.getBlockState(pos));
+			}
+			return true;
+		}, tick -> {
+			double gone = body.getPos().distanceTo(edge);
+			if (tick <= 24 || tick % 50 == 0) {
+				BlockPos roam = body.getRoamDestination();
+				var path = body.getNavigation().getCurrentPath();
+				var fresh = roam == null ? null : com.branrod.crossednomad.util.CrossedNaturalPathProbe.findFreshPathTo(body, roam, 0);
+				CrossedNomad.LOGGER.info("[BenchEdge] {} gone {} velocity {} yaw {} command {} live {} fresh {} safe {} {}", tick, gone, body.getVelocity(), body.getYaw(), body.getMoveControl().isMoving(),
+						path == null ? null : path.getCurrentNodeIndex() + "/" + path.getLength() + " " + nodes(site, path), fresh == null ? null : fresh.reachesTarget() + " " + nodes(site, fresh),
+						fresh != null && com.branrod.crossednomad.util.CrossedNavigationHelper.isEntireTerrainSafePath(body, fresh, body.getMaximumPlannedDrop()), returnObservation(site, body));
+			}
+			if (gone > 1.5D) { witness.leave(); return true; }
+			if (tick >= 600) { witness.leave(); }
+			context.assertTrue(tick < 600, "still on the edge of the bench, " + gone + " away: " + returnObservation(site, body));
+			return false;
+		});
+	}
+
+	private static String nodes(Site site, net.minecraft.entity.ai.pathing.Path path) {
+		StringBuilder all = new StringBuilder();
+		for (int i = 0; i < Math.min(5, path.getLength()); i++) { all.append(path.getNodePos(i).subtract(site.middle).toShortString()).append("; "); }
+		return all.toString();
+	}
+
 	private static String returnObservation(Site site, Crossed body) {
 		var role = body.getCampRole();
 		Vec3d local = site.camp.onPlan(body.getX(), body.getZ());
