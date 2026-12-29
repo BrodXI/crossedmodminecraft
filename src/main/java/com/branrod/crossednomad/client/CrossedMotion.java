@@ -11,8 +11,11 @@ import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.item.RangedWeaponItem;
 import net.minecraft.util.Arm;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.RaycastContext;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
@@ -169,6 +172,8 @@ final class CrossedMotion {
 		private float steadyRise;
 		private float climbed;
 		float phase;
+		/** Free water ahead of or behind the middle of a swimmer, whichever is less, in blocks. */
+		private float room = 9.0F;
 		/** Rounds of the arms in the water. */
 		float stroke;
 		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
@@ -1355,7 +1360,19 @@ final class CrossedMotion {
 		in.climbing = body.isClimbing();
 		in.riding = body.hasVehicle();
 		in.sneaking = body.isInSneakingPose();
+		in.size = size;
 		in.swim = body.getLeaningPitch(tickDelta);
+		if (in.swim > 0.0F) {
+			float free = room(body, x, y + body.getHeight() * 0.5D, z, -sin, cos, REACH * size);
+			float ticks = age - state.lastAge;
+			// It closes as fast as they swim and opens slowly, so that turning past a corner does not throw them down.
+			state.room = ticks >= 0.0F && ticks < 20.0F ? MathHelper.clamp(free, state.room - 0.45F * ticks, state.room + 0.12F * ticks) : free;
+			float tilt = CrossedEntityRenderer.SWIM_LEAN + body.getPitch(tickDelta);
+			// Stood up against a wall there is no room for a crawl either.
+			if (tilt > 1.0F) { in.swim *= Math.min(1.0F, lying(tilt, state.room, size) / tilt); }
+		} else {
+			state.room = 9.0F;
+		}
 		in.hurt = body.hurtTime;
 		if (in.hurt > state.lastHurt) {
 			DamageSource source = body.getRecentDamageSource();
@@ -1372,9 +1389,36 @@ final class CrossedMotion {
 		in.armed = !body.getMainHandStack().isEmpty() && !in.ranged;
 		in.leftHanded = body.getMainArm() == Arm.LEFT;
 		in.brute = body instanceof com.branrod.crossednomad.entity.NamedCrewCrossedEntity named && named.isBrute();
-		in.size = size;
 		state.advance(in);
 		return state;
+	}
+
+	/** From the middle of a level swimmer to the hands of the arms that reach out ahead. */
+	private static final float REACH = 1.3F;
+
+	/** The nearest wall ahead and behind at the height of the body, up to the given distance. */
+	private static float room(Crossed body, double x, double y, double z, float front, float side, float reach) {
+		float free = reach;
+		for (int way = -1; way <= 1; way += 2) {
+			for (int up = 0; up < 2; up++) {
+				Vec3d from = new Vec3d(x, y + 0.35D * up, z);
+				Vec3d to = from.add(front * way * reach, 0.0D, side * way * reach);
+				BlockHitResult hit = body.getWorld().raycast(new RaycastContext(from, to, RaycastContext.ShapeType.COLLIDER, RaycastContext.FluidHandling.NONE, body));
+				if (hit.getType() != HitResult.Type.MISS) { free = Math.min(free, (float) hit.getPos().distanceTo(from)); }
+			}
+		}
+		return free;
+	}
+
+	/** Degrees a swimmer may tilt from upright without reaching into a wall; straight up and straight down always fit. */
+	static float lying(float tilt, float room, float size) {
+		float most = (float) Math.toDegrees(Math.asin(MathHelper.clamp(room / (REACH * size), 0.0F, 1.0F)));
+		return tilt <= 90.0F ? Math.min(tilt, most) : Math.max(tilt, 180.0F - most);
+	}
+
+	/** What is left of a swimmer's tilt beside a wall. */
+	static float lying(State state, float tilt, float size) {
+		return state == null ? tilt : lying(tilt, state.room, size);
 	}
 
 	/** Tips the whole body over. Expects matrices that stand on the ground and face the way the body does. */

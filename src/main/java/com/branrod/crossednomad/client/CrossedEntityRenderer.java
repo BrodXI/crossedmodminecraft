@@ -20,7 +20,7 @@ import net.minecraft.util.math.RotationAxis;
 
 /** Draws every Crossed but the Brute, each as the person its UUID says it is. */
 public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRenderer<T, CrossedEntityModel<T>> {
-	private static final float SWIM_LEAN = 78.0F;
+	static final float SWIM_LEAN = 78.0F;
 
 	private final List<CrossedPeople.Person> people;
 	private final List<? extends CrossedEntityModel<T>> models;
@@ -70,7 +70,7 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
 		this.model.motion = CrossedMotion.advance(entity, animationProgress, tickDelta, bodyYaw, scale);
 		CrossedMotion.place(this.model.motion, matrices, 1.0F);
-		leanSwimmer(entity, matrices, tickDelta, scale);
+		leanSwimmer(entity, this.model.motion, matrices, tickDelta, scale, scale);
 		CampPoser.place(entity, matrices, animationProgress, 1.0F);
 	}
 
@@ -78,10 +78,10 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 	@Override
 	protected float getLyingAngle(T entity) { return 0.0F; }
 
-	static void leanSwimmer(Crossed entity, MatrixStack matrices, float tickDelta, float scale) {
+	static void leanSwimmer(Crossed entity, CrossedMotion.State motion, MatrixStack matrices, float tickDelta, float scale, float size) {
 		float lean = entity.getLeaningPitch(tickDelta);
 		if (lean > 0.0F) {
-			float tilt = MathHelper.lerp(lean, 0.0F, -SWIM_LEAN - entity.getPitch(tickDelta));
+			float tilt = MathHelper.lerp(lean, 0.0F, -CrossedMotion.lying(motion, SWIM_LEAN + entity.getPitch(tickDelta), size));
 			matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(tilt), 0.0F, entity.getHeight() / 2.0F / scale, 0.0F);
 		}
 	}

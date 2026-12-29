@@ -58,6 +58,11 @@ public final class CrossedSwimMotion {
 		return length <= limit ? wanted : velocity.add(change.multiply(limit / length));
 	}
 
+	/** Upward speed that carries a body leaving the water just over a bank this far above its feet; vanilla always gives 0.3. */
+	public static double leaveWater(double rise) {
+		return Math.min(0.3D, -0.04D + Math.sqrt(0.0016D + 0.16D * (Math.max(0.0D, rise) + 0.08D)));
+	}
+
 	/** Where to swim so a moving quarry is met rather than followed. */
 	static Vec3d intercept(Vec3d from, Vec3d quarry, Vec3d quarryVelocity, double pace) {
 		double ticks = Math.min(20.0D, from.distanceTo(quarry) / Math.max(0.05D, pace));

@@ -75,6 +75,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
@@ -785,14 +786,23 @@ import net.minecraft.util.math.MathHelper;
 		if (this.horizontalCollision && wanted.horizontalLengthSquared() > 0.0004D) {
 			Vec3d ahead = wanted.multiply(1.0D, 0.0D, 1.0D).normalize().multiply(0.3D);
 			if (this.getWorld().isBlockSpaceEmpty(this, this.getBoundingBox().offset(ahead.x, 1.05D, ahead.z))) {
-				// The same push vanilla gives any swimmer against a bank, gentler over a ledge below the surface.
+				// The push vanilla gives any swimmer against a bank, but no higher than the bank is; gentler over a ledge below the surface.
 				boolean bank = this.getFluidHeight(FluidTags.WATER) < BANK_DEPTH;
 				Vec3d after = this.getVelocity();
-				this.setVelocity(after.x, Math.max(after.y, bank ? 0.3D : 0.14D), after.z);
+				this.setVelocity(after.x, bank ? CrossedSwimMotion.leaveWater(riseOver(ahead)) : Math.max(after.y, 0.14D), after.z);
 			}
 		}
 		float pitch = (float) -Math.toDegrees(Math.atan2(velocity.y, Math.max(0.05D, velocity.horizontalLength())));
 		this.setPitch(MathHelper.clamp(pitch, this.getPitch() - 8.0F, this.getPitch() + 8.0F));
+	}
+
+	/** How far the ground just ahead stands above the feet. */
+	private double riseOver(Vec3d ahead) {
+		double top = Double.NEGATIVE_INFINITY;
+		for (VoxelShape shape : this.getWorld().getBlockCollisions(this, this.getBoundingBox().offset(ahead.x, 0.0D, ahead.z))) {
+			if (!shape.isEmpty()) { top = Math.max(top, shape.getMax(Direction.Axis.Y)); }
+		}
+		return top == Double.NEGATIVE_INFINITY ? 1.0D : top - this.getY();
 	}
 
 	@Override

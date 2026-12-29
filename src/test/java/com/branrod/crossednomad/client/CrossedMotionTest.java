@@ -122,6 +122,26 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** Flat out, head and hands reached into a wall they swam up to. */
+	@Test
+	void swimmersStandUpAgainstAWall() {
+		for (float size : new float[] {0.94F, 1.1F, 1.3F}) {
+			for (float tilt = 0.0F; tilt <= 168.0F; tilt += 3.0F) {
+				float last = 0.0F;
+				for (float room = 0.3F; room <= 2.0F; room += 0.02F) {
+					float lies = CrossedMotion.lying(tilt, room, size);
+					float out = 1.3F * size * (float) Math.sin(Math.toRadians(lies));
+					assertTrue(out <= room + 0.001F, "reaches " + out + " with " + room + " free");
+					if (tilt <= 90.0F) {
+						assertTrue(lies >= last && lies <= tilt, "more room, flatter");
+						last = lies;
+					}
+				}
+				assertTrue(tilt == CrossedMotion.lying(tilt, 2.0F, size), "in the open nothing changes");
+			}
+		}
+	}
+
 	private int rounds(long body, float speed) {
 		CrossedMotion.State state = new CrossedMotion.State(body);
 		float age = walk(state, 0.0F, speed, 20.0F);
