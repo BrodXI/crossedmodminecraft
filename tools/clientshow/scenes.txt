@@ -1,1 +1,1 @@
-land-hits,land-bends,land-vault,land-point,land-orders,land-window,land-laugh,crossbows-level,crossbows-slope
+land-hits,land-vault,land-point,land-orders,land-window-inside,land-laugh

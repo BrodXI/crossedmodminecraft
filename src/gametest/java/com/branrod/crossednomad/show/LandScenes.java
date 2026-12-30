@@ -33,16 +33,20 @@ final class LandScenes {
 
 	static List<ShowScene> all() {
 		return List.of(
-				new ShowScene("land-hits", 170, LandScenes::field, LandScenes::victim, tick -> AWAY, true, new Vec3d(0.0D, GROUND + 1.0D, 0.0D), new Vec3d(-1.6D, 0.7D, 2.6D), false, LandScenes::hits),
+				new ShowScene("land-hits", 170, LandScenes::field, LandScenes::victim, tick -> AWAY, true, new Vec3d(0.0D, GROUND + 1.4D, 0.0D), new Vec3d(-2.1D, 0.6D, 3.6D), false, LandScenes::hits),
 				new ShowScene("land-bends", 200, LandScenes::field, alone(ModEntities.HUNTER_CROSSED, 12.5D, 2.5D), tick -> square(4.5D + 0.235D * tick), true,
 						new Vec3d(0.0D, GROUND + 0.9D, 0.0D), new Vec3d(-1.0D, 2.6D, 3.6D), true, ShowScene.NOTHING),
 				new ShowScene("land-vault", 130, LandScenes::walls, alone(ModEntities.HUNTER_CROSSED, 6.5D, LANE), tick -> new Vec3d(Math.min(39.0D, 11.0D + 0.24D * tick), GROUND, LANE), true,
-						new Vec3d(0.0D, GROUND + 1.1D, 0.0D), new Vec3d(0.6D, 0.7D, 3.8D), true, ShowScene.NOTHING),
+						new Vec3d(0.0D, GROUND + 1.3D, 0.0D), new Vec3d(0.8D, 0.8D, 4.6D), true, ShowScene.NOTHING),
 				new ShowScene("land-point", 70, LandScenes::field, LandScenes::pair, tick -> new Vec3d(19.5D, GROUND, 3.5D), false, new Vec3d(9.5D, GROUND + 1.0D, LANE), new Vec3d(3.2D, 0.9D, 3.0D), false,
 						(world, player, mob, tick) -> { if (tick >= 20) { mob.setTarget(player); } }),
-				new ShowScene("land-orders", 200, LandScenes::field, LandScenes::crew, tick -> new Vec3d(26.5D, GROUND, LANE), true, new Vec3d(0.0D, GROUND + 1.0D, 0.0D), new Vec3d(2.6D, 1.0D, 3.2D), true, ShowScene.NOTHING),
+				new ShowScene("land-orders", 200, LandScenes::field, LandScenes::crew, tick -> new Vec3d(26.5D, GROUND, LANE), true, new Vec3d(0.0D, GROUND + 1.0D, 0.0D), new Vec3d(2.0D, 2.4D, 4.6D), true, ShowScene.NOTHING),
 				new ShowScene("land-window", 230, LandScenes::house, alone(ModEntities.HUNTER_CROSSED, 5.5D, LANE), tick -> new Vec3d(14.5D, GROUND, LANE), false,
 						new Vec3d(9.7D, GROUND + 1.2D, LANE), new Vec3d(-2.2D, 0.8D, 2.6D), false,
+						(world, player, mob, tick) -> { if (tick == 25) { mob.startLastKnownTargetSearch(new BlockPos(8, GROUND, 7)); } }),
+				// From inside. The player stands in the corner beside the window, where nobody at it can see them.
+				new ShowScene("land-window-inside", 200, LandScenes::house, alone(ModEntities.HUNTER_CROSSED, 5.5D, LANE), tick -> new Vec3d(11.4D, GROUND, 10.5D), false,
+						new Vec3d(9.6D, GROUND + 1.5D, LANE), new Vec3d(3.0D, 0.15D, -0.9D), false,
 						(world, player, mob, tick) -> { if (tick == 25) { mob.startLastKnownTargetSearch(new BlockPos(8, GROUND, 7)); } }),
 				new ShowScene("land-laugh", 120, LandScenes::field, LandScenes::pair, tick -> AWAY, false, new Vec3d(9.5D, GROUND + 1.0D, LANE), new Vec3d(3.0D, 0.6D, 2.4D), false,
 						(world, player, mob, tick) -> { if (tick == 20) { laugh(mob); } }));
