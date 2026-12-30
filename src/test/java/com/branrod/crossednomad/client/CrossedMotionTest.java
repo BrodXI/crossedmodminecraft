@@ -340,6 +340,78 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** From the beach through water one block deep and out again. The game bobs the body up and down in there; they walk on the bottom all the same. */
+	@Test
+	void shallowWaterIsWadedThroughOnTheBottom() {
+		int hanging = 0, standing = 0, ahead = 0, behind = 0;
+		double headMoves = 0.0D, bodyMoves = 0.0D;
+		for (long body = 0; body < 24; body++) {
+			for (float speed : new float[] {0.08F, 0.13F}) {
+				CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+				String what = "body " + body + ", speed " + speed;
+				float age = 0.0F;
+				double x = -4.0D, y = 0.0D, lastHead = Double.NaN, lastY = 0.0D;
+				Vector3f[] last = null;
+				for (int tick = 0; tick < 400 && x < 14.0D; tick++) {
+					double toX = x + speed, deep = toX > 0.0D && toX < 10.0D ? -1.0D : 0.0D, toY;
+					if (deep < 0.0D && toX < 9.7D) { toY = Math.max(-1.0D, y > -0.55D ? y - 0.12D : -0.8D + 0.2D * Math.sin(tick * 0.6D)); }
+					else if (deep < 0.0D) { toY = Math.min(0.05D, y + 0.14D); toX = toY < 0.0D ? 9.69D : toX; }
+					else { toY = 0.0D; }
+					for (int part = 1; part <= 4; part++) {
+						double nowX = x + (toX - x) * part / 4.0D, nowY = y + (toY - y) * part / 4.0D;
+						CrossedMotion.Input in = ground(age += 0.25F);
+						in.front = (toX - x) / 4.0D;
+						in.height = (toY - y) / 4.0D;
+						in.water = nowX > -0.3D && nowX < 10.3D && nowY < -0.12D;
+						in.ground = !in.water && nowY > -0.001D;
+						in.depth = in.water ? (float) (-0.11D - nowY) : 0.0F;
+						in.soil = (right, front) -> { double at = nowX + front / 16.0D; return (float) (((at > 0.0D && at < 10.0D ? -1.0D : 0.0D) - nowY) * 16.0D); };
+						if (part == 1 && in.water && 10.0D - nowX < 1.7D) {
+							in.felt = true;
+							in.edgeFront[0] = in.edgeFront[1] = (float) (10.0D - nowX);
+							in.edgeUp[0] = in.edgeUp[1] = (float) -nowY;
+						}
+						state.advance(in);
+						whole(state, what + ", x " + nowX);
+						// Nothing snaps on the way in, through and out.
+						Vector3f[] points = {world(hand(this.root, "right"), state, 16.0F, nowX, nowY, 1.0F), world(hand(this.root, "left"), state, 16.0F, nowX, nowY, 1.0F),
+								world(boot(this.root, "right"), state, 16.0F, nowX, nowY, 1.0F), world(boot(this.root, "left"), state, 16.0F, nowX, nowY, 1.0F),
+								world(new Vector3f(this.root.getChild("head").pivotX, this.root.getChild("head").pivotY, this.root.getChild("head").pivotZ), state, 16.0F, nowX, nowY, 1.0F)};
+						for (int i = 0; last != null && i < points.length; i++) {
+							assertTrue(points[i].distance(last[i]) < 6.0F, "point " + i + " jumps " + points[i].distance(last[i]) + " px in a quarter of a tick, " + what + ", x " + nowX + ", tick " + tick);
+						}
+						last = points;
+						if (nowX > 2.5D && nowX < 8.0D) {
+							double head = 24.0D - this.root.getChild("head").pivotY + state.now[CrossedMotion.RAISE] + nowY * 16.0D;
+							if (!Double.isNaN(lastHead)) { headMoves += Math.abs(head - lastHead); bodyMoves += Math.abs(nowY - lastY) * 16.0D; }
+							lastHead = head;
+							lastY = nowY;
+							for (int foot = 0; foot < 2; foot++) {
+								Vector3f boot = world(boot(this.root, foot == 0 ? "right" : "left"), state, 16.0F, nowX, nowY, 1.0F);
+								if (!state.planted(foot)) { continue; }
+								standing++;
+								// The ankle is two pixels above the sole, more with the heel up.
+								if (boot.y > -16.0F + 6.0F || boot.y < -16.0F + 0.5F) { hanging++; }
+							}
+							for (String side : new String[] {"right", "left"}) {
+								float reach = this.root.getChild(side + "_arm").pivotZ - hand(this.root, side).z;
+								if (reach > 1.0F) { ahead++; } else if (reach < -1.0F) { behind++; }
+							}
+						}
+					}
+					x = toX;
+					y = toY;
+				}
+				assertTrue(x >= 14.0D, "never got through, " + what);
+			}
+		}
+		String all = hanging + " of " + standing + " boots off the bottom, hands " + ahead + " ahead and " + behind + " behind, head moves " + headMoves + " with a body that moves " + bodyMoves;
+		System.out.println(all);
+		assertTrue(standing > 1000 && hanging < 0.02D * standing, all);
+		assertTrue(behind > 0.5D * ahead, all);
+		assertTrue(headMoves < 0.8D * bodyMoves, all);
+	}
+
 	/** Every order in which water, ground and edges can come and go, also with pictures missing. */
 	@Test
 	void noWayInOrOutOfTheWaterLosesAnybody() {

@@ -201,8 +201,9 @@ final class CrossedMotion {
 		final float[] edgeFront = {Float.NaN, Float.NaN}, edgeUp = {Float.NaN, Float.NaN};
 		/** Blocks from the middle of the body to the near side of whoever is right ahead of it; NaN is nobody. */
 		float victim = Float.NaN;
-		/** Whether there is still water a whole block below the feet. */
+		/** Whether there is still water a whole block below the feet, and how high it stands above them, in blocks. */
 		boolean deep;
+		float depth;
 		float hurt;
 		/** Where the last blow came from, seen from the body; length 0 when unknown. */
 		float fromFront, fromRight;
@@ -266,6 +267,9 @@ final class CrossedMotion {
 		private final float[] gripRight = new float[2], gripFront = new float[2], gripUp = new float[2], grip = new float[2];
 		private final boolean[] holds = new boolean[2];
 		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
+		/** Walks on the bottom of shallow water: how far below its real place it is drawn for that, and how much of the legs is under water. */
+		boolean wading;
+		float bottom, wet;
 		private float airTime;
 		private float level = 9.0F;
 		private boolean leading;
@@ -466,6 +470,10 @@ final class CrossedMotion {
 			}
 			boolean dead = in.death >= 0.0F;
 			leave(in, ticks, fresh);
+			boolean ground = in.ground;
+			double height = in.height;
+			Soil soil = in.soil;
+			wade(in, ticks, fresh, dead);
 			boolean climbing = in.climbing || this.steadyRise > 3.0F && !this.leaving && !this.hopping && !this.gait;
 			float drawn = this.heave;
 			boolean lost = fresh || ticks > MISSED;
@@ -493,7 +501,7 @@ final class CrossedMotion {
 			this.alert = to(this.alert, in.attacking || in.windingUp ? 1.0F : 0.0F, in.attacking ? 0.35F : 0.1F, ticks, fresh);
 			this.air = to(this.air, aloft && this.airTime > 1.5F ? 1.0F : 0.0F, 0.5F, ticks, fresh);
 			this.sunk = to(this.sunk, in.deep ? 1.0F : 0.0F, 0.12F, ticks, fresh);
-			this.tread = to(this.tread, in.water && !in.ground && !in.riding ? 1.0F : 0.0F, 0.2F, ticks, fresh);
+			this.tread = to(this.tread, in.water && !in.ground && !in.riding && !this.wading ? 1.0F : 0.0F, this.wading ? 0.4F : 0.2F, ticks, fresh);
 			this.climb = to(this.climb, climbing && !in.ground ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.ride = to(this.ride, in.riding ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.sneak = to(this.sneak, in.sneaking ? 1.0F : 0.0F, 0.3F, ticks, fresh);
@@ -554,6 +562,43 @@ final class CrossedMotion {
 			this.blink = dead ? in.death > 13.0F && this.a > 0.35F : blinks(in.age) || this.hit < 3.5F;
 			this.standing = !dead && (this.out <= 0.0F || this.ashore) && this.air < 0.5F && this.climb < 0.5F && this.tread < 0.5F && this.ride < 0.5F && in.swim <= 0.0F;
 			if (dead) { die(in); } else { this.fall = -1; }
+			in.ground = ground;
+			in.height = height;
+			in.soil = soil;
+		}
+
+		/** So far below the feet somebody who wades still has the bottom, and so far whoever is only bobbing in there. */
+		private static final float WADES = 12.0F, FLOATS = 9.5F;
+
+		/**
+		 * The game lets nobody stand in water: they bob up and down in it, however shallow it is. Whoever can reach the bottom is
+		 * drawn walking on it. From here on the ground below the water is simply the ground, so they step down into it, stride
+		 * through it and stand in it as they do on land.
+		 */
+		private void wade(Input in, float ticks, boolean fresh, boolean dead) {
+			float unit = 16.0F / in.size;
+			float below = 0.0F;
+			boolean able = in.water && in.soil != null && !dead && !in.riding && !in.climbing && !in.brute && in.swim < 0.5F && !this.leaving;
+			if (able) {
+				float high = in.soil.at(0.0F, 0.0F);
+				// On their way down a step they come from higher up.
+				able = high > -(this.gait || this.hopping ? STEP : this.wading ? WADES : FLOATS) && high < STEP;
+				below = Math.max(0.0F, -high);
+			}
+			this.wading = able;
+			float before = this.bottom;
+			float want = able ? below : 0.0F;
+			this.bottom = fresh ? want : MathHelper.clamp(want, before - (able ? 6.0F : 1.6F) * ticks, before + 3.0F * ticks);
+			this.wet = to(this.wet, able ? ramp(in.depth * unit + this.bottom, 3.0F, 13.0F) : 0.0F, 0.35F, ticks, fresh);
+			if (!able) { return; }
+			float drawn = this.bottom;
+			Soil soil = in.soil;
+			in.soil = (right, front) -> {
+				float high = soil.at(right, front);
+				return high == Soil.WALL || high == Soil.NOTHING ? high : high + drawn;
+			};
+			in.height -= (drawn - before) / unit;
+			in.ground = below - drawn < 3.0F;
 		}
 
 		private void strike(Input in, float ticks, boolean fresh) {
@@ -1348,6 +1393,8 @@ final class CrossedMotion {
 			}
 			plant(v, this.ticks);
 			slope(v);
+			v[RAISE] -= this.bottom;
+			if (this.wet > 0.0F) { wading(v, t); }
 			if (this.sneak > 0.0F) {
 				v[DROP] += 2.2F * this.sneak;
 				v[LEAN] += 0.35F * this.sneak;
@@ -1764,6 +1811,22 @@ final class CrossedMotion {
 		}
 
 		/** Upright in deep water: legs circling, hands pressing down. */
+		/** The legs push against the water, so the chest goes ahead and turns farther; the arms swing as on land, only out to the side and over the water. */
+		private void wading(float[] v, float t) {
+			float w = this.wet;
+			v[LEAN] += 0.09F * w * this.moving * Math.max(0.0F, this.forward);
+			v[TWIST] *= 1.0F + 0.45F * w;
+			v[SWAY] *= 1.0F + 0.35F * w;
+			v[SHRUG] += 0.45F * w;
+			for (int arm = RIGHT_ARM; arm <= LEFT_ARM; arm += 4) {
+				float way = arm == RIGHT_ARM ? 1.0F : -1.0F;
+				v[arm] *= 1.0F - 0.25F * w;
+				v[arm + 1] *= 1.0F - w;
+				v[arm + 2] += w * (0.50F + 0.12F * way * wave(t, 31.0F, this.c));
+				v[arm + 3] -= 0.40F * w;
+			}
+		}
+
 		private void treading(float[] v, float t) {
 			clear(v);
 			float round = t / 19.0F;
@@ -1776,8 +1839,9 @@ final class CrossedMotion {
 			foot(v, RIGHT_FOOT, 1.3F + 0.9F * sin(round), 2.6F + 1.6F * sin(round), 2.8F * sin(round + 0.25F) - 0.6F);
 			foot(v, LEFT_FOOT, 1.3F - 0.9F * sin(round), 2.6F - 1.6F * sin(round), -2.8F * sin(round + 0.25F) - 0.6F);
 			v[RIGHT_FOOT + 3] = v[LEFT_FOOT + 3] = 0.6F;
-			arm(v, RIGHT_ARM, -0.95F + 0.3F * sin(round), 0.25F * sin(round + 0.25F), 0.55F, -0.55F);
-			arm(v, LEFT_ARM, -0.95F - 0.3F * sin(round), -0.25F * sin(round + 0.25F), 0.55F, -0.55F);
+			// The hands sweep to and fro beside the body, one ahead while the other is behind.
+			arm(v, RIGHT_ARM, -0.12F + 0.62F * sin(round), 0.0F, 0.80F + 0.18F * sin(round + 0.25F), -0.65F + 0.25F * sin(round + 0.15F));
+			arm(v, LEFT_ARM, -0.12F - 0.62F * sin(round), 0.0F, 0.80F - 0.18F * sin(round + 0.25F), -0.65F - 0.25F * sin(round + 0.15F));
 		}
 
 		/** A brutal crawl. The body is already laid level, so what is behind the back is above the water. */
@@ -2071,7 +2135,7 @@ final class CrossedMotion {
 		 * footholds of their own. Nothing is a clip: height, distance and speed shape every step.
 		 */
 		private void terrain(Input in, float ticks, boolean fresh, boolean unable) {
-			boolean able = in.soil != null && !unable && !in.water && !in.riding && in.swim <= 0.0F && this.out <= 0.0F && !this.vaulting && this.vault <= 0.0F && !in.brute;
+			boolean able = in.soil != null && !unable && (!in.water || this.wading) && !in.riding && in.swim <= 0.0F && this.out <= 0.0F && !this.vaulting && this.vault <= 0.0F && !in.brute;
 			this.soil = able ? in.soil : null;
 			float unit = 16.0F / in.size;
 			float up = able && this.air <= 0.6F ? (float) in.height * unit : 0.0F;
@@ -2943,6 +3007,7 @@ final class CrossedMotion {
 		in.ground = body.isOnGround();
 		in.water = body.isTouchingWater();
 		in.deep = in.water && body.getWorld().getFluidState(body.getBlockPos().down()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+		in.depth = in.water ? (float) body.getFluidHeight(net.minecraft.registry.tag.FluidTags.WATER) : 0.0F;
 		in.climbing = body.isClimbing();
 		in.riding = body.hasVehicle();
 		in.sneaking = body.isInSneakingPose();
