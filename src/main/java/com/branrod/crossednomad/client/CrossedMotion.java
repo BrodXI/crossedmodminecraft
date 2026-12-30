@@ -304,6 +304,8 @@ final class CrossedMotion {
 		private final float[] aimRight = new float[2], aimFront = new float[2], aimUp = new float[2];
 		private final boolean[] rough = new boolean[2];
 		private final int[] sought = {Integer.MIN_VALUE, Integer.MIN_VALUE};
+		/** How far a boot is kept back from the edge of a step. */
+		private final float[] held = new float[2];
 		private Soil soil;
 		/** The ground along the way they go, from a little behind them, and how far they have come since it was looked at. */
 		private final float[] probe = new float[PROBES];
@@ -782,7 +784,14 @@ final class CrossedMotion {
 				// No boot goes higher than the knee can follow.
 				if (uneven && u >= 0.0F) { up = Math.min(up, Math.max(Math.min(8.5F, this.footUp[foot] - this.heave), HIP - Math.max(v[DROP], this.give) - 3.5F)); }
 				v[at + 1] = up + (u < 0.0F ? v[at + 1] : 0.0F);
-				v[at + 2] = this.footFront[foot];
+				// Too low for the edge ahead it is kept back from it until it is over.
+				float back = 0.0F;
+				if (uneven && this.known && u >= 0.0F) {
+					float way = this.footFront[foot] * this.forward + this.footRight[foot] * this.sideways;
+					while (back < 10.0F && ground(way - back + 4.0F) - this.heave > up + 1.5F) { back += 1.0F; }
+				}
+				this.held[foot] += MathHelper.clamp(back - this.held[foot], -2.5F * ticks, 6.0F * ticks);
+				v[at + 2] = this.footFront[foot] - this.held[foot];
 				v[at + 3] = this.heel[foot];
 			}
 			need = Math.max(need, this.give - 2.2F * ticks);
