@@ -9,7 +9,8 @@ Six animations the user picked, on top of pull request 8 (`8d1580a`).
 - **Laughter:** rare, commoner while they search, likely after a kill, catching for up to three others; never while hiding, marching, fighting or retreating. It moves nobody.
 - **Windows (`WindowPeek`), changes the game:** whoever searches beside a house goes up to a window near the place where the player was last seen and looks in for three to five seconds. Only from there do they see through glass, within 70 degrees to the side and the ordinary notice range (less when the player sneaks). A player seen that way is hunted like any other sighting. Nothing is built or broken to get there, one Crossed to a window, at most one window in thirty seconds for each. Not during raids.
 - **Tests:** `CrossedGestureTest`, `BodyLanguageGameTests` (7). GitHub run 52672213283 on `493345a`: JUnit green, GameTests 721/721. The run before, 720/721, found that nobody ever pointed: `setTarget` already remembers the player, so the first sight was never news.
-- **Not checked:** the real client, sound, several players. The Brute keeps his own running clips on land; signs, laughter and windows use the common animation while he stands.
+- **Seen in the real client, 2026-12-30** (filmed on GitHub with software rendering, runs 52684110430 and 52686127909, together with the camps and crossbow branch): all six, and the signs start by themselves. The first film showed an idle howl running on underneath the pointing; `State.meant` now quiets idle gestures and taunts during a sign (`nothingElseComesOverThemWhileTheyPoint`, seen failing first). GitHub run 52686069269 on `92d6de52` is green.
+- **Not checked:** a real graphics card, shaders, sound, several players, play by hand. The Brute keeps his own running clips on land; signs, laughter and windows use the common animation while he stands.
 
 ## 2026-12-27 - CROSSED ANIMATIONS: STRIDES THAT FIT THE SPEED, BODIES THAT BEND, NOT INSTALLED
 
