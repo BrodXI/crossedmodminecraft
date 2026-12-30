@@ -60,7 +60,9 @@ public final class CrossedPeople {
 			ModelPartData head = joint(root, builders, parts, "head", 0.0F, 0.0F);
 			parts.put("jaw", head.addChild("jaw", builders.getOrDefault("jaw", ModelPartBuilder.create()), ModelTransform.pivot(0.0F, -1.5F, 1.0F)));
 			parts.put("lids", head.addChild("lids", builders.getOrDefault("lids", ModelPartBuilder.create()), ModelTransform.NONE));
-			joint(root, builders, parts, "body", 0.0F, 0.0F);
+			ModelPartData body = joint(root, builders, parts, "body", 0.0F, 0.0F);
+			joint(body, builders, parts, "belly", 0.0F, 7.0F);
+			joint(body, builders, parts, "pelvis", 0.0F, 7.0F);
 			for (int side = -1; side <= 1; side += 2) {
 				String name = side < 0 ? "right_" : "left_";
 				ModelPartData arm = joint(root, builders, parts, name + "arm", 5.0F * side, 2.0F);

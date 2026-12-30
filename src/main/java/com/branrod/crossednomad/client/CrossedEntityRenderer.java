@@ -20,7 +20,7 @@ import net.minecraft.util.math.RotationAxis;
 
 /** Draws every Crossed but the Brute, each as the person its UUID says it is. */
 public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRenderer<T, CrossedEntityModel<T>> {
-	private static final float SWIM_LEAN = 78.0F;
+	static final float SWIM_LEAN = 78.0F;
 
 	private final List<CrossedPeople.Person> people;
 	private final List<? extends CrossedEntityModel<T>> models;
@@ -63,14 +63,14 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 		super.render(entity, yaw, tickDelta, matrices, vertexConsumers, light);
 	}
 
-	/** Lays a swimmer level and tilts it with its dive or climb, as vanilla does for Drowned, but fully stretched out like a swimming player. */
+	/** Lays a swimmer level and tilts it with its dive or climb, as vanilla does for Drowned, but fully stretched out like a swimming player. {@link CrossedMotion} says how far. */
 	@Override
 	protected void setupTransforms(T entity, MatrixStack matrices, float animationProgress, float bodyYaw,
 			float tickDelta, float scale) {
 		super.setupTransforms(entity, matrices, animationProgress, bodyYaw, tickDelta, scale);
 		this.model.motion = CrossedMotion.advance(entity, animationProgress, tickDelta, bodyYaw, scale);
 		CrossedMotion.place(this.model.motion, matrices, 1.0F);
-		leanSwimmer(entity, matrices, tickDelta, scale);
+		leanSwimmer(entity, this.model.motion, matrices, scale);
 		CampPoser.place(entity, matrices, animationProgress, 1.0F);
 	}
 
@@ -78,11 +78,9 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 	@Override
 	protected float getLyingAngle(T entity) { return 0.0F; }
 
-	static void leanSwimmer(Crossed entity, MatrixStack matrices, float tickDelta, float scale) {
-		float lean = entity.getLeaningPitch(tickDelta);
-		if (lean > 0.0F) {
-			float tilt = MathHelper.lerp(lean, 0.0F, -SWIM_LEAN - entity.getPitch(tickDelta));
-			matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(tilt), 0.0F, entity.getHeight() / 2.0F / scale, 0.0F);
+	static void leanSwimmer(Crossed entity, CrossedMotion.State motion, MatrixStack matrices, float scale) {
+		if (motion != null && motion.tilt != 0.0F) {
+			matrices.multiply(RotationAxis.POSITIVE_X.rotationDegrees(-motion.tilt), 0.0F, entity.getHeight() / 2.0F / scale, 0.0F);
 		}
 	}
 

@@ -6,13 +6,14 @@ from PIL import Image
 ATLAS = 128      # UV units
 DENSITY = 2      # texture pixels per model pixel
 ELBOW, KNEE = 4, 6  # below shoulder and hip
+WAIST = 7  # below the neck; the back bends here
 # Resting pivots, all in model space. An elbow or knee part turns half as far as the limb below it and closes the gap.
-PIVOTS = {"head": (0, 0, 0), "jaw": (0, -1.5, 1), "lids": (0, 0, 0), "body": (0, 0, 0), "right_arm": (-5, 2, 0), "left_arm": (5, 2, 0),
+PIVOTS = {"head": (0, 0, 0), "jaw": (0, -1.5, 1), "lids": (0, 0, 0), "body": (0, 0, 0), "belly": (0, WAIST, 0), "pelvis": (0, WAIST, 0), "right_arm": (-5, 2, 0), "left_arm": (5, 2, 0),
           "right_leg": (-2, 12, 0), "left_leg": (2, 12, 0),
           "right_elbow": (-6, 6, 0), "left_elbow": (6, 6, 0), "right_forearm": (-6, 6, 0), "left_forearm": (6, 6, 0),
           "right_knee": (-2, 18, 0), "left_knee": (2, 18, 0), "right_shin": (-2, 18, 0), "left_shin": (2, 18, 0),
           "right_foot": (-2, 22, 0), "left_foot": (2, 22, 0)}
-PARENT = {"jaw": "head", "lids": "head"} | {f"{s}_{c}": f"{s}_{p}" for s in ("right", "left") for c, p in (("elbow", "arm"), ("forearm", "arm"), ("knee", "leg"), ("shin", "leg"), ("foot", "shin"))}
+PARENT = {"jaw": "head", "lids": "head", "belly": "body", "pelvis": "body"} | {f"{s}_{c}": f"{s}_{p}" for s in ("right", "left") for c, p in (("elbow", "arm"), ("forearm", "arm"), ("knee", "leg"), ("shin", "leg"), ("foot", "shin"))}
 
 
 def grow6(g):
@@ -117,11 +118,42 @@ class Person:
                 elif s.face != "top": s.cut(s.y > lip)
             if split: self.cube("head", origin, size, upper, inflate, "moustache", pivot, rotation, tag + "_upper")
             part, paint = "jaw", lower
+        if part == "body" and (pivot or origin)[1] >= WAIST:
+            part, shift = "pelvis", PIVOTS["pelvis"]
+            if pivot: pivot = tuple(np.subtract(pivot, shift))
+            else: origin = tuple(np.subtract(origin, shift))
+        elif part == "body" and not pivot and origin[1] + size[1] > WAIST:
+            return self.trunk(origin, size, paint, grow6(inflate), group, tag)
         if part == "jaw":  # given like the rest of the head
             shift = PIVOTS["jaw"]
             origin = tuple(np.subtract(origin, shift))
         self.cubes.append(dict(part=part, origin=origin, size=size, paint=paint, inflate=inflate, group=group,
                                pivot=pivot, rotation=rotation, tag=tag, shift=shift))
+
+    def trunk(self, origin, size, paint, g, group, tag):
+        """A box around the torso, cut at the waist. Every piece gets the rows it would have had in the whole box."""
+        (x, y, z), (w, h, d) = origin, size
+        whole = dict(origin=origin, size=size)
+        def rows(first, last):
+            def cut(s):
+                if s.face == "top" and first > y or s.face == "bottom" and last < y + h: return
+                o, a, b = (np.array(k, float) for k in Person.corners(whole, s.face))
+                H, W = (d if s.face in ("top", "bottom") else h) * DENSITY, s.w
+                r, c = np.mgrid[0:H, 0:W]
+                full = Side(whole, s.face, o + a * ((c + .5) / W)[..., None] + b * ((r + .5) / H)[..., None])
+                paint(full)
+                at = 0 if s.face in ("top", "bottom") else (first - y) * DENSITY
+                s.rgba[:] = full.rgba[at:at + s.h]
+            return cut
+        def piece(part, first, last, grow, note=""):
+            off = PIVOTS[part]
+            self.cubes.append(dict(part=part, origin=(x, first - off[1], z), size=(w, last - first, d), paint=rows(first, last),
+                                   inflate=tuple(float(q) for q in grow), group=group, pivot=None, rotation=None, tag=tag + note, shift=off))
+        piece("body", y, WAIST, [*g[:4], 0, g[5]])
+        # A coat's middle lies between the shirt and the sleeves, or the three would flicker.
+        t = g[2] - .085 if .2 < g[2] < .4 else .1
+        piece("belly", max(y, WAIST - 2), min(y + h, WAIST + 2), g - [t, .3, t, t, .3, t], "_belly")
+        piece("pelvis", WAIST, y + h, [g[0], 0, *g[2:]], "_hips")
 
     def limb(self, part, origin, size, paint, inflate=0.0, group="", tag="", end=None):
         """A box along an arm or a leg, given in that limb's space and cut at the elbow or knee. `end` paints only the last piece."""

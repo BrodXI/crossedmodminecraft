@@ -16,7 +16,8 @@ class CrossedPersonModel<T extends Crossed> extends CrossedEntityModel<T> {
 	CrossedPersonModel(ModelPart root) {
 		super(root);
 		this.hair = this.head.getChild(CrossedPeople.HAIR);
-		this.coat = Stream.of(this.body.getChild(CrossedPeople.COAT), this.rightArm.getChild(CrossedPeople.SHOULDER),
+		this.coat = Stream.of(this.body.getChild(CrossedPeople.COAT), this.body.getChild("belly").getChild(CrossedPeople.COAT),
+				this.body.getChild("pelvis").getChild(CrossedPeople.COAT), this.rightArm.getChild(CrossedPeople.SHOULDER),
 				this.leftArm.getChild(CrossedPeople.SHOULDER)).toArray(ModelPart[]::new);
 		this.boots = Stream.concat(Stream.of(this.rig.knees), Stream.of(this.rig.ankles)).map(shin -> shin.getChild(CrossedPeople.BOOT)).toArray(ModelPart[]::new);
 	}
