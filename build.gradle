@@ -90,6 +90,30 @@ tasks.named("runPopulationSoak").configure {
 	}
 }
 
+//   runClientShow [-Pshow=<scene>,...] [-Pshow.rate=<ticks a second>]  films scenes in the real client, see tools/clientshow/README.md
+def showRunDirectory = layout.buildDirectory.dir("run/show")
+loom {
+	runs {
+		clientShow {
+			client()
+			source sourceSets.gametest
+			runDir "build/run/show"
+			programArgs "--width", "960", "--height", "540", "--username", "Survivor"
+		}
+	}
+}
+tasks.named("runClientShow").configure {
+	systemProperty "crossed.show", providers.gradleProperty("show").getOrElse("all")
+	systemProperty "crossed.show.rate", providers.gradleProperty("show.rate").getOrElse("4")
+	doFirst {
+		def runDirectory = showRunDirectory.get().asFile
+		project.delete(new File(runDirectory, "show"), new File(runDirectory, "saves"))
+		runDirectory.mkdirs()
+		new File(runDirectory, "options.txt").setText("pauseOnLostFocus:false\nonboardAccessibility:false\ntutorialStep:none\nskipMultiplayerWarning:true\n"
+				+ "renderDistance:4\nsimulationDistance:5\nmaxFps:120\nenableVsync:false\nfov:-0.5\nfovEffectScale:0.0\nsoundCategory_master:0.0\n", "UTF-8")
+	}
+}
+
 def gameTestRunDirectory = layout.buildDirectory.dir("run/gameTest")
 tasks.named("runGameTest").configure {
 	if (pursuitBench != null) {
