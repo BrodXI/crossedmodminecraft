@@ -24,6 +24,8 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 	/** Lowest dry cell above the shelves; the water's top block is one below. */
 	private static final int SHORE = 11;
 	private static final double SURFACE = SHORE - 1.5D;
+	/** Feet may pass this far over the bank on the way out; the push out of the water threw them 0.7 up. */
+	private static final double HOP = 0.4D;
 	private static final double LANE = 7.5D;
 	/** A player treading water without sprinting, blocks per tick. */
 	private static final double TREADING = 0.098D;
@@ -110,8 +112,11 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 		Crossed pursuer = pursuer(context, ModEntities.NAMED_CREW_CROSSED, player);
 		int[] still = {0};
 		Vec3d[] last = {pursuer.getPos()};
+		double[] highest = {0.0D};
 		context.runAtEveryTick(() -> {
 			long tick = context.getTick();
+			// The jump in from the near shelf does not count.
+			if (context.getRelative(pursuer.getPos()).x > 20.0D) { highest[0] = Math.max(highest[0], context.getRelative(pursuer.getPos()).y); }
 			double x = Math.min(30.5D, 12.0D + 0.15D * tick);
 			place(context, player, new Vec3d(x, x >= 26.0D ? SHORE : SURFACE, LANE));
 			if (tick > 20L && pursuer.squaredDistanceTo(player) > 6.0D
@@ -120,6 +125,7 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 			if (context.getRelative(pursuer.getPos()).x > 27.0D && pursuer.isOnGround() && !pursuer.isTouchingWater()) {
 				context.assertTrue(still[0] <= 8, "hesitated for " + still[0] + " ticks between water and land");
 				context.assertFalse(pursuer.isSwimming(), "it must stand up again ashore");
+				context.assertTrue(highest[0] <= SHORE + HOP, "hopped " + (highest[0] - SHORE) + " over the bank");
 				finish(context, pursuer, player);
 			} else if (tick >= 250L) {
 				context.throwGameTestException("did not follow ashore: " + context.getRelative(pursuer.getPos()) + " "
@@ -142,20 +148,67 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 		Crossed pursuer = pursuer(context, ModEntities.NAMED_CREW_CROSSED, player);
 		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(12.5D, SURFACE, LANE)), -90.0F, 0.0F);
 		double[] farthest = {12.5D};
+		double[] highest = {0.0D};
 		context.runAtEveryTick(() -> {
 			// Pacing the shore keeps the route fresh, so a search can start from wherever the body hovers.
 			place(context, player, new Vec3d(28.75D + 1.75D * Math.sin(context.getTick() * 0.12D), SHORE, LANE));
 			Vec3d at = context.getRelative(pursuer.getPos());
 			farthest[0] = Math.max(farthest[0], at.x);
+			highest[0] = Math.max(highest[0], at.y);
 			String state = at + " farthest=" + farthest[0] + " tick=" + context.getTick() + " "
 					+ pursuer.getTraversalGoal().getDebugSummary();
 			context.assertTrue(at.x > farthest[0] - 0.3D, "turned back from the bank: " + state);
 			context.assertTrue(context.getTick() < 5L || at.x > 24.0D || pursuer.isTouchingWater(),
 					"rose out of the water before the bank: " + state);
 			if (at.x > 26.3D && pursuer.isOnGround() && !pursuer.isTouchingWater()) {
+				context.assertTrue(highest[0] <= SHORE + HOP, "hopped " + (highest[0] - SHORE) + " over the bank");
 				finish(context, pursuer, player);
 			} else if (context.getTick() >= 120L) {
 				context.throwGameTestException("did not climb the ramped bank in time: " + state);
+			}
+		});
+	}
+
+	@GameTest(templateName = ARENA, batchId = "swim_named_slab_bank", tickLimit = 260, required = true)
+	public void namedLeavesOverAHalfBlockBankWithoutFloating(TestContext context) { slabBank(context, ModEntities.NAMED_CREW_CROSSED); }
+
+	@GameTest(templateName = ARENA, batchId = "swim_hunter_slab_bank", tickLimit = 260, required = true)
+	public void hunterLeavesOverAHalfBlockBankWithoutFloating(TestContext context) { slabBank(context, ModEntities.HUNTER_CROSSED); }
+
+	/** Come out on the very edge of the slabs, it took them for a void and stood there for good. */
+	@GameTest(templateName = ARENA, batchId = "swim_named_slab_edge", tickLimit = 120, required = true)
+	public void namedWalksOnFromTheEdgeOfASlabBank(TestContext context) {
+		slabs(context);
+		PlayerEntity player = player(context, new Vec3d(30.5D, SHORE + 0.5D, LANE));
+		Crossed pursuer = pursuer(context, ModEntities.NAMED_CREW_CROSSED, player);
+		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(26.03D, SHORE + 0.5D, LANE)), -90.0F, 0.0F);
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(pursuer.getPos());
+			if (at.x > 28.0D) {
+				finish(context, pursuer, player);
+			} else if (context.getTick() >= 110L) {
+				context.throwGameTestException("stood still on the slabs: " + at + " " + pursuer.getTraversalGoal().getDebugSummary());
+			}
+		});
+	}
+
+	/** Between high walls, out over slabs. Lifted a little every tick on its way across, it rose almost a block over the bank. */
+	private static void slabBank(TestContext context, EntityType<? extends Crossed> type) {
+		slabs(context);
+		double bank = SHORE + 0.5D;
+		PlayerEntity player = player(context, new Vec3d(30.5D, bank, LANE));
+		Crossed pursuer = pursuer(context, type, player);
+		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(12.5D, SURFACE, LANE)), -90.0F, 0.0F);
+		double[] highest = {0.0D};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(pursuer.getPos());
+			highest[0] = Math.max(highest[0], at.y);
+			String state = at + " highest=" + highest[0] + " tick=" + context.getTick() + " " + pursuer.getTraversalGoal().getDebugSummary();
+			context.assertTrue(highest[0] <= bank + HOP, "rose " + (highest[0] - bank) + " over the bank: " + state);
+			if (at.x > 26.3D && pursuer.isOnGround() && !pursuer.isTouchingWater()) {
+				finish(context, pursuer, player);
+			} else if (context.getTick() >= 250L) {
+				context.throwGameTestException("did not get out over the slabs: " + state);
 			}
 		});
 	}
@@ -237,6 +290,18 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 			scattered.discard();
 			finish(context, pack, player);
 		});
+	}
+
+	/** The tank with high walls along it and slabs on the far shelf. */
+	private static void slabs(TestContext context) {
+		tank(context);
+		for (int x = 0; x < 32; x++) {
+			for (int y = SHORE; y <= SHORE + 4; y++) {
+				context.setBlockState(new BlockPos(x, y, 0), Blocks.STONE);
+				context.setBlockState(new BlockPos(x, y, 15), Blocks.STONE);
+			}
+			for (int z = 1; x >= 26 && z <= 14; z++) { context.setBlockState(new BlockPos(x, SHORE, z), Blocks.STONE_SLAB); }
+		}
 	}
 
 	private static void tank(TestContext context) {

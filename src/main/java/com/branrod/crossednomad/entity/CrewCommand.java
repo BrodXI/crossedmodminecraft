@@ -141,6 +141,7 @@ final class CrewCommand {
 		}
 		boolean hold = flanking && shouldHold(leader, target, crew, now);
 		leader.receiveOrder(new Order(target.getUuid(), Double.NaN, hold, until));
+		leader.getBodyLanguage().order(hold, target);
 		for (NamedCrewCrossedEntity member : crew) {
 			if (member.getTarget() == target && !member.isDedicatedRangedRole() && !flankers.contains(member)) {
 				member.receiveOrder(new Order(target.getUuid(), Double.NaN, hold, until));

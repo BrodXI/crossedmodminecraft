@@ -11,7 +11,7 @@ import net.minecraft.client.model.ModelTransform;
 import net.minecraft.client.model.TexturedModelData;
 import net.minecraft.client.render.entity.model.BipedEntityModel;
 
-/** Vanilla armor cut at the elbows and the knees. It reads the vanilla textures, so armor of other mods fits as well. */
+/** Vanilla armor cut at the waist, the elbows and the knees. It reads the vanilla textures, so armor of other mods fits as well. */
 public final class CrossedArmorModel<T extends Crossed> extends BipedEntityModel<T> {
 	private final CrossedMotion.Rig rig;
 
@@ -26,12 +26,17 @@ public final class CrossedArmorModel<T extends Crossed> extends BipedEntityModel
 			this.rig.knees[side].copyTransform(body.knees[side]);
 			this.rig.ankles[side].copyTransform(body.ankles[side]);
 		}
+		this.rig.pelvis.copyTransform(body.pelvis);
+		this.rig.belly.copyTransform(body.belly);
 		this.rig.bendMiddles();
 	}
 
 	public static TexturedModelData create(float thickness) {
 		ModelData data = BipedEntityModel.getModelData(new Dilation(thickness), 0.0F);
 		ModelPartData root = data.getRoot();
+		ModelPartData body = root.addChild("body", trunk(16, 0.0F, 7, thickness, thickness, 0.0F), ModelTransform.NONE);
+		body.addChild("belly", trunk(16 + 5, -2.0F, 4, thickness - 0.08F, -0.3F, -0.3F), ModelTransform.pivot(0.0F, 7.0F, 0.0F));
+		body.addChild("pelvis", trunk(16 + 7, 0.0F, 5, thickness, 0.0F, thickness), ModelTransform.pivot(0.0F, 7.0F, 0.0F));
 		for (boolean left : new boolean[] {false, true}) {
 			float side = left ? 1.0F : -1.0F;
 			String name = left ? "left_" : "right_";
@@ -56,6 +61,11 @@ public final class CrossedArmorModel<T extends Crossed> extends BipedEntityModel
 		if (end != null) {
 			low.addChild(end, box(u, 16 + 9, left, -2.0F, -1.0F, 3, thickness + 0.07F, inner - 0.07F, 0.0F, 0.3F), ModelTransform.pivot(0.0F, 4.0F, 0.0F));
 		}
+	}
+
+	private static ModelPartBuilder trunk(int v, float y, int height, float wide, float up, float down) {
+		return ModelPartBuilder.create().uv(16, v).cuboid(-4.0F, y + 0.5F * (down - up), -2.0F, 8.0F, height, 4.0F,
+				new Dilation(wide, 0.5F * (up + down), wide));
 	}
 
 	private static ModelPartBuilder box(int u, int v, boolean left, float x, float y, int height, float out, float in, float up, float down) {

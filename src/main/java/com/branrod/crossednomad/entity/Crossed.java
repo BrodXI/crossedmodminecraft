@@ -82,6 +82,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.math.random.Random;
 import net.minecraft.world.LocalDifficulty;
@@ -178,6 +179,11 @@ import net.minecraft.util.math.MathHelper;
 	/** Shown only: lets clients draw back an arm before the blow that is about to come. */
 	private static final net.minecraft.entity.data.TrackedData<Boolean> WINDING_UP = net.minecraft.entity.data.DataTracker.registerData(
 			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.BOOLEAN);
+	/** Shown only, see {@link CrossedSignal}. */
+	private static final net.minecraft.entity.data.TrackedData<Integer> SIGNAL = net.minecraft.entity.data.DataTracker.registerData(
+			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.INTEGER);
+	private final BodyLanguage bodyLanguage = new BodyLanguage(this);
+	private final WindowPeek windowPeek = new WindowPeek(this);
 	private final CampRole campRole = new CampRole(this);
 	private BlockPos roamDestination;
 	private UUID pursuedPlayerUuid;
@@ -296,10 +302,10 @@ import net.minecraft.util.math.MathHelper;
 		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()) {
 			// Somebody in hiding does not go for a stroll.
 			@Override
-			public boolean canStart() { return !isSneaking() && !campRole.resident() && super.canStart(); }
+			public boolean canStart() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.canStart(); }
 
 			@Override
-			public boolean shouldContinue() { return !isSneaking() && !campRole.resident() && super.shouldContinue(); }
+			public boolean shouldContinue() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.shouldContinue(); }
 		});
 		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F) {
 			@Override
@@ -820,14 +826,23 @@ import net.minecraft.util.math.MathHelper;
 		if (this.horizontalCollision && wanted.horizontalLengthSquared() > 0.0004D) {
 			Vec3d ahead = wanted.multiply(1.0D, 0.0D, 1.0D).normalize().multiply(0.3D);
 			if (this.getWorld().isBlockSpaceEmpty(this, this.getBoundingBox().offset(ahead.x, 1.05D, ahead.z))) {
-				// The same push vanilla gives any swimmer against a bank, gentler over a ledge below the surface.
+				// The push vanilla gives any swimmer against a bank, but no higher than the bank is; gentler over a ledge below the surface.
 				boolean bank = this.getFluidHeight(FluidTags.WATER) < BANK_DEPTH;
 				Vec3d after = this.getVelocity();
-				this.setVelocity(after.x, Math.max(after.y, bank ? 0.3D : 0.14D), after.z);
+				this.setVelocity(after.x, bank ? CrossedSwimMotion.leaveWater(riseOver(ahead)) : Math.max(after.y, 0.14D), after.z);
 			}
 		}
 		float pitch = (float) -Math.toDegrees(Math.atan2(velocity.y, Math.max(0.05D, velocity.horizontalLength())));
 		this.setPitch(MathHelper.clamp(pitch, this.getPitch() - 8.0F, this.getPitch() + 8.0F));
+	}
+
+	/** How far the ground just ahead stands above the feet. */
+	private double riseOver(Vec3d ahead) {
+		double top = Double.NEGATIVE_INFINITY;
+		for (VoxelShape shape : this.getWorld().getBlockCollisions(this, this.getBoundingBox().offset(ahead.x, 0.0D, ahead.z))) {
+			if (!shape.isEmpty()) { top = Math.max(top, shape.getMax(Direction.Axis.Y)); }
+		}
+		return top == Double.NEGATIVE_INFINITY ? 1.0D : top - this.getY();
 	}
 
 	@Override
@@ -1375,7 +1390,17 @@ import net.minecraft.util.math.MathHelper;
 		super.initDataTracker(builder);
 		builder.add(CAMP_POSE, 0);
 		builder.add(WINDING_UP, false);
+		builder.add(SIGNAL, 0);
 	}
+
+	public int getSignal() { return this.dataTracker.get(SIGNAL); }
+
+	/** Only for {@link BodyLanguage}. */
+	void showSignal(CrossedSignal signal, float yaw, float pitch) { this.dataTracker.set(SIGNAL, signal.pack(getSignal(), yaw, pitch)); }
+
+	BodyLanguage getBodyLanguage() { return this.bodyLanguage; }
+
+	public WindowPeek getWindowPeek() { return this.windowPeek; }
 
 	public boolean isWindingUp() { return this.dataTracker.get(WINDING_UP); }
 
@@ -1387,8 +1412,9 @@ import net.minecraft.util.math.MathHelper;
 
 	public CampPosture getCampPosture() { return CampPosture.read(this.dataTracker.get(CAMP_POSE) >> 8); }
 
-	/** Settled down to something, with their own idea of what to look at. */
+	/** Settled down to something, or at a window, with their own idea of what to look at. */
 	boolean busyInCamp() {
+		if (this.windowPeek.busy()) { return true; }
 		CampActivity activity = getCampActivity();
 		return activity != CampActivity.NONE && !activity.moves();
 	}
@@ -1413,6 +1439,8 @@ import net.minecraft.util.math.MathHelper;
 	protected void mobTick() {
 		super.mobTick();
 		this.campRole.tick();
+		this.windowPeek.tick();
+		this.bodyLanguage.tick();
 	}
 
 	/** Whoever sits, lies or leans keeps their body where it is and turns only their head. */
@@ -1451,6 +1479,8 @@ import net.minecraft.util.math.MathHelper;
 	public double getRoamSpeed() {
 		return this.roamSpeed;
 	}
+
+	boolean isMarching() { return this.marching; }
 
 	public boolean isWithdrawing() {
 		return this.withdrawing;
@@ -2945,6 +2975,7 @@ import net.minecraft.util.math.MathHelper;
 				if (observed && shouldRefreshRememberedEvidenceFor(player)) {
 					rememberLastKnownTarget(player);
 				}
+				if (observed) { this.bodyLanguage.sees(player); }
 
 			if (hasLostPursuit(player, observed)) {
 				startSearchFromRememberedPlayer();
@@ -3163,6 +3194,19 @@ import net.minecraft.util.math.MathHelper;
 		}
 
 		return closest;
+	}
+
+	/** Near enough and loud enough to be noticed by whoever has a clear sight of them. */
+	boolean wouldNotice(PlayerEntity player) {
+		double range = getPlayerNoticeRange() * (player.isSneaking() ? SNEAKING_NOTICE_MULTIPLIER : 1.0D);
+		return this.squaredDistanceTo(player) <= range * range && canTrackLiveTarget(player) && canTargetPlayerDuringRaidApproach(player);
+	}
+
+	/** With their face against it they have seen that player in there: from now on it is like any other sighting. */
+	void seeThroughWindow(PlayerEntity player) {
+		rememberPlayerTargetIdentity(player);
+		rememberLastKnownTarget(player);
+		setTarget(player);
 	}
 
 	private double getPlayerNoticeRange() {
@@ -3580,7 +3624,7 @@ import net.minecraft.util.math.MathHelper;
 		this.priorityCivilianTargetUntil = -1L;
 	}
 
-	private static boolean isPriorityCivilian(LivingEntity target) {
+	static boolean isPriorityCivilian(LivingEntity target) {
 		return target instanceof VillagerEntity || target instanceof WanderingTraderEntity;
 	}
 
