@@ -5164,11 +5164,13 @@ public final class CrossedTraversalGoal extends Goal {
 		this.nextFireLaneSearchAt = now + RANGED_REPOSITION_RECHECK_TICKS + this.mob.getRandom().nextInt(15);
 		int near = CrossedFireLane.closeInTo(this.mob);
 		boolean mayCloseIn = this.mob.getHeldFireTicks(target) >= FIRE_LANE_CLOSE_IN_TICKS && this.mob.squaredDistanceTo(target) > (near + 1.0D) * (near + 1.0D);
-		BlockPos stand = mayCloseIn && this.fireLaneStandOutOfReach ? null : CrossedFireLane.findClearStand(this.mob, target).orElse(null);
+		// They are already as close as somebody who only shoots will go, and still have nothing to shoot at.
+		boolean bowAsideDue = !mayCloseIn && this.mob.isDedicatedRangedRole() && this.mob.getHeldFireTicks(target) >= BOW_ASIDE_AFTER_TICKS;
+		BlockPos stand = (mayCloseIn || bowAsideDue) && this.fireLaneStandOutOfReach ? null : CrossedFireLane.findClearStand(this.mob, target).orElse(null);
 		this.fireLaneStandOutOfReach = false;
 		if (stand != null) { return walkForFireLane(world, stand, 0, now); }
-		if (!mayCloseIn && this.mob.isDedicatedRangedRole() && this.mob.getHeldFireTicks(target) >= BOW_ASIDE_AFTER_TICKS) {
-			// As close as somebody who only shoots will go, and still nothing to shoot at. Whoever is shut in stays with the bow.
+		if (bowAsideDue) {
+			// Whoever is shut in stays with the bow.
 			if (fireLanePath(world, target.getBlockPos(), 2, now) != null) { this.mob.putTheBowAside(BOW_ASIDE_TICKS); }
 			return false;
 		}
