@@ -111,15 +111,55 @@ class CrossedMotionTest {
 		}
 	}
 
-	/** A crawl: every hand comes forward over the water and goes back below it, about two blocks a round at a chase. */
+	/** A crawl: every hand comes forward over the water with a bent elbow and goes back below it. Whole circles with a straight arm looked like a helicopter. */
 	@Test
 	void swimmersReachOverTheWaterAndPullBelowIt() {
 		for (long body = 0; body < 40; body++) {
 			int chase = rounds(body, 0.18F);
 			int slow = rounds(body, 0.04F);
-			assertTrue(chase >= 7 && chase <= 10, chase + " rounds in 100 ticks of a chase, body " + body);
+			assertTrue(chase >= 6 && chase <= 9, chase + " rounds in 100 ticks of a chase, body " + body);
 			assertTrue(slow >= 2 && slow < chase, slow + " rounds in 100 ticks when slow, body " + body);
 		}
+	}
+
+	/** On land a blow goes to the front. For whoever lies in the water that is the ground below; the victim is ahead of the head. */
+	@Test
+	void blowsInTheWaterReachPastTheHead() {
+		for (long body = 0; body < 40; body++) {
+			for (int kind = 0; kind < 4; kind++) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				float age = 0.0F;
+				for (int tick = 0; tick < 40; tick++) {
+					CrossedMotion.Input in = swimmer(age += 1.0F, 0.18F);
+					in.attacking = true;
+					in.armed = kind % 2 == 0;
+					in.brute = kind > 1;
+					in.windingUp = tick > 33;
+					state.advance(in);
+				}
+				for (int tick = 0; tick < 2; tick++) {
+					CrossedMotion.Input in = swimmer(age += tick == 0 ? 0.01F : CrossedMotion.CONTACT, 0.0F);
+					in.attacking = in.swinging = true;
+					in.armed = kind % 2 == 0;
+					in.brute = kind > 1;
+					in.swingTicks = tick;
+					state.advance(in);
+				}
+				assertTrue(state.blowWeight() > 0.9F, "no blow, body " + body);
+				this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+				float reach = Math.min(hand(this.root, "right").y, hand(this.root, "left").y);
+				assertTrue(reach < -6.0F, "hand only at " + reach + ", body " + body + " kind " + kind);
+			}
+		}
+	}
+
+	private static CrossedMotion.Input swimmer(float age, float speed) {
+		CrossedMotion.Input in = ground(age);
+		in.ground = false;
+		in.water = true;
+		in.swim = 1.0F;
+		in.front = speed;
+		return in;
 	}
 
 	/** Flat out, head and hands reached into a wall they swam up to; later, a small change of depth flipped them upside down there. */
@@ -145,28 +185,31 @@ class CrossedMotionTest {
 		CrossedMotion.State state = new CrossedMotion.State(body);
 		float age = walk(state, 0.0F, speed, 20.0F);
 		Vector3f last = null;
-		boolean over = false;
+		boolean ahead = false;
 		int rounds = 0;
+		double over = 0.0D, below = 0.0D;
 		for (int frame = 0; frame < 560; frame++) {
-			CrossedMotion.Input in = ground(age += 0.25F);
-			in.ground = false;
-			in.water = true;
+			CrossedMotion.Input in = swimmer(age += 0.25F, speed * 0.25F);
 			in.swim = Math.min(1.0F, frame / 28.0F);
-			in.front = speed * 0.25F;
 			state.advance(in);
 			this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
 			if (frame < 160) { continue; }
 			// He lies level: what is behind the back is up, and the head is in front.
 			Vector3f hand = hand(this.root, "right");
+			ModelPart arm = this.root.getChild("right_arm");
 			if (last != null) {
 				assertTrue(hand.distance(last) < 6.0F, "the hand jumps " + hand.distance(last) + " px in a quarter of a tick");
-				if (hand.z > 5.0F) { assertTrue(hand.y < last.y + 0.05F, "goes back over the water, body " + body); }
-				if (hand.z < -6.0F) { assertTrue(hand.y > last.y - 0.05F, "comes forward below the water, body " + body); }
+				float forward = last.y - hand.y;
+				if (forward > 0.0F) { over = Math.max(over, hand.z); } else { below = Math.min(below, hand.z); }
+				float stretched = hand.distance(new Vector3f(arm.pivotX, arm.pivotY, arm.pivotZ));
+				assertTrue(hand.z < 5.0F || stretched < 9.5F, "a straight arm over the back, " + stretched + " px, body " + body);
 			}
-			if (hand.z > 5.0F && !over) { over = true; rounds++; }
-			if (hand.z < -6.0F) { over = false; }
+			if (hand.y < -5.0F && !ahead) { ahead = true; rounds++; }
+			if (hand.y > 6.0F) { ahead = false; }
 			last = hand;
 		}
+		assertTrue(over > 0.5D, "comes forward below the water, at most " + over + ", body " + body);
+		assertTrue(below < -7.0D, "pulls only " + below + " deep, body " + body);
 		return rounds;
 	}
 

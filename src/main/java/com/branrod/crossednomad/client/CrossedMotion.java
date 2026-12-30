@@ -38,9 +38,7 @@ final class CrossedMotion {
 	static final int JAW = 29, SHRUG = 30;
 	/** The hips, turned on their own below the chest. */
 	static final int HIP_LEAN = 31, HIP_TWIST = 32, HIP_SWAY = 33;
-	/** How far round an arm is in a swimming stroke, as the cosine and the sine of its angle; both 0 out of the water. An angle would jump once a round. */
-	static final int RIGHT_STROKE = 34, LEFT_STROKE = 36;
-	static final int SIZE = 38;
+	static final int SIZE = 34;
 	private static final float WAIST = 5.0F;
 	/** As wide as a mouth goes. */
 	private static final float SCREAM = 0.46F;
@@ -96,7 +94,27 @@ final class CrossedMotion {
 		HACK(new float[][] {
 				{0.05F, 0.3F, 0.0F, 0.0F, -2.3F, 0.0F, 0.15F, -1.1F, -0.8F, 0.3F, 0.0F, -0.8F, 0.4F, 0.0F, -2.0F, 1.5F},
 				{0.25F, -0.2F, 0.0F, 0.05F, -1.35F, 0.15F, 0.0F, -0.2F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F},
-				{0.28F, -0.25F, 0.0F, 0.08F, -1.05F, 0.25F, 0.0F, -0.35F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F}});
+				{0.28F, -0.25F, 0.0F, 0.08F, -1.05F, 0.25F, 0.0F, -0.35F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F}}),
+		/** An arm heaved up out of the water and brought down on whoever swims ahead. */
+		WATER_SMASH(new float[][] {
+				{-0.20F, 0.75F, 0.0F, -1.05F, 0.55F, 0.0F, 1.9F, -1.3F, -0.5F, 0.0F, 2.4F, -0.3F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{0.10F, -0.25F, 0.0F, -0.95F, -0.35F, 0.0F, 2.95F, -0.1F, -0.6F, 0.0F, 0.9F, -0.9F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{0.20F, -0.55F, 0.0F, -0.90F, -1.1F, 0.0F, 2.2F, -0.4F, -0.2F, 0.0F, 0.4F, -0.6F, 0.0F, 0.0F, 0.0F, 0.0F}}),
+		/** From the ribs straight ahead. */
+		WATER_STAB(new float[][] {
+				{0.05F, 0.70F, 0.0F, -1.00F, 0.3F, 0.0F, 0.5F, -2.1F, -0.2F, 0.0F, 2.8F, -0.1F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{-0.05F, -0.45F, 0.0F, -0.95F, -0.15F, 0.0F, 3.0F, 0.0F, -0.5F, 0.0F, 0.7F, -0.8F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{0.0F, -0.50F, 0.0F, -0.95F, -0.3F, 0.0F, 2.75F, -0.3F, -0.4F, 0.0F, 0.6F, -0.7F, 0.0F, 0.0F, 0.0F, 0.0F}}),
+		/** Wide round from the side, across in front of the face. */
+		WATER_HOOK(new float[][] {
+				{0.0F, 0.50F, 0.12F, -0.95F, 0.15F, 0.0F, 1.5F, -0.5F, -0.3F, 0.0F, 2.3F, -0.5F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{0.05F, -0.35F, -0.05F, -0.95F, -0.35F, 0.0F, 2.7F, -0.35F, -0.5F, 0.0F, 1.2F, -0.8F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{0.10F, -0.75F, -0.12F, -0.90F, -0.6F, 0.0F, 3.5F, -0.6F, -0.3F, 0.0F, 0.7F, -0.7F, 0.0F, 0.0F, 0.0F, 0.0F}}),
+		/** Both hands shoot out, close and drag the catch in. */
+		WATER_GRAB(new float[][] {
+				{0.20F, 0.10F, 0.0F, -1.10F, -0.5F, 0.0F, 1.1F, -1.9F, -0.5F, 0.0F, 1.1F, -1.9F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{-0.12F, 0.0F, 0.0F, -0.95F, -0.2F, 0.0F, 2.9F, -0.05F, -0.2F, 0.0F, 2.9F, -0.05F, 0.0F, 0.0F, 0.0F, 0.0F},
+				{0.05F, 0.20F, 0.0F, -1.00F, -0.7F, 0.0F, 2.4F, -1.2F, -0.7F, 0.0F, 2.5F, -1.1F, 0.0F, 0.0F, 0.0F, 0.0F}});
 
 		private final float[][] keys = new float[3][];
 
@@ -111,7 +129,8 @@ final class CrossedMotion {
 				out[RIGHT_FOOT + 2] = in[14];
 				out[LEFT_FOOT + 2] = in[15];
 				out[RIGHT_FOOT] = out[LEFT_FOOT] = 0.6F;
-				out[LOOK] = 1.0F;
+				// Lying in the water they look ahead along the body, as in the stroke.
+				out[LOOK] = in[3] < -0.8F ? 0.35F : 1.0F;
 				// Breath in, scream, teeth.
 				out[JAW] = k == 0 ? 0.12F : k == 1 ? SCREAM : 0.22F;
 				out[SHRUG] = k == 0 ? 0.9F : 0.0F;
@@ -122,6 +141,19 @@ final class CrossedMotion {
 
 	private static final Blow[] ARMED = {Blow.SLASH, Blow.CHOP, Blow.BACKHAND, Blow.THRUST, Blow.SMASH, Blow.UPPERCUT};
 	private static final Blow[] BARE = {Blow.SLASH, Blow.LUNGE, Blow.UPPERCUT, Blow.CHOP, Blow.SMASH, Blow.BACKHAND};
+
+	/** For whoever lies in the water: the victim is ahead of the head, not in front of the chest. */
+	private static final Blow[] ARMED_SWIMMING = {Blow.WATER_SMASH, Blow.WATER_STAB, Blow.WATER_HOOK};
+	private static final Blow[] BARE_SWIMMING = {Blow.WATER_GRAB, Blow.WATER_SMASH, Blow.WATER_HOOK};
+
+	/**
+	 * One round of an arm in the water in equal steps: raise, out, elbow. It goes in ahead of the head at the first. Up at the
+	 * side and not over the back, because there the elbow can stay high and the hand hang down to the water.
+	 */
+	private static final float[][] CRAWL = {
+			{-0.10F, 2.80F, -0.30F}, {-0.05F, 3.00F, -0.05F}, {-0.15F, 2.95F, -0.10F}, {-0.50F, 2.60F, -0.70F},
+			{-1.05F, 1.90F, -1.20F}, {-1.15F, 1.10F, -1.25F}, {-0.55F, 0.45F, -0.65F}, {0.20F, 0.15F, -0.15F},
+			{0.50F, 0.60F, -1.10F}, {0.45F, 1.30F, -1.75F}, {0.35F, 2.00F, -1.60F}, {0.10F, 2.55F, -0.90F}};
 
 	private static final Quaternionf STRAIGHT = new Quaternionf();
 
@@ -174,6 +206,8 @@ final class CrossedMotion {
 		float phase;
 		/** Free water ahead of or behind the middle of a swimmer, whichever is less, in blocks. */
 		private float room = 9.0F;
+		/** How far they lie in the water. */
+		private float swim;
 		/** Rounds of the arms in the water. */
 		float stroke;
 		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
@@ -289,6 +323,7 @@ final class CrossedMotion {
 
 			if (in.attacking && !this.wasAttacking && !fresh) { this.noticed = -3.0F * this.d; } else { this.noticed += ticks; }
 			this.wasAttacking = in.attacking;
+			this.swim = in.swim;
 			strike(in, ticks, fresh);
 			if (in.hurt > this.lastHurt && !fresh && !dead) {
 				this.hit = 0.0F;
@@ -313,9 +348,9 @@ final class CrossedMotion {
 			this.phase = MathHelper.fractionalPart(this.phase + covered / (reach() / stance()));
 			tread(in, off, covered, ticks, fresh);
 			if (in.swim > 0.0F) {
-				// A chase through water covers about 2.9 px a tick: a round in 12 ticks, 2 blocks long. Hardly moving they still paddle.
+				// A chase through water covers about 2.9 px a tick: a round in 13 ticks, a good 2 blocks long. Hardly moving they still paddle.
 				float pace = (float) Math.hypot(this.speed, 16.0F * this.rise / in.size);
-				this.stroke = MathHelper.fractionalPart(this.stroke + ticks * (0.92F + 0.16F * this.d) * Math.min(0.1F, 0.028F + 0.019F * pace));
+				this.stroke = MathHelper.fractionalPart(this.stroke + ticks * (0.92F + 0.16F * this.d) * Math.min(0.09F, 0.024F + 0.0175F * pace));
 			}
 
 			pose(in);
@@ -343,7 +378,8 @@ final class CrossedMotion {
 				return;
 			}
 			this.aim = to(this.aim, 0.0F, 0.3F, ticks, fresh);
-			if (in.brute) {
+			if (in.brute && this.swim < 0.5F && !(this.blow != null && this.swim > 0.0F)) {
+				// On land he has his own.
 				this.blow = null;
 				return;
 			}
@@ -368,12 +404,13 @@ final class CrossedMotion {
 		private void choose(Input in) {
 			Blow last = this.blow;
 			this.blows++;
-			if (!in.attacking && !in.windingUp) {
+			boolean swims = this.swim > 0.5F;
+			if (!swims && !in.attacking && !in.windingUp) {
 				this.blow = Blow.HACK;
 				this.mirrored = in.leftHanded;
 				return;
 			}
-			Blow[] all = in.armed ? ARMED : BARE;
+			Blow[] all = swims ? in.armed ? ARMED_SWIMMING : BARE_SWIMMING : in.armed ? ARMED : BARE;
 			int pick = (int) (share(200 + this.blows) * all.length) % all.length;
 			this.blow = all[pick] == last ? all[(pick + 1) % all.length] : all[pick];
 			this.mirrored = in.armed ? in.leftHanded : this.blows % 2 == 0;
@@ -402,6 +439,8 @@ final class CrossedMotion {
 				boolean loose = at >= RIGHT_ARM && (at - RIGHT_ARM) % 4 != 0;
 				float rate = hard && !head ? 6.0F : head ? 0.95F + 0.3F * this.d : loose ? 1.0F + 0.3F * this.c : 1.25F + 0.3F * this.e;
 				float damping = hard && !head ? 0.8F : head ? 0.40F : loose ? 0.38F : 0.50F;
+				// The water carries the arms of a swimmer; as slack as on land they would cut every stroke short.
+				if (!hard && !head) { rate *= 1.0F + 2.0F * this.swim; damping = MathHelper.lerp(this.swim, damping, 0.8F); }
 				// Solved exactly, so that a slow frame cannot blow it up.
 				float swing = rate * (float) Math.sqrt(1.0F - damping * damping);
 				float fade = (float) Math.exp(-damping * rate * ticks);
@@ -977,22 +1016,20 @@ final class CrossedMotion {
 			v[LOOK] = 0.35F;
 			v[JAW] = 0.16F;
 			v[RAISE] = 0.5F * sin(2.0F * this.stroke);
-			crawl(v, RIGHT_ARM, RIGHT_STROKE, this.stroke);
-			crawl(v, LEFT_ARM, LEFT_STROKE, this.stroke + 0.5F);
+			crawl(v, RIGHT_ARM, this.stroke);
+			crawl(v, LEFT_ARM, this.stroke + 0.5F);
 			// Two beats of the legs to every arm, from the hips and with loose knees.
 			kick(v, RIGHT_FOOT, 2.0F * this.stroke);
 			kick(v, LEFT_FOOT, 2.0F * this.stroke + 0.5F);
 		}
 
-		/** All the way round: in ahead of the head, down and back below the body, out at the hip and over the back with a high elbow. */
-		private void crawl(float[] v, int at, int round, float stroke) {
-			// Slow where the hand goes in and reaches, twice as fast past the hip.
-			float turn = MathHelper.PI + 0.12F + TAU * stroke - 0.5F * sin(stroke);
-			float over = Math.max(0.0F, MathHelper.cos(turn - 1.35F));
-			float under = Math.max(0.0F, MathHelper.cos(turn + 1.5F));
-			arm(v, at, 0.0F, 0.12F * under, 0.10F + 0.42F * over, -0.12F - 0.45F * under - 1.35F * over);
-			v[round] = MathHelper.cos(turn);
-			v[round + 1] = MathHelper.sin(turn);
+		/** One arm: it reaches and glides, pulls below the body with a bent elbow, and comes back low over the water, elbow first. */
+		private void crawl(float[] v, int at, float stroke) {
+			float key = MathHelper.fractionalPart(stroke) * CRAWL.length;
+			int k = Math.min((int) key, CRAWL.length - 1);
+			float u = key - k;
+			float[] a = CRAWL[(k + CRAWL.length - 1) % CRAWL.length], b = CRAWL[k], c = CRAWL[(k + 1) % CRAWL.length], d = CRAWL[(k + 2) % CRAWL.length];
+			arm(v, at, through(a[0], b[0], c[0], d[0], u), 0.0F, through(a[1], b[1], c[1], d[1], u), Math.min(0.0F, through(a[2], b[2], c[2], d[2], u)));
 		}
 
 		private void kick(float[] v, int at, float beat) {
@@ -1082,7 +1119,7 @@ final class CrossedMotion {
 			this.other[SHAKE] = v[SHAKE] * 0.2F;
 			this.other[TILT] = v[TILT];
 			// The feet step into the blow only when they are not running; in the air, water or a saddle never.
-			float ground = (1.0F - this.moving) * (1.0F - this.air) * (1.0F - this.tread) * (1.0F - this.climb) * (1.0F - this.ride);
+			float ground = (1.0F - this.moving) * (1.0F - this.air) * (1.0F - this.tread) * (1.0F - this.climb) * (1.0F - this.ride) * (1.0F - this.swim);
 			float lean = MathHelper.lerp(0.45F * this.moving, this.other[LEAN], v[LEAN]);
 			this.other[LEAN] = lean;
 			for (int foot = RIGHT_FOOT; foot <= LEFT_FOOT; foot += 4) {
@@ -1282,6 +1319,11 @@ final class CrossedMotion {
 		for (int i = 0; i < SIZE; i++) { v[i] = MathHelper.lerp(w, v[i], other[i]); }
 	}
 
+	/** From b to c without a corner, on the way from a to d. */
+	private static float through(float a, float b, float c, float d, float u) {
+		return b + 0.5F * u * (c - a + u * (2.0F * a - 5.0F * b + 4.0F * c - d + u * (3.0F * (b - c) + d - a)));
+	}
+
 	private static void arm(float[] v, int at, float raise, float in, float out, float elbow) {
 		v[at] = raise;
 		v[at + 1] = in;
@@ -1294,10 +1336,6 @@ final class CrossedMotion {
 		v[at + 1] = MathHelper.lerp(w, v[at + 1], in);
 		v[at + 2] = MathHelper.lerp(w, v[at + 2], out);
 		v[at + 3] = MathHelper.lerp(w, v[at + 3], elbow);
-		// Whatever takes hold of an arm takes it out of its stroke.
-		int round = at == RIGHT_ARM ? RIGHT_STROKE : LEFT_STROKE;
-		v[round] *= 1.0F - w;
-		v[round + 1] *= 1.0F - w;
 	}
 
 	private static void foot(float[] v, int at, float out, float up, float ahead) {
@@ -1507,14 +1545,11 @@ final class CrossedMotion {
 				float side = i == 0 ? 1.0F : -1.0F;
 				int arm = i == 0 ? RIGHT_ARM : LEFT_ARM;
 				ModelPart part = this.arms[i];
-				int round = i == 0 ? RIGHT_STROKE : LEFT_STROKE;
-				float swims = Math.min(1.0F, (float) Math.hypot(v[round], v[round + 1]));
-				float raise = swims <= 0.0F ? v[arm] : (float) Math.atan2(v[round + 1] + (1.0F - swims) * MathHelper.sin(v[arm]), v[round] + (1.0F - swims) * MathHelper.cos(v[arm]));
-				this.turn.set(this.torso).mul(new Quaternionf().rotationZYX(side * v[arm + 2], -side * v[arm + 1], raise));
+				this.turn.set(this.torso).mul(new Quaternionf().rotationZYX(side * v[arm + 2], -side * v[arm + 1], v[arm]));
 				turn(part, this.turn);
-				// The shoulder goes along with an arm that reaches out or swings back.
-				float reach = swims <= 0.0F ? MathHelper.sin(MathHelper.clamp(-v[arm], -1.2F, 1.5F)) : -MathHelper.sin(raise);
-				float lift = swims <= 0.0F ? 0.5F * Math.max(0.0F, -v[arm] - 1.2F) : swims * (0.5F - 0.5F * MathHelper.cos(raise));
+				// The shoulder goes along with an arm that reaches out or swings back, or up past the head from the side.
+				float reach = MathHelper.sin(MathHelper.clamp(-v[arm], -1.2F, 1.5F));
+				float lift = 0.5F * Math.max(0.0F, -v[arm] - 1.2F) + Math.max(0.0F, -MathHelper.cos(v[arm + 2]));
 				this.at.set(part.getDefaultTransform().pivotX, part.getDefaultTransform().pivotY - MathHelper.clamp(v[SHRUG] + lift, -0.6F, 1.7F),
 						part.getDefaultTransform().pivotZ - 0.9F * reach).rotate(this.torso);
 				part.setPivot(neckX + this.at.x, neckY + this.at.y, neckZ + this.at.z);
