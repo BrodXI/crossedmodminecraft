@@ -214,6 +214,8 @@ import net.minecraft.util.math.MathHelper;
 	private UUID heldFireTargetUuid;
 	private long heldFireSince;
 	private long heldFireLastAt;
+	private static final double BOW_ASIDE_WITHIN_SQUARED = 196.0D;
+	private long bowAsideUntil = -1L;
 	private int persistedCohesionValue = CrewCohesionData.MAX_COHESION;
 	private long nextPriorityPlayerPathCheckTick;
 	private UUID lastHiddenPlayerPathCandidateUuid;
@@ -2027,6 +2029,7 @@ import net.minecraft.util.math.MathHelper;
 	public boolean canUseRangedAttack() {
 		// Swimming takes both arms: stopping to aim left the marksman treading water for the whole chase.
 		if (isStrongSwimmer() && this.isTouchingWater()) { return false; }
+		if (hasPutTheBowAside()) { return false; }
 		boolean hasAmmo = !PressureSettings.isRangedAmmoLimitEnabled() || this.rangedShotsRemaining > 0;
 		boolean canUseLeaderSupport = this.isHuntLeader() && PressureSettings.isLeaderRangedSupportEnabled();
 		boolean canUseCrewRanged = this.getCrewRole() == CrewRole.RANGED && PressureSettings.isRangedCrossedEnabled();
@@ -2168,6 +2171,14 @@ import net.minecraft.util.math.MathHelper;
 		long now = this.getWorld().getTime();
 		return target != null && target.getUuid().equals(this.heldFireTargetUuid) && now - this.heldFireLastAt <= HELD_FIRE_FORGOTTEN_TICKS
 				? now - this.heldFireSince : -1L;
+	}
+
+	/** No shot to be had for a long time: into the fight like somebody without arrows, until then or until their target gets away. */
+	public void putTheBowAside(int ticks) { this.bowAsideUntil = this.getWorld().getTime() + ticks; }
+
+	private boolean hasPutTheBowAside() {
+		LivingEntity target = super.getTarget();
+		return target != null && this.getWorld().getTime() < this.bowAsideUntil && this.squaredDistanceTo(target) <= BOW_ASIDE_WITHIN_SQUARED;
 	}
 
 	/** Whom they are after, without checking on it as {@link #getTarget()} does. */

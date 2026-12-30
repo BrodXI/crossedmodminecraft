@@ -97,6 +97,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final int RANGED_REPOSITION_RECHECK_TICKS = 18;
 	private static final int FIRE_LANE_PATIENCE_TICKS = 10;
 	private static final int FIRE_LANE_CLOSE_IN_TICKS = 60;
+	private static final int BOW_ASIDE_AFTER_TICKS = 200;
+	private static final int BOW_ASIDE_TICKS = 300;
 	/** Around a teammate, not around the camp. */
 	private static final int MAX_FIRE_LANE_STEPS = 26;
 	private static final double RANGED_MAX_LEADER_DISTANCE_SQUARED = 625.0D;
@@ -5165,22 +5167,33 @@ public final class CrossedTraversalGoal extends Goal {
 		BlockPos stand = mayCloseIn && this.fireLaneStandOutOfReach ? null : CrossedFireLane.findClearStand(this.mob, target).orElse(null);
 		this.fireLaneStandOutOfReach = false;
 		if (stand != null) { return walkForFireLane(world, stand, 0, now); }
+		if (!mayCloseIn && this.mob.isDedicatedRangedRole() && this.mob.getHeldFireTicks(target) >= BOW_ASIDE_AFTER_TICKS) {
+			// As close as somebody who only shoots will go, and still nothing to shoot at. Whoever is shut in stays with the bow.
+			if (fireLanePath(world, target.getBlockPos(), 2, now) != null) { this.mob.putTheBowAside(BOW_ASIDE_TICKS); }
+			return false;
+		}
 		// Nowhere to shoot from, or no way there: go in with the others rather than stand and aim. On foot only, nothing is built or broken for it.
 		return mayCloseIn && walkForFireLane(world, target.getBlockPos(), near, now);
 	}
 
-	private boolean walkForFireLane(ServerWorld world, BlockPos to, int near, long now) {
+	private Path fireLanePath(ServerWorld world, BlockPos to, int near, long now) {
 		if (!acquireProbe(world, now, 1, false)) {
 			this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
 			this.nextFireLaneSearchAt = this.probeDeniedUntil;
-			return false;
+			return null;
 		}
 		Path path = CrossedNaturalPathProbe.findFreshPathTo(this.mob, to, near);
 		if (path == null || !path.reachesTarget() || path.getLength() > MAX_FIRE_LANE_STEPS || !isSafe(path)) {
 			// One search a tick is all anybody gets, so the other way is tried at the next look.
 			this.fireLaneStandOutOfReach = near == 0;
-			return false;
+			return null;
 		}
+		return path;
+	}
+
+	private boolean walkForFireLane(ServerWorld world, BlockPos to, int near, long now) {
+		Path path = fireLanePath(world, to, near, now);
+		if (path == null) { return false; }
 		cancelTerrainTask("fire-lane");
 		if (!this.mob.getNavigation().startMovingAlong(path, RANGED_REPOSITION_SPEED)) { return false; }
 		rememberOwnedPath(near, false);
