@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - UP HILLS WITH THEIR LEGS, NOT INSTALLED, NOT MERGED
+
+The user asked for a procedural feeling animation for going up blocks, hills and rough ground. Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same.
+
+- **How:** the client looks at the real ground (`Input.soil`, rays within 48 blocks of the camera). Along the way it makes a profile (`look`); every boot looks for its own foothold where it will come down (`seek`), and stays on it. The body follows the slope of the profile (`heave`, at most 9 pixels below or 6 above its real place) instead of the hop that the game makes. `slope` adds the lean, the push over the upper leg, a hand on the knee or the edge, and arms out going down.
+- **Steps, leaps and falls:** `hop` decides when the feet leave the ground. A step up or down of about a block, with no gap before it, is walked; everything else keeps the pose in the air. A vault comes first. On level ground every value is the same as before (`levelGroundLooksAsBefore`).
+- **Trap:** a client sees positions stretched over three ticks, and the ground flag ahead of them. The steady rise that gives looked like a ladder to the check for bodies without a mind, so that check now pauses during a step.
+- **Tests:** `CrossedTerrainMotionTest` (6).
+- **Limits:** the Brute keeps his own clips and does not use this. Beyond 48 blocks they move as before. The cost of the rays has not been measured.
+
 ## 2026-12-30 - HITS, BENDS, VAULTS, HAND SIGNALS, LAUGHTER, WINDOWS, NOT INSTALLED, NOT MERGED
 
 Six animations the user picked. Pull requests 8 and 11 are in main and merged in here.
