@@ -52,9 +52,9 @@ There were **23 witnessed `[PlayerMovementV2Debug]` powered-jump log records** a
 Only the remapped `build/libs/crossed-nomad-0.1.0.jar` was installed after completed tests, no unknown Java/Minecraft client/server process, successful old-JAR backup, and hash validation. Exactly one active Crossed JAR verified afterward.
 
 - **Old installed JAR (843,898 bytes), SHA-256:** `5E84C73A31183A9F8137B899864DF574C70FFB927ECB149A21E645AB2C668486`
-- **Hash-verified rollback backup:** `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261012-010952105-crossed-nomad-0.1.0.jar`
+- **Hash-verified rollback backup:** `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261012-010952105-crossed-nomad-0.1.0.jar`
 - **New tested candidate AND installed JAR (858,043 bytes), SHA-256:** `80F740A8EDDDC2F71A6312BC30D6BCF84ECBEBADD3265762E7D01DC4F347FD25`
-- **Installed destination:** `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`
+- **Installed destination:** `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`
 
 No old backups, worlds, other mods, launcher files or unrelated existing dirty/untracked source were cleaned or overwritten. The snapshot test environment was not substituted for the user's running instance.
 

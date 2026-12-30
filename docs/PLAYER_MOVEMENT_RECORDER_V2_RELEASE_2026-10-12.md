@@ -71,10 +71,10 @@ Vanilla tick query was used for the cited p50/p95 metrics. An unsupported experi
 The initially found installed Prism JAR had changed while the build was being tested. Before touching it, compared all ZIP/JAR entries against the tested remapped candidate: **347 entries in both**, no differing file names, **346 identical entry contents**, and exactly one differing class, PlayerMovementRecorderService$Track.class. A javap bytecode comparison confirmed the candidate contained the tested climb-launch fix. This was a bounded known change, not an unknown unrelated mod update.
 
 - Existing installed V2 at deployment start: 858,043 bytes, SHA256 **80F740A8EDDDC2F71A6312BC30D6BCF84ECBEBADD3265762E7D01DC4F347FD25**.
-- Backed up and SHA-verified at C:/Users/Brandon/AppData/Roaming/PrismLauncher/instances/crossed/crossed-nomad-backups/20261012-012701983-crossed-nomad-0.1.0.jar.
+- Backed up and SHA-verified at %USERPROFILE%/AppData/Roaming/PrismLauncher/instances/crossed/crossed-nomad-backups/20261012-012701983-crossed-nomad-0.1.0.jar.
 - Independently tested remapped candidate from build/movement-v2-snapshot/build/libs/crossed-nomad-0.1.0.jar: **858,102 bytes**.
 - **Final installed SHA256: 1CE7C0E5B946AFB0328003C9B650E3B3B817422990D4880EA16090404F90C4EE**.
-- Installed into original Prism instance: C:/Users/Brandon/AppData/Roaming/PrismLauncher/instances/crossed/minecraft/mods/crossed-nomad-0.1.0.jar.
+- Installed into original Prism instance: %USERPROFILE%/AppData/Roaming/PrismLauncher/instances/crossed/minecraft/mods/crossed-nomad-0.1.0.jar.
 - Exactly **one active Crossed JAR** verified. Zero Minecraft/unknown game Java processes were running before install. All earlier backups, worlds, other mods and unrelated dirty source work preserved.
 
 ## GSP playability check and remaining limits

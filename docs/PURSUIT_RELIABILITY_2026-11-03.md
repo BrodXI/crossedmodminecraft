@@ -46,5 +46,5 @@ The 205/9.084 baseline reports more than 20 ticks per wall-clock second because 
 ## Verified local deployment
 
 - Built remapped `build/libs/crossed-nomad-0.1.0.jar`: **888,269 bytes**, SHA256 `836A3D3E9D6A184B67B212A36DD5D9241EF0DA55314A19FF98122A5E2E945DA2`.
-- Backed up the previously installed 884,973-byte Crossed JAR (SHA256 `52D78C7D2D5F512A57222B6403A67DF5C510D47C044BB3A1BDA6469E072B5AE5`), verified its backup hash, at `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261103-123852627-crossed-nomad-0.1.0.jar`.
+- Backed up the previously installed 884,973-byte Crossed JAR (SHA256 `52D78C7D2D5F512A57222B6403A67DF5C510D47C044BB3A1BDA6469E072B5AE5`), verified its backup hash, at `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261103-123852627-crossed-nomad-0.1.0.jar`.
 - Installed the remapped JAR to the active Prism `crossed/minecraft/mods/crossed-nomad-0.1.0.jar`. Installed SHA256 independently equals the candidate; **exactly one Crossed JAR** active. No Minecraft Java game process was running. Other mods, saves, previous backups, Git history and unrelated dirty/untracked source remain preserved.
