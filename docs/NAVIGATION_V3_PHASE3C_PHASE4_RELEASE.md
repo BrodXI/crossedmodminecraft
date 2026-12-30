@@ -50,8 +50,8 @@ The user's instruction **"finish all of phase 3 and 4 pls"** authorized completi
 ## Installed artifact and rollback
 
 - Built remapped JAR: `build/libs/crossed-nomad-0.1.0.jar`, **842,773 bytes**, SHA-256 **`EDF200D08A04DA1DE8DCB4C24DEE7847938B401A04ACC94C594DAA411E0F20A1`**.
-- Verified installed in `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`: **same size and hash**. Exactly **one active `crossed*.jar`** exists in that instance's `mods` folder.
-- Preserved Phase 3B rollback: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-124121433-crossed-nomad-0.1.0.jar`, **831,450 bytes**, SHA-256 **`550D54F0633EE7425B1DAB4FDF7EB8402E90C82A35745A910307A7FC8356B5F0`**.
+- Verified installed in `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`: **same size and hash**. Exactly **one active `crossed*.jar`** exists in that instance's `mods` folder.
+- Preserved Phase 3B rollback: `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-124121433-crossed-nomad-0.1.0.jar`, **831,450 bytes**, SHA-256 **`550D54F0633EE7425B1DAB4FDF7EB8402E90C82A35745A910307A7FC8356B5F0`**.
 - At resumption, the correct tested JAR and exact prior-release backup were **already present**. Independent read-only checks confirmed the installed/candidate and backup hashes and singleton mod count; the agent did not re-copy the identical JAR or replace the backup. No user game session was active at inspection. The earlier copy operation's exact execution was not observed by the resumed agent, so this is a verified **current installation receipt**, not a fabricated claim of running that deployment script again.
 - Older backups, worlds, other Prism instances, unrelated mods, existing dirty tracked/untracked files, and git history were left intact.
 

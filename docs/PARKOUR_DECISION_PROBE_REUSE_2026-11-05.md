@@ -23,7 +23,7 @@ All caches are local to one `planRoute`/`planRouteOrdinaryFirst` invocation. The
 
 ## Prism deployment
 
-After the full validation, no Minecraft client/server Java process was running (the remaining Java process was the Gradle MCP service). The remapped `build/libs/crossed-nomad-0.1.0.jar` was 893,813 bytes, SHA-256 `CBBC367D4D634E2CD8C98F480D9D14991381FEB6EB23E45CB0BEC603AC3E0825`. The old active JAR SHA-256 `35DA1E85C8BA6329CA36FF5320F5DC3EB3A04B67BFE9E97D79BAA8CBCCE8D381` was copied and verified at `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261105-083658331-crossed-nomad-0.1.0.jar` before replacement. The new Prism `crossed/minecraft/mods/crossed-nomad-0.1.0.jar` SHA-256 matches the build, with exactly one active Crossed JAR. User worlds, other mods, Git history and prior backups were not modified.
+After the full validation, no Minecraft client/server Java process was running (the remaining Java process was the Gradle MCP service). The remapped `build/libs/crossed-nomad-0.1.0.jar` was 893,813 bytes, SHA-256 `CBBC367D4D634E2CD8C98F480D9D14991381FEB6EB23E45CB0BEC603AC3E0825`. The old active JAR SHA-256 `35DA1E85C8BA6329CA36FF5320F5DC3EB3A04B67BFE9E97D79BAA8CBCCE8D381` was copied and verified at `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261105-083658331-crossed-nomad-0.1.0.jar` before replacement. The new Prism `crossed/minecraft/mods/crossed-nomad-0.1.0.jar` SHA-256 matches the build, with exactly one active Crossed JAR. User worlds, other mods, Git history and prior backups were not modified.
 
 ## Useful in-game checks
 

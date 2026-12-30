@@ -22,8 +22,8 @@ The user explicitly authorized continuing Phase 3 after the separate Phase 3A re
 ## Deployment and rollback
 
 - Tested remapped source JAR: `build/libs/crossed-nomad-0.1.0.jar`, **831,450 bytes**, SHA-256 `550D54F0633EE7425B1DAB4FDF7EB8402E90C82A35745A910307A7FC8356B5F0`.
-- Installed JAR: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`. Post-copy installed SHA matched the built candidate; **exactly one active Crossed JAR**.
-- Known-good previous 3A JAR SHA-256 `A4EC1F09AB8B97EFC33D249893408604FBDDC249F2D0C16213754F5AC3B1D810` was backed up and SHA-verified **before** replacing the installed copy at `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-115746578-crossed-nomad-0.1.0.jar`. The deployment refused unknown Minecraft/Java processes and contained a rollback on any failed post-copy check. No other backup, saved world, config, source file, untracked changes, or git history was removed/reset.
+- Installed JAR: `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`. Post-copy installed SHA matched the built candidate; **exactly one active Crossed JAR**.
+- Known-good previous 3A JAR SHA-256 `A4EC1F09AB8B97EFC33D249893408604FBDDC249F2D0C16213754F5AC3B1D810` was backed up and SHA-verified **before** replacing the installed copy at `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-115746578-crossed-nomad-0.1.0.jar`. The deployment refused unknown Minecraft/Java processes and contained a rollback on any failed post-copy check. No other backup, saved world, config, source file, untracked changes, or git history was removed/reset.
 
 ## Manual acceptance and limits
 

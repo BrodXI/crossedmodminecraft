@@ -34,7 +34,7 @@ Installed in the original `PrismLauncher/instances/crossed/minecraft/mods/crosse
 
 Exactly **one active Crossed JAR** was verified. Immediately before replacing it, a copy of the previous verified Phase 3C/4A–4C release was saved and SHA-checked at:
 
-`C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-221918156-crossed-nomad-0.1.0.jar`
+`%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-221918156-crossed-nomad-0.1.0.jar`
 
 Rollback JAR: **842,773 bytes**, SHA-256 `EDF200D08A04DA1DE8DCB4C24DEE7847938B401A04ACC94C594DAA411E0F20A1`. Older backups, Prism worlds/saves, other mods/instances, Git state and all unrelated dirty/untracked files were retained. No Phase 5 work was undertaken.
 
