@@ -61,7 +61,7 @@ final class CrossedMotion {
 	static final float RECOVERED = 11.0F;
 	static final float DEATH = 20.0F;
 	/** What the game pulls everybody down with, in pixels a tick, and the farthest anybody leans into a bend. */
-	private static final float GRAVITY = 1.28F, LEAN_IN = 0.50F;
+	private static final float GRAVITY = 1.28F, LEAN_IN = 0.40F;
 
 	private static final Map<Crossed, State> STATES = new WeakHashMap<>();
 
@@ -1013,7 +1013,7 @@ final class CrossedMotion {
 			float much = Math.abs(in);
 			if (much < 0.004F) { return; }
 			v[HIP_X] -= HIP * MathHelper.sin(in);
-			v[DROP] += HIP * (1.0F - MathHelper.cos(in)) + 1.2F * much;
+			v[DROP] += HIP * (1.0F - MathHelper.cos(in));
 			// A third of the way the back bends goes to the hips anyway.
 			v[SWAY] -= in;
 			v[HIP_SWAY] -= 0.65F * in;
