@@ -192,6 +192,22 @@ class CrossedGestureTest {
 		}
 	}
 
+	/** Seen in the real game: a howl at the sky, one of the things they do for themselves, came over them in the middle of pointing. */
+	@Test
+	void nothingElseComesOverThemWhileTheyPoint() {
+		for (long body = 0; body < 40; body++) {
+			for (int start = 200; start < 3200; start += 150) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				for (int frame = 0; frame < start + 108; frame++) {
+					CrossedMotion.Input in = ground(frame * 0.25F);
+					in.signal = frame < start ? 0 : CrossedSignal.POINT.pack(0, 0.0F, 0.0F);
+					state.advance(in);
+					if (frame > start + 32) { assertTrue(state.now[CrossedMotion.NOD] > -0.45F, "looks at the sky, " + state.now[CrossedMotion.NOD] + ", body " + body + " at " + (frame - start)); }
+				}
+			}
+		}
+	}
+
 	/** Every sign after every other, interrupted wherever it is, on the spot and at a run, with blows in between. */
 	@Test
 	void signsNeverSnap() {

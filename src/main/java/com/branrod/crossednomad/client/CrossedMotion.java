@@ -304,6 +304,8 @@ final class CrossedMotion {
 		private float signed = 999.0F, signRight, signUp;
 		/** Face against a window, and how far away that is. */
 		float peek;
+		/** Has something to show the others, and no thought for its own fits meanwhile. */
+		float meant;
 		private float glass;
 		/** The eyes are shut in this frame. */
 		boolean blink;
@@ -763,7 +765,9 @@ final class CrossedMotion {
 			v[SHRUG] += Math.abs(jerk);
 			v[(this.f > 0.5F ? RIGHT_ARM : LEFT_ARM)] += 0.40F * jerk;
 			v[(this.f > 0.5F ? RIGHT_ARM : LEFT_ARM) + 3] -= 0.55F * Math.abs(jerk);
+			System.arraycopy(v, 0, this.other, 0, SIZE);
 			gesture(v, t);
+			mix(v, this.other, this.meant);
 		}
 
 		/** Now and then a foot would rather stand somewhere else, the two by turns. */
@@ -892,7 +896,9 @@ final class CrossedMotion {
 			// Hops from one foot to the other.
 			foot(v, RIGHT_FOOT, 1.4F, 1.1F * Math.max(0.0F, -weave - 0.25F), -2.3F * lead);
 			foot(v, LEFT_FOOT, 1.4F, 1.1F * Math.max(0.0F, weave - 0.25F), 2.3F * lead);
+			System.arraycopy(v, 0, this.other, 0, SIZE);
 			taunt(v, t);
+			mix(v, this.other, this.meant);
 		}
 
 		/** Between two blows: feints, screams, slaps itself awake. */
@@ -1515,6 +1521,8 @@ final class CrossedMotion {
 				// Whoever comes into view was not seen giving it.
 				this.signed = fresh ? 999.0F : 0.0F;
 			}
+			float lasts = switch (this.sign) { case POINT -> 30.0F; case HOLD -> 50.0F; case ADVANCE -> 22.0F; case LAUGH -> LAST - 6.0F; default -> 0.0F; };
+			this.meant = to(this.meant, this.signed < lasts ? 1.0F : 0.0F, 0.35F, ticks, fresh);
 			this.signRight = in.signalRight;
 			this.signUp = in.signalUp;
 			this.peek = to(this.peek, this.sign == CrossedSignal.PEEK && !in.water && !in.riding && in.death < 0.0F ? 1.0F - 0.9F * this.moving : 0.0F, 0.22F, ticks, fresh);
