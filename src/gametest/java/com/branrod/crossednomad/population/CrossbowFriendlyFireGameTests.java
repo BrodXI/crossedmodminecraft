@@ -224,6 +224,21 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Also from a simulation: those whose part it is to shoot looked on from ten blocks away for as long as the others stood round somebody. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_ring", tickLimit = 1000, required = true)
+	public void aMarksmanWithNoShotAtAllTakesToTheBlade(TestContext context) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 5);
+		Crossed shooter = range.person(ModEntities.NAMED_CREW_CROSSED, 0, -5, Items.CROSSBOW);
+		for (int x = -1; x <= 1; x++) { for (int z = 4; z <= 6; z++) { if (x != 0 || z != 5) { range.bystander(x, z); } } }
+		run(context, range, tick -> {
+			context.assertTrue(arrowsAmong(range.people) == 0, "shot into the ring");
+			if (shooter.distanceTo(guest.player()) < 4.0F) { return true; }
+			context.assertTrue(tick < 900, "looks on from " + shooter.distanceTo(guest.player()) + " away, after " + shots(range.people) + " shots, held for " + shooter.getHeldFireTicks(guest.player()));
+			return false;
+		});
+	}
+
 	/** Seen in a simulation: two stood seven and ten blocks away for minutes, because no place they liked could be reached. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_unreachable", tickLimit = 700, required = true)
 	public void whoeverCannotReachABetterPlaceGoesInWithTheOthers(TestContext context) {
