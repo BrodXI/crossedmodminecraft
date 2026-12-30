@@ -153,6 +153,36 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** In the real game a swimmer's head was inside whoever it struck: it comes as close as on land, but lies there at full length. */
+	@Test
+	void swimmersStrikeWithoutTheirHeadInsideTheVictim() {
+		for (long body = 0; body < 40; body++) {
+			for (float size : new float[] {1.0F, 1.2F}) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				float age = 0.0F, victim = 0.6F * 16.0F / size;
+				for (int tick = 0; tick < 42; tick++) {
+					CrossedMotion.Input in = swimmer(age += tick < 40 ? 1.0F : tick == 40 ? 0.01F : CrossedMotion.CONTACT, 0.0F);
+					in.attacking = true;
+					in.size = size;
+					in.brute = size > 1.0F;
+					in.tilt = 78.0F;
+					in.victim = 0.6F;
+					in.windingUp = tick > 33 && tick < 40;
+					in.swinging = tick >= 40;
+					in.swingTicks = Math.max(0, tick - 40);
+					state.advance(in);
+				}
+				this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+				MatrixStack matrices = new MatrixStack();
+				this.root.getChild("head").rotate(matrices);
+				float face = world(matrices.peek().getPositionMatrix().transformPosition(new Vector3f(0.0F, -4.0F, -4.0F).div(16.0F)).mul(16.0F), state, 16.0F / size, 0.0D, 0.0D, size).z;
+				assertTrue(face < victim + 2.0F, "the face is " + (face - victim) + " px inside the victim, body " + body + ", size " + size);
+				float hand = Math.max(world(hand(this.root, "right"), state, 16.0F / size, 0.0D, 0.0D, size).z, world(hand(this.root, "left"), state, 16.0F / size, 0.0D, 0.0D, size).z);
+				assertTrue(hand > victim - 1.5F, "the blow ends " + (victim - hand) + " px short, body " + body + ", size " + size);
+			}
+		}
+	}
+
 	/** Every bank is climbed as it is: the hands lie on its edge and stay there, nothing reaches through its wall, and nothing snaps. */
 	@Test
 	void theyClimbOutWhereverTheBankIs() {
@@ -271,7 +301,7 @@ class CrossedMotionTest {
 		float lean = (float) Math.toRadians(state.tilt), middle = 0.975F * unit;
 		float up = 24.0F - at.y - middle, front = -at.z;
 		return new Vector3f(-at.x, (float) (up * Math.cos(lean) - front * Math.sin(lean)) + middle + state.now[CrossedMotion.RAISE] + (float) y * unit,
-				(float) (up * Math.sin(lean) + front * Math.cos(lean)) + (float) x * unit);
+				(float) (up * Math.sin(lean) + front * Math.cos(lean)) + (float) x * unit - state.back);
 	}
 
 	private static Vector3f boot(ModelPart root, String side) {
