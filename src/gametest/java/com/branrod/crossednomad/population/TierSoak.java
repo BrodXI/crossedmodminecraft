@@ -35,7 +35,8 @@ import net.minecraft.world.Heightmap;
  * how they live there, and what becomes of a survivor who is suddenly at their fire, then behind the camp, and then runs.
  * {@code -Psoak=tiers}. With {@code -Psoak=tiers-build} they put each of them up with their own hands instead. With
  * {@code -Psoak=tiers-far} the survivor runs on until the camp is out of everybody's sight, where its people are only
- * records, and walks back later: they have to be at home then, all of them.
+ * records, and walks back later: they have to be at home then, all of them. {@code -Psoak.from=N -Psoak.at=x,z} is only
+ * the Nth kind (0 is the first), with the survivor looking from there, over and over.
  *
  * <p>Nobody is told whom to go after. The survivor is a script that cannot be killed, so the blows are counted and not what
  * they would have done.</p>
@@ -62,7 +63,9 @@ final class TierSoak {
 	private final boolean building = System.getProperty("crossed.soak", "").contains("build");
 	private final boolean far = System.getProperty("crossed.soak", "").contains("far");
 	private final SplittableRandom random = new SplittableRandom(29L);
-	private int kind;
+	/** Only this place, if one is given: x and z. */
+	private final int[] only = Arrays.stream(System.getProperty("crossed.soak.at", "").split(",")).filter(part -> !part.isBlank()).mapToInt(Integer::parseInt).toArray();
+	private int kind = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
 	private int tried;
 	private BlockPos place;
 	private int since;
@@ -153,7 +156,7 @@ final class TierSoak {
 
 	private void next(ServerPlayerEntity player) {
 		player.changeGameMode(GameMode.CREATIVE);
-		this.kind++;
+		if (this.only.length == 0) { this.kind++; }
 		this.tried = 0;
 		this.camp = null;
 		this.place = null;
@@ -169,7 +172,7 @@ final class TierSoak {
 				next(player);
 				return;
 			}
-			this.place = even(world);
+			this.place = this.only.length == 0 ? even(world) : new BlockPos(this.only[0], 0, this.only[1]);
 			player.changeGameMode(GameMode.CREATIVE);
 			player.setNoGravity(true);
 			stand(world, player, this.place.getX() + 0.5D, this.place.getZ() + 0.5D);
@@ -278,6 +281,18 @@ final class TierSoak {
 		CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] TIER %s %s %d %s: alive %d/%d, bodies %d, on their ground %d, after the survivor now %d and ever %d, got to them %d, blows %d, ticks in the fire %s, tick mean %.2f p95 %.2f p99 %.2f worst %.1f ms | walls/distance%s | %s",
 				KINDS.get(this.kind).name(), this.stage, now, what, alive, this.people.size(), bodies, home, chasing, this.after.size(), this.close.size(), this.blows, this.burned.values(),
 				Arrays.stream(sorted).average().orElse(0.0D) / 1.0E6D, at(sorted, 0.95D), at(sorted, 0.99D), at(sorted, 1.0D), where, this.doing));
+		if (this.stage != Stage.AFTERWARDS) { return; }
+		// Whoever is not on the way home by now: what keeps them.
+		var level = player.getServerWorld();
+		CrossedNomad.LOGGER.info("[Soak] TIER   survivor at {} on {} in {}", player.getPos(), level.getBlockState(player.getBlockPos().down()).getBlock().getTranslationKey(), level.getBlockState(player.getBlockPos()).getBlock().getTranslationKey());
+		for (UUID id : this.people) {
+			Crossed body = director.body(id);
+			if (body == null || this.camp.grounds(body.getX(), body.getZ())) { continue; }
+			var group = director.state().groupOf(id);
+			CrossedNomad.LOGGER.info("[Soak] TIER   {} at {} on {} {} target {} sees {} idle {} leader {} group {} foraging {} | {}", body.getArchetype(), body.getPos(),
+					level.getBlockState(body.getBlockPos().down()).getBlock().getTranslationKey(), body.isTouchingWater() ? "in water" : "", body.getTarget() == null ? "none" : body.getTarget() == player ? "survivor" : body.getTarget().getType().toString(),
+					body.canSee(player), body.getNavigation().isIdle(), id.equals(group.leaderId()), group.objective(), group.foraging(), body.getTerrainDebugSummary());
+		}
 	}
 
 	private static double at(long[] sorted, double share) { return sorted.length == 0 ? 0.0D : sorted[Math.min(sorted.length - 1, (int) (share * sorted.length))] / 1.0E6D; }
