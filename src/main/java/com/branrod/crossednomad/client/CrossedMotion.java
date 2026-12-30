@@ -5,10 +5,14 @@ import java.util.UUID;
 import java.util.WeakHashMap;
 
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedSignal;
 
 import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.RangedWeaponItem;
 import net.minecraft.util.Arm;
 import net.minecraft.util.hit.BlockHitResult;
@@ -56,6 +60,8 @@ final class CrossedMotion {
 	static final float FOLLOW = 4.5F;
 	static final float RECOVERED = 11.0F;
 	static final float DEATH = 20.0F;
+	/** What the game pulls everybody down with, in pixels a tick, and the farthest anybody leans into a bend. */
+	private static final float GRAVITY = 1.28F, LEAN_IN = 0.50F;
 
 	private static final Map<Crossed, State> STATES = new WeakHashMap<>();
 
@@ -188,6 +194,17 @@ final class CrossedMotion {
 		float hurt;
 		/** Where the last blow came from, seen from the body; length 0 when unknown. */
 		float fromFront, fromRight;
+		/** Where it met the body: from the soles (0) to the crown (1), and from its left side (-1) to its right (1). NaN when unknown. */
+		float hitUp = Float.NaN, hitAside;
+		/** What is left of its life, 1 for all of it. */
+		float life = 1.0F;
+		/** Something low to get over, looked for as they jump: its near and far edge ahead of the body and its top above the feet, in blocks. */
+		float barFront = Float.NaN, barBack, barUp;
+		/** The sign it gave last, and where that points, in radians to the right of the body and up. */
+		int signal;
+		float signalRight, signalUp;
+		/** How far ahead of the middle of the body the window is, in blocks. */
+		float glass = 0.8F;
 		/** Ticks since death, or below 0. */
 		float death = -1.0F;
 		boolean armed, ranged, leftHanded;
@@ -268,8 +285,22 @@ final class CrossedMotion {
 		private float lastPhase;
 		private final float[] home = {0.6F, 0.0F, 0.6F, 0.0F};
 		private float ticks;
-		private float bank;
 		private float give;
+		/** Its speed to the right and to the front in the frame of the body, and how far it leans into a bend to the right for it. */
+		private float fastRight, fastFront;
+		float corner;
+		private float hitUp = 0.65F, hitAside, hitForce, life = 1.0F, lifeBefore = 1.0F;
+		/** On the way over something low: how much of the pose that is, its edges and top as seen from the feet, and the hand on it. */
+		float vault;
+		private boolean vaulting;
+		private float vaulted, barFront, barBack, barUp, barHigh, barGrip;
+		private int vaultHand;
+		private int signal;
+		private CrossedSignal sign = CrossedSignal.NONE;
+		private float signed = 999.0F, signRight, signUp;
+		/** Face against a window, and how far away that is. */
+		float peek;
+		private float glass;
 		/** The eyes are shut in this frame. */
 		boolean blink;
 
@@ -309,7 +340,7 @@ final class CrossedMotion {
 					this.sideways += ((float) in.right / length - this.sideways) * ease;
 				}
 				this.turning += (Math.abs(in.turned) / ticks - this.turning) * ease;
-				this.bank += (MathHelper.clamp(in.turned / ticks, -12.0F, 12.0F) - this.bank) * ease;
+				corner(in, ticks, covered > 0.0F);
 				float up = (float) in.height / ticks;
 				this.level = Math.abs(up) < 0.004F ? this.level + ticks : 0.0F;
 				boolean steady = !in.ground && !in.water && up > 0.09F && up < 0.26F && Math.abs(up - this.rise) < 0.035F;
@@ -334,6 +365,8 @@ final class CrossedMotion {
 				this.fallSpeed = 0.0F;
 			}
 			this.landed += ticks;
+			vault(in, ticks, fresh || dead || in.water || in.riding || climbing);
+			heed(in, ticks, fresh);
 			this.climbed += (float) Math.abs(in.height) * 16.0F / in.size;
 			this.moving = to(this.moving, this.speed > 0.12F ? ramp(this.speed, 0.1F, 0.6F) : 0.0F, 0.4F, ticks, fresh);
 			this.alert = to(this.alert, in.attacking || in.windingUp ? 1.0F : 0.0F, in.attacking ? 0.35F : 0.1F, ticks, fresh);
@@ -354,9 +387,16 @@ final class CrossedMotion {
 				float angle = TAU * share(100 + (long) in.age);
 				this.hitFront = length > 0.01F ? in.fromFront / length : MathHelper.cos(angle);
 				this.hitRight = length > 0.01F ? in.fromRight / length : MathHelper.sin(angle);
+				this.hitUp = Float.isNaN(in.hitUp) ? 0.65F : MathHelper.clamp(in.hitUp, 0.0F, 1.0F);
+				this.hitAside = Float.isNaN(in.hitUp) ? 0.0F : MathHelper.clamp(in.hitAside, -1.0F, 1.0F);
+				this.lifeBefore = this.life;
+				this.hitForce = 0.0F;
 			} else {
 				this.hit += ticks;
 			}
+			// A third of all they have at once is as bad as it gets. The loss may be known a moment after the blow.
+			if (this.hit < 2.5F) { this.hitForce = Math.max(this.hitForce, MathHelper.clamp((this.lifeBefore - in.life) / 0.33F, 0.0F, 1.0F)); }
+			this.life = in.life;
 			this.lastHurt = in.hurt;
 
 			// Off the ground there is nothing to stand on. The clock of the strides runs on all the same.
@@ -383,6 +423,8 @@ final class CrossedMotion {
 			this.now[HIP_SWAY] += 0.35F * this.now[SWAY];
 			if (!dead) { follow(ticks, fresh); }
 			if (!dead && this.out > 0.0F) { holdOn(this.now); }
+			if (!dead && this.vault > 0.0F) { holdBar(this.now); }
+			if (!dead && this.peek > 0.0F) { holdGlass(this.now); }
 			this.blink = dead ? in.death > 13.0F && this.a > 0.35F : blinks(in.age) || this.hit < 3.5F;
 			this.standing = !dead && (this.out <= 0.0F || this.ashore) && this.air < 0.5F && this.climb < 0.5F && this.tread < 0.5F && this.ride < 0.5F && in.swim <= 0.0F;
 			if (dead) { die(in); } else { this.fall = -1; }
@@ -451,6 +493,8 @@ final class CrossedMotion {
 		private void follow(float ticks, boolean fresh) {
 			// A blow is all muscle.
 			boolean hard = this.blow != null && this.struck < FOLLOW && this.wind <= 0.0F;
+			// Nor does anybody choose how fast a blow throws them.
+			float thrown = 1.0F + 0.8F * (1.0F - ramp(this.hit, 1.5F, 4.0F));
 			for (int i = 0; i < SPRUNG.length; i++) {
 				int at = SPRUNG[i];
 				float aim = this.now[at];
@@ -463,6 +507,7 @@ final class CrossedMotion {
 				boolean loose = at >= RIGHT_ARM && (at - RIGHT_ARM) % 4 != 0;
 				float rate = hard && !head ? 6.0F : head ? 0.95F + 0.3F * this.d : loose ? 1.0F + 0.3F * this.c : 1.25F + 0.3F * this.e;
 				float damping = hard && !head ? 0.8F : head ? 0.40F : loose ? 0.38F : 0.50F;
+				if (!hard) { rate *= thrown; }
 				// The water carries the arms of a swimmer; as slack as on land they would cut every stroke short.
 				if (!hard && !head) { rate *= 1.0F + 2.0F * this.swim; damping = MathHelper.lerp(this.swim, damping, 0.8F); }
 				// Solved exactly, so that a slow frame cannot blow it up.
@@ -618,7 +663,8 @@ final class CrossedMotion {
 					roll = front * (-0.34F * (1.0F - run) * (1.0F - ramp(s, 0.0F, 0.22F)) + MathHelper.lerp(run, 0.6F, 0.8F) * smooth(ramp(s, 0.55F, 1.0F)));
 				}
 				this.heel[foot] += (roll - this.heel[foot]) * (1.0F - (float) Math.exp(-1.6F * ticks));
-				float far = (float) Math.hypot(this.footFront[foot], this.footRight[foot]);
+				// In a bend the hips are not above the boots.
+				float far = (float) Math.hypot(this.footFront[foot], this.footRight[foot] - this.moving * HIP * MathHelper.sin(this.corner));
 				if (u < 0.0F) { need = Math.max(need, HIP - 0.2F - 1.2F * Math.max(0.0F, this.heel[foot]) - (float) Math.sqrt(Math.max(36.0F, HIP * HIP - far * far))); }
 				v[at] = (foot == 0 ? 1.0F : -1.0F) * this.footRight[foot];
 				v[at + 1] = up + (u < 0.0F ? v[at + 1] : 0.0F);
@@ -652,6 +698,7 @@ final class CrossedMotion {
 			if (this.tread > 0.0F && in.swim < 1.0F) { treading(this.layer, t); mix(v, this.layer, this.tread * (1.0F - in.swim)); }
 			if (in.swim > 0.0F) { swimming(this.layer); mix(v, this.layer, in.swim); }
 			if (this.out > 0.0F) { clambering(v, t); }
+			if (this.vault > 0.0F) { vaulting(v); }
 			if (this.ride > 0.0F) { riding(v, this.ride); }
 			if (this.landed < 9.0F) {
 				float give = this.landing * (this.landed < 1.6F ? this.landed / 1.6F : 1.0F - smooth(ramp(this.landed, 1.6F, 9.0F)));
@@ -664,6 +711,7 @@ final class CrossedMotion {
 				}
 			}
 			notice(v);
+			signal(v, t);
 			if (this.aim > 0.0F) { aiming(v, in.leftHanded); }
 			blow(v);
 			flinch(v);
@@ -742,14 +790,7 @@ final class CrossedMotion {
 					v[SHAKE] += 0.6F * wave(t, 34.0F, 0.0F) * w;
 					limb(v, side, -0.9F, 0.0F, 0.35F, -0.5F, 0.8F * w);
 				}
-				case 2 -> { // Laughs at nothing.
-					float heave = wave(t, 4.6F, 0.0F);
-					v[LEAN] += (-0.20F + 0.07F * heave) * w;
-					v[NOD] += (-0.50F + 0.10F * heave) * w;
-					v[SHRUG] += (0.6F + 0.7F * heave) * w;
-					v[JAW] += (0.27F + 0.15F * heave) * w;
-					limb(v, side, -0.75F, 0.7F, 0.0F, -1.3F, w);
-				}
+				case 2 -> laughing(v, side, t, 0.35F, w); // Chuckles at nothing.
 				case 3 -> { // Beats its own head.
 					float knock = Math.max(0.0F, wave(t, 9.0F, 0.0F));
 					limb(v, side, -2.0F - 0.35F * knock, 0.55F - 0.35F * knock, 0.15F, -1.9F + 0.7F * knock, w);
@@ -902,9 +943,7 @@ final class CrossedMotion {
 					+ MathHelper.clamp(this.accelerating * 0.35F, -0.16F, 0.36F) + MathHelper.lerp(run, 0.025F, 0.07F) * twice;
 			float swing = 0.5F * (left - right);
 			v[TWIST] = swing * MathHelper.lerp(run, -0.26F, -0.52F);
-			// Leans into a bend.
-			v[SWAY] = -MathHelper.lerp(run, 0.07F, 0.05F) * over * (this.d > 0.5F ? 1.0F : 0.6F) + 0.1F * MathHelper.clamp(this.sideways, -1.0F, 1.0F)
-					- MathHelper.clamp(0.012F * this.bank * this.speed, -0.32F, 0.32F);
+			v[SWAY] = -MathHelper.lerp(run, 0.07F, 0.05F) * over * (this.d > 0.5F ? 1.0F : 0.6F) + 0.1F * MathHelper.clamp(this.sideways, -1.0F, 1.0F);
 			v[HIP_X] = -MathHelper.lerp(run, 1.0F, 0.35F) * over;
 			// The hips go with the leg that swings forward and sink on its side.
 			v[HIP_TWIST] = MathHelper.lerp(run, 0.24F, 0.38F) * swing;
@@ -943,6 +982,50 @@ final class CrossedMotion {
 				int hand = in.leftHanded ? LEFT_ARM : RIGHT_ARM;
 				v[hand + 3] = MathHelper.lerp(0.5F * run, v[hand + 3], -1.0F);
 			}
+			bend(v);
+		}
+
+		/** What throws them outward in a bend, measured from the way they really take, against their weight: that is how far they lean in. */
+		private void corner(Input in, float ticks, boolean moves) {
+			float cos = MathHelper.cos(in.turned * MathHelper.RADIANS_PER_DEGREE);
+			float sin = MathHelper.sin(in.turned * MathHelper.RADIANS_PER_DEGREE);
+			// The speed so far, seen from the body as it has turned.
+			float right = this.fastRight * cos - this.fastFront * sin;
+			float front = this.fastFront * cos + this.fastRight * sin;
+			float ease = 1.0F - (float) Math.exp(-0.5F * ticks);
+			float unit = moves ? 16.0F / in.size / ticks : 0.0F;
+			this.fastRight = right + ((float) in.right * unit - right) * ease;
+			this.fastFront = front + ((float) in.front * unit - front) * ease;
+			float fast = (float) Math.hypot(this.fastRight, this.fastFront);
+			float pull = 0.0F;
+			if (fast > 0.5F) {
+				float gainRight = (this.fastRight - right) / ticks;
+				float gainFront = (this.fastFront - front) / ticks;
+				pull = (gainRight * this.fastFront - gainFront * this.fastRight) / fast * ramp(fast, 1.0F, 2.6F);
+			}
+			float want = MathHelper.clamp((float) Math.atan(pull / GRAVITY), -LEAN_IN, LEAN_IN);
+			this.corner += (want - this.corner) * (1.0F - (float) Math.exp(-0.4F * ticks));
+		}
+
+		/** The whole body tips over its boots, which stay where they are: hips in, outer leg long, inner arm low, the eyes level and already round the bend. */
+		private void bend(float[] v) {
+			float in = this.corner;
+			float much = Math.abs(in);
+			if (much < 0.004F) { return; }
+			v[HIP_X] -= HIP * MathHelper.sin(in);
+			v[DROP] += HIP * (1.0F - MathHelper.cos(in)) + 1.2F * much;
+			// A third of the way the back bends goes to the hips anyway.
+			v[SWAY] -= in;
+			v[HIP_SWAY] -= 0.65F * in;
+			v[TWIST] += 0.35F * in;
+			v[SHAKE] += 0.55F * in;
+			int inner = in > 0.0F ? RIGHT_ARM : LEFT_ARM;
+			int outer = in > 0.0F ? LEFT_ARM : RIGHT_ARM;
+			v[inner + 2] += 0.55F * much;
+			v[inner + 3] *= 1.0F - 0.9F * much;
+			v[outer + 2] += 1.5F * much;
+			v[outer] -= 0.5F * much;
+			v[in > 0.0F ? LEFT_FOOT : RIGHT_FOOT] += 3.0F * much;
 		}
 
 		private void walkArm(float[] v, int at, float leg, float run, float keen, float habit) {
@@ -1299,6 +1382,80 @@ final class CrossedMotion {
 			}
 		}
 
+		// -------------------------------------------------------- over something low
+
+		/** Follows a jump over a wall or a rail that they really make. The edges stay where they are in the world; when it is over is up to them. */
+		private void vault(Input in, float ticks, boolean unable) {
+			float unit = 16.0F / in.size;
+			this.barFront -= (float) in.front * unit;
+			this.barBack -= (float) in.front * unit;
+			this.barUp -= (float) in.height * unit;
+			if (this.vaulting) {
+				this.vaulted += ticks;
+				if (unable || this.barBack < -7.0F || in.ground && this.vaulted > 2.0F || this.vaulted > 18.0F) { this.vaulting = false; }
+			} else if (!unable && !Float.isNaN(in.barFront) && !in.ground && this.speed > 1.6F && this.vault <= 0.0F) {
+				this.vaulting = true;
+				this.vaulted = 0.0F;
+				this.barFront = in.barFront * unit;
+				this.barBack = in.barBack * unit;
+				this.barUp = in.barUp * unit;
+				this.barHigh = this.barUp;
+				// The free hand if the other one holds something.
+				this.vaultHand = in.armed || in.ranged ? in.leftHanded ? 0 : 1 : this.c > 0.5F ? 0 : 1;
+			}
+			float want = this.vaulting ? smooth(ramp(this.barFront, 19.0F, 7.0F)) * smooth(ramp(this.barBack, -6.0F, 1.0F)) : 0.0F;
+			float most = 0.34F * ticks;
+			this.vault = unable ? Math.max(0.0F, this.vault - most) : MathHelper.clamp(want, this.vault - most, this.vault + most);
+			if (this.vault <= 0.0F) { this.barGrip = 0.0F; }
+		}
+
+		/** One hand on top, the body low over it and both legs swung round on the other side. */
+		private void vaulting(float[] v) {
+			float[] p = this.other;
+			System.arraycopy(v, 0, p, 0, SIZE);
+			float side = this.vaultHand == 0 ? 1.0F : -1.0F;
+			int hold = this.vaultHand == 0 ? RIGHT_ARM : LEFT_ARM;
+			int free = this.vaultHand == 0 ? LEFT_ARM : RIGHT_ARM;
+			int near = this.vaultHand == 0 ? RIGHT_FOOT : LEFT_FOOT;
+			int far = this.vaultHand == 0 ? LEFT_FOOT : RIGHT_FOOT;
+			// As low as the arm needs it, but never into the ground.
+			float above = this.barHigh - this.barUp;
+			p[RAISE] = -MathHelper.clamp(12.5F - this.barHigh + above, 0.0F, Math.min(11.0F, Math.max(0.0F, above)));
+			p[LEAN] = 0.62F;
+			p[SWAY] = -0.42F * side;
+			p[HIP_SWAY] = -0.45F * side;
+			p[TWIST] = 0.25F * side;
+			p[HIP_TWIST] = -0.25F * side;
+			p[NOD] = -0.45F;
+			p[TILT] = 0.0F;
+			p[JAW] = 0.22F;
+			p[SHRUG] = 0.6F;
+			p[HIP_X] = 1.5F * side;
+			p[DROP] = 0.0F;
+			// The soles stay over the top of it, however low the body goes.
+			float up = MathHelper.clamp(this.barUp - p[RAISE] + 1.5F, 4.0F, 10.5F);
+			foot(p, far, 8.0F, up, 1.0F);
+			foot(p, near, -4.0F, up - 0.8F, 3.0F);
+			p[far + 3] = p[near + 3] = 0.5F;
+			limb(p, hold, -0.9F, 0.0F, 0.3F, -0.3F, 1.0F);
+			limb(p, free, -0.5F, 0.0F, 1.25F, -0.7F, 1.0F);
+			for (int i = 0; i < RIGHT_GRIP; i++) { v[i] = MathHelper.lerp(this.vault, v[i], p[i]); }
+		}
+
+		/** The palm goes onto the top and stays on its spot until the body has left it behind. */
+		private void holdBar(float[] v) {
+			boolean right = this.vaultHand == 0;
+			float side = right ? 1.0F : -1.0F;
+			int grip = right ? RIGHT_GRIP : LEFT_GRIP;
+			float front = this.barFront + Math.min(3.0F, 0.5F * (this.barBack - this.barFront));
+			boolean holds = this.vaulting && front > -4.5F && front < 11.0F;
+			this.barGrip = MathHelper.clamp(this.barGrip + (holds ? 0.45F : -0.35F) * this.ticks, 0.0F, 1.0F);
+			v[grip] = -6.5F * side;
+			v[grip + 1] = 2.0F * HIP - (this.barUp + 0.4F - v[RAISE]);
+			v[grip + 2] = -front;
+			v[grip + 3] = smooth(this.barGrip) * Math.min(1.0F, 1.6F * this.vault) * (1.0F - blowWeight());
+		}
+
 		private void riding(float[] v, float w) {
 			foot(this.other, RIGHT_FOOT, 2.2F, 5.4F, 7.4F);
 			foot(this.other, LEFT_FOOT, 2.2F, 5.4F, 7.4F);
@@ -1324,11 +1481,6 @@ final class CrossedMotion {
 			v[SHAKE] *= 1.0F - snap;
 			float kind = share(21);
 			int hand = this.e > 0.5F ? RIGHT_ARM : LEFT_ARM;
-			if (kind < 0.33F) { // There! Points it out to the others.
-				float w = smooth(ramp(this.noticed, 0.5F, 3.0F)) * (1.0F - smooth(ramp(this.noticed, 8.0F, 14.0F)));
-				limb(v, hand, -1.55F, 0.05F, 0.05F, -0.08F, w);
-				return;
-			}
 			if (kind < 0.60F) { // Ducks, claws up.
 				v[DROP] += 1.6F * snap * still;
 				v[LEAN] += 0.60F * snap * still;
@@ -1341,6 +1493,161 @@ final class CrossedMotion {
 				v[arm] += (0.25F * snap + 0.35F * coil) * still;
 				v[arm + 2] += wide * snap * still;
 				v[arm + 3] += -0.5F * snap * still;
+			}
+		}
+
+		// -------------------------------------------------------- signs
+
+		private void heed(Input in, float ticks, boolean fresh) {
+			this.signed += ticks;
+			if (in.signal != this.signal || fresh) {
+				this.signal = in.signal;
+				this.sign = CrossedSignal.of(in.signal);
+				// Whoever comes into view was not seen giving it.
+				this.signed = fresh ? 999.0F : 0.0F;
+			}
+			this.signRight = in.signalRight;
+			this.signUp = in.signalUp;
+			this.peek = to(this.peek, this.sign == CrossedSignal.PEEK && !in.water && !in.riding && in.death < 0.0F ? 1.0F - 0.9F * this.moving : 0.0F, 0.22F, ticks, fresh);
+			this.glass += (in.glass * 16.0F / in.size - this.glass) * (fresh || this.peek <= 0.0F ? 1.0F : 1.0F - (float) Math.exp(-0.4F * ticks));
+		}
+
+		/** Busy with their whole body, standing: nobody else's clip should run over it. */
+		boolean showing() { return this.vault > 0.0F || this.moving < 0.5F && (this.peek > 0.0F || this.sign != CrossedSignal.NONE && this.sign != CrossedSignal.PEEK && this.signed < LAST); }
+
+		/** No sign takes longer. */
+		private static final float LAST = 78.0F;
+
+		private void signal(float[] v, float t) {
+			if (this.peek > 0.0F) { peeking(v, t); }
+			float go = this.signed;
+			if (go > LAST) { return; }
+			float still = 1.0F - this.moving;
+			boolean right = this.signRight > 0.0F;
+			int hand = this.sign == CrossedSignal.POINT ? right ? RIGHT_ARM : LEFT_ARM : this.e > 0.5F ? RIGHT_ARM : LEFT_ARM;
+			switch (this.sign) {
+				case POINT -> { // There! And a look round whether the others have seen it.
+					float w = smooth(ramp(go, 0.0F, 3.5F)) * (1.0F - smooth(ramp(go, 27.0F, 35.0F)));
+					float far = MathHelper.clamp(this.signRight, -2.2F, 2.2F);
+					v[TWIST] = MathHelper.lerp(w, v[TWIST], 0.35F * MathHelper.clamp(far, -1.3F, 1.3F));
+					v[LEAN] += 0.10F * w * still;
+					// Jabs at it twice.
+					float jab = Math.max(0.0F, sin((go - 4.0F) / 7.0F)) * (go > 4.0F && go < 18.0F ? 1.0F : 0.0F);
+					point(v, hand, far - v[TWIST], this.signUp, -0.38F * jab, w);
+					v[PUSH] += 1.2F * jab * still;
+					float look = smooth(ramp(go, 11.0F, 14.0F)) * (1.0F - smooth(ramp(go, 20.0F, 24.0F)));
+					v[LOOK] = MathHelper.lerp(look, v[LOOK], 0.0F);
+					v[SHAKE] = MathHelper.lerp(look, v[SHAKE], far > 0.0F ? -0.95F : 0.95F);
+					v[JAW] += SCREAM * Math.max(smooth(ramp(go, 1.0F, 3.0F)) * (1.0F - smooth(ramp(go, 8.0F, 11.0F))), 0.8F * look);
+				}
+				case HOLD -> { // Low, one hand up, not a move.
+					float w = smooth(ramp(go, 0.0F, 4.0F)) * (1.0F - smooth(ramp(go, 48.0F, 56.0F)));
+					limb(v, hand, -3.0F, 0.0F, 0.42F, -0.12F, w);
+					v[DROP] += 2.4F * w * still;
+					v[LEAN] += 0.16F * w * still;
+					v[HIP_X] *= 1.0F - w * still;
+					v[TILT] *= 1.0F - w;
+					v[JAW] *= 1.0F - w;
+				}
+				case ADVANCE -> { // Up, and twice down toward them.
+					float w = smooth(ramp(go, 0.0F, 3.0F)) * (1.0F - smooth(ramp(go, 20.0F, 27.0F)));
+					float chop = 0.5F - 0.5F * MathHelper.cos(TAU * MathHelper.clamp((go - 3.0F) / 8.0F, 0.0F, 2.0F));
+					float far = MathHelper.clamp(this.signRight, -1.2F, 1.2F);
+					v[TWIST] += (0.3F * far + (hand == RIGHT_ARM ? 0.25F : -0.25F) * (1.0F - 2.0F * chop)) * w;
+					point(v, hand, far - v[TWIST], 1.25F * (1.0F - chop), -0.9F * (1.0F - chop), w);
+					v[LEAN] += 0.22F * chop * w * still;
+					v[PUSH] += 1.8F * chop * w * still;
+					v[JAW] += SCREAM * chop * w;
+				}
+				case LAUGH -> fit(v, t, go, still);
+				default -> { }
+			}
+		}
+
+		/** A stretched arm at something, seen from the chest: to the right and up. */
+		private static void point(float[] v, int hand, float right, float up, float elbow, float w) {
+			limb(v, hand, -MathHelper.HALF_PI - up - 0.8F * v[LEAN], hand == RIGHT_ARM ? -right : right, 0.0F, elbow - 0.05F, w);
+		}
+
+		/** Shaken by it. Low it stays in the shoulders, high it throws back the head. */
+		private void laughing(float[] v, int side, float t, float high, float w) {
+			// Out in bursts, and a gasp in between.
+			float burst = smooth(ramp(wave(t, 21.0F, this.b), -0.75F, -0.2F));
+			float heave = wave(t, 3.7F + 0.8F * this.c, 0.0F) * burst;
+			v[LEAN] += (-0.24F * high + 0.06F * heave) * w;
+			v[NOD] += (0.22F - 0.88F * high + 0.09F * heave) * w;
+			v[SHRUG] += (0.5F + 0.8F * heave) * w;
+			v[JAW] += (0.10F + 0.24F * high + (0.05F + 0.10F * high) * heave) * w;
+			v[TILT] += 0.10F * wave(t, 13.0F, this.d) * w;
+			limb(v, side, -0.75F, 0.7F, 0.0F, -1.3F + 0.08F * heave, w);
+		}
+
+		/** It comes up from below, breaks out, bends them double, and stops from one moment to the next. */
+		private void fit(float[] v, float t, float go, float still) {
+			int side = this.f > 0.5F ? RIGHT_ARM : LEFT_ARM;
+			int other = side == RIGHT_ARM ? LEFT_ARM : RIGHT_ARM;
+			float w = smooth(ramp(go, 0.0F, 5.0F)) * (1.0F - ramp(go, 57.0F, 58.5F));
+			float high = smooth(ramp(go, 9.0F, 14.0F)) * (1.0F - smooth(ramp(go, 31.0F, 37.0F)));
+			float low = smooth(ramp(go, 32.0F, 39.0F)) * (1.0F - ramp(go, 57.0F, 60.0F)) * still;
+			laughing(v, side, t, high, w);
+			v[SHAKE] *= 1.0F - 0.7F * w;
+			v[LOOK] = MathHelper.lerp(0.7F * Math.max(high, low) * w, v[LOOK], 0.0F);
+			// Reels a step while it has them.
+			v[PUSH] -= 1.6F * high * w * still;
+			v[SWAY] += 0.10F * wave(t, 26.0F, this.a) * high * w * still;
+			if (this.a > 0.5F) { limb(v, other, -1.5F, -0.1F, 0.0F, -0.1F + 0.1F * wave(t, 7.0F, 0.0F), high * w); }
+			else { limb(v, other, 0.3F, 0.0F, 0.7F, -0.6F, high * w); }
+			v[LEAN] += 0.78F * low;
+			v[DROP] += 1.8F * low;
+			v[NOD] -= 0.30F * low;
+			// Leaning on its own knee.
+			limb(v, other, -0.72F, 0.12F, 0.0F, -0.35F, low);
+			// And then nothing. Upright, head on one side, staring.
+			float dead = ramp(go, 57.0F, 59.0F) * (1.0F - smooth(ramp(go, 72.0F, LAST)));
+			if (dead > 0.0F) {
+				for (int i : new int[] {LEAN, TWIST, SWAY, SHAKE, JAW, SHRUG, HIP_X, PUSH}) { v[i] *= 1.0F - 0.9F * dead * still; }
+				v[TILT] = MathHelper.lerp(dead, v[TILT], this.b > 0.5F ? 0.55F : -0.55F);
+				v[NOD] = MathHelper.lerp(dead, v[NOD], 0.05F);
+				limb(v, RIGHT_ARM, -0.02F, 0.0F, 0.06F, -0.12F, dead * still);
+				limb(v, LEFT_ARM, -0.02F, 0.0F, 0.06F, -0.12F, dead * still);
+			}
+		}
+
+		/** As close as the glass lets them: brow nearly on it, a hand on either side against the light, the eyes going from one corner of the room to the other. */
+		private void peeking(float[] v, float t) {
+			float w = smooth(this.peek);
+			float along = glance(t, 26.0F, 15, 7.0F);
+			float hips = MathHelper.clamp(this.glass - 7.0F, -4.0F, 2.0F);
+			float lean = (float) Math.asin(MathHelper.clamp((this.glass - 5.2F - hips) / 13.5F, -0.12F, 0.60F));
+			v[PUSH] = MathHelper.lerp(w, v[PUSH], hips);
+			v[LEAN] = MathHelper.lerp(w, v[LEAN], lean);
+			v[DROP] = MathHelper.lerp(w, v[DROP], 0.9F + 0.5F * Math.abs(along));
+			v[HIP_X] = MathHelper.lerp(w, v[HIP_X], -1.8F * along);
+			v[SWAY] = MathHelper.lerp(w, v[SWAY], -0.10F * along);
+			v[TWIST] = MathHelper.lerp(w, v[TWIST], 0.0F);
+			v[NOD] = MathHelper.lerp(w, v[NOD], 0.06F);
+			// Turned any farther the face would be in the glass.
+			v[SHAKE] = MathHelper.lerp(w, v[SHAKE], 0.42F * glance(t, 17.0F, 16, 5.0F));
+			v[LOOK] = MathHelper.lerp(w, v[LOOK], 0.25F);
+			v[TILT] = MathHelper.lerp(w, v[TILT], 0.24F * along);
+			v[JAW] = MathHelper.lerp(w, v[JAW], 0.05F + 0.04F * wave(t, 31.0F, this.a));
+			v[SHRUG] = MathHelper.lerp(w, v[SHRUG], 0.9F);
+			limb(v, RIGHT_ARM, -1.9F, 0.1F, 0.0F, -1.1F, w);
+			limb(v, LEFT_ARM, -1.9F, 0.1F, 0.0F, -1.1F, w);
+		}
+
+		/** Palms on the pane beside the face. Now and then a finger taps on it. */
+		private void holdGlass(float[] v) {
+			float w = smooth(this.peek) * (1.0F - blowWeight());
+			float tap = Math.max(0.0F, wave(this.lastAge, 6.0F, 0.0F)) * smooth(ramp(glance(this.lastAge, 41.0F, 17, 3.0F), 0.3F, 0.5F));
+			for (int i = 0; i < 2; i++) {
+				int at = i == 0 ? RIGHT_GRIP : LEFT_GRIP;
+				float side = i == 0 ? 1.0F : -1.0F;
+				boolean taps = (i == 0) == this.d > 0.5F;
+				v[at] = -side * (6.2F + 0.8F * share(50 + i)) + 0.6F * v[HIP_X];
+				v[at + 1] = -3.5F - 1.5F * share(52 + i) + v[DROP];
+				v[at + 2] = -(this.glass - 0.9F - (taps ? 1.6F * tap : 0.0F));
+				v[at + 3] = w;
 			}
 		}
 
@@ -1391,33 +1698,68 @@ final class CrossedMotion {
 			}
 		}
 
+		/**
+		 * Goes the way the blow went, and gives where it landed: the head is knocked away, the chest is thrown back or turned by
+		 * the shoulder that was hit, a belly folds up, a leg buckles. The more of their life it cost, the farther and longer.
+		 */
 		private void flinch(float[] v) {
-			if (this.hit > 13.0F) { return; }
-			float jolt = this.hit < 1.4F ? this.hit / 1.4F : 1.0F - smooth(ramp(this.hit, 1.4F, 6.5F));
+			float force = this.hitForce;
+			float at = this.hit / (1.0F + 0.55F * force);
+			if (at > 13.0F) { return; }
+			float jolt = at < 1.4F ? at / 1.4F : 1.0F - smooth(ramp(at, 1.4F, 6.5F));
 			// Overshoots on the way back.
-			float back = this.hit > 5.0F ? MathHelper.sin(MathHelper.PI * ramp(this.hit, 5.0F, 13.0F)) : 0.0F;
-			float push = jolt - 0.22F * back;
-			float still = 1.0F - 0.5F * this.moving;
-			v[LEAN] += -0.56F * this.hitFront * push * still;
-			v[SWAY] += 0.36F * this.hitRight * push;
-			v[TWIST] += (0.42F * this.hitRight + (this.a > 0.5F ? 0.22F : -0.22F)) * push;
-			v[NOD] += 0.55F * this.hitFront * push;
-			v[TILT] += -0.4F * this.hitRight * push;
-			v[DROP] += 1.9F * jolt * still;
+			float back = at > 5.0F ? MathHelper.sin(MathHelper.PI * ramp(at, 5.0F, 13.0F)) : 0.0F;
+			float much = 0.80F + 0.65F * force;
+			float push = (jolt - 0.22F * back) * much;
+			jolt *= much;
+			float front = this.hitFront;
+			float right = this.hitRight;
+			float still = 1.0F - 0.5F * this.moving * (1.0F - 0.6F * force);
+			float head = ramp(this.hitUp, 0.74F, 0.84F);
+			float leg = 1.0F - ramp(this.hitUp, 0.28F, 0.42F);
+			float belly = ramp(this.hitUp, 0.28F, 0.42F) * (1.0F - ramp(this.hitUp, 0.50F, 0.62F)) * Math.max(0.0F, front);
+			float chest = 1.0F - Math.max(head, Math.max(leg, belly));
+			v[LEAN] += (-0.56F * front * (chest + 0.45F * head) + 0.62F * belly + 0.22F * leg) * push * still;
+			v[SWAY] += (0.36F * (1.0F - leg) - 0.30F * leg) * right * push;
+			// Whichever shoulder it meets goes with it.
+			float aside = this.hitAside * (1.0F - leg);
+			v[TWIST] += (0.70F * front * aside + 0.30F * right + (this.a > 0.5F ? 0.20F : -0.20F) * (1.0F - Math.abs(aside))) * push;
+			// A head that is not hit itself is left behind by the body; one that is flies off first.
+			v[NOD] += (0.55F * front * chest - 0.85F * front * head + 0.35F * belly + 0.15F * leg) * push;
+			v[TILT] += (-0.40F * (1.0F - head) + 0.55F * head) * right * push;
+			v[SHAKE] += (-0.75F * right + 0.45F * front * this.hitAside) * head * push;
+			// Knocked back they already stand low; nobody ends up sitting on the ground.
+			v[DROP] = Math.max(v[DROP], Math.min(6.0F + leg, v[DROP] + (1.9F + 1.4F * belly + 2.6F * leg) * jolt * still));
 			v[JAW] += 0.38F * jolt;
-			v[SHRUG] += 1.2F * jolt;
-			v[PUSH] += -2.0F * this.hitFront * push * still;
-			v[HIP_X] += 1.6F * this.hitRight * push * still;
-			int near = this.hitRight > 0.0F ? RIGHT_ARM : LEFT_ARM;
+			v[SHRUG] += 1.2F * jolt * (1.0F - 0.5F * leg);
+			v[PUSH] += -2.0F * front * (1.0F + 0.5F * belly) * push * still;
+			v[HIP_X] += 1.6F * right * push * still;
+			float side = Math.abs(right) > 0.35F ? right : this.hitAside != 0.0F ? this.hitAside : right;
+			int near = side > 0.0F ? RIGHT_ARM : LEFT_ARM;
 			int far = near == RIGHT_ARM ? LEFT_ARM : RIGHT_ARM;
-			limb(v, near, -0.7F, 0.65F, 0.0F, -1.6F, 0.7F * jolt);
-			v[far] += -0.35F * push;
-			v[far + 2] += 0.75F * jolt;
-			// A foot is thrown back to catch the weight.
-			int catching = this.hitRight > 0.0F ? LEFT_FOOT : RIGHT_FOOT;
-			float step = smooth(ramp(this.hit, 0.6F, 3.0F)) * (1.0F - smooth(ramp(this.hit, 7.0F, 12.0F))) * (1.0F - this.moving);
-			v[catching + 2] += -3.4F * this.hitFront * step;
-			v[catching] += 1.4F * Math.abs(this.hitRight) * step;
+			float w = Math.min(1.0F, jolt);
+			float behind = Math.max(0.0F, -front);
+			if (behind > 0.5F) { // Arched over it, arms thrown back.
+				limb(v, near, 0.55F, 0.0F, 0.75F, -0.9F, 0.75F * w * (1.0F - leg));
+			} else if (head > 0.5F) { // Grabs its face.
+				limb(v, near, -2.15F, 0.55F, 0.0F, -1.75F, 0.8F * w);
+			} else if (leg > 0.5F) { // Down to the knee.
+				limb(v, near, -0.45F, 0.1F, 0.0F, -0.25F, 0.8F * w);
+			} else {
+				limb(v, near, -0.7F, 0.65F, 0.0F, belly > 0.4F ? -1.25F : -1.6F, 0.7F * w);
+			}
+			if (belly > 0.4F) {
+				limb(v, far, -0.6F, 0.7F, 0.0F, -1.3F, 0.8F * w);
+			} else {
+				v[far] += (-0.35F + 0.8F * behind) * push;
+				v[far + 2] += 0.75F * jolt;
+			}
+			// A foot is thrown back to catch the weight, and a hard blow takes the other one along as well.
+			int catching = right > 0.0F ? LEFT_FOOT : RIGHT_FOOT;
+			float step = smooth(ramp(at, 0.6F, 3.0F)) * (1.0F - smooth(ramp(at, 7.0F, 12.0F))) * (1.0F - this.moving);
+			v[catching + 2] += -(3.4F + 2.6F * force) * front * step;
+			v[catching] += (1.4F + 1.4F * force) * Math.abs(right) * step;
+			v[(catching == LEFT_FOOT ? RIGHT_FOOT : LEFT_FOOT) + 2] += -2.6F * force * front * smooth(ramp(at, 3.0F, 5.5F)) * (1.0F - smooth(ramp(at, 8.0F, 12.0F))) * (1.0F - this.moving);
 		}
 
 		// -------------------------------------------------------- death
@@ -1674,6 +2016,9 @@ final class CrossedMotion {
 			state.room = 9.0F;
 		}
 		in.middle = body.getHeight() * 0.5F;
+		// Once as they leave the ground, and not on every hop of whoever stands about.
+		if (!in.ground && !in.water && !in.climbing && !in.riding && body.isAlive() && in.height > 0.0D && state.airTime < 3.0F && !state.vaulting
+				&& state.speed > 1.6F && MathHelper.floor(age) != MathHelper.floor(state.lastAge)) { bar(body, in, new Vec3d(x, y, z), -sin, cos, size); }
 		if (in.water && !in.ground && !in.riding && body.isAlive() && MathHelper.floor(age) != MathHelper.floor(state.lastAge)) {
 			in.felt = true;
 			for (int hand = 0; hand < 2; hand++) {
@@ -1690,6 +2035,22 @@ final class CrossedMotion {
 				double sz = from.z - z;
 				in.fromFront = (float) (-sin * sx + cos * sz);
 				in.fromRight = (float) (-cos * sx - sin * sz);
+			}
+			Vec3d met = met(body, source);
+			if (met != null) {
+				in.hitUp = (float) ((met.y - body.getY()) / body.getHeight());
+				in.hitAside = (float) ((-cos * (met.x - body.getX()) - sin * (met.z - body.getZ())) / (0.5D * body.getWidth()));
+			}
+		}
+		in.life = body.getHealth() / Math.max(1.0F, body.getMaxHealth());
+		in.signal = body.getSignal();
+		if (in.signal != 0) {
+			in.signalRight = MathHelper.wrapDegrees(CrossedSignal.yaw(in.signal) - bodyYaw) * MathHelper.RADIANS_PER_DEGREE;
+			in.signalUp = -CrossedSignal.pitch(in.signal) * MathHelper.RADIANS_PER_DEGREE;
+			if (CrossedSignal.of(in.signal) == CrossedSignal.PEEK) {
+				Vec3d eye = new Vec3d(x, body.getY() + 1.6D * size, z);
+				BlockHitResult pane = look(body, eye, eye.add(-sin * 1.3D, 0.0D, cos * 1.3D));
+				if (pane.getType() != HitResult.Type.MISS) { in.glass = (float) pane.getPos().distanceTo(eye); }
 			}
 		}
 		in.death = body.isDead() || body.deathTime > 0 ? Math.max(0.0F, body.deathTime + (body.deathTime > 0 ? tickDelta : 0.0F) - 1.0F) : -1.0F;
@@ -1733,6 +2094,55 @@ final class CrossedMotion {
 				|| body.getWorld().getFluidState(BlockPos.ofFloored(top.getPos().add(0.0D, 0.05D, 0.0D))).isIn(net.minecraft.registry.tag.FluidTags.WATER)) { return; }
 		in.edgeFront[hand] = (float) near;
 		in.edgeUp[hand] = (float) (top.getPos().y - feet.y);
+	}
+
+	/** Something narrow enough to vault: its near edge, its top, and how soon the ground is low again behind it. */
+	private static void bar(Crossed body, Input in, Vec3d feet, float front, float side, float size) {
+		double near = Double.NaN;
+		for (double up = 0.3D; up < 1.5D; up += 0.35D) {
+			Vec3d from = feet.add(0.0D, up, 0.0D);
+			BlockHitResult hit = look(body, from, from.add(front * 1.9D * size, 0.0D, side * 1.9D * size));
+			if (hit.getType() != HitResult.Type.MISS && !(hit.getPos().distanceTo(from) >= near)) { near = hit.getPos().distanceTo(from); }
+		}
+		if (Double.isNaN(near)) { return; }
+		double top = top(body, feet, front, side, near + 0.06D);
+		// Knee-high is a hop, and nobody jumps higher than this.
+		if (!(top > 0.45D && top < 1.6D)) { return; }
+		for (double deep = 0.25D; deep <= 2.05D; deep += 0.2D) {
+			double behind = top(body, feet, front, side, near + deep);
+			if (behind > top + 0.1D) { return; }
+			if (behind < top - 0.6D) {
+				in.barFront = (float) near;
+				in.barBack = (float) (near + deep - 0.1D);
+				in.barUp = (float) top;
+				return;
+			}
+		}
+	}
+
+	/** The height of the ground above the feet at that distance ahead, or far below them. */
+	private static double top(Crossed body, Vec3d feet, float front, float side, double ahead) {
+		Vec3d above = feet.add(front * ahead, 2.1D, side * ahead);
+		BlockHitResult hit = look(body, above, above.add(0.0D, -3.6D, 0.0D));
+		return hit.getType() == HitResult.Type.MISS ? -9.0D : hit.isInsideBlock() ? 9.0D : hit.getPos().y - feet.y;
+	}
+
+	/** Where a blow met the body: an arrow where it flew in, anybody else where they were looking. Null when there is no telling. */
+	private static Vec3d met(Crossed body, DamageSource source) {
+		if (source == null || source.getSource() == null) { return null; }
+		Entity by = source.getSource();
+		Vec3d from;
+		Vec3d way;
+		if (by instanceof LivingEntity) {
+			from = by.getEyePos();
+			way = by.getRotationVec(1.0F);
+		} else if (by instanceof ProjectileEntity && by.getVelocity().lengthSquared() > 1.0E-4D) {
+			way = by.getVelocity().normalize();
+			from = by.getPos().subtract(way.multiply(3.0D));
+		} else {
+			return null;
+		}
+		return body.getBoundingBox().expand(0.3D).raycast(from, from.add(way.multiply(9.0D))).orElse(null);
 	}
 
 	private static BlockHitResult look(Crossed body, Vec3d from, Vec3d to) {

@@ -172,6 +172,11 @@ import net.minecraft.util.math.MathHelper;
 	/** Shown only: lets clients draw back an arm before the blow that is about to come. */
 	private static final net.minecraft.entity.data.TrackedData<Boolean> WINDING_UP = net.minecraft.entity.data.DataTracker.registerData(
 			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.BOOLEAN);
+	/** Shown only, see {@link CrossedSignal}. */
+	private static final net.minecraft.entity.data.TrackedData<Integer> SIGNAL = net.minecraft.entity.data.DataTracker.registerData(
+			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.INTEGER);
+	private final BodyLanguage bodyLanguage = new BodyLanguage(this);
+	private final WindowPeek windowPeek = new WindowPeek(this);
 	private final CampRole campRole = new CampRole(this);
 	private BlockPos roamDestination;
 	private UUID pursuedPlayerUuid;
@@ -282,10 +287,10 @@ import net.minecraft.util.math.MathHelper;
 		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()) {
 			// Somebody in hiding does not go for a stroll.
 			@Override
-			public boolean canStart() { return !isSneaking() && !campRole.resident() && super.canStart(); }
+			public boolean canStart() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.canStart(); }
 
 			@Override
-			public boolean shouldContinue() { return !isSneaking() && !campRole.resident() && super.shouldContinue(); }
+			public boolean shouldContinue() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.shouldContinue(); }
 		});
 		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F) {
 			@Override
@@ -1344,7 +1349,17 @@ import net.minecraft.util.math.MathHelper;
 		super.initDataTracker(builder);
 		builder.add(CAMP_POSE, 0);
 		builder.add(WINDING_UP, false);
+		builder.add(SIGNAL, 0);
 	}
+
+	public int getSignal() { return this.dataTracker.get(SIGNAL); }
+
+	/** Only for {@link BodyLanguage}. */
+	void showSignal(CrossedSignal signal, float yaw, float pitch) { this.dataTracker.set(SIGNAL, signal.pack(getSignal(), yaw, pitch)); }
+
+	BodyLanguage getBodyLanguage() { return this.bodyLanguage; }
+
+	public WindowPeek getWindowPeek() { return this.windowPeek; }
 
 	public boolean isWindingUp() { return this.dataTracker.get(WINDING_UP); }
 
@@ -1356,8 +1371,9 @@ import net.minecraft.util.math.MathHelper;
 
 	public CampPosture getCampPosture() { return CampPosture.read(this.dataTracker.get(CAMP_POSE) >> 8); }
 
-	/** Settled down to something, with their own idea of what to look at. */
+	/** Settled down to something, or at a window, with their own idea of what to look at. */
 	boolean busyInCamp() {
+		if (this.windowPeek.busy()) { return true; }
 		CampActivity activity = getCampActivity();
 		return activity != CampActivity.NONE && !activity.moves();
 	}
@@ -1376,6 +1392,8 @@ import net.minecraft.util.math.MathHelper;
 	protected void mobTick() {
 		super.mobTick();
 		this.campRole.tick();
+		this.windowPeek.tick();
+		this.bodyLanguage.tick();
 	}
 
 	/** Whoever sits, lies or leans keeps their body where it is and turns only their head. */
@@ -1414,6 +1432,8 @@ import net.minecraft.util.math.MathHelper;
 	public double getRoamSpeed() {
 		return this.roamSpeed;
 	}
+
+	boolean isMarching() { return this.marching; }
 
 	public boolean isWithdrawing() {
 		return this.withdrawing;
@@ -2860,6 +2880,7 @@ import net.minecraft.util.math.MathHelper;
 				return;
 			}
 
+			boolean fresh = !player.getUuid().equals(this.rememberedPlayerTargetUuid);
 			rememberPlayerTargetIdentity(player);
 			this.deactivateLastKnownTargetSearch();
 
@@ -2869,6 +2890,7 @@ import net.minecraft.util.math.MathHelper;
 				if (observed && shouldRefreshRememberedEvidenceFor(player)) {
 					rememberLastKnownTarget(player);
 				}
+				if (fresh && observed) { this.bodyLanguage.spotted(player); }
 
 			if (hasLostPursuit(player, observed)) {
 				startSearchFromRememberedPlayer();
@@ -3087,6 +3109,19 @@ import net.minecraft.util.math.MathHelper;
 		}
 
 		return closest;
+	}
+
+	/** Near enough and loud enough to be noticed by whoever has a clear sight of them. */
+	boolean wouldNotice(PlayerEntity player) {
+		double range = getPlayerNoticeRange() * (player.isSneaking() ? SNEAKING_NOTICE_MULTIPLIER : 1.0D);
+		return this.squaredDistanceTo(player) <= range * range && canTrackLiveTarget(player) && canTargetPlayerDuringRaidApproach(player);
+	}
+
+	/** With their face against it they have seen that player in there: from now on it is like any other sighting. */
+	void seeThroughWindow(PlayerEntity player) {
+		rememberPlayerTargetIdentity(player);
+		rememberLastKnownTarget(player);
+		setTarget(player);
 	}
 
 	private double getPlayerNoticeRange() {
@@ -3504,7 +3539,7 @@ import net.minecraft.util.math.MathHelper;
 		this.priorityCivilianTargetUntil = -1L;
 	}
 
-	private static boolean isPriorityCivilian(LivingEntity target) {
+	static boolean isPriorityCivilian(LivingEntity target) {
 		return target instanceof VillagerEntity || target instanceof WanderingTraderEntity;
 	}
 

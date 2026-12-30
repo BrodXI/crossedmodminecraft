@@ -73,6 +73,7 @@
       "com.branrod.crossednomad.gametest.NamedCrewDirectPursuitGameTests",
       "com.branrod.crossednomad.gametest.CrossedSwimPursuitGameTests",
       "com.branrod.crossednomad.entity.NamedCrewHierarchyGameTests",
+      "com.branrod.crossednomad.entity.BodyLanguageGameTests",
       "com.branrod.crossednomad.marking.BaseMarkingGameTests"
     ]
   },
