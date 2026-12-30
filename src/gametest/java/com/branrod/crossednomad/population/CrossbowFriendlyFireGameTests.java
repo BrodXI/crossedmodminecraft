@@ -239,6 +239,24 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		});
 	}
 
+	/** In the thick of it an arrow goes past the one in front and into whoever is behind them. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_arms_length", tickLimit = 900, required = true)
+	public void aMarksmanInTheThickOfItDoesNotShoot(TestContext context) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 5);
+		for (int x = -2; x <= 2; x++) { for (int z = 3; z <= 7; z++) { if (Math.abs(x) == 2 || z == 3 || z == 7) { range.wall(x, z, Blocks.OAK_FENCE, 1); } } }
+		Crossed shooter = range.person(ModEntities.NAMED_CREW_CROSSED, 0, 4, Items.CROSSBOW);
+		List<Crossed> mates = List.of(range.bystander(-1, 4), range.bystander(1, 4), range.bystander(-1, 6), range.bystander(0, 6), range.bystander(1, 6));
+		run(context, range, tick -> {
+			if (tick < 800) { return false; }
+			long blows = HITS.stream().filter(hit -> !hit.arrow && hit.by.equals(shooter.getUuid())).count();
+			CrossedNomad.LOGGER.info("[FriendlyFire] at arm's length: {} shots, {} on teammates, {} on the player, {} blows", shots(range.people), arrowsAmong(mates), arrowsOn(guest.player()), blows);
+			context.assertTrue(arrowsAmong(mates) == 0, "hit teammates " + arrowsAmong(mates) + " times with " + shots(range.people) + " shots at arm's length");
+			context.assertTrue(blows >= 3, "struck only " + blows + " blows in 800 ticks beside the player");
+			return true;
+		});
+	}
+
 	/** Seen in a simulation: two stood seven and ten blocks away for minutes, because no place they liked could be reached. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_unreachable", tickLimit = 700, required = true)
 	public void whoeverCannotReachABetterPlaceGoesInWithTheOthers(TestContext context) {
