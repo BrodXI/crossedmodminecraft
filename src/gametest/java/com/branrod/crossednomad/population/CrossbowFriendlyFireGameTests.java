@@ -82,13 +82,14 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		ServerTickEvents.END_SERVER_TICK.register(server -> lastTickMillis = (System.nanoTime() - tickStarted) / 1.0e6D);
 	}
 
-	/** Level ground, some of them, and one or two they are after. */
+	/** Level ground or a slope, some of them, and one or two they are after. */
 	private static final class Range {
 		final Site site;
 		final List<Crossed> people = new ArrayList<>();
 		final List<Guest> guests = new ArrayList<>();
 		final List<Vec3d> spots = new ArrayList<>();
 		final List<Double> millis = new ArrayList<>();
+		private boolean slope;
 
 		Range(TestContext context) {
 			listen();
@@ -96,7 +97,20 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 			this.site.world.setTimeOfDay(1000L);
 		}
 
-		Vec3d at(double x, double z) { return Vec3d.ofBottomCenter(this.site.middle).add(x, 0.0D, z); }
+		Vec3d at(double x, double z) { return Vec3d.ofBottomCenter(this.site.middle).add(x, rise((int) Math.floor(z + 0.5D)), z); }
+
+		/** A hillside: one block up for every two along, twelve in all, with the middle halfway up. */
+		private int rise(int z) { return this.slope ? Math.max(0, Math.min(12, 6 + Math.floorDiv(z, 2))) : 0; }
+
+		/** As far as {@link Site#clear} takes away again. */
+		void raise() {
+			this.slope = true;
+			for (int x = -16; x <= 16; x++) {
+				for (int z = -16; z <= 16; z++) {
+					for (int up = 0; up < rise(z); up++) { this.site.world.setBlockState(this.site.middle.add(x, up, z), Blocks.GRASS_BLOCK.getDefaultState(), 18); }
+				}
+			}
+		}
 
 		Guest guest(double x, double z) {
 			Guest guest = Guest.join(this.site.world, at(x, z), GameMode.SURVIVAL);
@@ -371,6 +385,34 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 			if (tick < 2400) { return false; }
 			report("crowd, " + name, range.people, guest, range.millis);
 			judge(context, range.people, guest);
+			return true;
+		});
+	}
+
+	/** On a hillside, from below and from above: whoever has a crossbow is in the fight within a minute, and nobody is shot by their own. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_slope", tickLimit = 1400, required = true)
+	public void aCrowdOnASlopeGoesInFromBelowAndFromAbove(TestContext context) {
+		Range range = new Range(context);
+		range.raise();
+		Guest guest = range.guest(0, 0);
+		List<Crossed> shooters = List.of(range.person(ModEntities.HUNTER_CROSSED, -2, -9, Items.CROSSBOW), range.person(ModEntities.NAMED_CREW_CROSSED, 2, -9, Items.CROSSBOW),
+				range.person(ModEntities.HUNTER_CROSSED, 2, 9, Items.CROSSBOW), range.person(ModEntities.NAMED_CREW_CROSSED, -2, 9, Items.CROSSBOW));
+		for (int i = 0; i < 3; i++) { range.person(ModEntities.PACK_CROSSED, -2 + 2 * i, -5, Items.IRON_AXE); }
+		for (int i = 0; i < 2; i++) { range.person(ModEntities.PACK_CROSSED, -1 + 2 * i, 5, Items.IRON_AXE); }
+		int[] struck = {-1, -1, -1, -1};
+		run(context, range, tick -> {
+			reckon(range.site, guest);
+			for (int i = 0; i < struck.length; i++) { if (struck[i] < 0 && STRUCK.contains(shooters.get(i).getUuid())) { struck[i] = tick; } }
+			if (tick < 1200) { return false; }
+			report("slope", range.people, guest, range.millis);
+			List<String> where = new ArrayList<>();
+			for (int i = 0; i < struck.length; i++) {
+				Crossed one = shooters.get(i);
+				where.add(String.format(Locale.ROOT, "%s from %s: first blow after %d, now %.1f away, %d above, held for %d", one.isDedicatedRangedRole() ? "marksman" : "hunter", i < 2 ? "below" : "above", struck[i], one.distanceTo(guest.player()), one.getBlockY() - guest.player().getBlockY(), one.getHeldFireTicks(guest.player())));
+			}
+			CrossedNomad.LOGGER.info("[FriendlyFire] slope: {}", where);
+			context.assertTrue(reachedAmong(range.people) == 0, "arrows hit teammates " + reachedAmong(range.people) + " times");
+			for (int first : struck) { context.assertTrue(first >= 0, "not everybody with a crossbow struck within a minute: " + where); }
 			return true;
 		});
 	}
