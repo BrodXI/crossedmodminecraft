@@ -239,14 +239,14 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		});
 	}
 
-	/** In the thick of it an arrow goes past the one in front and into whoever is behind them. */
+	/** In the thick of it, with others striking at the same player, about every third arrow went into one of them (stronghold scene). So they use the blade there. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_arms_length", tickLimit = 900, required = true)
 	public void aMarksmanInTheThickOfItDoesNotShoot(TestContext context) {
 		Range range = new Range(context);
 		Guest guest = range.guest(0, 5);
 		for (int x = -2; x <= 2; x++) { for (int z = 3; z <= 7; z++) { if (Math.abs(x) == 2 || z == 3 || z == 7) { range.wall(x, z, Blocks.OAK_FENCE, 1); } } }
 		Crossed shooter = range.person(ModEntities.NAMED_CREW_CROSSED, 0, 4, Items.CROSSBOW);
-		List<Crossed> mates = List.of(range.bystander(-1, 4), range.bystander(1, 4), range.bystander(-1, 6), range.bystander(0, 6), range.bystander(1, 6));
+		List<Crossed> mates = List.of(range.person(ModEntities.PACK_CROSSED, -1, 4, Items.IRON_AXE), range.person(ModEntities.PACK_CROSSED, 1, 4, Items.IRON_AXE), range.person(ModEntities.PACK_CROSSED, 0, 6, Items.IRON_AXE));
 		run(context, range, tick -> {
 			if (tick < 800) { return false; }
 			long blows = HITS.stream().filter(hit -> !hit.arrow && hit.by.equals(shooter.getUuid())).count();
