@@ -332,7 +332,7 @@ final class CrossedMotion {
 		private float springEdge, springFrom, springTop, risen;
 		/** The same off a block: one boot stays on top while the other reaches down. How far the standing knee gives for that, and how much of it the hips show. */
 		boolean down;
-		private float sag, dip, dipSide = 1.0F;
+		private float sag, dip, dipSide = 1.0F, nearing;
 		/** How high each boot hangs below the hips on the way down, above where the soles of a standing body are. */
 		private final float[] hang = new float[2];
 		/** How far the hips may come down without the upper knee in the way. */
@@ -824,8 +824,8 @@ final class CrossedMotion {
 			} else {
 				float near = 1.0F - (float) Math.exp(-0.55F * ticks);
 				float up = this.hang[stand];
-				this.footFront[stand] += (MathHelper.lerp(run, -6.0F, -9.0F) - this.footFront[stand]) * near;
-				up += (MathHelper.lerp(run, 2.6F, 4.4F) - up) * near;
+				this.footFront[stand] += (MathHelper.lerp(this.nearing, MathHelper.lerp(run, -6.5F, -10.0F), MathHelper.lerp(run, -4.5F, -6.0F)) - this.footFront[stand]) * near;
+				up += (MathHelper.lerp(this.nearing, MathHelper.lerp(run, 2.2F, 2.8F), MathHelper.lerp(run, 3.6F, 6.4F)) - up) * near;
 				// Not through the block that they come from.
 				if (this.footFront[stand] - HEEL < this.springEdge) { up = Math.max(up, Math.min(top + 0.3F, 7.5F)); }
 				this.hang[stand] = up;
@@ -835,14 +835,16 @@ final class CrossedMotion {
 			this.sag = to(this.sag, this.pushes ? MathHelper.lerp(run, 3.0F, 1.6F) * ramp(this.spring, 0.0F, 3.0F) : 0.0F, 0.6F, ticks, false);
 			float was = this.step[lead];
 			float now = Math.max(was, Math.min(0.97F, Math.max(was + ticks / MathHelper.lerp(run, 9.0F, 7.0F), fallen / 16.0F)));
+			this.nearing = smooth(ramp(now, 0.15F, 0.9F));
 			float share = (now - was) / Math.max(0.001F, 1.0F - was);
 			float gone = smooth(Math.min(1.0F, was / 0.55F)), go = smooth(Math.min(1.0F, now / 0.55F));
-			float to = Math.min(9.0F, Math.max(MathHelper.lerp(run, 3.6F, 5.0F), this.springEdge + HEEL + 1.0F));
+			float to = Math.min(9.0F, Math.max(MathHelper.lerp(this.nearing, 3.0F, MathHelper.lerp(run, 3.8F, 5.6F)), this.springEdge + HEEL + 1.0F));
 			this.footFront[lead] += (to - this.footFront[lead]) * (gone >= 1.0F ? 1.0F - (float) Math.exp(-0.8F * ticks) : (go - gone) / (1.0F - gone));
 			this.footRight[lead] += (homeRight(lead) - this.footRight[lead]) * share;
 			float up = this.hang[lead];
 			float over = this.footFront[lead] - HEEL < this.springEdge ? Math.min(top + 1.5F, 7.0F) : -99.0F;
-			float low = Math.max(bottom, -1.4F - this.sag);
+			// First with a bent knee, then longer and longer for the ground.
+			float low = Math.max(bottom, MathHelper.lerp(this.nearing, MathHelper.lerp(run, 1.0F, 3.2F), -1.4F) - this.sag);
 			up += (Math.max(over, low) - up) * (1.0F - (float) Math.exp(-0.75F * ticks));
 			this.hang[lead] = Math.max(bottom, up);
 			this.footUp[lead] = this.heave + this.hang[lead];
@@ -1912,6 +1914,7 @@ final class CrossedMotion {
 			this.springFrom = here;
 			this.springTop = next;
 			this.sag = 0.0F;
+			this.nearing = 0.0F;
 			// In the middle of a leap the one in front reaches down.
 			this.pushing = planted(0) || planted(1) ? push(0) >= push(1) ? 0 : 1 : behind(0) >= behind(1) ? 0 : 1;
 			for (int foot = 0; foot < 2; foot++) {
@@ -2011,7 +2014,8 @@ final class CrossedMotion {
 			// The hip goes up and forward with the knee and rolls in below the belly; down it sinks and reaches with the leg.
 			v[HIP_SWAY] += 0.22F * side * work - 0.24F * this.dipSide * dip;
 			v[HIP_TWIST] -= 0.30F * side * work + 0.34F * this.dipSide * dip;
-			v[HIP_LEAN] += 0.16F * dip - 0.30F * work;
+			v[HIP_LEAN] += MathHelper.lerp(this.nearing, 0.24F, -0.06F) * dip - 0.30F * work;
+			v[LEAN] += MathHelper.lerp(this.nearing, 0.08F, -0.06F) * dip;
 			v[HIP_X] += 1.3F * this.dipSide * dip;
 			v[TWIST] += 0.22F * side * work;
 			v[SWAY] += 0.08F * side * work;
@@ -2024,6 +2028,12 @@ final class CrossedMotion {
 			// The other arm is thrown up with the knee.
 			v[far] -= (0.45F + 0.35F * run) * much;
 			v[near] += (0.30F + 0.20F * run) * much;
+			// The arms float up as they fall.
+			float aloft = dip * this.nearing * (0.45F + 0.35F * run);
+			v[RIGHT_ARM + 2] += aloft * (0.8F + 0.4F * this.c);
+			v[LEFT_ARM + 2] += aloft * (0.8F + 0.4F * this.d);
+			v[RIGHT_ARM + 3] += 0.35F * aloft;
+			v[LEFT_ARM + 3] += 0.35F * aloft;
 			float wide = down * (0.35F + 0.35F * this.c);
 			v[RIGHT_ARM + 2] += wide;
 			v[LEFT_ARM + 2] += down * (0.35F + 0.35F * this.d);
