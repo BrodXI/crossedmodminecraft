@@ -153,6 +153,136 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** Every bank is climbed as it is: the hands lie on its edge and stay there, nothing reaches through its wall, and nothing snaps. */
+	@Test
+	void theyClimbOutWhereverTheBankIs() {
+		for (long body = 0; body < 12; body++) {
+			for (float top : new float[] {0.11F, 0.5F, 1.0F}) {
+				for (float speed : new float[] {0.06F, 0.12F, 0.18F}) {
+					for (float slope : new float[] {-0.6F, 0.0F, 0.6F}) {
+						for (float size : new float[] {1.0F, 1.2F}) { climbOut(body, top, speed, slope, size); }
+					}
+				}
+			}
+		}
+	}
+
+	/** Water stands at 0 and the edge of the bank at 0 ahead. A rough copy of how the game moves a swimmer there, four frames to a tick. */
+	private void climbOut(long body, float top, float speed, float slope, float size) {
+		String what = "body " + body + ", bank " + top + ", speed " + speed + ", slope " + slope + ", size " + size;
+		CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+		double x = -4.0D, y = -1.25D, rise = 0.0D, wall = -0.3D - 0.3D * Math.abs(slope);
+		boolean ground = false;
+		float age = 0.0F, lean = 1.0F, unit = 16.0F / size;
+		Vector3f[] last = null;
+		float[] held = new float[2];
+		Vector3f[] spot = new Vector3f[2];
+		boolean[] took = new boolean[2];
+		float lowest = 0.0F, tilted = 0.0F;
+		int after = 0;
+		for (int tick = 0; tick < 200 && after < 30; tick++) {
+			double toX = x, toY = y;
+			if (ground) {
+				toX += 0.15D;
+				after++;
+			} else if (y < top && x + speed > wall) {
+				toX = wall;
+				rise = top - y > 1.05D ? Math.min(0.14D, rise + 0.03D) : com.branrod.crossednomad.entity.ai.CrossedSwimMotion.leaveWater(top - y);
+				toY += rise;
+			} else {
+				toX += speed;
+				if (y >= top) { rise = (rise - 0.08D) * 0.98D; toY += rise; if (toY <= top) { toY = top; ground = true; } }
+			}
+			boolean water = toY < -0.05D;
+			float leaned = Math.clamp(lean + (toY < -0.95D ? 0.09F : -0.09F), 0.0F, 1.0F);
+			for (int part = 1; part <= 4; part++) {
+				float u = part / 4.0F;
+				double nowX = x + (toX - x) * u, nowY = y + (toY - y) * u;
+				CrossedMotion.Input in = new CrossedMotion.Input();
+				in.age = age += 0.25F;
+				in.size = size;
+				in.front = (toX - x) / 4.0D;
+				in.height = (toY - y) / 4.0D;
+				in.ground = ground;
+				in.water = water;
+				in.attacking = true;
+				in.swim = lean + (leaned - lean) * u;
+				float room = nowY + 0.975D < top ? (float) Math.min(2.6D, -nowX) : 2.6F;
+				float lies = CrossedMotion.lying(78.0F, room, size);
+				in.tilt = in.swim * lies;
+				in.swim *= Math.min(1.0F, lies / 78.0F);
+				if (part == 1 && water && !ground) {
+					in.felt = true;
+					for (int hand = 0; hand < 2; hand++) {
+						float edge = (float) -nowX + (hand == 0 ? 0.3F : -0.3F) * size * slope;
+						if (edge > 0.0F && edge < 1.7F * size) { in.edgeFront[hand] = edge; in.edgeUp[hand] = (float) (top - nowY); }
+					}
+				}
+				state.advance(in);
+				this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+				tilted = Math.max(tilted, state.out > 0.9F && y > top - 0.4F ? state.tilt : 0.0F);
+				if (state.out <= 0.0F && last == null) { continue; }
+				Vector3f[] now = new Vector3f[5];
+				for (int i = 0; i < 2; i++) {
+					String side = i == 0 ? "right" : "left";
+					now[i] = world(hand(this.root, side), state, unit, nowX, nowY, size);
+					now[i + 2] = world(boot(this.root, side), state, unit, nowX, nowY, size);
+					float grip = state.now[(i == 0 ? CrossedMotion.RIGHT_GRIP : CrossedMotion.LEFT_GRIP) + 3];
+					if (grip >= 1.0F && held[i] >= 1.0F) {
+						assertTrue(now[i].distance(spot[i]) < 1.0F, "a hand that holds on slides " + now[i].distance(spot[i]) + " px, " + what);
+					} else {
+						spot[i] = now[i];
+					}
+					if (grip > 0.94F) {
+						if (!took[i]) {
+							took[i] = true;
+							float over = now[i].y - top * unit;
+							assertTrue(over > -0.8F && over < 2.5F, "the first hold is " + over + " px over the bank, " + what);
+							float past = now[i].z - now[i].x * slope;
+							assertTrue(past > -1.0F && past < 9.0F, "the first hold is " + past + " px past the edge, " + what);
+						}
+					}
+					held[i] = grip;
+				}
+				ModelPart torso = this.root.getChild("body");
+				MatrixStack matrices = new MatrixStack();
+				torso.rotate(matrices);
+				now[4] = world(matrices.peek().getPositionMatrix().transformPosition(new Vector3f(0.0F, 0.0F, -2.0F).div(16.0F)).mul(16.0F), state, unit, nowX, nowY, size);
+				for (int i = 0; i < 5; i++) {
+					// The front of the chest and the boots stay out of the bank.
+					if (i > 1 && slope == 0.0F && now[i].y < top * unit - 1.5F) { lowest = Math.max(lowest, now[i].z); }
+					if (last != null) { assertTrue(now[i].distance(last[i]) < 6.0F, "point " + i + " jumps " + now[i].distance(last[i]) + " px in a quarter of a tick, " + what); }
+				}
+				last = now;
+			}
+			x = toX;
+			y = toY;
+			lean = leaned;
+		}
+		assertTrue(after == 30, "never got out, " + what);
+		assertTrue(took[0] && took[1], "climbs without both hands, " + what);
+		assertTrue(tilted > 35.0F, "stands up straight on the edge, " + what);
+		assertTrue(lowest < 2.0F, "reaches " + lowest + " px into the bank, " + what);
+		assertTrue(state.out <= 0.0F && state.tilt == 0.0F, "never stands up again, " + what);
+	}
+
+	/** From the model to the world: to the right, up and ahead, in pixels of this body. */
+	private static Vector3f world(Vector3f at, CrossedMotion.State state, float unit, double x, double y, float size) {
+		float lean = (float) Math.toRadians(state.tilt), middle = 0.975F * unit;
+		float up = 24.0F - at.y - middle, front = -at.z;
+		return new Vector3f(-at.x, (float) (up * Math.cos(lean) - front * Math.sin(lean)) + middle + state.now[CrossedMotion.RAISE] + (float) y * unit,
+				(float) (up * Math.sin(lean) + front * Math.cos(lean)) + (float) x * unit);
+	}
+
+	private static Vector3f boot(ModelPart root, String side) {
+		MatrixStack matrices = new MatrixStack();
+		ModelPart leg = root.getChild(side + "_leg");
+		leg.rotate(matrices);
+		leg.getChild(side + "_shin").rotate(matrices);
+		leg.getChild(side + "_shin").getChild(side + "_foot").rotate(matrices);
+		return matrices.peek().getPositionMatrix().transformPosition(new Vector3f()).mul(16.0F);
+	}
+
 	private static CrossedMotion.Input swimmer(float age, float speed) {
 		CrossedMotion.Input in = ground(age);
 		in.ground = false;
