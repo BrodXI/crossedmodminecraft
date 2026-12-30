@@ -98,13 +98,13 @@ loom {
 			client()
 			source sourceSets.gametest
 			runDir "build/run/show"
+			property "crossed.show", providers.gradleProperty("show").getOrElse("all")
+			property "crossed.show.rate", providers.gradleProperty("show.rate").getOrElse("4")
 			programArgs "--width", "960", "--height", "540", "--username", "Survivor"
 		}
 	}
 }
 tasks.named("runClientShow").configure {
-	systemProperty "crossed.show", providers.gradleProperty("show").getOrElse("all")
-	systemProperty "crossed.show.rate", providers.gradleProperty("show.rate").getOrElse("4")
 	doFirst {
 		def runDirectory = showRunDirectory.get().asFile
 		project.delete(new File(runDirectory, "show"), new File(runDirectory, "saves"))

@@ -43,7 +43,12 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           SHOW: ${{ inputs.show || 'all' }}
-        run: timeout 20m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientShow -Pshow="$SHOW" --no-daemon --console=plain
+          CROSSED_SHOW: ${{ inputs.show || 'all' }}
+        run: |
+          grep -A3 '"client"' build/resources/gametest/fabric.mod.json
+          # Without a world after three minutes, say where it hangs and stop.
+          (sleep 180; if [ ! -s build/run/show/show/positions.txt ]; then for p in $(pgrep java); do jstack "$p" | grep -A25 '"Render thread"\|"main"\|"Server thread"' || true; done; pkill java; fi) &
+          timeout 20m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClientShow -Pshow="$SHOW" --no-daemon --console=plain
       - name: Make the clips
         if: always()
         run: |

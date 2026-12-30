@@ -46,7 +46,7 @@ import net.minecraft.world.level.LevelInfo;
  * every tick; {@code tools/clientshow/film.py} puts them together at the game's normal speed. See tools/clientshow/README.md.
  */
 public final class ClientShow implements ClientModInitializer {
-	private static final String WANTED = System.getProperty("crossed.show");
+	private static final String WANTED = System.getProperty("crossed.show", System.getenv("CROSSED_SHOW"));
 	private static final Path OUT = Path.of(System.getProperty("crossed.show.out", "show"));
 	private static final float RATE = Float.parseFloat(System.getProperty("crossed.show.rate", "4"));
 	/** Ticks for the world to settle between two scenes. */
@@ -71,6 +71,7 @@ public final class ClientShow implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		if (WANTED == null) { return; }
+		say("scenes: " + WANTED);
 		List<String> names = Arrays.asList(WANTED.split(","));
 		for (ShowScene scene : SCENES) {
 			if (WANTED.isBlank() || WANTED.equals("all") || names.contains(scene.name())) { this.scenes.add(scene); }
