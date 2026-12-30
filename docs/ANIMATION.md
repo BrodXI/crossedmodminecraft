@@ -15,6 +15,8 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 7. **Smooth.** No value jumps when a pose starts, ends or is cut off by another: blend from where the body is. Nothing stops dead, weight follows through (`follow`).
 8. **Alive.** Bodies differ in rhythm, reach and habit, but a habit must keep rules 1 to 3. Special arm styles stay the minority.
 9. **Feet have to explain the height.** When the game throws the body up, one boot pushes off the ground and its leg stays behind, long; the other knee goes up and the boot is set down on top, and the hips rise over it. Never both feet tucked under a body that hangs in the air. (User, 2026-12-30, on the second hill clips: "I dont like how his feet move to get on the blocks".)
+10. **Down is a step too.** One leg reaches down in front, long, the other trails; the knee gives on landing and the arms and hips take it up. Nobody sits down at the edge or lands on two boots side by side. (User, 2026-12-30: "going downward needs to be fixed".)
+11. **The hips are never still.** They tip, turn and drop to one side with every step, tuck in below a lifted knee and sink after a leg that reaches down, while the chest swings the other way. (User, 2026-12-30: "the lower torso is so static and still that it makes it feel unnatural".)
 
 ## Checking
 

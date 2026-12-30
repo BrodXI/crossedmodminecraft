@@ -110,6 +110,33 @@ class CrossedGaitTest {
 		assertTrue(both < 0.25D * frames, "both hands in front " + both + " of " + frames);
 	}
 
+	/** The hips work with every step: they tip, turn and drop to one side against a chest that does its own swing. */
+	@Test
+	void hipsAreNeverStill() {
+		int[] ways = {CrossedMotion.HIP_LEAN, CrossedMotion.HIP_TWIST, CrossedMotion.HIP_SWAY};
+		double[] least = {6.0D, 15.0D, 12.0D};
+		for (float speed : new float[] {0.11F, 0.18F, 0.26F}) {
+			double[] swing = new double[ways.length];
+			for (long body = 0; body < BODIES; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body * 7919L + 3L);
+				double[] low = {9.0D, 9.0D, 9.0D}, high = {-9.0D, -9.0D, -9.0D};
+				for (int frame = 0; frame < 300; frame++) {
+					CrossedMotion.Input in = new CrossedMotion.Input();
+					in.age = frame * 0.25F;
+					in.ground = true;
+					in.front = speed * 0.25F;
+					state.advance(in);
+					for (int i = 0; frame >= 200 && i < ways.length; i++) {
+						low[i] = Math.min(low[i], state.now[ways[i]]);
+						high[i] = Math.max(high[i], state.now[ways[i]]);
+					}
+				}
+				for (int i = 0; i < ways.length; i++) { swing[i] += Math.toDegrees(high[i] - low[i]) / BODIES; }
+			}
+			for (int i = 0; i < ways.length; i++) { assertTrue(swing[i] > least[i], "way " + i + " only " + swing[i] + " degrees at " + speed); }
+		}
+	}
+
 	/** A knee cannot be folded so far that the thigh whirls round the hip. */
 	@Test
 	void thighsSwingAndNeverTurnRound() {

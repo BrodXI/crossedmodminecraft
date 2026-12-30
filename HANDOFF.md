@@ -1,5 +1,13 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - DOWN A BLOCK, AND HIPS THAT WORK, NOT INSTALLED, NOT MERGED
+
+The user on the block step clip: "definitely better but not perfect, and also going downward needs to be fixed. Maybe its because the lower torso is so static and still". Drawing only (`CrossedMotion`).
+
+- **Hips, measured (40 bodies, peak to peak in degrees, walking):** forward and back 1.6 before, 10 now (20 in a chase); turning 18, now 31; side to side 9, now 17. Up a block they tuck in below the knee, down they sink after the leg (`slope`: `work` and `dip`). `CrossedGaitTest.hipsAreNeverStill`.
+- **Down:** before, the hips sank to 5 pixels above the edge and both boots landed in front of the body. `steps` now sees the edge of a drop of 9 to 21 pixels and `descend` takes over: the standing boot stays on top and then trails, the other reaches down and lands in front, and `landing` makes the knees give. A fast one may land past the next edge, so the ground below the boot is looked at again every tick. `CrossedTerrainMotionTest.aBlockIsLeftWithOneLongStepDown`.
+- Slabs and snow are stepped down as before, only with the new hips.
+
 ## 2026-12-30 - UP A BLOCK WITH A PUSH AND A KNEE, NOT INSTALLED, NOT MERGED
 
 The user on the second hill clips: "it still feels weird and unnatural. I dont like how his feet move to get on the blocks". Drawing only (`CrossedMotion`).

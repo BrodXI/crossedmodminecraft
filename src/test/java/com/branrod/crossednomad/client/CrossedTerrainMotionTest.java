@@ -179,6 +179,39 @@ class CrossedTerrainMotionTest {
 		}
 	}
 
+	/** Off a block one leg reaches down in front and the other trails: nobody sits down at the edge or lands on two boots side by side. */
+	@Test
+	void aBlockIsLeftWithOneLongStepDown() {
+		for (double speed : new double[] {0.11D, 0.24D}) {
+			int strides = 0;
+			for (long body = 0; body < 60; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				Walk walk = new Walk(x -> x < 6.0D ? 1.0D : 0.0D, speed);
+				walk.x = 0.01D * body;
+				walk.y = 1.0D;
+				boolean landed = false;
+				double lowest = 99.0D;
+				for (int tick = 0; tick < 90 && !landed; tick++) {
+					walk.tick();
+					for (int frame = 0; frame < FRAMES && !landed; frame++) {
+						state.advance(walk.picture(frame, true));
+						double feet = walk.y(frame) * 16.0D + state.now[CrossedMotion.RAISE], hips = feet + 12.0D - state.now[CrossedMotion.DROP];
+						if (tick > 8 && walk.x(frame) < 6.0D) { lowest = Math.min(lowest, hips - 16.0D); }
+						for (int foot = 0; foot < 2 && !landed; foot++) {
+							int at = foot == 0 ? CrossedMotion.RIGHT_FOOT : CrossedMotion.LEFT_FOOT, other = CrossedMotion.RIGHT_FOOT + CrossedMotion.LEFT_FOOT - at;
+							if (!state.planted(foot) || Math.abs(feet + state.now[at + 1]) > 1.0D) { continue; }
+							landed = true;
+							if (state.now[at + 2] > 1.0F && state.now[at + 2] - state.now[other + 2] > 7.0D) { strides++; }
+						}
+					}
+				}
+				assertTrue(landed, "never got down, body " + body + " at " + speed);
+				assertTrue(lowest > 7.5D, "sits down before the edge, hips " + lowest + " px above it, body " + body + " at " + speed);
+			}
+			assertTrue(strides >= 57, "got down in one long step only " + strides + " of 60 times at " + speed);
+		}
+	}
+
 	/** On level ground nothing at all may change. */
 	@Test
 	void levelGroundLooksAsBefore() {
