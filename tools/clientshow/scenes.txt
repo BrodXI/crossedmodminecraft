@@ -1,1 +1,1 @@
-terrain-chase,terrain-walk,terrain-broken,terrain-broken-chase
+terrain-chase,terrain-walk,terrain-broken,terrain-broken-chase,land-vault,land-bends
