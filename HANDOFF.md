@@ -8,7 +8,7 @@ Six animations the user picked, on top of pull request 8 (`8d1580a`).
 - **Signs:** `CrossedSignal` in one tracked number, given by `BodyLanguage`. Whoever first sees a player points them out, once in ten seconds for a group; a crew's leader raises a hand while `CrewCommand` holds the crew back and lets it go. The client used to point at random by itself, which is gone.
 - **Laughter:** rare, commoner while they search, likely after a kill, catching for up to three others; never while hiding, marching, fighting or retreating. It moves nobody.
 - **Windows (`WindowPeek`), changes the game:** whoever searches beside a house goes up to a window near the place where the player was last seen and looks in for three to five seconds. Only from there do they see through glass, within 70 degrees to the side and the ordinary notice range (less when the player sneaks). A player seen that way is hunted like any other sighting. Nothing is built or broken to get there, one Crossed to a window, at most one window in thirty seconds for each. Not during raids.
-- **Tests:** `CrossedGestureTest`, `BodyLanguageGameTests`. RESULTS
+- **Tests:** `CrossedGestureTest`, `BodyLanguageGameTests` (7). GitHub run 52672213283 on `493345a`: JUnit green, GameTests 721/721. The run before, 720/721, found that nobody ever pointed: `setTarget` already remembers the player, so the first sight was never news.
 - **Not checked:** the real client, sound, several players. The Brute keeps his own running clips on land; signs, laughter and windows use the common animation while he stands.
 
 ## 2026-12-27 - CROSSED ANIMATIONS: STRIDES THAT FIT THE SPEED, BODIES THAT BEND, NOT INSTALLED
