@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/fence_post",
+  "textures": {
+    "texture": "crossed_nomad:block/structure/raider_log_0"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "replace": false,
+  "values": [
+    "crossed_nomad:weathered_board_slab",
+    "crossed_nomad:grey_board_slab",
+    "crossed_nomad:red_board_slab",
+    "crossed_nomad:blue_board_slab"
+  ]
+}

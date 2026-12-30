@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "building",
+  "ingredients": [
+    {
+      "item": "crossed_nomad:raider_log"
+    }
+  ],
+  "result": {
+    "id": "crossed_nomad:weathered_boards",
+    "count": 4
+  }
+}

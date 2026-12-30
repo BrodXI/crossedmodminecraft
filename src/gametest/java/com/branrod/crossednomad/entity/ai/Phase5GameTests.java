@@ -252,6 +252,43 @@ public final class Phase5GameTests implements FabricGameTest {
 		c.complete();
 	}
 
+	/** Seen after a chase through a stronghold: still searching, up on a bench, and every way along it was a void. */
+	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
+			batchId = "named_search_from_a_bench", required = true)
+	public void whoeverSearchesOnABenchWalksAlongItAndUpOntoIt(TestContext c) {
+		for (int x = 5; x <= 9; x++) { c.setBlockState(new BlockPos(x, 7, 8), Blocks.STONE); }
+		var bench = com.branrod.crossednomad.registry.StructureBlocks.LOG_BENCH.getDefaultState()
+				.with(net.minecraft.state.property.Properties.HORIZONTAL_AXIS, net.minecraft.util.math.Direction.Axis.X);
+		c.setBlockState(new BlockPos(7, 8, 8), bench);
+		c.setBlockState(new BlockPos(8, 8, 8), bench);
+		Crossed named = c.spawnEntity(ModEntities.NAMED_CREW_CROSSED, new BlockPos(7, 9, 8));
+		GameTestEntityAccess.clearTargetGoals(named);
+		named.startLastKnownTargetSearch(c.getAbsolutePos(new BlockPos(9, 8, 8)));
+		BlockPos seat = c.getAbsolutePos(new BlockPos(7, 8, 8));
+		double top = seat.getY() + com.branrod.crossednomad.structure.block.LogBenchBlock.SEAT;
+		CrossedGroundMoveControl control = (CrossedGroundMoveControl) named.getMoveControl();
+		java.util.List<String> held = new java.util.ArrayList<>();
+		// Along the bench, down from it, up onto it.
+		double[][] walks = {{0.5D, top, 1.0D}, {0.5D, top, -1.0D}, {-0.4D, seat.getY(), 1.0D}};
+		for (double[] walk : walks) {
+			named.refreshPositionAndAngles(seat.getX() + walk[0], walk[1], seat.getZ() + 0.5D, 0, 0);
+			named.setOnGround(true);
+			control.moveTo(named.getX() + walk[2], named.getY(), named.getZ(), 1.0D);
+			if (control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal())
+					|| control.mustBrakeUncertifiedPhysicalStep(new Vec3d(0.13D * walk[2], 0, 0))) { held.add(java.util.Arrays.toString(walk)); }
+		}
+		// Beside it there is nothing at all, and that is still an edge.
+		named.refreshPositionAndAngles(seat.getX() + 0.5D, top, seat.getZ() + 0.5D, 0, 0);
+		named.setOnGround(true);
+		control.moveTo(named.getX(), named.getY(), named.getZ() + 1.0D, 1.0D);
+		boolean edge = control.mustBrakeUncertifiedGroundEdge(named.getTraversalGoal())
+				&& control.mustBrakeUncertifiedPhysicalStep(new Vec3d(0, 0, 0.13D));
+		named.discard();
+		c.assertTrue(edge, "the side without any ground stays an edge");
+		c.assertTrue(held.isEmpty(), "held back on or in front of a bench: " + held);
+		c.complete();
+	}
+
 	@GameTest(templateName = LARGE_EMPTY_STRUCTURE,
 			batchId = "route_v3_wall_is_not_a_gap", required = true)
 	public void solidTallWallCannotBePlannedAsAnAirborneJump(TestContext c) {

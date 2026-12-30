@@ -1,0 +1,88 @@
+{
+  "variants": {
+    "axis=x,lashed=false": [
+      {
+        "model": "crossed_nomad:block/raider_log_0_horizontal",
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_1_horizontal",
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_2_horizontal",
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y,lashed=false": [
+      {
+        "model": "crossed_nomad:block/raider_log_0"
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_1"
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_2"
+      }
+    ],
+    "axis=z,lashed=false": [
+      {
+        "model": "crossed_nomad:block/raider_log_0_horizontal",
+        "x": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_1_horizontal",
+        "x": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_2_horizontal",
+        "x": 90
+      }
+    ],
+    "axis=x,lashed=true": [
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_0_horizontal",
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_1_horizontal",
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_2_horizontal",
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y,lashed=true": [
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_0"
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_1"
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_2"
+      }
+    ],
+    "axis=z,lashed=true": [
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_0_horizontal",
+        "x": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_1_horizontal",
+        "x": 90
+      },
+      {
+        "model": "crossed_nomad:block/raider_log_lashed_2_horizontal",
+        "x": 90
+      }
+    ]
+  }
+}

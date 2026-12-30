@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/slab",
+  "textures": {
+    "bottom": "crossed_nomad:block/structure/blue_boards_1",
+    "top": "crossed_nomad:block/structure/blue_boards_1",
+    "side": "crossed_nomad:block/structure/blue_boards_1"
+  }
+}

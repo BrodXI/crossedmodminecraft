@@ -1,0 +1,34 @@
+{
+  "variants": {
+    "facing=north,part=head": {
+      "model": "crossed_nomad:block/burlap_cot_head"
+    },
+    "facing=north,part=foot": {
+      "model": "crossed_nomad:block/burlap_cot_foot"
+    },
+    "facing=east,part=head": {
+      "model": "crossed_nomad:block/burlap_cot_head",
+      "y": 90
+    },
+    "facing=east,part=foot": {
+      "model": "crossed_nomad:block/burlap_cot_foot",
+      "y": 90
+    },
+    "facing=south,part=head": {
+      "model": "crossed_nomad:block/burlap_cot_head",
+      "y": 180
+    },
+    "facing=south,part=foot": {
+      "model": "crossed_nomad:block/burlap_cot_foot",
+      "y": 180
+    },
+    "facing=west,part=head": {
+      "model": "crossed_nomad:block/burlap_cot_head",
+      "y": 270
+    },
+    "facing=west,part=foot": {
+      "model": "crossed_nomad:block/burlap_cot_foot",
+      "y": 270
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:block/fence_inventory",
+  "textures": {
+    "texture": "crossed_nomad:block/structure/weathered_boards_0"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "crossed_nomad:block/palisade_point_0"
+      },
+      {
+        "model": "crossed_nomad:block/palisade_point_1"
+      },
+      {
+        "model": "crossed_nomad:block/palisade_point_0",
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/palisade_point_1",
+        "y": 180
+      }
+    ]
+  }
+}

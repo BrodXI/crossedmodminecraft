@@ -45,6 +45,10 @@ public final class PopulationGameTests implements FabricGameTest {
 	}
 
 	private static Fixture fixture(TestContext context, CrossedArchetype tier, int size) {
+		return fixture(context, tier, size, new CrossedNomadConfig());
+	}
+
+	private static Fixture fixture(TestContext context, CrossedArchetype tier, int size, CrossedNomadConfig config) {
 		for (BlockPos floor : BlockPos.iterate(new BlockPos(0, 1, 0), new BlockPos(7, 1, 7))) { context.setBlockState(floor, Blocks.STONE); }
 		BlockPos centre = context.getAbsolutePos(new BlockPos(4, 2, 4));
 		SplittableRandom random = new SplittableRandom(SEEDS.getAndIncrement());
@@ -52,7 +56,7 @@ public final class PopulationGameTests implements FabricGameTest {
 		PopulationGroup group = new PopulationGroup(PopulationSeeder.uuid(random), centre.getX(), centre.getZ(), 0L);
 		for (int i = 0; i < size; i++) { PopulationSeeder.add(group, tier, random); }
 		state.add(group);
-		return new Fixture(new PopulationDirector(context.getWorld(), state, CrossedNomadConfig::new, 1L, true), state, group);
+		return new Fixture(new PopulationDirector(context.getWorld(), state, () -> config, 1L, true), state, group);
 	}
 
 	private static List<Crossed> embody(TestContext context, Fixture fixture) {
@@ -155,20 +159,128 @@ public final class PopulationGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_rations", required = true)
+	public void animalTargetRequiresCurrentFoodNeedButCivilianAndDefenseDoNot(TestContext context) {
+		CrossedNomadConfig rules = new CrossedNomadConfig();
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 1, rules);
+		PopulationDirector.attach(fixture.director);
+		Crossed hunter = embody(context, fixture).getFirst();
+		var sheep = context.spawnMob(net.minecraft.entity.EntityType.SHEEP, new BlockPos(5, 2, 5));
+		var villager = context.spawnMob(net.minecraft.entity.EntityType.VILLAGER, new BlockPos(6, 2, 5));
+		var wolf = context.spawnMob(net.minecraft.entity.EntityType.WOLF, new BlockPos(5, 2, 4));
+		try {
+			double day = fixture.director.engine().economy().needPerDay(fixture.group);
+			fixture.group.food = 3 * day;
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == null, "a well-fed hunter cannot be assigned a sheep");
+			hunter.setTarget(villager);
+			context.assertTrue(hunter.getTarget() == villager, "villagers remain priority civilians even when well fed");
+			fixture.group.food = 0.0D;
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == villager, "a food assignment must not divert an ongoing civilian fight");
+			fixture.group.food = 3 * day;
+			hunter.setTarget(null);
+			context.assertTrue(hunter.damage(context.getWorld().getDamageSources().mobAttack(wolf), 2.0F), "a real wolf attack lands");
+			hunter.setTarget(wolf);
+			context.assertTrue(hunter.getTarget() == wolf, "can defend against the wolf that attacked");
+			hunter.setAttacker(null);
+			context.assertTrue(hunter.getTarget() == null, "self-defense must not turn into a hunt");
+			fixture.group.food = 0.0D;
+			rules.economy.economyEnabled = false;
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == null, "no food hunting when the economy is disabled");
+			rules.economy.economyEnabled = true;
+			hunter.setTarget(wolf);
+			context.assertTrue(hunter.getTarget() == null, "hunger alone is no reason to kill a wolf");
+			sheep.setBreedingAge(-24000);
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == null, "babies drop no meat");
+			sheep.setBreedingAge(0);
+			PopulationCamp home = new PopulationCamp(fixture.group.id(), false, fixture.group.x, fixture.group.z);
+			home.food = 3 * day;
+			fixture.state.camps.add(home);
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == null, "nearby camp provisions feed the group too");
+			home.food = 0.0D;
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == sheep, "a hungry hunter can take real prey");
+			fixture.group.food = 3 * day;
+			fixture.group.hunger = 1.0D;
+			context.assertTrue(hunter.getTarget() == null, "stop when provisions return, even before historical hunger decays");
+			PopulationGroup party = new PopulationGroup(UUID.randomUUID(), fixture.group.x, fixture.group.z, 0);
+			party.food = 0.0D;
+			fixture.state.add(party);
+			fixture.state.moveMember(fixture.group, party, fixture.group.member(hunter.getUuid()));
+			hunter.setTarget(sheep);
+			context.assertTrue(hunter.getTarget() == sheep, "a transferred hunter uses the new group's stores");
+		} finally {
+			PopulationDirector.detach(fixture.director);
+			hunter.discard(); sheep.discard(); villager.discard(); wolf.discard();
+		}
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_harvest", required = true)
+	public void sheepKillTransfersRealMeatOnceAndLeavesWool(TestContext context) {
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 1);
+		PopulationDirector.attach(fixture.director);
+		Crossed hunter = embody(context, fixture).getFirst();
+		var sheep = context.spawnMob(net.minecraft.entity.EntityType.SHEEP, new BlockPos(5, 2, 5));
+		sheep.setColor(net.minecraft.util.DyeColor.WHITE);
+		var next = context.spawnMob(net.minecraft.entity.EntityType.SHEEP, new BlockPos(6, 2, 5));
+		var noLoot = context.spawnMob(net.minecraft.entity.EntityType.COW, new BlockPos(4, 2, 5));
+		var lootRule = context.getWorld().getGameRules().get(net.minecraft.world.GameRules.DO_MOB_LOOT);
+		boolean oldLootRule = lootRule.get();
+		try {
+			fixture.group.food = 0.0D;
+			lootRule.set(false, context.getWorld().getServer());
+			hunter.setTarget(noLoot);
+			context.assertTrue(hunter.getTarget() == null, "no pointless hunt with mob loot disabled");
+			noLoot.damage(context.getWorld().getDamageSources().mobAttack(hunter), 1000F);
+			context.assertTrue(fixture.group.food() == 0.0D, "no loot means no food");
+			lootRule.set(true, context.getWorld().getServer());
+			double before = fixture.director.engine().economy().needPerDay(fixture.group) * 1.95D;
+			fixture.director.engine().economy().receive(fixture.group, before, 0.0D, PopulationState.Flow.BROUGHT);
+			hunter.setTarget(sheep);
+			hunter.equipStack(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+			context.assertTrue(sheep.damage(context.getWorld().getDamageSources().mobAttack(hunter), 1000F), "real killing blow");
+			double gained = fixture.group.food() - before;
+			// Vanilla adult sheep with no looting roll one or two meat items; this is the physical crate conversion rate.
+			context.assertTrue(Math.abs(gained - 0.4D) < 1.0E-6D || Math.abs(gained - 0.8D) < 1.0E-6D, "credit matches one actual mutton roll");
+			context.assertTrue(Math.abs(fixture.state.flow(PopulationState.Flow.PLUNDERED, true) - gained) < 1.0E-6D, "all harvested food credited once");
+			context.assertTrue(fixture.director.engine().economy().audit() == null, "food and land books still balance");
+			hunter.setTarget(next);
+			context.assertTrue(hunter.getTarget() == null, "a successful hunt fed them; leave the next sheep alone");
+			context.assertEquals(PopulationGroup.fromNbt(fixture.group.writeNbt()).food(), fixture.group.food(), "meat is ordinary persistent group food");
+			var items = context.getWorld().getEntitiesByClass(net.minecraft.entity.ItemEntity.class, sheep.getBoundingBox().expand(1.0D), e -> true);
+			context.assertTrue(items.stream().noneMatch(e -> e.getStack().isOf(Items.MUTTON)), "consumed mutton must not drop a duplicate");
+			context.assertTrue(items.stream().anyMatch(e -> e.getStack().isOf(Items.WHITE_WOOL)), "ordinary non-food drops stay on the ground");
+		} finally {
+			PopulationDirector.detach(fixture.director);
+			lootRule.set(oldLootRule, context.getWorld().getServer());
+			hunter.discard(); sheep.discard(); next.discard(); noLoot.discard();
+		}
+		context.complete();
+	}
+
 	/** A band on its way to a raid used to stop for every flock, often until the raid was called off. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_raid_flock", required = true, tickLimit = 300)
-	public void onTheWayToARaidNobodyStopsForASheep(TestContext context) { flock(context, true); }
+	public void onTheWayToARaidNobodyStopsForASheep(TestContext context) { flock(context, true, true); }
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_idle_flock", required = true, tickLimit = 300)
-	public void withNowhereToBeTheyDoGoForTheSheep(TestContext context) { flock(context, false); }
+	public void withNowhereToBeTheyDoGoForTheSheep(TestContext context) { flock(context, false, true); }
 
-	private static void flock(TestContext context, boolean raid) {
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_fed_flock", required = true, tickLimit = 300)
+	public void wellFedRoamersIgnoreNearbySheep(TestContext context) { flock(context, false, false); }
+
+	private static void flock(TestContext context, boolean raid, boolean hungry) {
 		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 6);
 		for (int x = 0; x < 8; x++) {
 			for (int z = 0; z < 8; z++) {
 				if (x == 0 || z == 0 || x == 7 || z == 7) { for (int y = 2; y < 5; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.BARRIER); } }
 			}
 		}
+		fixture.group.food = hungry ? 0.0D : 3.0D * fixture.director.engine().economy().needPerDay(fixture.group);
 		if (raid) {
 			BlockPos far = context.getAbsolutePos(new BlockPos(300, 2, 4));
 			context.assertTrue(fixture.director.engine().orderRaid(fixture.group, UUID.randomUUID(), far.getX(), far.getY(), far.getZ()) != null, "the raid must start");
@@ -187,7 +299,8 @@ public final class PopulationGameTests implements FabricGameTest {
 			PopulationDirector.detach(fixture.director);
 			bodies.forEach(Crossed::discard);
 			sheep.discard();
-			context.assertEquals(tempted[0], !raid, "somebody went for the sheep");
+			context.assertEquals(tempted[0], hungry && !raid, "only a hungry, unoccupied band hunts the sheep");
+			if (!hungry || raid) { context.assertTrue(sheep.getHealth() == sheep.getMaxHealth(), "nobody injured the sheep"); }
 			context.complete();
 		});
 	}

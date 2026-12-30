@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "###"
+  ],
+  "key": {
+    "#": {
+      "item": "crossed_nomad:weathered_boards"
+    }
+  },
+  "result": {
+    "id": "crossed_nomad:weathered_board_slab",
+    "count": 6
+  }
+}
