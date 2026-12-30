@@ -9,6 +9,7 @@ The user on the first hill clips: too weird, limbs always in front, hunched over
 - **Hills:** the boot now comes below the body and the knee lifts it, they stand up at once on the step, and the hips stay over the boots. The hand on the ledge and on the knee is gone.
 - A sign cut off by another now blends (`cut`) instead of snapping.
 - **Blows, vaults, taunts:** the free arm now swings back when the other strikes, holds or reaches, and nobody doubles up over a blow (at most 32 degrees, 49 before). Only the two-handed smash keeps both hands in front.
+- **Checked:** GitHub run 52797462306 on `f75ebda8`: JUnit green, GameTests 832/832. Filmed in the real client: runs 52794358110 (gaits, hills, bends) and 52797422562 (vaults, attacks); the filming code is in `1dc65b89`.
 - **Not gone through yet:** swimming, climbing, camp poses, the Brute. Which land poses keep both hands in front on purpose is listed in `docs/ANIMATION.md`.
 
 ## 2026-12-30 - UP HILLS WITH THEIR LEGS, NOT INSTALLED, NOT MERGED
