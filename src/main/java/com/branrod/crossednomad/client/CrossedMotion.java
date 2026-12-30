@@ -2908,21 +2908,7 @@ final class CrossedMotion {
 	// ---------------------------------------------------------------- the game side
 
 	/** Called once before a body is placed and drawn; looking again in the same frame changes nothing. */
-	static long costTime, costCalls, rayTime, rays, costFrom = Long.MIN_VALUE;
 	static State advance(Crossed body, float age, float tickDelta, float bodyYaw, float size) {
-		long now = body.getWorld().getTime();
-		if (now / 10L != costFrom) {
-			if (costCalls > 0) { System.out.printf("CLIENTSHOW COST world %d ground %b: %d bodies drawn, %.2f us each, %d rays, %.3f us each%n", now, costFrom % 2L == 0L, costCalls, costTime / 1000.0D / costCalls, rays, rayTime / 1000.0D / Math.max(1L, rays)); }
-			costFrom = now / 10L;
-			costTime = costCalls = rayTime = rays = 0L;
-		}
-		long start = System.nanoTime();
-		State state = advanceNow(body, age, tickDelta, bodyYaw, size);
-		costTime += System.nanoTime() - start;
-		costCalls++;
-		return state;
-	}
-	private static State advanceNow(Crossed body, float age, float tickDelta, float bodyYaw, float size) {
 		State state = STATES.get(body);
 		if (state == null) {
 			UUID id = body.getUuid();
@@ -3023,13 +3009,7 @@ final class CrossedMotion {
 		in.ranged = body.getMainHandStack().getItem() instanceof RangedWeaponItem;
 		in.armed = !body.getMainHandStack().isEmpty() && !in.ranged;
 		in.leftHanded = body.getMainArm() == Arm.LEFT;
-		if (costFrom % 2L == 0L && inSight(x, y, z)) { in.soil = (right, front) -> {
-			long start = System.nanoTime();
-			float high = soil(body, x, y, z, sin, cos, size, right, front);
-			rayTime += System.nanoTime() - start;
-			rays++;
-			return high;
-		}; }
+		if (inSight(x, y, z)) { in.soil = (right, front) -> soil(body, x, y, z, sin, cos, size, right, front); }
 		in.brute = body instanceof com.branrod.crossednomad.entity.NamedCrewCrossedEntity named && named.isBrute();
 		state.advance(in);
 		return state;
