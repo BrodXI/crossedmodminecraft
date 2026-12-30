@@ -436,6 +436,12 @@ public final class CrossedGroundMoveControl extends MoveControl {
 					&& CrossedMotionModel.isSafeParkourStand(world, stand, this.mob.getWidth())) {
 				return false;
 			}
+			// A slab fills part of its own cell and is stood on from the one above. Taken for a void, it froze Named on it.
+			if (drop == 0 && world.isChunkLoaded(new ChunkPos(stand).toLong())
+					&& CrossedMotionModel.safeParkourStandY(world, stand.up(), this.mob.getWidth())
+							<= this.mob.getY() + CrossedGroundCorridor.STEP_HEIGHT) {
+				return false;
+			}
 			// Open water is a surface to swim in, not a void to stop short of.
 			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
 					&& CrossedNavigationHelper.isSafeSwimmableNode(this.mob, stand)) {

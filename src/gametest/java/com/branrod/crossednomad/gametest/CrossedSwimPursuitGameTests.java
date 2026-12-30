@@ -175,16 +175,26 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 	@GameTest(templateName = ARENA, batchId = "swim_hunter_slab_bank", tickLimit = 260, required = true)
 	public void hunterLeavesOverAHalfBlockBankWithoutFloating(TestContext context) { slabBank(context, ModEntities.HUNTER_CROSSED); }
 
+	/** Come out on the very edge of the slabs, it took them for a void and stood there for good. */
+	@GameTest(templateName = ARENA, batchId = "swim_named_slab_edge", tickLimit = 120, required = true)
+	public void namedWalksOnFromTheEdgeOfASlabBank(TestContext context) {
+		slabs(context);
+		PlayerEntity player = player(context, new Vec3d(30.5D, SHORE + 0.5D, LANE));
+		Crossed pursuer = pursuer(context, ModEntities.NAMED_CREW_CROSSED, player);
+		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(26.03D, SHORE + 0.5D, LANE)), -90.0F, 0.0F);
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(pursuer.getPos());
+			if (at.x > 28.0D) {
+				finish(context, pursuer, player);
+			} else if (context.getTick() >= 110L) {
+				context.throwGameTestException("stood still on the slabs: " + at + " " + pursuer.getTraversalGoal().getDebugSummary());
+			}
+		});
+	}
+
 	/** Between high walls, out over slabs. Lifted a little every tick on its way across, it rose almost a block over the bank. */
 	private static void slabBank(TestContext context, EntityType<? extends Crossed> type) {
-		tank(context);
-		for (int x = 0; x < 32; x++) {
-			for (int y = SHORE; y <= SHORE + 4; y++) {
-				context.setBlockState(new BlockPos(x, y, 0), Blocks.STONE);
-				context.setBlockState(new BlockPos(x, y, 15), Blocks.STONE);
-			}
-			for (int z = 1; x >= 26 && z <= 14; z++) { context.setBlockState(new BlockPos(x, SHORE, z), Blocks.STONE_SLAB); }
-		}
+		slabs(context);
 		double bank = SHORE + 0.5D;
 		PlayerEntity player = player(context, new Vec3d(30.5D, bank, LANE));
 		Crossed pursuer = pursuer(context, type, player);
@@ -280,6 +290,18 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 			scattered.discard();
 			finish(context, pack, player);
 		});
+	}
+
+	/** The tank with high walls along it and slabs on the far shelf. */
+	private static void slabs(TestContext context) {
+		tank(context);
+		for (int x = 0; x < 32; x++) {
+			for (int y = SHORE; y <= SHORE + 4; y++) {
+				context.setBlockState(new BlockPos(x, y, 0), Blocks.STONE);
+				context.setBlockState(new BlockPos(x, y, 15), Blocks.STONE);
+			}
+			for (int z = 1; x >= 26 && z <= 14; z++) { context.setBlockState(new BlockPos(x, SHORE, z), Blocks.STONE_SLAB); }
+		}
 	}
 
 	private static void tank(TestContext context) {
