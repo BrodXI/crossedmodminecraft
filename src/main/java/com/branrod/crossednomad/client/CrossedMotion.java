@@ -1576,7 +1576,7 @@ final class CrossedMotion {
 				want = MathHelper.clamp(want, -9.0F, this.hopping ? 5.0F : 3.0F) * (this.hopping ? 1.0F : this.moving);
 				// The body has to come up for a boot that waits to be set down on the step, or already stands there.
 				for (int foot = 0; this.hopping && foot < 2; foot++) {
-					float high = planted(foot) ? this.footUp[foot] - 4.0F : this.rough[foot] && this.step[foot] > 0.3F ? this.aimUp[foot] - 7.0F : -99.0F;
+					float high = planted(foot) ? this.footUp[foot] - 1.5F : this.rough[foot] && this.step[foot] > 0.3F ? this.aimUp[foot] - 7.0F : -99.0F;
 					want = Math.max(want, Math.min(0.0F, high));
 				}
 				slope = MathHelper.clamp((ground(14.0F) - ground(-6.0F)) / 20.0F, -1.0F, 1.0F);
