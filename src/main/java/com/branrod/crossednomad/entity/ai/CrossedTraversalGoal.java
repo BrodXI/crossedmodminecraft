@@ -368,6 +368,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean ownedRangedReposition;
 	private long nextRangedRepositionAt;
 	private long nextFireLaneSearchAt;
+	private boolean fireLaneStandOutOfReach;
 	private int failedRangedRepositions;
 	private long rangedRepositionBlockedUntil;
 	private int failedTerrainPlanAttempts;
@@ -5159,23 +5160,29 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 		if (now < this.nextFireLaneSearchAt || now < this.probeDeniedUntil) { return false; }
 		this.nextFireLaneSearchAt = now + RANGED_REPOSITION_RECHECK_TICKS + this.mob.getRandom().nextInt(15);
-		BlockPos stand = CrossedFireLane.findClearStand(this.mob, target).orElse(null);
-		int near = 0;
-		if (stand == null) {
-			// Nowhere to shoot from: go in with the others rather than stand and aim. On foot only, nothing is built or broken for it.
-			near = CrossedFireLane.closeInTo(this.mob);
-			if (this.mob.getHeldFireTicks(target) < FIRE_LANE_CLOSE_IN_TICKS || this.mob.squaredDistanceTo(target) <= (near + 1.0D) * (near + 1.0D)) { return false; }
-			stand = target.getBlockPos();
-		}
+		int near = CrossedFireLane.closeInTo(this.mob);
+		boolean mayCloseIn = this.mob.getHeldFireTicks(target) >= FIRE_LANE_CLOSE_IN_TICKS && this.mob.squaredDistanceTo(target) > (near + 1.0D) * (near + 1.0D);
+		BlockPos stand = mayCloseIn && this.fireLaneStandOutOfReach ? null : CrossedFireLane.findClearStand(this.mob, target).orElse(null);
+		this.fireLaneStandOutOfReach = false;
+		if (stand != null) { return walkForFireLane(world, stand, 0, now); }
+		// Nowhere to shoot from, or no way there: go in with the others rather than stand and aim. On foot only, nothing is built or broken for it.
+		return mayCloseIn && walkForFireLane(world, target.getBlockPos(), near, now);
+	}
+
+	private boolean walkForFireLane(ServerWorld world, BlockPos to, int near, long now) {
 		if (!acquireProbe(world, now, 1, false)) {
 			this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
 			this.nextFireLaneSearchAt = this.probeDeniedUntil;
 			return false;
 		}
-		Path aside = CrossedNaturalPathProbe.findFreshPathTo(this.mob, stand, near);
-		if (aside == null || !aside.reachesTarget() || aside.getLength() > MAX_FIRE_LANE_STEPS || !isSafe(aside)) { return false; }
+		Path path = CrossedNaturalPathProbe.findFreshPathTo(this.mob, to, near);
+		if (path == null || !path.reachesTarget() || path.getLength() > MAX_FIRE_LANE_STEPS || !isSafe(path)) {
+			// One search a tick is all anybody gets, so the other way is tried at the next look.
+			this.fireLaneStandOutOfReach = near == 0;
+			return false;
+		}
 		cancelTerrainTask("fire-lane");
-		if (!this.mob.getNavigation().startMovingAlong(aside, RANGED_REPOSITION_SPEED)) { return false; }
+		if (!this.mob.getNavigation().startMovingAlong(path, RANGED_REPOSITION_SPEED)) { return false; }
 		rememberOwnedPath(near, false);
 		this.ownedRangedReposition = true;
 		resetEscalationEvidence();
