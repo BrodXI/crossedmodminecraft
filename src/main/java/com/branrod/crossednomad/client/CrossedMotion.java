@@ -567,8 +567,8 @@ final class CrossedMotion {
 			in.soil = soil;
 		}
 
-		/** So far below the feet somebody who wades still has the bottom, and so far whoever is only bobbing in there. */
-		private static final float WADES = 12.0F, FLOATS = 9.5F;
+		/** Deeper than this nobody wades: it would come up to the neck. And so far off the bottom the game lifts whoever bobs in there. */
+		private static final float NECK = 25.0F, BOBS = 18.0F;
 
 		/**
 		 * The game lets nobody stand in water: they bob up and down in it, however shallow it is. Whoever can reach the bottom is
@@ -581,12 +581,18 @@ final class CrossedMotion {
 			boolean able = in.water && in.soil != null && !dead && !in.riding && !in.climbing && !in.brute && in.swim < 0.5F && !this.leaving;
 			if (able) {
 				float high = in.soil.at(0.0F, 0.0F);
-				// On their way down a step they come from higher up.
-				able = high > -(this.gait || this.hopping ? STEP : this.wading ? WADES : FLOATS) && high < STEP;
 				below = Math.max(0.0F, -high);
+				able = below < BOBS && high < STEP && in.depth * unit + below < NECK;
 			}
 			this.wading = able;
 			float before = this.bottom;
+			if (!in.water && before > 0.0F && !fresh && in.soil != null && !dead && !in.riding && !in.climbing) {
+				// Out of the water they go on from where they are drawn, as over any other step.
+				this.bottom = 0.0F;
+				this.wet = to(this.wet, 0.0F, 0.35F, ticks, false);
+				in.height += before / unit;
+				return;
+			}
 			float want = able ? below : 0.0F;
 			this.bottom = fresh ? want : MathHelper.clamp(want, before - (able ? 6.0F : 1.6F) * ticks, before + 3.0F * ticks);
 			this.wet = to(this.wet, able ? ramp(in.depth * unit + this.bottom, 3.0F, 13.0F) : 0.0F, 0.35F, ticks, fresh);
@@ -1922,7 +1928,9 @@ final class CrossedMotion {
 			boolean near = front < 26.0F && front > -4.0F && height < 40.0F;
 			float toward = ticks > 0.0F ? (float) in.front * unit / ticks : 0.0F;
 			this.idle = toward > 0.25F || this.rise > 0.02F ? 0.0F : this.idle + ticks;
-			if (!this.leaving && able && !this.ashore && in.water && !in.ground && near && height > 5.0F && this.idle <= 0.0F) {
+			// Whoever stands on the bottom takes a bank as low as this with a step, as on land.
+			boolean step = this.wading && height + this.bottom < STEP;
+			if (!this.leaving && able && !step && !this.ashore && in.water && !in.ground && near && height > 5.0F && this.idle <= 0.0F) {
 				this.leaving = true;
 				this.stood = 0.0F;
 				this.hauled = height;
