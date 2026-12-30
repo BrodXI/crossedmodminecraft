@@ -442,7 +442,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 
 	private static void judge(TestContext context, List<Crossed> people, Guest guest) {
 		int mates = arrowsAmong(people);
-		context.assertTrue(mates <= 10, "FIRST WRONG TRANSITION: shot into teammates, " + mates + " hits in two minutes");
+		context.assertTrue(mates <= 8, "FIRST WRONG TRANSITION: shot into teammates, " + mates + " hits in two minutes");
 		long hurt = HITS.stream().filter(hit -> hit.on.equals(guest.player().getUuid())).count();
 		context.assertTrue(hurt >= 100, "the player was hurt only " + hurt + " times in two minutes");
 		for (Crossed one : people) {

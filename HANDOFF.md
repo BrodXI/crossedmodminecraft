@@ -6,19 +6,23 @@ Branch `claude/project-thread-yvqst0`, on top of the camp branch `claude/project
 
 - **Cause:** whoever had a line of sight to the target shot. Nobody asked who else stood in the way, and the sight check looks through bodies. Friendly fire itself is unchanged: an arrow that hits a teammate still hurts.
 - **Now** (`CrossedFireLane`): before each shot they reckon how likely the arrow, with its arc and spread, hits a teammate. If it is too likely they keep aiming, walk to a clear place around the target after half a second, go in closer if there is none, and after two and a half seconds shoot at somebody a teammate is fighting, if that way is free. Whom they are after stays the same. `CrossedTraversalGoal` still does all the walking.
-- **Before and after**, two minutes each, nine Crossed of whom four have crossbows, before 4 repeats, after 8 (`71a43f5`):
+- **With no shot at all** they fight: whoever finds no place, or none they can reach, walks in. Marksmen (ranged role) stop at ten blocks and put the bow aside for 15 seconds after 10 seconds without a shot. At arm's length with others around nobody shoots.
+- **Before and after**, two minutes each, nine Crossed of whom four have crossbows, before 4 repeats (`0c2297a`), after 8 (`75ebf10`):
 
   | scene | hits on teammates | arrows that got to the player | blows on the player |
   | --- | --- | --- | --- |
-  | crowd, player running | 16-25 -> 1-4 | 5-11 -> 8-15 | 128-148 -> 129-148 |
-  | crowd, player standing still | 25-34 -> 0 | 1-5 -> 0 | 120-208 -> 117 |
-  | stronghold yard | 35-41 -> 0-1 | 0-1 -> 0-1 | 233-279 -> 234-351 |
+  | crowd, player running | 16-25 -> 0-4 | 5-11 -> 12-20 | 128-148 -> 148-174 |
+  | crowd, player standing still | 25-34 -> 0 | 1-5 -> 0 | 120-208 -> 159-219 |
+  | stronghold yard | 35-41 -> 0 | 0-1 -> 0 | 233-279 -> 234-336 |
 
-  In the full run the stronghold had 5 hits of 1 damage each, from 15 shots at arm's length. In the camp chase of `CampLifeGameTests` arrows of their own took 4.5 to 18.2 health in 6 repeats before, and none in 7 after (`3c349c8`) and in the full run. With a free line they shoot as often as before (7 shots).
+  In the camp chase of `CampLifeGameTests` arrows of their own took 4.5 to 18.2 health in 6 repeats before, and none in 7 after (`3c349c8`) and in the full runs. With a free line they shoot as often as before (7 shots).
 - **Cost:** 5 to 7 microseconds to look, 90 to 140 to find another place among 40 teammates, the latter about once a second per blocked shooter. No measurable change of the tick.
-- **Found on the way:** the first version also walked round animals for a clear shot. Every step nearer started the patience with an animal out of reach again (440 -> up to 900 ticks). For animals they only hold fire now.
-- **Tests:** ten in `CrossbowFriendlyFireGameTests`; eight of the first nine failed on the old code, the ninth guards the free line, the tenth the cost. Four of their criteria were changed afterwards, because crossbows also miss by chance: they count shots instead of hits on the player, and allow up to 10 hits on teammates in a crowd instead of 8 and one shot in three on open ground instead of one hit. The old code is still far beyond that (16 and more; 13 to 16 of 17). All ten passed 8 of 8 times. Formula against simulated arrows: `CrossedFireLaneTest`. Full run on `71a43f5`: GameTests 813/813, JUnit passed.
-- **Limits:** when a closed ring stands round a player who does not move, there is no safe shot and none is fired; only blades hurt there. Shooters cannot tell how fast a player is running, so about one arrow in six still hits a teammate in a moving crowd.
+- **Faults of the first versions,** each found by a wider test or simulation and fixed:
+  - They also walked round animals for a clear shot, and every step nearer started the patience with an animal out of reach again (440 -> up to 900 ticks). For animals they only hold fire now.
+  - *Looked on from 7 to 12 blocks away for minutes* while the others stood round a survivor (simulation `tiers`, stronghold at -2262, -345: 2 of 3 repeats, never without the fix). Two causes: the better place could not be reached (`whoeverCannotReachABetterPlaceGoesInWithTheOthers`), and marksmen never went closer than ten blocks (`aMarksmanWithNoShotAtAllTakesToTheBlade`). Both tests failed first.
+  - Marksmen in the middle of the fight shot at arm's length, and more than one arrow in three went into a teammate (stronghold, 28 of 75). `aMarksmanInTheThickOfItDoesNotShoot` guards it; what failed in it before was that they struck no blow.
+- **Tests:** thirteen in `CrossbowFriendlyFireGameTests`, 8 of 8 times on `75ebf10`. Of the first nine, eight failed on the old code; the ninth guards the free line. Three criteria were changed after the first runs, because crossbows also miss by chance: two tests count shots instead of hits on the player, and on open ground one shot in three may hit a teammate (old code 13 to 16 of 17). Formula against simulated arrows: `CrossedFireLaneTest`.
+- **Limits:** Shooters cannot tell how fast a player is running, so about one arrow in eight still hits a teammate in a moving crowd.
 - `namedCrewLeaderReachesRaisedGravelBankWithoutKnockback` failed once in a full run on an earlier version and passed 5 of 5 alone and in two later full runs. No teammate is in that test. Not explained.
 - **Not checked:** a real client, several real players, the user's worlds.
 
