@@ -135,6 +135,8 @@ public final class ClientShow implements ClientModInitializer {
 		}
 	}
 
+	private static void say(String text) { System.out.println("CLIENTSHOW " + text); }
+
 	private void begin(MinecraftServer server, ServerWorld world, ServerPlayerEntity player, int next) {
 		server.getTickManager().setTickRate(20.0F);
 		for (Entity entity : world.iterateEntities()) {
@@ -144,6 +146,7 @@ public final class ClientShow implements ClientModInitializer {
 			this.over = true;
 			return;
 		}
+		say("scene " + this.scenes.get(next).name());
 		this.scenes.get(next).stage().accept(world);
 		this.serverTick = 0;
 		this.current = next;
@@ -153,11 +156,14 @@ public final class ClientShow implements ClientModInitializer {
 
 	private void clientTick(MinecraftClient client) {
 		if (client.world == null) {
-			if (!this.asked && client.currentScreen instanceof TitleScreen && client.getOverlay() == null && ++this.waited > 20) {
+			if (++this.waited % 40 == 0) { say("no world yet, screen " + client.currentScreen + ", overlay " + client.getOverlay()); }
+			if (this.waited > 2400) { throw new IllegalStateException("never got into a world"); }
+			// A first start may ask about accessibility instead.
+			if (!this.asked && client.getOverlay() == null && this.waited > 40 && client.currentScreen != null) {
 				this.asked = true;
 				LevelInfo info = new LevelInfo("show", GameMode.SURVIVAL, false, Difficulty.HARD, true, new GameRules(), DataConfiguration.SAFE_MODE);
 				client.createIntegratedServerLoader().createAndStart("show", info, new GeneratorOptions(7L, false, false),
-						registries -> registries.get(RegistryKeys.WORLD_PRESET).getOrThrow(WorldPresets.FLAT).createDimensionsRegistryHolder(), client.currentScreen);
+						registries -> registries.get(RegistryKeys.WORLD_PRESET).getOrThrow(WorldPresets.FLAT).createDimensionsRegistryHolder(), new TitleScreen());
 			}
 			return;
 		}

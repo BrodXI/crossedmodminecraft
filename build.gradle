@@ -109,7 +109,7 @@ tasks.named("runClientShow").configure {
 		def runDirectory = showRunDirectory.get().asFile
 		project.delete(new File(runDirectory, "show"), new File(runDirectory, "saves"))
 		runDirectory.mkdirs()
-		new File(runDirectory, "options.txt").setText("pauseOnLostFocus:false\nonboardAccessibility:false\ntutorialStep:none\nskipMultiplayerWarning:true\n"
+		new File(runDirectory, "options.txt").setText("version:3955\npauseOnLostFocus:false\nonboardAccessibility:false\ntutorialStep:none\nskipMultiplayerWarning:true\n"
 				+ "renderDistance:4\nsimulationDistance:5\nmaxFps:120\nenableVsync:false\nfov:-0.5\nfovEffectScale:0.0\nsoundCategory_master:0.0\n", "UTF-8")
 	}
 }
