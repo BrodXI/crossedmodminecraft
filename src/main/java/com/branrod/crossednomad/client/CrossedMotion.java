@@ -8,6 +8,8 @@ import com.branrod.crossednomad.entity.Crossed;
 
 import net.minecraft.client.model.ModelPart;
 import net.minecraft.client.util.math.MatrixStack;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.item.RangedWeaponItem;
 import net.minecraft.util.Arm;
@@ -183,6 +185,8 @@ final class CrossedMotion {
 		/** Set when the bank ahead was looked for: how far the edge is from the middle of the body and above the feet, for each hand. NaN is none. */
 		boolean felt;
 		final float[] edgeFront = {Float.NaN, Float.NaN}, edgeUp = {Float.NaN, Float.NaN};
+		/** Blocks from the middle of the body to the near side of whoever is right ahead of it; NaN is nobody. */
+		float victim = Float.NaN;
 		/** Whether there is still water a whole block below the feet. */
 		boolean deep;
 		float hurt;
@@ -223,6 +227,8 @@ final class CrossedMotion {
 		float stroke;
 		/** Degrees the whole body leans forward. */
 		float tilt;
+		/** Model pixels the body is drawn behind its real place, so that the head of a level one is not inside whoever it strikes. */
+		float back;
 		/** On the way out of the water: how much of the pose that is, and whether the feet are over the edge already. */
 		float out;
 		private boolean leaving, ashore;
@@ -347,6 +353,9 @@ final class CrossedMotion {
 			if (in.attacking && !this.wasAttacking && !fresh) { this.noticed = -3.0F * this.d; } else { this.noticed += ticks; }
 			this.wasAttacking = in.attacking;
 			this.swim = in.swim * (1.0F - this.out);
+			// They come as close as on land, but lying they are a whole length longer to the front. The hands still reach.
+			float over = Float.isNaN(in.victim) || dead ? 0.0F : MathHelper.clamp(HEAD - in.victim * 16.0F / in.size, 0.0F, Math.max(0.0F, 16.0F * this.room / in.size - HEAD));
+			this.back = to(this.back, over * this.swim, 0.35F, ticks, fresh);
 			strike(in, ticks, fresh);
 			if (in.hurt > this.lastHurt && !fresh && !dead) {
 				this.hit = 0.0F;
@@ -1066,6 +1075,8 @@ final class CrossedMotion {
 
 		// -------------------------------------------------------- out of the water
 
+		/** From the middle of a level body to the crown of its head. */
+		private static final float HEAD = 16.5F;
 		/** From the shoulder to the palm of a stretched arm. */
 		private static final float ARM = 10.2F;
 		/** The rear foot comes after the front one this long after landing. */
@@ -1674,6 +1685,15 @@ final class CrossedMotion {
 			state.room = 9.0F;
 		}
 		in.middle = body.getHeight() * 0.5F;
+		if (in.swim > 0.0F && (in.attacking || in.swinging || in.windingUp)) {
+			for (Entity other : body.getWorld().getOtherEntities(body, body.getBoundingBox().expand(1.2D, 0.3D, 1.2D), CrossedMotion::prey)) {
+				double ox = MathHelper.lerp(tickDelta, other.lastRenderX, other.getX()) - x;
+				double oz = MathHelper.lerp(tickDelta, other.lastRenderZ, other.getZ()) - z;
+				float half = other.getWidth() * 0.5F;
+				float ahead = (float) (-sin * ox + cos * oz) - half;
+				if (ahead > -half && Math.abs(cos * ox + sin * oz) < half + 0.35D * size && !(ahead >= in.victim)) { in.victim = ahead; }
+			}
+		}
 		if (in.water && !in.ground && !in.riding && body.isAlive() && MathHelper.floor(age) != MathHelper.floor(state.lastAge)) {
 			in.felt = true;
 			for (int hand = 0; hand < 2; hand++) {
@@ -1700,6 +1720,8 @@ final class CrossedMotion {
 		state.advance(in);
 		return state;
 	}
+
+	private static boolean prey(Entity other) { return other instanceof LivingEntity && other.isAlive() && !(other instanceof Crossed) && !other.isSpectator(); }
 
 	/** From the middle of a level swimmer to the hands of the arms that reach out ahead. */
 	private static final float REACH = 1.3F;
@@ -1755,7 +1777,7 @@ final class CrossedMotion {
 		float right = state.now[TIP_X];
 		float back = state.now[TIP_Z];
 		float angle = (float) Math.hypot(right, back);
-		matrices.translate(0.0F, state.now[RAISE] * size / 16.0F, 0.0F);
+		matrices.translate(0.0F, state.now[RAISE] * size / 16.0F, state.back * size / 16.0F);
 		if (angle < 0.001F) { return; }
 		matrices.multiply(new Quaternionf().rotationAxis(angle, back / angle, 0.0F, -right / angle));
 	}
