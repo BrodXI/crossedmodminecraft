@@ -2880,7 +2880,6 @@ import net.minecraft.util.math.MathHelper;
 				return;
 			}
 
-			boolean fresh = !player.getUuid().equals(this.rememberedPlayerTargetUuid);
 			rememberPlayerTargetIdentity(player);
 			this.deactivateLastKnownTargetSearch();
 
@@ -2890,7 +2889,7 @@ import net.minecraft.util.math.MathHelper;
 				if (observed && shouldRefreshRememberedEvidenceFor(player)) {
 					rememberLastKnownTarget(player);
 				}
-				if (fresh && observed) { this.bodyLanguage.spotted(player); }
+				if (observed) { this.bodyLanguage.sees(player); }
 
 			if (hasLostPursuit(player, observed)) {
 				startSearchFromRememberedPlayer();

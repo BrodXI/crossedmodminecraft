@@ -1,5 +1,7 @@
 package com.branrod.crossednomad.entity;
 
+import java.util.UUID;
+
 import com.branrod.crossednomad.camp.CampActivity;
 
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -36,6 +38,8 @@ public final class BodyLanguage {
 
 	private final Crossed mob;
 	private int pointed = -POINT_AGAIN;
+	private UUID seen;
+	private int seenAt;
 	private int held = -1000;
 	private int laughAt = -1;
 	private boolean caught;
@@ -60,8 +64,16 @@ public final class BodyLanguage {
 		if (CrossedSignal.of(this.mob.getSignal()) == signal) { this.mob.showSignal(CrossedSignal.NONE, 0.0F, 0.0F); }
 	}
 
-	/** Has only now laid eyes on this player. Shows them to those nearby who are not after them yet. */
-	void spotted(PlayerEntity player) {
+	/** Every tick with their own target in plain sight. Only the first moment of it is news. */
+	void sees(PlayerEntity player) {
+		boolean fresh = !player.getUuid().equals(this.seen) || this.mob.age - this.seenAt > POINT_AGAIN;
+		this.seen = player.getUuid();
+		this.seenAt = this.mob.age;
+		if (fresh) { spotted(player); }
+	}
+
+	/** Shows them to those nearby who are not after them yet. */
+	private void spotted(PlayerEntity player) {
 		if (this.mob.isSneaking() || this.mob.age - this.pointed < POINT_AGAIN || this.mob.squaredDistanceTo(player) < POINT_FROM) { return; }
 		boolean news = false;
 		for (Crossed mate : this.mob.getWorld().getEntitiesByClass(Crossed.class, this.mob.getBoundingBox().expand(MATES), mate -> mate != this.mob && mate.isAlive())) {

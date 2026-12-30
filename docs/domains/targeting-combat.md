@@ -26,6 +26,8 @@ A hunting-party member needs a fresh line-of-sight observation of its *assigned*
 
 A player who is out of sight, not reachable and has kept somebody standing still for a minute is given up (`Crossed.hasLostPursuit`); they then search where they last saw them.
 
+While somebody searches on their own account, `entity/WindowPeek.java` may give that search one more place to go: a window near the last sighting. Only against the glass do they see through it; a player seen there becomes the target.
+
 ## Combat
 
 Melee and ranged goals hold LOOK only; movement stays with traversal. Range and visibility are rechecked at firing. Ranged specialists have limited shots, stored on the entity.

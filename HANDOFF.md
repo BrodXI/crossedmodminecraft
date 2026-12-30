@@ -1,5 +1,16 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - HITS, BENDS, VAULTS, HAND SIGNALS, LAUGHTER, WINDOWS, NOT INSTALLED, NOT MERGED
+
+Six animations the user picked, on top of pull request 8 (`8d1580a`).
+
+- **Drawing only (`CrossedMotion`):** `flinch` goes by the direction of a blow, by where it landed (head, chest, belly, leg, from the attacker's line of sight or the arrow's path) and by the life it cost. `corner` and `bend` lean a runner into a turn against the real sideways pull. `vault` puts a hand on a low, narrow obstacle that they really jump over; what they can jump has not changed, so a fence of ordinary height is still no vault.
+- **Signs:** `CrossedSignal` in one tracked number, given by `BodyLanguage`. Whoever first sees a player points them out, once in ten seconds for a group; a crew's leader raises a hand while `CrewCommand` holds the crew back and lets it go. The client used to point at random by itself, which is gone.
+- **Laughter:** rare, commoner while they search, likely after a kill, catching for up to three others; never while hiding, marching, fighting or retreating. It moves nobody.
+- **Windows (`WindowPeek`), changes the game:** whoever searches beside a house goes up to a window near the place where the player was last seen and looks in for three to five seconds. Only from there do they see through glass, within 70 degrees to the side and the ordinary notice range (less when the player sneaks). A player seen that way is hunted like any other sighting. Nothing is built or broken to get there, one Crossed to a window, at most one window in thirty seconds for each. Not during raids.
+- **Tests:** `CrossedGestureTest`, `BodyLanguageGameTests`. RESULTS
+- **Not checked:** the real client, sound, several players. The Brute keeps his own running clips on land; signs, laughter and windows use the common animation while he stands.
+
 ## 2026-12-27 - CROSSED ANIMATIONS: STRIDES THAT FIT THE SPEED, BODIES THAT BEND, NOT INSTALLED
 
 Reported: the animation does not match their speed and they feel too stiff. Client only; AI, combat, damage timing and hitboxes unchanged.
