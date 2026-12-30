@@ -6,7 +6,7 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 
 - `entity/CrossedTierGroups.java`: roles for non-Named tiers
 - `entity/NamedCrewCrossedEntity.java`: Named crews, banner leader and equipment; `entity/NamedCrewNames.java`: stable names derived from crew UUID
-- `entity/CrewCommand.java`: orders and choice of a successor; `entity/BruteCrew.java`: crews led by the Brute
+- `entity/CrewCommand.java`: orders and choice of a successor; `entity/BruteCrew.java`: crews led by the Brute; `entity/BodyLanguage.java`: hand signals and laughter, shown to clients through `CrossedSignal`, never a decision
 - `cohesion/CrewCohesionManager.java`: group health, updated every 100 ticks
 - `entity/ai/CrossedTraversalGuidance.java`: `leader()`, the validated leader lookup for movement
 
