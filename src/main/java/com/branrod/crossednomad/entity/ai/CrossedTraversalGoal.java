@@ -99,6 +99,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final int FIRE_LANE_CLOSE_IN_TICKS = 60;
 	private static final int BOW_ASIDE_AFTER_TICKS = 200;
 	private static final int BOW_ASIDE_TICKS = 300;
+	/** Closer than {@link Crossed#putTheBowAside} lasts, or it would be over before they have taken a step. */
+	private static final double BOW_ASIDE_WITHIN_SQUARED = 144.0D;
 	/** Around a teammate, not around the camp. */
 	private static final int MAX_FIRE_LANE_STEPS = 26;
 	private static final double RANGED_MAX_LEADER_DISTANCE_SQUARED = 625.0D;
@@ -5079,7 +5081,7 @@ public final class CrossedTraversalGoal extends Goal {
 		boolean visible = targetSnapshot != null && targetSnapshot.matches(target) && targetSnapshot.rangedVisibilityKnown()
 				? targetSnapshot.rangedVisible()
 				: this.mob.canShootRangedTarget(target);
-		boolean shouldReposition = dedicated
+		boolean shouldReposition = dedicated && !(visible && isBowAsideDue(target))
 				&& now >= this.rangedRepositionBlockedUntil
 				&& !this.mob.hasChaoticOrBrokenCohesion()
 				&& isCloseEnoughToRangedLeader()
@@ -5164,8 +5166,7 @@ public final class CrossedTraversalGoal extends Goal {
 		this.nextFireLaneSearchAt = now + RANGED_REPOSITION_RECHECK_TICKS + this.mob.getRandom().nextInt(15);
 		int near = CrossedFireLane.closeInTo(this.mob);
 		boolean mayCloseIn = this.mob.getHeldFireTicks(target) >= FIRE_LANE_CLOSE_IN_TICKS && this.mob.squaredDistanceTo(target) > (near + 1.0D) * (near + 1.0D);
-		// They are already as close as somebody who only shoots will go, and still have nothing to shoot at.
-		boolean bowAsideDue = !mayCloseIn && this.mob.isDedicatedRangedRole() && this.mob.getHeldFireTicks(target) >= (CrossedFireLane.isAtArmsLength(this.mob, target) ? FIRE_LANE_CLOSE_IN_TICKS : BOW_ASIDE_AFTER_TICKS);
+		boolean bowAsideDue = isBowAsideDue(target);
 		BlockPos stand = (mayCloseIn || bowAsideDue) && this.fireLaneStandOutOfReach ? null : CrossedFireLane.findClearStand(this.mob, target).orElse(null);
 		this.fireLaneStandOutOfReach = false;
 		if (stand != null) { return walkForFireLane(world, stand, 0, now); }
@@ -5178,6 +5179,13 @@ public final class CrossedTraversalGoal extends Goal {
 		return mayCloseIn && walkForFireLane(world, target.getBlockPos(), near, now);
 	}
 
+	/** They only shoot, are close by, and have had nothing to shoot at for a long time, however much they moved about. */
+	private boolean isBowAsideDue(LivingEntity target) {
+		return this.mob.isDedicatedRangedRole() && this.mob.squaredDistanceTo(target) <= BOW_ASIDE_WITHIN_SQUARED
+				&& this.mob.getHeldFireTicks(target) >= (CrossedFireLane.isAtArmsLength(this.mob, target) ? FIRE_LANE_CLOSE_IN_TICKS : BOW_ASIDE_AFTER_TICKS);
+	}
+
+	/** A way there on foot. Whether every step of it is safe is asked by whoever walks it. */
 	private Path fireLanePath(ServerWorld world, BlockPos to, int near, long now) {
 		if (!acquireProbe(world, now, 1, false)) {
 			this.probeDeniedUntil = probeRetryAt(now, this.mob.getId());
@@ -5185,7 +5193,7 @@ public final class CrossedTraversalGoal extends Goal {
 			return null;
 		}
 		Path path = CrossedNaturalPathProbe.findFreshPathTo(this.mob, to, near);
-		if (path == null || !path.reachesTarget() || path.getLength() > MAX_FIRE_LANE_STEPS || !isSafe(path)) {
+		if (path == null || !path.reachesTarget() || path.getLength() > MAX_FIRE_LANE_STEPS) {
 			// One search a tick is all anybody gets, so the other way is tried at the next look.
 			this.fireLaneStandOutOfReach = near == 0;
 			return null;
@@ -5196,6 +5204,10 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean walkForFireLane(ServerWorld world, BlockPos to, int near, long now) {
 		Path path = fireLanePath(world, to, near, now);
 		if (path == null) { return false; }
+		if (!isSafe(path)) {
+			this.fireLaneStandOutOfReach = near == 0;
+			return false;
+		}
 		cancelTerrainTask("fire-lane");
 		if (!this.mob.getNavigation().startMovingAlong(path, RANGED_REPOSITION_SPEED)) { return false; }
 		rememberOwnedPath(near, false);
