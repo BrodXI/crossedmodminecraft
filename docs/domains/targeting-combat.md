@@ -30,13 +30,19 @@ A player who is out of sight, not reachable and has kept somebody standing still
 
 Melee and ranged goals hold LOOK only; movement stays with traversal. Range and visibility are rechecked at firing. Ranged specialists have limited shots, stored on the entity.
 
+Before the shot `entity/ai/CrossedFireLane.java` weighs how likely the arrow hits a teammate (arc, spread, where they are going) against how likely it hits the target. If a teammate is in the way they keep aiming. After half a second `CrossedTraversalGoal.moveToClearFireLane` walks to a better place around the target. After about 50 ticks they may shoot at somebody a teammate is fighting; their own target, memory and movement stay as they are. With no place at all, or none they can reach, for 60 ticks they walk in on foot. Whoever has the ranged role stops at ten blocks; after 200 ticks without a shot within twelve blocks, standing or moving about, they put the bow aside for 300 ticks (`Crossed.putTheBowAside`) and fight like somebody without arrows. At arm's length with others around nobody shoots. Damage between Crossed is not switched off. Shooting and striking are two goals of the same priority, so `CrossedRangedAttackGoal` has to end by itself once somebody is close enough to strike.
+
+For animals they only hold fire. Walking nearer would start the patience with prey out of reach (`Crossed.tickPrey`) again.
+
 ## Regression risks
 
 - Extra visibility checks can break the one-observation-per-tick contract for assigned hunts.
 - Target identity and evidence revisions stop one player's last position being used for another. Keep them paired in `setTarget`.
+- An arrow strays by up to 10 to 13 degrees, so a line between two points says little about who is hit. Closer is safer.
+- Around a player in a closed ring of melee there is no safe shot from anywhere. Not shooting there is right.
 - Changing dimension clears raid, search and warning objectives.
 
 ## Tests
 
-- JUnit: `CrossedPursuitSafetyPolicyTest`, `TerrainObjectiveWatchdogTest`, `CrossedIntelligenceCapabilitiesTest`
-- GameTests: `Phase5TargetingGameTests`, `HiddenPlayerPriorityGameTests`, `StalledPursuitGameTests`, `CrossedSearchPriorityGameTests`, `OperationIdentityPrecedenceGameTests`, `ActivityProviderGameTests`, `RangedV2IntegrationGameTests`
+- JUnit: `CrossedFireLaneTest`, `CrossedPursuitSafetyPolicyTest`, `TerrainObjectiveWatchdogTest`, `CrossedIntelligenceCapabilitiesTest`
+- GameTests: `Phase5TargetingGameTests`, `HiddenPlayerPriorityGameTests`, `StalledPursuitGameTests`, `CrossedSearchPriorityGameTests`, `OperationIdentityPrecedenceGameTests`, `ActivityProviderGameTests`, `RangedV2IntegrationGameTests`, `CrossbowFriendlyFireGameTests`

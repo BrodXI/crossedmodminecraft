@@ -257,7 +257,7 @@ public class NamedCrewCrossedEntity extends Crossed {
 	}
 
 	@Override
-	protected float getRangedInaccuracy() {
+	public float getRangedInaccuracy() {
 		return (float) (super.getRangedInaccuracy() * this.crewIntelligence.rangedFactor());
 	}
 

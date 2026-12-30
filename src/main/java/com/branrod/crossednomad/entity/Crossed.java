@@ -22,6 +22,7 @@ import com.branrod.crossednomad.entity.ai.TraversalObjective;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalMeleeGoal;
 import com.branrod.crossednomad.entity.ai.CrossedOpenDoorGoal;
 import com.branrod.crossednomad.entity.ai.CrossedPlayerTargetGoal;
+import com.branrod.crossednomad.entity.ai.CrossedFireLane;
 import com.branrod.crossednomad.entity.ai.CrossedRangedAttackGoal;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
@@ -209,6 +210,12 @@ import net.minecraft.util.math.MathHelper;
 	private long terrainBreakRecoveryUntil = -1L;
 	private long terrainBreakChainExpiresAt = -1L;
 	private int rangedShotsRemaining;
+	private static final int HELD_FIRE_FORGOTTEN_TICKS = 160;
+	private UUID heldFireTargetUuid;
+	private long heldFireSince;
+	private long heldFireLastAt;
+	private static final double BOW_ASIDE_WITHIN_SQUARED = 196.0D;
+	private long bowAsideUntil = -1L;
 	private int persistedCohesionValue = CrewCohesionData.MAX_COHESION;
 	private long nextPriorityPlayerPathCheckTick;
 	private UUID lastHiddenPlayerPathCandidateUuid;
@@ -2022,6 +2029,7 @@ import net.minecraft.util.math.MathHelper;
 	public boolean canUseRangedAttack() {
 		// Swimming takes both arms: stopping to aim left the marksman treading water for the whole chase.
 		if (isStrongSwimmer() && this.isTouchingWater()) { return false; }
+		if (hasPutTheBowAside()) { return false; }
 		boolean hasAmmo = !PressureSettings.isRangedAmmoLimitEnabled() || this.rangedShotsRemaining > 0;
 		boolean canUseLeaderSupport = this.isHuntLeader() && PressureSettings.isLeaderRangedSupportEnabled();
 		boolean canUseCrewRanged = this.getCrewRole() == CrewRole.RANGED && PressureSettings.isRangedCrossedEnabled();
@@ -2136,12 +2144,8 @@ import net.minecraft.util.math.MathHelper;
 
 		ItemStack arrowStack = new ItemStack(Items.ARROW);
 		PersistentProjectileEntity projectile = ProjectileUtil.createArrowProjectile(this, arrowStack, pullProgress, weaponStack);
-		double dx = target.getX() - this.getX();
-		double dy = target.getBodyY(0.3333333333333333D) - projectile.getY();
-		double dz = target.getZ() - this.getZ();
-		double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-		float speed = weaponStack.isOf(Items.CROSSBOW) ? 1.75F : 1.6F;
-		projectile.setVelocity(dx, dy + horizontalDistance * 0.2D, dz, speed, getRangedInaccuracy());
+		Vec3d aim = CrossedFireLane.aim(projectile.getPos(), target);
+		projectile.setVelocity(aim.x, aim.y, aim.z, getArrowSpeed(), getRangedInaccuracy());
 
 		if (this.getWorld().spawnEntity(projectile)) {
 			consumeRangedShot();
@@ -2150,7 +2154,44 @@ import net.minecraft.util.math.MathHelper;
 		}
 	}
 
-	protected float getRangedInaccuracy() {
+	public float getArrowSpeed() { return getRangedWeaponStack().isOf(Items.CROSSBOW) ? 1.75F : 1.6F; }
+
+	/** Ready to shoot, and a teammate is in the way. */
+	public void holdFire(LivingEntity target) {
+		long now = this.getWorld().getTime();
+		if (!target.getUuid().equals(this.heldFireTargetUuid) || now - this.heldFireLastAt > HELD_FIRE_FORGOTTEN_TICKS) { this.heldFireSince = now; }
+		this.heldFireTargetUuid = target.getUuid();
+		this.heldFireLastAt = now;
+	}
+
+	public void stopHoldingFire() { this.heldFireTargetUuid = null; }
+
+	/** For how long a teammate has been in the way of this target, or -1. */
+	public long getHeldFireTicks(LivingEntity target) {
+		long now = this.getWorld().getTime();
+		return target != null && target.getUuid().equals(this.heldFireTargetUuid) && now - this.heldFireLastAt <= HELD_FIRE_FORGOTTEN_TICKS
+				? now - this.heldFireSince : -1L;
+	}
+
+	/** No shot to be had for a long time: into the fight like somebody without arrows, until then or until their target gets away. */
+	public void putTheBowAside(int ticks) { this.bowAsideUntil = this.getWorld().getTime() + ticks; }
+
+	private boolean hasPutTheBowAside() {
+		LivingEntity target = super.getTarget();
+		return target != null && this.getWorld().getTime() < this.bowAsideUntil && this.squaredDistanceTo(target) <= BOW_ASIDE_WITHIN_SQUARED;
+	}
+
+	/** Whom they are after, without checking on it as {@link #getTarget()} does. */
+	public LivingEntity peekTarget() { return super.getTarget(); }
+
+	/** A hunting party goes for one player and nobody else. */
+	public boolean isBoundToOnePlayer() { return this.huntingPartyPlayerTargetUuid != null; }
+
+	public boolean mayAlsoShootAt(LivingEntity target) {
+		return canTrackLiveTarget(target) && (!(target instanceof PlayerEntity player) || canTargetPlayerDuringRaidApproach(player));
+	}
+
+	public float getRangedInaccuracy() {
 		if (isDedicatedRangedRole()) {
 			return 10.0F;
 		}
@@ -3627,7 +3668,7 @@ import net.minecraft.util.math.MathHelper;
 		return false;
 	}
 
-	static boolean isAnimalTarget(LivingEntity target) {
+	public static boolean isAnimalTarget(LivingEntity target) {
 		return target instanceof PassiveEntity && !isPriorityCivilian(target)
 				|| target instanceof WaterCreatureEntity;
 	}
