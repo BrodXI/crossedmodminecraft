@@ -29,7 +29,7 @@ final class SwimScenes {
 	private static final double LANE = 7.5D;
 	/** The first dry column of the far shelf. */
 	private static final int BANK = 26;
-	private static final Vec3d BESIDE = new Vec3d(-1.4D, 1.5D, 4.6D);
+	private static final Vec3d BESIDE = new Vec3d(0.9D, 1.5D, 2.9D);
 	private static final Vec3d AT_BANK = new Vec3d(BANK, SHORE + 0.1D, LANE);
 
 	private SwimScenes() { }
@@ -38,16 +38,18 @@ final class SwimScenes {
 		return List.of(
 				new ShowScene("arms", 110, world -> tank(world, Blocks.GRASS_BLOCK.getDefaultState(), 0, 0), cast(ModEntities.NAMED_CREW_CROSSED, 8.5D, Items.AIR, false),
 						tick -> new Vec3d(Math.min(30.0D, 13.0D + 0.17D * tick), SURFACE, LANE), true, new Vec3d(0.0D, SHORE - 0.3D, 0.0D), BESIDE),
+				new ShowScene("arms-under", 90, world -> tank(world, Blocks.GRASS_BLOCK.getDefaultState(), 0, 0), cast(ModEntities.HUNTER_CROSSED, 8.5D, Items.AIR, false),
+						tick -> new Vec3d(Math.min(30.0D, 13.0D + 0.17D * tick), SURFACE, LANE), true, new Vec3d(0.0D, SHORE - 0.7D, 0.0D), new Vec3d(1.6D, -1.1D, 3.0D)),
 				attack("attack-bare", ModEntities.HUNTER_CROSSED, Items.AIR, false),
 				attack("attack-armed", ModEntities.NAMED_CREW_CROSSED, Items.IRON_AXE, false),
 				attack("attack-brute", ModEntities.NAMED_CREW_CROSSED, Items.AIR, true),
 				out("out-low", 0, 0, ModEntities.NAMED_CREW_CROSSED, false, 110),
-				out("out-slab", 0, 1, ModEntities.NAMED_CREW_CROSSED, false, 110),
-				out("out-high", 1, 0, ModEntities.HUNTER_CROSSED, false, 140),
+				out("out-slab", 0, 1, ModEntities.NAMED_CREW_CROSSED, false, 260),
+				out("out-high", 1, 0, ModEntities.HUNTER_CROSSED, false, 260),
 				out("out-brute", 0, 0, ModEntities.NAMED_CREW_CROSSED, true, 110),
 				out("out-paddler", 0, 0, ModEntities.PACK_CROSSED, false, 220),
 				new ShowScene("out-slanted", 120, world -> tank(world, Blocks.GRASS_BLOCK.getDefaultState(), 0, 0), cast(ModEntities.HUNTER_CROSSED, 19.5D, Items.AIR, false),
-						tick -> new Vec3d(31.5D, SHORE, LANE + 5.0D), false, AT_BANK.add(0.0D, 0.0D, 3.0D), new Vec3d(-2.0D, 1.6D, 5.4D)));
+						tick -> new Vec3d(31.5D, SHORE, LANE + 5.0D), false, AT_BANK.add(0.0D, 0.0D, 3.0D), new Vec3d(-1.2D, 1.5D, 3.6D)));
 	}
 
 	private static ShowScene attack(String name, EntityType<? extends Crossed> type, net.minecraft.item.Item held, boolean brute) {
@@ -67,15 +69,15 @@ final class SwimScenes {
 			stand.equipStack(EquipmentSlot.HEAD, new ItemStack(Items.PLAYER_HEAD));
 			stand.equipStack(EquipmentSlot.CHEST, new ItemStack(Items.LEATHER_CHESTPLATE));
 			world.spawnEntity(stand);
-		}, cast(type, 13.5D, held, brute), tick -> prey, false, new Vec3d(17.6D, SHORE - 0.4D, LANE), new Vec3d(-0.6D, 1.3D, 4.0D));
+		}, cast(type, 13.5D, held, brute), tick -> prey, false, new Vec3d(17.6D, SHORE - 0.4D, LANE), new Vec3d(-0.3D, 1.5D, 2.7D));
 	}
 
 	private static ShowScene out(String name, int higher, int slab, EntityType<? extends Crossed> type, boolean brute, int ticks) {
 		return new ShowScene(name, ticks, world -> tank(world, Blocks.GRASS_BLOCK.getDefaultState(), higher, slab), cast(type, type == ModEntities.PACK_CROSSED ? 22.5D : 19.5D, Items.AIR, brute),
-				tick -> new Vec3d(32.5D, SHORE + higher + 0.5D * slab, LANE), false, AT_BANK.add(0.0D, 0.5D * higher, 0.0D), new Vec3d(-1.6D, 1.6D, 4.8D));
+				tick -> new Vec3d(32.5D, SHORE + higher + 0.5D * slab, LANE), false, AT_BANK.add(0.0D, 0.5D * higher, 0.0D), new Vec3d(-1.0D, 1.5D, 3.5D));
 	}
 
-	/** Nine blocks of water between two shelves; the far one may be a block or half of one higher. */
+	/** Four blocks of water over sand between two shelves; the far one may be a block or half of one higher. */
 	private static void tank(ServerWorld world, BlockState top, int higher, int slab) {
 		for (int x = 0; x < 42; x++) {
 			for (int z = -2; z < 18; z++) {
@@ -83,8 +85,9 @@ final class SwimScenes {
 				for (int y = 0; y <= SHORE + 3; y++) {
 					BlockState state = Blocks.AIR.getDefaultState();
 					int ground = SHORE + (x >= BANK ? higher : 0);
-					if (water && y > 0 && y < SHORE) { state = Blocks.WATER.getDefaultState(); }
+					if (water && y > SHORE - 5 && y < SHORE) { state = Blocks.WATER.getDefaultState(); }
 					else if (y < ground && !water) { state = y == ground - 1 ? top : Blocks.DIRT.getDefaultState(); }
+					else if (water && y < SHORE) { state = Blocks.SAND.getDefaultState(); }
 					else if (y == 0) { state = Blocks.STONE.getDefaultState(); }
 					else if (slab > 0 && x >= BANK && y == ground) { state = Blocks.STONE_SLAB.getDefaultState(); }
 					world.setBlockState(new BlockPos(x, y, z), state, Block.NOTIFY_LISTENERS | Block.FORCE_STATE);
