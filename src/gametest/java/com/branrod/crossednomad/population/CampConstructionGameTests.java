@@ -41,7 +41,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	private static Site begin(TestContext context, int size, double work, double supplies) {
 		Site site = new Site(context, 0);
 		site.inhabit(size, false);
-		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.buildingDays = 0.05D;
 		site.config.camps.expansionChancePerDay = 0.0D;
 		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
 		site.camp.work = work;
@@ -112,7 +112,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 				if (site.bodies.stream().noneMatch(body -> !body.isRemoved() && atWork.contains(body.getUuid())
 						&& Math.hypot(body.getX() - pos.getX() - 0.5D, body.getZ() - pos.getZ() - 0.5D) < 8.0D)) { faults.add("nobody was at work on " + pos.subtract(site.middle).toShortString()); }
 			}
-			if (grown > site.config.camps.maxBuilders) { faults.add(grown + " blocks at once"); }
+			if (grown > site.config.camps.builders) { faults.add(grown + " blocks at once"); }
 			if (!digging.isEmpty() || !site.camp.has(Part.GROUND)) {
 				int changed = 0;
 				for (BlockPos pos : BlockPos.iterate(site.middle.add(-10, -1, -10), site.middle.add(10, 1, 10))) {
@@ -140,7 +140,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 			site.clear();
 			site.world.setTimeOfDay(clock + tick);
 			context.assertTrue(faults.isEmpty(), "" + faults);
-			context.assertTrue(mostGround[0] > 0 && mostGround[0] <= 4 * site.config.camps.maxBuilders, "patches of ground at once: " + mostGround[0]);
+			context.assertTrue(mostGround[0] > 0 && mostGround[0] <= 4 * site.config.camps.builders, "patches of ground at once: " + mostGround[0]);
 			context.assertTrue(done, "the camp stands in the end");
 			context.assertTrue(chestThere, "somebody's chest is still where it was");
 			context.assertTrue(seen.contains(CampActivity.FETCH) && seen.contains(CampActivity.DIG) && seen.contains(CampActivity.BUILD), "they fetch, dig and build: " + seen);
@@ -154,7 +154,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	public void neitherSheepNorAStrayLeaderStopTheWork(TestContext context) {
 		Site site = new Site(context, 48);
 		site.inhabit(8, false);
-		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.buildingDays = 0.05D;
 		site.config.camps.expansionChancePerDay = 0.0D;
 		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
 		deliver(site, 40.0D);
@@ -234,7 +234,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	public void whoeverComesBackToAHalfBuiltCampIsNotWalledIn(TestContext context) {
 		Site site = new Site(context, 48);
 		site.inhabit(8, false);
-		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.buildingDays = 0.05D;
 		site.config.camps.expansionChancePerDay = 0.0D;
 		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.of(Part.SHELTER, Part.STORES, Part.FENCE));
 		// All that comes before the fence.
@@ -311,7 +311,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	public void anAnimalOutOfReachDoesNotKeepAPartyOut(TestContext context) {
 		Site site = new Site(context, 48);
 		site.inhabit(8, false);
-		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.buildingDays = 0.05D;
 		site.config.camps.expansionChancePerDay = 0.0D;
 		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
 		deliver(site, 40.0D);
@@ -380,7 +380,7 @@ public final class CampConstructionGameTests implements FabricGameTest {
 	public void aPartyFindsTheWayHomeRoundACliff(TestContext context) {
 		Site site = new Site(context, 64);
 		site.inhabit(8, false);
-		site.config.camps.constructionDays = 0.05D;
+		site.config.camps.buildingDays = 0.05D;
 		site.config.camps.expansionChancePerDay = 0.0D;
 		site.camp.plan = new CampPlan(11, Shape.OPEN, EnumSet.copyOf(SMALL));
 		deliver(site, 40.0D);

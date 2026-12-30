@@ -7,3 +7,5 @@
 - `positions.txt` says where the body was in every tick.
 - The player is the prey but is never drawn, because the camera is elsewhere.
 - Not covered: real graphics cards, shaders, Sodium, several players, play by hand.
+
+A push films the scenes named in `scenes.txt` (`all` for every one). A new push stops a recording that is still running on the same branch.

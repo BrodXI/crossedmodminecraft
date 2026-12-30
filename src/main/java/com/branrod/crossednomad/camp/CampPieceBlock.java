@@ -279,7 +279,9 @@ public abstract class CampPieceBlock extends Block {
 		public static boolean burnsAt(World world, net.minecraft.util.math.Vec3d at) {
 			BlockPos pos = BlockPos.ofFloored(at);
 			BlockState state = world.getBlockState(pos);
-			return state.getBlock() instanceof Fire fire && state.get(LIT) && fire.inFlames(state, pos, at.x, at.z);
+			// This one is a campfire too as far as the tags go, but only its middle burns.
+			if (state.getBlock() instanceof Fire fire) { return state.get(LIT) && fire.inFlames(state, pos, at.x, at.z); }
+			return net.minecraft.block.CampfireBlock.isLitCampfire(state);
 		}
 
 		/** The stones around it are only warm. */

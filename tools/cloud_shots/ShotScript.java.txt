@@ -1,0 +1,146 @@
+package com.branrod.crossednomad.population;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.camp.*;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.structure.Structures;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.util.ScreenshotRecorder;
+import net.minecraft.resource.DataConfiguration;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.math.*;
+import net.minecraft.world.*;
+import net.minecraft.world.gen.*;
+import net.minecraft.world.level.LevelInfo;
+
+public final class ShotScript {
+	record Shot(String name, Runnable setup, int pause) {}
+	static final List<Shot> shots = new ArrayList<>();
+	static int at = -1, left = 0; static boolean made; static BlockPos site, old, hill, scout; static List<Crossed> crew = List.of();
+	static MinecraftClient mc() { return MinecraftClient.getInstance(); }
+	static ServerWorld world() { return mc().getServer().getOverworld(); }
+	static ServerPlayerEntity me() { return mc().getServer().getPlayerManager().getPlayerList().get(0); }
+	static void look(Vec3d from, Vec3d to) {
+		Vec3d d = to.subtract(from);
+		float yaw = (float) Math.toDegrees(Math.atan2(-d.x, d.z)), pitch = (float) -Math.toDegrees(Math.atan2(d.y, Math.hypot(d.x, d.z)));
+		me().changeGameMode(GameMode.CREATIVE); me().getAbilities().allowFlying = true; me().getAbilities().flying = true; me().sendAbilitiesUpdate(); me().setInvisible(true);
+		me().teleport(world(), from.x, from.y - 1.62, from.z, yaw, pitch);
+	}
+	static Vec3d v(BlockPos o, double x, double y, double z) { return new Vec3d(o.getX() + 0.5 + x, o.getY() + y, o.getZ() + 0.5 + z); }
+	static void views(String tag, java.util.function.Supplier<BlockPos> s) {
+		shots.add(new Shot(tag + "_front", () -> look(v(s.get(), 3, 4, 24), v(s.get(), 0, 2, 0)), 160));
+		shots.add(new Shot(tag + "_overhead", () -> look(v(s.get(), 0.5, 27, 10), v(s.get(), 0, 0, 1)), 60));
+		shots.add(new Shot(tag + "_corner", () -> look(v(s.get(), 17, 10, 15), v(s.get(), 0, 1, 0)), 60));
+		shots.add(new Shot(tag + "_inside", () -> look(v(s.get(), 0, 1.7, 7), v(s.get(), -1, 1.2, -3)), 60));
+	}
+	static void shot(String n, int w, Runnable r) { shots.add(new Shot(n, r, w)); }
+	static PopulationCamp camp; static PopulationDirector director;
+	static void fire(double x, double y, double z) { BlockPos f = CampLayout.turn(camp.blueprint().fire(), camp.facing); look(v(site, f.getX() + x, y, f.getZ() + z), v(site, f.getX(), 0.6, f.getZ())); }
+	static boolean told; static PopulationGroup group; static CampActivity[] wanted; static java.util.Map<java.util.UUID, CampActivity> jobs = new java.util.LinkedHashMap<>();
+	static void keep() {
+		if (camp == null) return;
+		crew();
+		for (Crossed c : crew) CrossedNomad.LOGGER.info("[SHOT] who t{} {} at {} | {} | {} dest {} path {} tgt {} near {} alarmed {}", world().getTime(), c.getId(), c.getPos().subtract(Vec3d.of(site)).toString().replaceAll("(\\.\\d\\d)\\d+", "$1"), c.getCampActivity(), director.campBusiness(c), c.getRoamDestination() == null ? null : c.getRoamDestination().subtract(site).toShortString(), c.getNavigation().getCurrentPath() == null ? "-" : c.getNavigation().getCurrentPath().reachesTarget() + "" + c.getNavigation().getCurrentPath().getLength(), c.getTarget() == null ? null : c.getTarget().getType(), group == null, c.getCampRole().alarmed());
+		if (wanted == null) return;
+		for (Crossed c : crew) if (!jobs.containsKey(c.getUuid()) && jobs.size() < wanted.length) jobs.put(c.getUuid(), wanted[jobs.size()]);
+		if (told) return; told = true;
+		for (Crossed c : crew) { CampActivity w = jobs.get(c.getUuid()); String b = director.campBusiness(c);
+			if (w != null && c.getCampActivity() != w && !c.getCampRole().aloft() && !b.startsWith(w.name())) CrossedNomad.LOGGER.info("[SHOT] t{} {} {} was {} target {} alarmed {} disturbed {} at {}", world().getTime(), w, director.camps.send(camp, c, w), b, c.getTarget() == null ? null : c.getTarget().getType(), c.getCampRole().alarmed(), c.getCampRole().disturbed(), c.getPos().subtract(Vec3d.of(site))); }
+	}
+	static void crew() { crew = world().getEntitiesByClass(Crossed.class, new Box(site).expand(40), c -> c.isAlive()); }
+	static void send(CampActivity... all) { crew(); for (int i = 0; i < Math.min(crew.size(), all.length); i++) { CrossedNomad.LOGGER.info("[SHOT] send {} {}", all[i], director.camps.send(camp, crew.get(i), all[i])); } }
+	/** Wherever there is a clear view of somebody who does this. */
+	static void onto(CampActivity what) {
+		crew();
+		for (Crossed c : crew) if (c.getCampActivity() == what) {
+			Vec3d eye = c.getPos().add(0, 1.0, 0);
+			for (double r : new double[] {4.5, 3.5, 2.6}) for (int a = 0; a < 16; a++) for (double up : new double[] {1.0, 2.2}) {
+				Vec3d from = eye.add(Math.cos(a * Math.PI / 8 + 0.4) * r, up, Math.sin(a * Math.PI / 8 + 0.4) * r);
+				if (world().raycast(new RaycastContext(from, eye, RaycastContext.ShapeType.OUTLINE, RaycastContext.FluidHandling.NONE, c)).getType() == net.minecraft.util.hit.HitResult.Type.MISS && world().isAir(BlockPos.ofFloored(from))) { look(from, eye); return; }
+			}
+			look(eye.add(3, 3, 3), eye); return;
+		}
+		CrossedNomad.LOGGER.info("[SHOT] nobody does {}: {}", what, crew.stream().map(c -> c.getCampActivity() + "").toList());
+	}
+	static void tower(CampActivity what) { onto(what); }
+	static void server(Runnable r) { mc().getServer().submit(r).join(); }
+	public static void init() {
+
+		shot("life_away", 100, () -> {});
+		shot("life_settle", 40, ShotScript::settle); shot("life_settle2", 60, ShotScript::settle);
+		shot("life_begin", 60, () -> look(v(site, 13, 14, 13), v(site, 0, 0, 0)));
+		shot("life_wait", 160, () -> wanted = new CampActivity[] {CampActivity.SIT, CampActivity.SIT, CampActivity.WARM, CampActivity.LOOKOUT, CampActivity.MARK, CampActivity.SLEEP});
+		for (int i = 0; i < 6; i++) shot("climb_" + i, 25, () -> onto(CampActivity.CLIMB));
+		shot("life_fire", 60, () -> fire(-1.5, 3.2, 5.0));
+		shot("life_board", 60, () -> onto(CampActivity.MARK));
+		shot("life_top", 60, () -> onto(CampActivity.LOOKOUT));
+		shot("life_sleep", 60, () -> onto(CampActivity.SLEEP));
+		shot("life_sit", 5, () -> onto(CampActivity.SIT));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> { try { tick(mc); } catch (Throwable t) { CrossedNomad.LOGGER.error("[SHOT] failed", t); mc.scheduleStop(); } });
+	}
+	static void tick(MinecraftClient mc) {
+		if (!made) {
+			if (mc.currentScreen == null || mc.getOverlay() != null) return;
+			made = true; mc.options.hudHidden = true; mc.options.getBobView().setValue(false); mc.options.getViewDistance().setValue(8); mc.options.pauseOnLostFocus = false; mc.options.getGamma().setValue(0.6);
+			mc.createIntegratedServerLoader().createAndStart("shots" + System.currentTimeMillis(), new LevelInfo("shots", GameMode.CREATIVE, false, Difficulty.NORMAL, true, new GameRules(), DataConfiguration.SAFE_MODE),
+				new GeneratorOptions(Long.parseLong(System.getenv().getOrDefault("SHOT_SEED", "7")), true, false), r -> r.get(net.minecraft.registry.RegistryKeys.WORLD_PRESET).entryOf(WorldPresets.DEFAULT).value().createDimensionsRegistryHolder(), null);
+			return;
+		}
+		if (mc.player == null || mc.world == null || mc.getServer() == null || mc.getServer().getPlayerManager().getPlayerList().isEmpty()) return;
+		if (mc.currentScreen != null) { mc.setScreen(null); }
+		if (at < 0) { at = 0; server(ShotScript::build); server(shots.get(0).setup()); left = shots.get(0).pause(); return; }
+		if (at >= shots.size()) { mc.scheduleStop(); return; }
+		if (left % 10 == 0) server(() -> world().getEntitiesByClass(net.minecraft.entity.mob.MobEntity.class, new Box(me().getBlockPos()).expand(120), m -> !(m instanceof Crossed)).forEach(net.minecraft.entity.Entity::discard));
+		if (left % 20 == 0) server(ShotScript::keep);
+		if (--left > 0) return;
+		ScreenshotRecorder.saveScreenshot(mc.runDirectory, shots.get(at).name() + ".png", mc.getFramebuffer(), t -> {});
+		CrossedNomad.LOGGER.info("[SHOT] {}", shots.get(at).name());
+		if (++at < shots.size()) { server(shots.get(at).setup()); left = shots.get(at).pause(); }
+	}
+	static final List<BlockPos> taken = new ArrayList<>();
+	static BlockPos plains;
+	static BlockPos spot() {
+		// Inland: plains all around, not just at one point.
+		for (int i = 0; plains == null && i < 4000; i++) {
+			double a = i * 2.4, r = 40 * Math.sqrt(i); int x = (int) (Math.cos(a) * r), z = (int) (Math.sin(a) * r); boolean all = true;
+			for (int dx = -96; dx <= 96 && all; dx += 48) for (int dz = -96; dz <= 96 && all; dz += 48) all = world().getGeneratorStoredBiome((x + dx) >> 2, 18, (z + dz) >> 2).matchesKey(net.minecraft.world.biome.BiomeKeys.PLAINS);
+			if (all) plains = new BlockPos(x, 70, z);
+		}
+		if (false) plains = world().locateBiome(b -> b.matchesKey(net.minecraft.world.biome.BiomeKeys.PLAINS) || b.matchesKey(net.minecraft.world.biome.BiomeKeys.SAVANNA), new BlockPos(0, 70, 0), 3000, 32, 64).getFirst();
+		for (int i = 0; i < 80; i++) {
+			double a = i * 2.4, r = 45 * Math.sqrt(i);
+			int x = plains.getX() + (int) (Math.cos(a) * r), z = plains.getZ() + (int) (Math.sin(a) * r);
+			int low = 999, high = 0; boolean wet = false;
+			for (int dx = -14; dx <= 14; dx += 4) for (int dz = -14; dz <= 18; dz += 4) {
+				world().getChunk((x + dx) >> 4, (z + dz) >> 4);
+				int y = world().getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x + dx, z + dz); low = Math.min(low, y); high = Math.max(high, y);
+				wet |= !world().getFluidState(new BlockPos(x + dx, y - 1, z + dz)).isEmpty();
+			}
+			BlockPos p = new BlockPos(x, world().getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+			CrossedNomad.LOGGER.info("[SHOT] try {} {} low {} high {} wet {}", x, z, low, high, wet);
+			if (!wet && high - low <= 4 && taken.stream().allMatch(o -> o.getSquaredDistance(p) > 50 * 50)) { taken.add(p); return p; }
+		}
+		throw new IllegalStateException("no ground");
+	}
+	static void build() {
+		ServerWorld w = world();
+		w.getGameRules().get(GameRules.DO_DAYLIGHT_CYCLE).set(false, w.getServer());  w.setTimeOfDay(3500L); w.setWeather(99999, 0, false, false);
+		site = spot();
+		director = PopulationDirector.get();
+		look(v(site, 0, 6, 40), v(site, 0, 5, 0));
+	}
+	static void settle() {
+		if (camp != null) return;
+		look(v(site, 0, 6, 40), v(site, 0, 5, 0));
+		BlockPos at = director.settleInFrontOf(me(), Integer.parseInt(System.getenv().getOrDefault("SHOT_SIZE", "9")), false, com.branrod.crossednomad.entity.CrossedArchetype.valueOf(System.getenv().getOrDefault("SHOT_LEADER", "HUNTER")));
+		CrossedNomad.LOGGER.info("[SHOT] settled {} near {}", at, site);
+		if (at == null) return;
+		try { var field = PopulationDirector.class.getDeclaredField("state"); field.setAccessible(true); PopulationState state = (PopulationState) field.get(director); camp = state.camps.get(state.camps.size() - 1); group = state.group(camp.owner); } catch (Exception e) { throw new RuntimeException(e); }
+		site = camp.middle(); CrossedNomad.LOGGER.info("[SHOT] camp {} facing {}", camp.plan.blueprint().design(), camp.facing);
+	}
+}

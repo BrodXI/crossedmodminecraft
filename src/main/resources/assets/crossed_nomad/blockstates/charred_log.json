@@ -1,0 +1,46 @@
+{
+  "variants": {
+    "axis=x": [
+      {
+        "model": "crossed_nomad:block/charred_log_0_horizontal",
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/charred_log_1_horizontal",
+        "x": 90,
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/charred_log_2_horizontal",
+        "x": 90,
+        "y": 90
+      }
+    ],
+    "axis=y": [
+      {
+        "model": "crossed_nomad:block/charred_log_0"
+      },
+      {
+        "model": "crossed_nomad:block/charred_log_1"
+      },
+      {
+        "model": "crossed_nomad:block/charred_log_2"
+      }
+    ],
+    "axis=z": [
+      {
+        "model": "crossed_nomad:block/charred_log_0_horizontal",
+        "x": 90
+      },
+      {
+        "model": "crossed_nomad:block/charred_log_1_horizontal",
+        "x": 90
+      },
+      {
+        "model": "crossed_nomad:block/charred_log_2_horizontal",
+        "x": 90
+      }
+    ]
+  }
+}

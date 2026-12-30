@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import com.branrod.crossednomad.population.PopulationDirector;
 import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.camp.CampPosture;
 import com.branrod.crossednomad.camp.CampRole;
@@ -21,6 +22,7 @@ import com.branrod.crossednomad.entity.ai.TraversalObjective;
 import com.branrod.crossednomad.entity.ai.CrossedTraversalMeleeGoal;
 import com.branrod.crossednomad.entity.ai.CrossedOpenDoorGoal;
 import com.branrod.crossednomad.entity.ai.CrossedPlayerTargetGoal;
+import com.branrod.crossednomad.entity.ai.CrossedFireLane;
 import com.branrod.crossednomad.entity.ai.CrossedRangedAttackGoal;
 import com.branrod.crossednomad.pressure.PressureSettings;
 import com.branrod.crossednomad.raid.CrossedRaidManager;
@@ -51,8 +53,11 @@ import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.attribute.EntityAttributeInstance;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttributes;
+import net.minecraft.entity.damage.DamageSource;
+import net.minecraft.entity.damage.DamageTypes;
 import net.minecraft.entity.mob.HostileEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.WaterCreatureEntity;
 import net.minecraft.entity.passive.GolemEntity;
 import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.passive.VillagerEntity;
@@ -68,6 +73,8 @@ import net.minecraft.nbt.NbtElement;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.registry.tag.TagKey;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.util.Hand;
 import net.minecraft.util.Identifier;
@@ -172,6 +179,11 @@ import net.minecraft.util.math.MathHelper;
 	/** Shown only: lets clients draw back an arm before the blow that is about to come. */
 	private static final net.minecraft.entity.data.TrackedData<Boolean> WINDING_UP = net.minecraft.entity.data.DataTracker.registerData(
 			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.BOOLEAN);
+	/** Shown only, see {@link CrossedSignal}. */
+	private static final net.minecraft.entity.data.TrackedData<Integer> SIGNAL = net.minecraft.entity.data.DataTracker.registerData(
+			Crossed.class, net.minecraft.entity.data.TrackedDataHandlerRegistry.INTEGER);
+	private final BodyLanguage bodyLanguage = new BodyLanguage(this);
+	private final WindowPeek windowPeek = new WindowPeek(this);
 	private final CampRole campRole = new CampRole(this);
 	private BlockPos roamDestination;
 	private UUID pursuedPlayerUuid;
@@ -188,6 +200,8 @@ import net.minecraft.util.math.MathHelper;
 	private double preyClosest;
 	private float preyHealth;
 	private int preySince;
+	/** Only meat-bearing, adult animals are candidates for a food hunt. */
+	private static final TagKey<EntityType<?>> FOOD_PREY = TagKey.of(RegistryKeys.ENTITY_TYPE, Identifier.of(CrossedNomad.MOD_ID, "food_prey"));
 	/** Animals out of reach, and until when they are left alone. */
 	private final Map<UUID, Integer> forgonePrey = new HashMap<>();
 	private UUID crewId;
@@ -202,6 +216,12 @@ import net.minecraft.util.math.MathHelper;
 	private long terrainBreakRecoveryUntil = -1L;
 	private long terrainBreakChainExpiresAt = -1L;
 	private int rangedShotsRemaining;
+	private static final int HELD_FIRE_FORGOTTEN_TICKS = 160;
+	private UUID heldFireTargetUuid;
+	private long heldFireSince;
+	private long heldFireLastAt;
+	private static final double BOW_ASIDE_WITHIN_SQUARED = 196.0D;
+	private long bowAsideUntil = -1L;
 	private int persistedCohesionValue = CrewCohesionData.MAX_COHESION;
 	private long nextPriorityPlayerPathCheckTick;
 	private UUID lastHiddenPlayerPathCandidateUuid;
@@ -282,10 +302,10 @@ import net.minecraft.util.math.MathHelper;
 		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()) {
 			// Somebody in hiding does not go for a stroll.
 			@Override
-			public boolean canStart() { return !isSneaking() && !campRole.resident() && super.canStart(); }
+			public boolean canStart() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.canStart(); }
 
 			@Override
-			public boolean shouldContinue() { return !isSneaking() && !campRole.resident() && super.shouldContinue(); }
+			public boolean shouldContinue() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.shouldContinue(); }
 		});
 		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F) {
 			@Override
@@ -319,6 +339,26 @@ import net.minecraft.util.math.MathHelper;
 	}
 
 	public CrossedTraversalGoal getTraversalGoal() { return this.traversalGoal; }
+
+	@Override
+	public boolean damage(DamageSource source, float amount) {
+		float healthBefore = this.getHealth();
+		boolean applied = super.damage(source, amount);
+		if (applied && this.getWorld() instanceof ServerWorld world) {
+			if (this.isAlive() && source.isOf(DamageTypes.CAMPFIRE)
+					&& this.getMoveControl() instanceof CrossedGroundMoveControl control) {
+				control.noticeCampfireContact();
+			}
+			// Opt-in QA only: an overlapping bounding box alone does not establish what hurt an actor.
+			if (this.getCommandTags().contains("crossed_damage_probe")) {
+				CrossedNomad.LOGGER.info("[CrossedDamage] tick={} uuid={} source={} campfire={} hpBefore={} hpAfter={} pos={}",
+						world.getTime(), this.getUuid(),
+						source.getTypeRegistryEntry().getKey().map(key -> key.getValue().toString()).orElse(source.getName()),
+						source.isOf(DamageTypes.CAMPFIRE), healthBefore, this.getHealth(), this.getPos());
+			}
+		}
+		return applied;
+	}
 
 		@Override
 		public void tick() {
@@ -830,7 +870,13 @@ import net.minecraft.util.math.MathHelper;
 	 * climb or exact terrain edit remains owned by its normal executor. */
 	@Override
 	public void move(MovementType movementType, Vec3d movement) {
-		if (movementType == MovementType.SELF
+		if (movementType == MovementType.SELF && !this.campRole.climbing()
+				&& this.getMoveControl() instanceof CrossedGroundMoveControl footwork) {
+			movement = footwork.avoidCampfireStep(movement);
+		}
+		// Somebody on their way onto or off a ladder has looked at every rung of it, and whoever steps out of a corner or
+		// out of the fire at every step to where they are going.
+		if (movementType == MovementType.SELF && !this.campRole.climbing() && !this.campRole.steppingOut()
 				&& this.getMoveControl() instanceof CrossedGroundMoveControl control
 				&& control.mustBrakeUncertifiedPhysicalStep(movement)) {
 			Vec3d velocity = this.getVelocity();
@@ -1344,7 +1390,17 @@ import net.minecraft.util.math.MathHelper;
 		super.initDataTracker(builder);
 		builder.add(CAMP_POSE, 0);
 		builder.add(WINDING_UP, false);
+		builder.add(SIGNAL, 0);
 	}
+
+	public int getSignal() { return this.dataTracker.get(SIGNAL); }
+
+	/** Only for {@link BodyLanguage}. */
+	void showSignal(CrossedSignal signal, float yaw, float pitch) { this.dataTracker.set(SIGNAL, signal.pack(getSignal(), yaw, pitch)); }
+
+	BodyLanguage getBodyLanguage() { return this.bodyLanguage; }
+
+	public WindowPeek getWindowPeek() { return this.windowPeek; }
 
 	public boolean isWindingUp() { return this.dataTracker.get(WINDING_UP); }
 
@@ -1356,8 +1412,9 @@ import net.minecraft.util.math.MathHelper;
 
 	public CampPosture getCampPosture() { return CampPosture.read(this.dataTracker.get(CAMP_POSE) >> 8); }
 
-	/** Settled down to something, with their own idea of what to look at. */
+	/** Settled down to something, or at a window, with their own idea of what to look at. */
 	boolean busyInCamp() {
+		if (this.windowPeek.busy()) { return true; }
 		CampActivity activity = getCampActivity();
 		return activity != CampActivity.NONE && !activity.moves();
 	}
@@ -1365,6 +1422,12 @@ import net.minecraft.util.math.MathHelper;
 	@Override
 	public void playAmbientSound() {
 		if (getCampActivity() != CampActivity.SLEEP) { super.playAmbientSound(); }
+	}
+
+	@Override
+	public void remove(RemovalReason reason) {
+		if (!this.getWorld().isClient && reason.shouldDestroy()) { this.campRole.vacate(); }
+		super.remove(reason);
 	}
 
 	/** Only for {@link CampRole}. */
@@ -1376,6 +1439,8 @@ import net.minecraft.util.math.MathHelper;
 	protected void mobTick() {
 		super.mobTick();
 		this.campRole.tick();
+		this.windowPeek.tick();
+		this.bodyLanguage.tick();
 	}
 
 	/** Whoever sits, lies or leans keeps their body where it is and turns only their head. */
@@ -1415,6 +1480,8 @@ import net.minecraft.util.math.MathHelper;
 		return this.roamSpeed;
 	}
 
+	boolean isMarching() { return this.marching; }
+
 	public boolean isWithdrawing() {
 		return this.withdrawing;
 	}
@@ -1426,7 +1493,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setMarching(boolean marching) {
 		this.marching = marching;
 		LivingEntity prey = super.getTarget();
-		if (marching && prey instanceof PassiveEntity && !isPriorityCivilian(prey)) { super.setTarget(null); }
+		if (marching && isAnimalTarget(prey) && !defendingAgainstAnimal(prey)) { super.setTarget(null); }
 	}
 
 	/**
@@ -1460,7 +1527,7 @@ import net.minecraft.util.math.MathHelper;
 	public void setSettled(boolean settled) {
 		this.settled = settled;
 		LivingEntity prey = super.getTarget();
-		if (settled && prey instanceof PassiveEntity && !isPriorityCivilian(prey) && this.getAttacker() != prey) { super.setTarget(null); }
+		if (settled && isAnimalTarget(prey) && !defendingAgainstAnimal(prey)) { super.setTarget(null); }
 	}
 
 	/** Breaking contact or on an errand: only whoever has just hit them is a target. Nobody stops to hunt an animal. */
@@ -1599,6 +1666,7 @@ import net.minecraft.util.math.MathHelper;
 			}
 			return false;
 		}
+		if (isAnimalTarget(target) && !defendingAgainstAnimal(target) && !canHuntForFood(target)) { return false; }
 		if (this.withdrawing && !isCorneredBy(target) || RaidDestruction.leftToOthers(this, target)) {
 			return false;
 		}
@@ -1649,8 +1717,12 @@ import net.minecraft.util.math.MathHelper;
 
 	@Override
 	public void setTarget(LivingEntity target) {
-		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
 		LivingEntity previous = super.getTarget();
+		// A secondary food target (including crew propagation) must never interrupt an existing priority fight.
+		if (isAnimalTarget(target) && !defendingAgainstAnimal(target)
+				&& (previous instanceof PlayerEntity || previous instanceof GolemEntity || isPriorityCivilian(previous))
+				&& canTrackLiveTarget(previous)) { return; }
+		LivingEntity valid = canTrackLiveTarget(target) ? target : null;
 		if (previous != valid) { this.traversalTargetRevision++; }
 		// Stamp player identity at the same transition that changes the live target. If A's
 		// remembered coordinate has not yet been refreshed for B, advancing the generation
@@ -1987,6 +2059,7 @@ import net.minecraft.util.math.MathHelper;
 	public boolean canUseRangedAttack() {
 		// Swimming takes both arms: stopping to aim left the marksman treading water for the whole chase.
 		if (isStrongSwimmer() && this.isTouchingWater()) { return false; }
+		if (hasPutTheBowAside()) { return false; }
 		boolean hasAmmo = !PressureSettings.isRangedAmmoLimitEnabled() || this.rangedShotsRemaining > 0;
 		boolean canUseLeaderSupport = this.isHuntLeader() && PressureSettings.isLeaderRangedSupportEnabled();
 		boolean canUseCrewRanged = this.getCrewRole() == CrewRole.RANGED && PressureSettings.isRangedCrossedEnabled();
@@ -2101,12 +2174,8 @@ import net.minecraft.util.math.MathHelper;
 
 		ItemStack arrowStack = new ItemStack(Items.ARROW);
 		PersistentProjectileEntity projectile = ProjectileUtil.createArrowProjectile(this, arrowStack, pullProgress, weaponStack);
-		double dx = target.getX() - this.getX();
-		double dy = target.getBodyY(0.3333333333333333D) - projectile.getY();
-		double dz = target.getZ() - this.getZ();
-		double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-		float speed = weaponStack.isOf(Items.CROSSBOW) ? 1.75F : 1.6F;
-		projectile.setVelocity(dx, dy + horizontalDistance * 0.2D, dz, speed, getRangedInaccuracy());
+		Vec3d aim = CrossedFireLane.aim(projectile.getPos(), target);
+		projectile.setVelocity(aim.x, aim.y, aim.z, getArrowSpeed(), getRangedInaccuracy());
 
 		if (this.getWorld().spawnEntity(projectile)) {
 			consumeRangedShot();
@@ -2115,7 +2184,44 @@ import net.minecraft.util.math.MathHelper;
 		}
 	}
 
-	protected float getRangedInaccuracy() {
+	public float getArrowSpeed() { return getRangedWeaponStack().isOf(Items.CROSSBOW) ? 1.75F : 1.6F; }
+
+	/** Ready to shoot, and a teammate is in the way. */
+	public void holdFire(LivingEntity target) {
+		long now = this.getWorld().getTime();
+		if (!target.getUuid().equals(this.heldFireTargetUuid) || now - this.heldFireLastAt > HELD_FIRE_FORGOTTEN_TICKS) { this.heldFireSince = now; }
+		this.heldFireTargetUuid = target.getUuid();
+		this.heldFireLastAt = now;
+	}
+
+	public void stopHoldingFire() { this.heldFireTargetUuid = null; }
+
+	/** For how long a teammate has been in the way of this target, or -1. */
+	public long getHeldFireTicks(LivingEntity target) {
+		long now = this.getWorld().getTime();
+		return target != null && target.getUuid().equals(this.heldFireTargetUuid) && now - this.heldFireLastAt <= HELD_FIRE_FORGOTTEN_TICKS
+				? now - this.heldFireSince : -1L;
+	}
+
+	/** No shot to be had for a long time: into the fight like somebody without arrows, until then or until their target gets away. */
+	public void putTheBowAside(int ticks) { this.bowAsideUntil = this.getWorld().getTime() + ticks; }
+
+	private boolean hasPutTheBowAside() {
+		LivingEntity target = super.getTarget();
+		return target != null && this.getWorld().getTime() < this.bowAsideUntil && this.squaredDistanceTo(target) <= BOW_ASIDE_WITHIN_SQUARED;
+	}
+
+	/** Whom they are after, without checking on it as {@link #getTarget()} does. */
+	public LivingEntity peekTarget() { return super.getTarget(); }
+
+	/** A hunting party goes for one player and nobody else. */
+	public boolean isBoundToOnePlayer() { return this.huntingPartyPlayerTargetUuid != null; }
+
+	public boolean mayAlsoShootAt(LivingEntity target) {
+		return canTrackLiveTarget(target) && (!(target instanceof PlayerEntity player) || canTargetPlayerDuringRaidApproach(player));
+	}
+
+	public float getRangedInaccuracy() {
 		if (isDedicatedRangedRole()) {
 			return 10.0F;
 		}
@@ -2869,6 +2975,7 @@ import net.minecraft.util.math.MathHelper;
 				if (observed && shouldRefreshRememberedEvidenceFor(player)) {
 					rememberLastKnownTarget(player);
 				}
+				if (observed) { this.bodyLanguage.sees(player); }
 
 			if (hasLostPursuit(player, observed)) {
 				startSearchFromRememberedPlayer();
@@ -3087,6 +3194,19 @@ import net.minecraft.util.math.MathHelper;
 		}
 
 		return closest;
+	}
+
+	/** Near enough and loud enough to be noticed by whoever has a clear sight of them. */
+	boolean wouldNotice(PlayerEntity player) {
+		double range = getPlayerNoticeRange() * (player.isSneaking() ? SNEAKING_NOTICE_MULTIPLIER : 1.0D);
+		return this.squaredDistanceTo(player) <= range * range && canTrackLiveTarget(player) && canTargetPlayerDuringRaidApproach(player);
+	}
+
+	/** With their face against it they have seen that player in there: from now on it is like any other sighting. */
+	void seeThroughWindow(PlayerEntity player) {
+		rememberPlayerTargetIdentity(player);
+		rememberLastKnownTarget(player);
+		setTarget(player);
 	}
 
 	private double getPlayerNoticeRange() {
@@ -3504,7 +3624,7 @@ import net.minecraft.util.math.MathHelper;
 		this.priorityCivilianTargetUntil = -1L;
 	}
 
-	private static boolean isPriorityCivilian(LivingEntity target) {
+	static boolean isPriorityCivilian(LivingEntity target) {
 		return target instanceof VillagerEntity || target instanceof WanderingTraderEntity;
 	}
 
@@ -3592,7 +3712,29 @@ import net.minecraft.util.math.MathHelper;
 		return false;
 	}
 
+	public static boolean isAnimalTarget(LivingEntity target) {
+		return target instanceof PassiveEntity && !isPriorityCivilian(target)
+				|| target instanceof WaterCreatureEntity;
+	}
+
+	boolean defendingAgainstAnimal(LivingEntity target) {
+		return this.getAttacker() == target && this.age - this.getLastAttackedTime() < 100;
+	}
+
+	private boolean canHuntForFood(LivingEntity prey) {
+		return !this.withdrawing && !this.marching && !this.settled && !busyInCamp() && this.activeRaidId == null
+				&& !prey.isBaby() && prey.getType().isIn(FOOD_PREY)
+				&& this.getWorld().getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_LOOT)
+				&& PopulationDirector.needsMeat(this);
+	}
+
+	/** A death invalidates getTarget(); only the raw target of the existing hunt can yield food. */
+	public boolean isFoodKill(LivingEntity victim) {
+		return super.getTarget() == victim && !defendingAgainstAnimal(victim) && canHuntForFood(victim);
+	}
+
 	private boolean canTargetPassive(LivingEntity target) {
+		if (isAnimalTarget(target) && !canHuntForFood(target)) { return false; }
 		LivingEntity currentTarget = this.getTarget();
 
 		// Nobody gets up from the fire for a chicken.
@@ -3815,6 +3957,7 @@ import net.minecraft.util.math.MathHelper;
 	private static final class RememberingTargetGoal<T extends LivingEntity> extends ActiveTargetGoal<T> {
 		private final Crossed crossed;
 		private LivingEntity startedTarget;
+		private final com.branrod.crossednomad.entity.ai.WayAroundMemory wayAround = new com.branrod.crossednomad.entity.ai.WayAroundMemory();
 
 		private RememberingTargetGoal(
 				Crossed mob,
@@ -3830,15 +3973,20 @@ import net.minecraft.util.math.MathHelper;
 		@Override
 		public void start() {
 			super.start();
+			this.wayAround.seen();
 			this.startedTarget = this.crossed.getTarget();
 		}
 
 		@Override
 		public boolean shouldContinue() {
-			return (this.startedTarget != null
+			if (this.startedTarget != null
 					&& this.crossed.getTarget() == this.startedTarget
-					&& this.crossed.isTerrainAccessActiveFor(this.startedTarget))
-					|| super.shouldContinue();
+					&& this.crossed.isTerrainAccessActiveFor(this.startedTarget)) { return true; }
+			if (super.shouldContinue()) {
+				this.wayAround.seen();
+				return true;
+			}
+			return this.wayAround.goesOn(this.crossed, this.startedTarget);
 		}
 
 		@Override

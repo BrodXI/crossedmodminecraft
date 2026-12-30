@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/outer_stairs",
+  "textures": {
+    "bottom": "crossed_nomad:block/structure/grey_boards_0",
+    "top": "crossed_nomad:block/structure/grey_boards_0",
+    "side": "crossed_nomad:block/structure/grey_boards_0"
+  }
+}

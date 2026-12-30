@@ -42,9 +42,24 @@ public final class CrossedObjectiveProviders {
 
 	public static List<CrossedObjectiveProvider> defaults() {
 		return List.of(pursuitProvider(), unlessWrecking(formationProvider()), CrossedObjectiveProviders::wrecking, CrossedObjectiveProviders::withdrawal,
-				CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
+				CrossedObjectiveProviders::homeward, CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
 				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
+	}
+
+	/** Whoever hangs on a ladder of their camp has to get off it first. Their {@code CampRole} moves them; everybody else keeps still. */
+	private static TraversalObjective ladder(Crossed mob) {
+		return !mob.getCampRole().climbing() ? null : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, mob.getBlockPos(), 4.0D, false, 1.0D);
+	}
+
+	/**
+	 * There is a camp's wall between them and whoever they are after, and no walk around it has been found. They know where
+	 * the gate is, so that is where they go first. With any complete way there this stays out of it.
+	 */
+	private static TraversalObjective passage(Crossed mob, LivingEntity target) {
+		if (mob.isWithdrawing()) { return null; }
+		BlockPos way = com.branrod.crossednomad.population.PopulationDirector.passage(mob, target);
+		return way == null ? null : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, way, 1.0D, false, mob.getTraversalPursuitSpeed(target));
 	}
 
 	/** Whoever has been given something to wreck is excused from keeping formation. */
@@ -70,6 +85,16 @@ public final class CrossedObjectiveProviders {
 	/** Leaving a fight outranks everything, keeping formation included, except whoever keeps hitting them. */
 	private static TraversalObjective withdrawal(Crossed mob) {
 		return mob.isWithdrawing() ? roaming(mob) : null;
+	}
+
+	/** A targetless resident returning from outside the grounds takes its actual walking route before ambient distractions. */
+	private static TraversalObjective homeward(Crossed mob) {
+		if (!mob.getCampRole().prioritizesHomeward()) { return null; }
+		TraversalObjective route = roaming(mob);
+		if (route != null) { mob.getCampRole().admitHomewardTravel(); }
+		// A temporarily obstructed gate or an in-flight route search has no certified destination yet.
+		// Wait on the current ground for the director's next pulse, rather than taking an unrelated clue.
+		return route != null ? route : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, mob.getBlockPos(), 4.0D, false, 1.0D);
 	}
 
 	/** Everyday travel of the living population. Never builds or breaks anything. */
@@ -154,12 +179,12 @@ public final class CrossedObjectiveProviders {
 		return new CrossedObjectiveProvider() {
 			@Override
 			public TraversalObjective currentObjective(Crossed mob) {
-				return pursuit(mob, TargetSnapshot.capture(mob, false));
+				return aroundOrStraight(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
 			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
-				return pursuit(mob, targetSnapshot);
+				return aroundOrStraight(mob, targetSnapshot);
 			}
 		};
 	}
@@ -178,6 +203,13 @@ public final class CrossedObjectiveProviders {
 		};
 	}
 
+	/** Down from the ladder first, then through the gate if there is no other way, and otherwise straight after them. */
+	private static TraversalObjective aroundOrStraight(Crossed mob, TargetSnapshot targetSnapshot) {
+		TraversalObjective first = ladder(mob);
+		if (first == null && targetSnapshot.target() != null) { first = passage(mob, targetSnapshot.target()); }
+		return first != null ? first : pursuit(mob, targetSnapshot);
+	}
+
 	private static TraversalObjective pursuit(Crossed mob, TargetSnapshot targetSnapshot) {
 		LivingEntity target = targetSnapshot.target();
 		return target != null ? new TraversalObjective(TraversalObjective.Kind.PURSUIT,
@@ -194,7 +226,7 @@ public final class CrossedObjectiveProviders {
 		Crossed leader = CrossedTraversalGuidance.leader(mob);
 		// At home everybody goes about their own business. The camp holds them together, not the leader. Whoever is out
 		// scavenging walks with the party; their crew's leader may well have stayed at home.
-		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging()) && targetSnapshot.target() == null) {
+		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging() || mob.getCampRole().prioritizesHomeward()) && targetSnapshot.target() == null) {
 			return null;
 		}
 		double distance = mob.squaredDistanceTo(leader);
@@ -272,6 +304,11 @@ public final class CrossedObjectiveProviders {
 	}
 
 	private static TraversalObjective search(Crossed mob) {
+		BlockPos window = mob.getWindowPeek().stand();
+		if (window != null && mob.hasActiveLastKnownTargetSearch()) {
+			return coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, window, 0.81D, false,
+					mob.getEffectiveHuntingPartyInvestigateSpeed());
+		}
 		return mob.hasActiveLastKnownTargetSearch()
 				? coordinate(mob, TraversalObjective.Kind.SEARCH, null, mob.getLastKnownTargetPos(), 4.0D, false,
 						mob.getEffectiveHuntingPartyInvestigateSpeed()) : null;

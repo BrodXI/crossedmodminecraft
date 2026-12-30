@@ -141,6 +141,7 @@ final class CrewCommand {
 		}
 		boolean hold = flanking && shouldHold(leader, target, crew, now);
 		leader.receiveOrder(new Order(target.getUuid(), Double.NaN, hold, until));
+		leader.getBodyLanguage().order(hold, target);
 		for (NamedCrewCrossedEntity member : crew) {
 			if (member.getTarget() == target && !member.isDedicatedRangedRole() && !flankers.contains(member)) {
 				member.receiveOrder(new Order(target.getUuid(), Double.NaN, hold, until));
@@ -187,9 +188,9 @@ final class CrewCommand {
 			boolean free = own == null || !(own instanceof PlayerEntity)
 					|| member.getCrewRole() == CrewRole.GUARD
 							&& member.squaredDistanceTo(own) > ENGAGED_DISTANCE_SQUARED;
-			if (own != attacker && free && member.squaredDistanceTo(leader) <= RALLY_RANGE_SQUARED
-					&& member.canTrackLiveTarget(attacker) && !member.hasGivenUpOn(attacker)) {
-				member.setTarget(attacker);
+			if ((own != attacker || Crossed.isAnimalTarget(attacker)) && free && member.squaredDistanceTo(leader) <= RALLY_RANGE_SQUARED
+					&& !member.hasGivenUpOn(attacker)) {
+				member.answerRally(leader, attacker);
 			}
 		}
 	}

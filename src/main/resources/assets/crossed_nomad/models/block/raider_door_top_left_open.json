@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/door_top_left_open",
+  "textures": {
+    "top": "crossed_nomad:block/structure/raider_door_top",
+    "bottom": "crossed_nomad:block/structure/raider_door_bottom"
+  }
+}

@@ -5,10 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       show:
-        description: 'Scenes, separated by commas (blank = all)'
+        description: 'Scenes, separated by commas (blank = those in tools/clientshow/scenes.txt)'
         required: false
         type: string
-        default: 'all'
   push:
     branches:
       - 'claude/project-thread-**'
@@ -42,9 +41,10 @@ jobs:
       - name: Play and film the scenes
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
-          SHOW: ${{ inputs.show || 'all' }}
-          CROSSED_SHOW: ${{ inputs.show || 'all' }}
+          WANTED: ${{ inputs.show }}
         run: |
+          # A push cannot say which scenes, so it reads them from a file.
+          export SHOW="${WANTED:-$(cat tools/clientshow/scenes.txt)}"; export CROSSED_SHOW="$SHOW"
           grep -A3 '"client"' build/resources/gametest/fabric.mod.json
           # Without a world after three minutes, say where it hangs and stop.
           (sleep 180; if [ ! -s build/run/show/show/positions.txt ]; then for p in $(pgrep java); do jstack "$p" | grep -A25 '"Render thread"\|"main"\|"Server thread"' || true; done; pkill java; fi) &

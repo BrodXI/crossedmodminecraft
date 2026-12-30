@@ -31,6 +31,8 @@ public final class PopulationMember {
 	private double x;
 	private double y;
 	private double z;
+	/** Whether anybody has ever known where they are. */
+	private boolean placed;
 
 	public PopulationMember(UUID id, CrossedArchetype tier) {
 		this.id = id;
@@ -54,13 +56,14 @@ public final class PopulationMember {
 
 	/** Whether somebody last seen where this record says could have walked there by now. */
 	boolean couldHaveReached(double x, double z, long now) {
-		return this.foldedAt <= 0L || Math.hypot(x - this.x, z - this.z) <= 12.0D + 0.2D * Math.max(0L, now - this.foldedAt);
+		return this.foldedAt <= 0L || !this.placed || Math.hypot(x - this.x, z - this.z) <= 12.0D + 0.2D * Math.max(0L, now - this.foldedAt);
 	}
 
 	public void setPosition(double x, double y, double z) {
 		this.x = x;
 		this.y = y;
 		this.z = z;
+		this.placed = true;
 	}
 
 	void markPhysical() {
@@ -176,7 +179,8 @@ public final class PopulationMember {
 			nbt.put("Body", this.saved);
 			nbt.putLong("FoldedAt", this.foldedAt);
 		}
-		if (this.physical) {
+		// Out of sight as well: otherwise they would be in the middle of the world after a restart, days from their camp.
+		if (this.placed) {
 			nbt.putDouble("X", this.x);
 			nbt.putDouble("Y", this.y);
 			nbt.putDouble("Z", this.z);
@@ -204,7 +208,7 @@ public final class PopulationMember {
 			member.saved = nbt.getCompound("Body");
 			member.foldedAt = nbt.getLong("FoldedAt");
 		}
-		member.setPosition(nbt.getDouble("X"), nbt.getDouble("Y"), nbt.getDouble("Z"));
+		if (nbt.contains("X")) { member.setPosition(nbt.getDouble("X"), nbt.getDouble("Y"), nbt.getDouble("Z")); }
 		NbtList list = nbt.getList("Memories", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < list.size(); i++) {
 			PopulationMemory memory = PopulationMemory.fromNbt(list.getCompound(i));

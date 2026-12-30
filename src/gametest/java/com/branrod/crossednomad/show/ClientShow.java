@@ -14,6 +14,7 @@ import java.util.concurrent.TimeUnit;
 
 import com.branrod.crossednomad.config.ConfigManager;
 import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedSignal;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -53,6 +54,8 @@ public final class ClientShow implements ClientModInitializer {
 	private static final int PAUSE = 30;
 
 	static final List<ShowScene> SCENES = new ArrayList<>(SwimScenes.all());
+
+	static { SCENES.addAll(LandScenes.all()); SCENES.addAll(CampScenes.all()); }
 
 	private final List<ShowScene> scenes = new ArrayList<>();
 	private final ExecutorService files = Executors.newFixedThreadPool(3);
@@ -125,10 +128,11 @@ public final class ClientShow implements ClientModInitializer {
 		Vec3d spot = scene.prey().apply(at);
 		player.networkHandler.requestTeleport(spot.x, spot.y, spot.z, -90.0F, 0.0F);
 		if (world.getEntityById(this.actor) instanceof Crossed crossed) {
-			if (crossed.getTarget() != player) { crossed.setTarget(player); }
-			this.log.printf(Locale.ROOT, "%s tick=%d x=%.2f y=%.2f z=%.2f swimming=%b water=%b ground=%b swing=%d prey=%.2f,%.2f,%.2f%n", scene.name(), at, crossed.getX(),
+			if (scene.hunts() && crossed.getTarget() != player) { crossed.setTarget(player); }
+			scene.act().at(world, player, crossed, at);
+			this.log.printf(Locale.ROOT, "%s tick=%d x=%.2f y=%.2f z=%.2f swimming=%b water=%b ground=%b swing=%d prey=%.2f,%.2f,%.2f signal=%s%n", scene.name(), at, crossed.getX(),
 					crossed.getY(), crossed.getZ(), crossed.isSwimming(), crossed.isTouchingWater(), crossed.isOnGround(), crossed.handSwinging ? crossed.handSwingTicks : -1,
-					spot.x, spot.y, spot.z);
+					spot.x, spot.y, spot.z, CrossedSignal.of(crossed.getSignal()));
 		}
 		if (at >= scene.ticks()) {
 			this.running = false;

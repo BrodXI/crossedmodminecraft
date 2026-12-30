@@ -1,0 +1,544 @@
+{
+  "variants": {
+    "facing=south,marks=0,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=0,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=0,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=0,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=1,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=1,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=1,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=1,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=2,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=2,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=2,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=2,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=3,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=3,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=3,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=3,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=4,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=4,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=4,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=4,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=5,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=5,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=5,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=5,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=6,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=6,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=6,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=6,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=7,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=7,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=7,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=7,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=8,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0"
+    },
+    "facing=west,marks=8,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 90
+    },
+    "facing=north,marks=8,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 180
+    },
+    "facing=east,marks=8,quarter=0": {
+      "model": "crossed_nomad:block/tally_board_0",
+      "y": 270
+    },
+    "facing=south,marks=0,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_0"
+    },
+    "facing=west,marks=0,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_0",
+      "y": 90
+    },
+    "facing=north,marks=0,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_0",
+      "y": 180
+    },
+    "facing=east,marks=0,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_0",
+      "y": 270
+    },
+    "facing=south,marks=1,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_1"
+    },
+    "facing=west,marks=1,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_1",
+      "y": 90
+    },
+    "facing=north,marks=1,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_1",
+      "y": 180
+    },
+    "facing=east,marks=1,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_1",
+      "y": 270
+    },
+    "facing=south,marks=2,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_2"
+    },
+    "facing=west,marks=2,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_2",
+      "y": 90
+    },
+    "facing=north,marks=2,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_2",
+      "y": 180
+    },
+    "facing=east,marks=2,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_2",
+      "y": 270
+    },
+    "facing=south,marks=3,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_3"
+    },
+    "facing=west,marks=3,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_3",
+      "y": 90
+    },
+    "facing=north,marks=3,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_3",
+      "y": 180
+    },
+    "facing=east,marks=3,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_3",
+      "y": 270
+    },
+    "facing=south,marks=4,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_4"
+    },
+    "facing=west,marks=4,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_4",
+      "y": 90
+    },
+    "facing=north,marks=4,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_4",
+      "y": 180
+    },
+    "facing=east,marks=4,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_4",
+      "y": 270
+    },
+    "facing=south,marks=5,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_5"
+    },
+    "facing=west,marks=5,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_5",
+      "y": 90
+    },
+    "facing=north,marks=5,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_5",
+      "y": 180
+    },
+    "facing=east,marks=5,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_5",
+      "y": 270
+    },
+    "facing=south,marks=6,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_6"
+    },
+    "facing=west,marks=6,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_6",
+      "y": 90
+    },
+    "facing=north,marks=6,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_6",
+      "y": 180
+    },
+    "facing=east,marks=6,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_6",
+      "y": 270
+    },
+    "facing=south,marks=7,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_7"
+    },
+    "facing=west,marks=7,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_7",
+      "y": 90
+    },
+    "facing=north,marks=7,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_7",
+      "y": 180
+    },
+    "facing=east,marks=7,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_7",
+      "y": 270
+    },
+    "facing=south,marks=8,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_8"
+    },
+    "facing=west,marks=8,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_8",
+      "y": 90
+    },
+    "facing=north,marks=8,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_8",
+      "y": 180
+    },
+    "facing=east,marks=8,quarter=1": {
+      "model": "crossed_nomad:block/tally_board_1_8",
+      "y": 270
+    },
+    "facing=south,marks=0,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=0,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=0,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=0,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=1,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=1,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=1,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=1,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=2,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=2,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=2,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=2,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=3,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=3,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=3,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=3,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=4,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=4,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=4,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=4,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=5,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=5,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=5,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=5,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=6,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=6,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=6,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=6,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=7,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=7,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=7,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=7,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=8,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2"
+    },
+    "facing=west,marks=8,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 90
+    },
+    "facing=north,marks=8,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 180
+    },
+    "facing=east,marks=8,quarter=2": {
+      "model": "crossed_nomad:block/tally_board_2",
+      "y": 270
+    },
+    "facing=south,marks=0,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_0"
+    },
+    "facing=west,marks=0,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_0",
+      "y": 90
+    },
+    "facing=north,marks=0,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_0",
+      "y": 180
+    },
+    "facing=east,marks=0,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_0",
+      "y": 270
+    },
+    "facing=south,marks=1,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_1"
+    },
+    "facing=west,marks=1,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_1",
+      "y": 90
+    },
+    "facing=north,marks=1,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_1",
+      "y": 180
+    },
+    "facing=east,marks=1,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_1",
+      "y": 270
+    },
+    "facing=south,marks=2,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_2"
+    },
+    "facing=west,marks=2,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_2",
+      "y": 90
+    },
+    "facing=north,marks=2,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_2",
+      "y": 180
+    },
+    "facing=east,marks=2,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_2",
+      "y": 270
+    },
+    "facing=south,marks=3,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_3"
+    },
+    "facing=west,marks=3,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_3",
+      "y": 90
+    },
+    "facing=north,marks=3,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_3",
+      "y": 180
+    },
+    "facing=east,marks=3,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_3",
+      "y": 270
+    },
+    "facing=south,marks=4,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_4"
+    },
+    "facing=west,marks=4,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_4",
+      "y": 90
+    },
+    "facing=north,marks=4,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_4",
+      "y": 180
+    },
+    "facing=east,marks=4,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_4",
+      "y": 270
+    },
+    "facing=south,marks=5,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_5"
+    },
+    "facing=west,marks=5,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_5",
+      "y": 90
+    },
+    "facing=north,marks=5,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_5",
+      "y": 180
+    },
+    "facing=east,marks=5,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_5",
+      "y": 270
+    },
+    "facing=south,marks=6,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_6"
+    },
+    "facing=west,marks=6,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_6",
+      "y": 90
+    },
+    "facing=north,marks=6,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_6",
+      "y": 180
+    },
+    "facing=east,marks=6,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_6",
+      "y": 270
+    },
+    "facing=south,marks=7,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_7"
+    },
+    "facing=west,marks=7,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_7",
+      "y": 90
+    },
+    "facing=north,marks=7,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_7",
+      "y": 180
+    },
+    "facing=east,marks=7,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_7",
+      "y": 270
+    },
+    "facing=south,marks=8,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_8"
+    },
+    "facing=west,marks=8,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_8",
+      "y": 90
+    },
+    "facing=north,marks=8,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_8",
+      "y": 180
+    },
+    "facing=east,marks=8,quarter=3": {
+      "model": "crossed_nomad:block/tally_board_3_8",
+      "y": 270
+    }
+  }
+}

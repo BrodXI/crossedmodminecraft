@@ -139,7 +139,15 @@ public final class NamedCrewWaterPostExitObservationGameTests implements FabricG
                             previousProbeCount[0] = goal.getFreshProbeCount();
                             CrossedNomad.LOGGER.info("WATER_POSTEXIT_READY mode={} setup={} world={} actor={} runner={}", fromWater,s,now,n,r);
                         }
-                        c.assertTrue(s < READINESS_DEADLINE, "POSTEXIT_INVALID no actual ticking autonomous pursuit");
+                        boolean entitiesLoaded = world.isChunkLoaded(new ChunkPos(named.getBlockPos()).toLong());
+                        c.assertTrue(s < READINESS_DEADLINE, "POSTEXIT_INVALID no actual ticking autonomous pursuit"
+                                + " (ticking=" + ticking + " live=" + live + " entitiesLoaded=" + entitiesLoaded + ")");
+                        // As in NamedCrewMultiWaterBankObservationGameTests: the notice that entities may tick in this
+                        // chunk waits in the server's queue, which a sprinting server may not reach before the limit.
+                        if (!entitiesLoaded) {
+                            long until = System.nanoTime() + 5_000_000L;
+                            world.getServer().runTasks(() -> System.nanoTime() >= until);
+                        }
                         return;
                     }
                     c.assertTrue(ticking && live, "POSTEXIT_INVALID actor tick or same live target lost");

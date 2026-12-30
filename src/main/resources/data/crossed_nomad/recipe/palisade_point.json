@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "#"
+  ],
+  "key": {
+    "#": {
+      "item": "crossed_nomad:raider_log"
+    }
+  },
+  "result": {
+    "id": "crossed_nomad:palisade_point",
+    "count": 1
+  }
+}

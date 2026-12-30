@@ -4,6 +4,8 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 
+import com.branrod.crossednomad.entity.Crossed;
+
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
@@ -19,9 +21,19 @@ import net.minecraft.util.math.Vec3d;
  * @param follows whether the camera goes along with the body or stays
  * @param view what it looks at; when it goes along only the height counts
  * @param camera from there to the camera
+ * @param hunts whether the body is after the player from the start
  */
 record ShowScene(String name, int ticks, Consumer<ServerWorld> stage, BiFunction<ServerWorld, ServerPlayerEntity, MobEntity> cast,
-		IntFunction<Vec3d> prey, boolean follows, Vec3d view, Vec3d camera) {
+		IntFunction<Vec3d> prey, boolean follows, Vec3d view, Vec3d camera, boolean hunts, Act act) {
+	/** Something that happens in every tick of a take, after the player has been put in place. */
+	interface Act { void at(ServerWorld world, ServerPlayerEntity player, Crossed body, int tick); }
+
+	static final Act NOTHING = (world, player, body, tick) -> { };
+
+	ShowScene(String name, int ticks, Consumer<ServerWorld> stage, BiFunction<ServerWorld, ServerPlayerEntity, MobEntity> cast, IntFunction<Vec3d> prey, boolean follows, Vec3d view, Vec3d camera) {
+		this(name, ticks, stage, cast, prey, follows, view, camera, true, NOTHING);
+	}
+
 	/** Everything is built in the air above a flat world. */
 	static final int FLOOR = 0;
 }
