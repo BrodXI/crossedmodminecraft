@@ -1,0 +1,24 @@
+# How the Crossed should move
+
+The user's standing wish for every animation (2026-12-30, on seeing the first hill clips): "all their animations never focuses on their limbs swinging to the back its always in the front, like their hunched over [...] make it feel more alive and realistic and smooth."
+
+Read this before adding or changing any motion in `client/CrossedMotion`. `CrossedGaitTest` guards the rules with numbers.
+
+## Rules
+
+1. **Upright first.** The back is nearly straight. A lean means something (setting off, a blow, sneaking, a wound) and ends with it. Rough limits: standing and walking under 9 degrees, ready to fight under 14, a full run under 18. The game's running monster is scary because it is fast, not because it is bent.
+2. **Limbs swing to the back as far as to the front.** Every arm movement needs its half behind the body: the elbow goes back past the ribs, the hand past the hip. When one arm reaches, strikes or points, the other goes back. No pose keeps both hands in front, unless both hold something.
+3. **Legs push off behind.** The boot leaves the ground behind the hip, the heel comes up behind, then the knee leads to the front. The thigh never turns round the hip (`folded` limits how close a boot gets to it).
+4. **Arms are a pendulum.** Equal time to the front and back (`beat` in `stride`), opposite to the legs, whatever share of the stride the boots stand. The hand drags behind the elbow, and the elbow opens behind the body and closes before it.
+5. **Shoulders against hips.** When the hips turn one way the chest turns the other. The head stays level and looks where they go.
+6. **Stand over the boots.** The hips are above the feet that carry them, with nearly straight legs. A crouch is a short moment, never the way they stand or walk. After a step up they stand up at once.
+7. **Smooth.** No value jumps when a pose starts, ends or is cut off by another: blend from where the body is. Nothing stops dead, weight follows through (`follow`).
+8. **Alive.** Bodies differ in rhythm, reach and habit, but a habit must keep rules 1 to 3. Special arm styles stay the minority.
+
+## Checking
+
+- Look from the side at normal speed, old next to new, in the real client. A still picture hides stiffness.
+- In a side view, freeze the widest moment of a stride: one hand and one boot must be clearly behind the body.
+- Measure the hands against the shoulders and the thighs over time, not only the boots. A thigh that whirled round once in every running stride went unnoticed for a long time because only boots were measured.
+
+Swimming, climbing, blows and the Brute's own clips have not been gone through with these rules yet.

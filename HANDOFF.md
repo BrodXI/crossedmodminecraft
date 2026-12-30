@@ -1,10 +1,20 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - UPRIGHT, AND LIMBS THAT SWING BACK, NOT INSTALLED, NOT MERGED
+
+The user on the first hill clips: too weird, limbs always in front, hunched over. That was true of all gaits, so the rules are now in [docs/ANIMATION.md](docs/ANIMATION.md), guarded by `CrossedGaitTest` (all 3 fail on the code before).
+
+- **Measured, 60 bodies:** a chaser leaned 34 degrees, now 13; ready to fight 22, now 10; walking 13, now 5. In a chase the hands get 7.4 pixels behind the shoulder (4.2 before) and 7.4 in front. Ready to fight, both hands were always in front; now one is drawn back.
+- **Old fault found:** in a run the boot came so close to the hip that the thigh whirled right round once in every stride. `folded` limits it.
+- **Hills:** the boot now comes below the body and the knee lifts it, they stand up at once on the step, and the hips stay over the boots. The hand on the ledge and on the knee is gone.
+- A sign cut off by another now blends (`cut`) instead of snapping.
+- **Not gone through yet:** swimming, climbing, blows, the Brute.
+
 ## 2026-12-30 - UP HILLS WITH THEIR LEGS, NOT INSTALLED, NOT MERGED
 
 The user asked for a procedural feeling animation for going up blocks, hills and rough ground. Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same.
 
-- **How:** the client looks at the real ground (`Input.soil`, rays within 48 blocks of the camera). Along the way it makes a profile (`look`); every boot looks for its own foothold where it will come down (`seek`), and stays on it. The body follows the slope of the profile (`heave`, at most 9 pixels below or 6 above its real place) instead of the hop that the game makes. `slope` adds the lean, the push over the upper leg, a hand on the knee or the edge, and arms out going down.
+- **How:** the client looks at the real ground (`Input.soil`, rays within 48 blocks of the camera). Along the way it makes a profile (`look`); every boot looks for its own foothold where it will come down (`seek`), and stays on it. The body follows the slope of the profile (`heave`, at most 9 pixels below or 6 above its real place) instead of the hop that the game makes. `slope` adds the lean, the push over the upper leg, and arms out going down.
 - **Steps, leaps and falls:** `hop` decides when the feet leave the ground. A step up or down of about a block, with no gap before it, is walked; everything else keeps the pose in the air. A vault comes first. On level ground every value is the same as before (`levelGroundLooksAsBefore`).
 - **Trap:** a client sees positions stretched over three ticks, and the ground flag ahead of them. The steady rise that gives looked like a ladder to the check for bodies without a mind, so that check now pauses during a step.
 - **Tests:** `CrossedTerrainMotionTest` (6).

@@ -8,7 +8,8 @@ This repository is the canonical source for Crossed Nomad code and portable proj
 2. Read `.claude/skills/crossed-nomad/SKILL.md` and follow it for repo-specific workflow and safety rules.
 3. Read `docs/AGENT_SKILLS.md` when external skill packs are relevant. Do not assume a CoS skill is also installed in Claude Code; verify discovery before depending on it.
 4. Read the guide for the affected area in `docs/domains/` (index: `docs/README.md`), then the relevant source and tests, before changing behavior.
-5. Run `git status --short --branch` before meaningful work.
+5. For any animation, follow `docs/ANIMATION.md`.
+6. Run `git status --short --branch` before meaningful work.
 
 Current source/tests/runtime evidence outrank stale documentation. User instructions outrank all repository guidance.
 
