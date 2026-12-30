@@ -169,6 +169,40 @@ public final class CrossedSwimPursuitGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = ARENA, batchId = "swim_named_slab_bank", tickLimit = 260, required = true)
+	public void namedLeavesOverAHalfBlockBankWithoutFloating(TestContext context) { slabBank(context, ModEntities.NAMED_CREW_CROSSED); }
+
+	@GameTest(templateName = ARENA, batchId = "swim_hunter_slab_bank", tickLimit = 260, required = true)
+	public void hunterLeavesOverAHalfBlockBankWithoutFloating(TestContext context) { slabBank(context, ModEntities.HUNTER_CROSSED); }
+
+	/** Between high walls, out over slabs. Lifted a little every tick on its way across, it rose almost a block over the bank. */
+	private static void slabBank(TestContext context, EntityType<? extends Crossed> type) {
+		tank(context);
+		for (int x = 0; x < 32; x++) {
+			for (int y = SHORE; y <= SHORE + 4; y++) {
+				context.setBlockState(new BlockPos(x, y, 0), Blocks.STONE);
+				context.setBlockState(new BlockPos(x, y, 15), Blocks.STONE);
+			}
+			for (int z = 1; x >= 26 && z <= 14; z++) { context.setBlockState(new BlockPos(x, SHORE, z), Blocks.STONE_SLAB); }
+		}
+		double bank = SHORE + 0.5D;
+		PlayerEntity player = player(context, new Vec3d(30.5D, bank, LANE));
+		Crossed pursuer = pursuer(context, type, player);
+		pursuer.refreshPositionAndAngles(context.getAbsolute(new Vec3d(12.5D, SURFACE, LANE)), -90.0F, 0.0F);
+		double[] highest = {0.0D};
+		context.runAtEveryTick(() -> {
+			Vec3d at = context.getRelative(pursuer.getPos());
+			highest[0] = Math.max(highest[0], at.y);
+			String state = at + " highest=" + highest[0] + " tick=" + context.getTick() + " " + pursuer.getTraversalGoal().getDebugSummary();
+			context.assertTrue(highest[0] <= bank + HOP, "rose " + (highest[0] - bank) + " over the bank: " + state);
+			if (at.x > 26.3D && pursuer.isOnGround() && !pursuer.isTouchingWater()) {
+				finish(context, pursuer, player);
+			} else if (context.getTick() >= 250L) {
+				context.throwGameTestException("did not get out over the slabs: " + state);
+			}
+		});
+	}
+
 	/** It pushed at a pillar dropped into its route until the stall timer ran out. */
 	@GameTest(templateName = ARENA, batchId = "swim_route_blocked", tickLimit = 200, required = true)
 	public void swimsRoundAPillarPlacedInItsRoute(TestContext context) {
