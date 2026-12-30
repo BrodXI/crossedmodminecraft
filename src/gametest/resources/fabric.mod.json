@@ -8,6 +8,9 @@
     "main": [
       "com.branrod.crossednomad.population.PopulationSoak"
     ],
+    "client": [
+      "com.branrod.crossednomad.show.ClientShow"
+    ],
     "fabric-gametest": [
       "com.branrod.crossednomad.gametest.CrossedTerrainGameTests",
       "com.branrod.crossednomad.population.MarkingVisitGameTests",
