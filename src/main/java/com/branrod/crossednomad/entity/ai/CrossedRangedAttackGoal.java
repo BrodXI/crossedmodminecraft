@@ -40,7 +40,8 @@ public class CrossedRangedAttackGoal extends Goal {
 		boolean continuing = target != null
 				&& target.isAlive()
 				&& this.mob.canUseRangedAttack()
-				&& this.mob.squaredDistanceTo(target) <= this.mob.getRangedAttackRangeSquared()
+				// Close enough for the blade, this has to end, or it keeps the melee goal out and they do neither.
+				&& this.mob.shouldUseRangedAttack(target, true)
 				&& this.lostSightTicks <= LOST_SIGHT_GRACE_TICKS;
 		if (continuing && this.mob.requiresFreshAssignedPlayerObservation(target)) {
 			this.continuedAssignedTarget = target;
