@@ -1216,8 +1216,8 @@ final class CrossedMotion {
 			v[first + 3] = 0.35F;
 			v[second + 3] = 0.8F;
 			float flail = 0.5F * far;
-			arm(v, RIGHT_ARM, MathHelper.lerp(up, -0.55F, lead ? 0.95F : -1.5F) + flail * wave(t, 7.0F, 0.0F), 0.0F, MathHelper.lerp(up, 0.95F, 0.3F) + 0.5F * far, -0.7F);
-			arm(v, LEFT_ARM, MathHelper.lerp(up, -0.55F, lead ? -1.5F : 0.95F) + flail * wave(t, 7.6F, 0.4F), 0.0F, MathHelper.lerp(up, 0.95F, 0.3F) + 0.5F * far, -0.7F);
+			arm(v, RIGHT_ARM, MathHelper.lerp(up, lead ? 0.55F : -0.85F, lead ? 0.95F : -1.5F) + flail * wave(t, 7.0F, 0.0F), 0.0F, MathHelper.lerp(up, 0.95F, 0.3F) + 0.5F * far, -0.7F);
+			arm(v, LEFT_ARM, MathHelper.lerp(up, lead ? -0.85F : 0.55F, lead ? -1.5F : 0.95F) + flail * wave(t, 7.6F, 0.4F), 0.0F, MathHelper.lerp(up, 0.95F, 0.3F) + 0.5F * far, -0.7F);
 			// Everybody comes down in their own way.
 			float down = 1.0F - up;
 			float style = share(31);
@@ -1228,7 +1228,7 @@ final class CrossedMotion {
 				limb(v, LEFT_ARM, -2.1F + 0.3F * this.d, 0.1F, 0.25F, -0.75F, 0.9F * down);
 			} else if (style < 0.65F) { // One arm up for balance, the other low.
 				limb(v, lead ? RIGHT_ARM : LEFT_ARM, -0.3F, 0.0F, 1.55F, -0.5F, 0.9F * down);
-				limb(v, lead ? LEFT_ARM : RIGHT_ARM, -1.1F, 0.2F, 0.35F, -1.2F, 0.9F * down);
+				limb(v, lead ? LEFT_ARM : RIGHT_ARM, 0.55F, 0.0F, 0.45F, -0.9F, 0.9F * down);
 				v[SWAY] += (lead ? 0.16F : -0.16F) * down;
 			}
 		}
