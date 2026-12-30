@@ -22,8 +22,8 @@ Release: 2026-10-11 02:06 EDT, Fabric Minecraft 1.21.1, existing Prism Launcher 
 ## Deployment / rollback
 
 - Built and installed **remapped** `build/libs/crossed-nomad-0.1.0.jar`, **831,529 bytes**, SHA-256 `A4EC1F09AB8B97EFC33D249893408604FBDDC249F2D0C16213754F5AC3B1D810`.
-- Installed file: `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`.
-- Previous installed/audited Phase 1/2 JAR SHA-256 `5886F885D9C99D6462C9FA65536FC7E8E730F8F3A736F24294567C64868541CE` was first copied and verified to `C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-020621880-crossed-nomad-0.1.0.jar`.
+- Installed file: `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\minecraft\mods\crossed-nomad-0.1.0.jar`.
+- Previous installed/audited Phase 1/2 JAR SHA-256 `5886F885D9C99D6462C9FA65536FC7E8E730F8F3A736F24294567C64868541CE` was first copied and verified to `%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed\crossed-nomad-backups\20261011-020621880-crossed-nomad-0.1.0.jar`.
 - Guarded deployment checked candidate/active hashes, exactly one expected Crossed JAR and no running Minecraft/unrecognized Java process (existing `dev.rnett.gradle.mcp.Application` helper Java processes were not touched). After copying, verified installed hash equals candidate hash, active Crossed JAR count **1**.
 - Existing Prism instance, saved worlds, older backups, unrelated dirty/untracked source (including the malformed untracked folder), git history and user changes were preserved. No source clean/stash/reset/commit/push.
 

@@ -11,7 +11,7 @@ For a mod-changing system/update that is genuinely deploy-ready, deploy automati
 Prism instance:
 
 ```text
-C:\Users\Brandon\AppData\Roaming\PrismLauncher\instances\crossed
+%USERPROFILE%\AppData\Roaming\PrismLauncher\instances\crossed
 ```
 
 Active mod directory:
