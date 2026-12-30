@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.settlement.Settlement;
 
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
@@ -147,6 +148,9 @@ public final class PopulationGroup {
 		PopulationMember leader = leader();
 		return leader != null && MemoryRules.canCommunicate(leader.tier());
 	}
+
+	/** How they live once they stay somewhere. */
+	public Settlement settlement() { return Settlement.of(highestTier(), this.crew); }
 
 	public CrossedArchetype highestTier() {
 		PopulationMember leader = leader();

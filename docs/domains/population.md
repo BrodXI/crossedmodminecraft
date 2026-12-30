@@ -15,6 +15,8 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 | `population/PopulationDirector.java` | Turns records into entities and back; `register()` has the event wiring, `tick()` and `pulse()` the rhythm |
 | `population/VillageWatcher.java` | Generated villages and who is really in them |
 | `population/CampLife.java`, `camp/` | Camps, their construction and daily routine |
+| `structure/` | What camps look like: designs, components, blocks. [Structures](../STRUCTURES.md) |
+| `settlement/` | The three tiers: who settles, what they build, what they rather do. [Settlements](../SETTLEMENTS.md) |
 | `population/CrewChronicle.java` | Founding, succession and end of Named crews |
 | `population/RaidJudgement.java` | Whether a leader attacks, scouts, recruits, postpones or abandons |
 | `pressure/VillagerConversionManager.java` | Delayed, saved queue that turns killed villagers into Crossed |
@@ -36,5 +38,5 @@ Compare entity UUIDs first, then the generation stored on each body, then `/cros
 ## Tests
 
 - JUnit: `PopulationEngineTest`, `PopulationMemberTest`, `PopulationHeatTest`, `PopulationWarningTest`, `PopulationWatchTest`, `CampEngineTest`, `CampConstructionTest`, `OverlandRouteTest`, `EcosystemTest`, `SurvivalBalanceTest`, `VillagerConversionManagerTest`
-- GameTests: `PopulationGameTests`, `CampLifeGameTests`, `CampConstructionGameTests`, `MarkingVisitGameTests`, `RetreatGameTests`, `GroupFactionGameTests`, `VillagerConversionGameTests`
+- GameTests: `PopulationGameTests`, `CampLifeGameTests`, `StructureGameTests`, `CampEntryGameTests`, `CampConstructionGameTests`, `MarkingVisitGameTests`, `RetreatGameTests`, `GroupFactionGameTests`, `VillagerConversionGameTests`
 - Real server: `PopulationSoak`, see [Testing](../TESTING.md)

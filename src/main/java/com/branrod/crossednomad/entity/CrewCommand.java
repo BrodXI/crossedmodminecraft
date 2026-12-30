@@ -188,9 +188,9 @@ final class CrewCommand {
 			boolean free = own == null || !(own instanceof PlayerEntity)
 					|| member.getCrewRole() == CrewRole.GUARD
 							&& member.squaredDistanceTo(own) > ENGAGED_DISTANCE_SQUARED;
-			if (own != attacker && free && member.squaredDistanceTo(leader) <= RALLY_RANGE_SQUARED
-					&& member.canTrackLiveTarget(attacker) && !member.hasGivenUpOn(attacker)) {
-				member.setTarget(attacker);
+			if ((own != attacker || Crossed.isAnimalTarget(attacker)) && free && member.squaredDistanceTo(leader) <= RALLY_RANGE_SQUARED
+					&& !member.hasGivenUpOn(attacker)) {
+				member.answerRally(leader, attacker);
 			}
 		}
 	}

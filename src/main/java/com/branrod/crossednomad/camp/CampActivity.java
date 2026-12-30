@@ -42,7 +42,19 @@ public enum CampActivity {
 	/** Levelling the ground for it. */
 	DIG(0.55F, 700, 700),
 	/** Picking up what is needed for that. */
-	FETCH(0.7F, 40, 90);
+	FETCH(0.7F, 40, 90),
+	/** On their feet by the fire, hands out over it. */
+	WARM(0.65F, 160, 700),
+	/** Another stroke on the tally. */
+	MARK(0.6F, 90, 150),
+	/** Looking out over the wall, or through the gate. The only time any of them pays attention. */
+	WATCH(1.1F, 300, 1200),
+	/** The same from up on the tower. */
+	LOOKOUT(1.3F, 600, 2400),
+	/** On a ladder, hand over hand. How long it takes depends on the ladder. */
+	CLIMB(0.6F, 60, 60),
+	/** Along the inside of the wall, all the way round. */
+	PATROL(0.95F, 500, 1500);
 
 	private static final CampActivity[] ALL = values();
 
@@ -62,7 +74,7 @@ public enum CampActivity {
 	public int longest() { return this.longest; }
 
 	/** They keep walking while they do it. */
-	public boolean moves() { return this == PACE || this == WANDER; }
+	public boolean moves() { return this == PACE || this == WANDER || this == PATROL; }
 
 	/** Takes two. */
 	public boolean pairs() { return this == ARGUE || this == BRAWL; }

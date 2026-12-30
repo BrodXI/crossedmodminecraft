@@ -114,6 +114,10 @@ public final class HeadStakeBlock extends BlockWithEntity {
 		return state.get(HALF) == DoubleBlockHalf.LOWER ? LOWER_SHAPE : UPPER_SHAPE;
 	}
 
+	/** Without this vanilla leads every walk right through it, nobody can go that way, and they stand still. */
+	@Override
+	protected boolean canPathfindThrough(BlockState state, net.minecraft.entity.ai.pathing.NavigationType type) { return false; }
+
 	@Override
 	protected boolean canPlaceAt(BlockState state, WorldView world, BlockPos pos) {
 		return state.get(HALF) == DoubleBlockHalf.UPPER

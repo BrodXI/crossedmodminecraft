@@ -12,6 +12,7 @@ import com.branrod.crossednomad.client.MarkingRenderer;
 import com.branrod.crossednomad.client.NamedCrewRenderer;
 import com.branrod.crossednomad.network.ClientNetworking;
 import com.branrod.crossednomad.registry.ModBlocks;
+import com.branrod.crossednomad.registry.StructureBlocks;
 import com.branrod.crossednomad.registry.ModEntities;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -19,6 +20,7 @@ import net.fabricmc.fabric.api.blockrenderlayer.v1.BlockRenderLayerMap;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityModelLayerRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.entity.EmptyEntityRenderer;
 import net.minecraft.client.render.block.entity.BlockEntityRendererFactories;
 
 public final class CrossedNomadClient implements ClientModInitializer {
@@ -32,6 +34,7 @@ public final class CrossedNomadClient implements ClientModInitializer {
 		BlockRenderLayerMap.INSTANCE.putBlocks(RenderLayer.getCutout(), ModBlocks.RAID_FIRE, ModBlocks.CAMP_PART, ModBlocks.CAMP_CRATE, ModBlocks.CAMP_LADDER, ModBlocks.CAMP_FIRE);
 		EntityModelLayerRegistry.registerModelLayer(HeadStakeRenderer.LAYER, HeadStakeRenderer::model);
 		BlockEntityRendererFactories.register(ModBlocks.HEAD_STAKE_ENTITY, HeadStakeRenderer::new);
+		BlockRenderLayerMap.INSTANCE.putBlocks(RenderLayer.getCutout(), StructureBlocks.RAIDER_BANNER, StructureBlocks.TALLY_BOARD, StructureBlocks.RAIDER_DOOR);
 		BlockRenderLayerMap.INSTANCE.putBlock(ModBlocks.HEAD_STAKE, RenderLayer.getCutout());
 		EntityModelLayerRegistry.registerModelLayer(
 				CrossedEntityModel.INNER_ARMOR_LAYER,
@@ -41,6 +44,7 @@ public final class CrossedNomadClient implements ClientModInitializer {
 				() -> CrossedArmorModel.create(1.0F));
 		EntityModelLayerRegistry.registerModelLayer(BruteModel.LAYER, BruteModel::createTexturedModelData);
 		CrossedPeople.registerLayers();
+		EntityRendererRegistry.register(ModEntities.LOG_SEAT, EmptyEntityRenderer::new);
 		EntityRendererRegistry.register(ModEntities.SCATTERED_CROSSED, CrossedEntityRenderer::ordinary);
 		EntityRendererRegistry.register(ModEntities.PACK_CROSSED, CrossedEntityRenderer::ordinary);
 		EntityRendererRegistry.register(ModEntities.HUNTER_CROSSED, CrossedEntityRenderer::hunter);

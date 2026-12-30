@@ -43,7 +43,8 @@ public final class CrossedWorldModificationPolicy {
 				&& !state.hasBlockEntity()
 				&& hasLoadedFluidSafeNeighborhood(world, pos)
 				&& hasNoSensitiveAttachmentNeighbor(world, pos)
-				&& !CrossedBlockBreakHelper.isProtectedFromCrossed(world, pos, state);
+				&& !CrossedBlockBreakHelper.isProtectedFromCrossed(world, pos, state)
+				&& !com.branrod.crossednomad.population.PopulationDirector.protectsFromCrossed(world, pos, state);
 	}
 
 	/**

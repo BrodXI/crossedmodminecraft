@@ -1,0 +1,21 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "crossed_nomad:block/supply_crate"
+      },
+      {
+        "model": "crossed_nomad:block/supply_crate",
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/supply_crate",
+        "y": 180
+      },
+      {
+        "model": "crossed_nomad:block/supply_crate",
+        "y": 270
+      }
+    ]
+  }
+}

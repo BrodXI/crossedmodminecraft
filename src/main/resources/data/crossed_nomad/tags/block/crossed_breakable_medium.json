@@ -7,6 +7,10 @@
 		"minecraft:cobblestone",
 		"minecraft:mossy_cobblestone",
 		"minecraft:bricks",
-		"#minecraft:terracotta"
+		"#minecraft:terracotta",
+		"crossed_nomad:raider_log",
+		"crossed_nomad:charred_log",
+		"crossed_nomad:palisade_point",
+		"crossed_nomad:log_bench"
 	]
 }

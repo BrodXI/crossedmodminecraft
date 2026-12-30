@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "###"
+  ],
+  "key": {
+    "#": {
+      "item": "crossed_nomad:grey_boards"
+    }
+  },
+  "result": {
+    "id": "crossed_nomad:grey_board_slab",
+    "count": 6
+  }
+}

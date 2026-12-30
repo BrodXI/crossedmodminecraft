@@ -4,6 +4,7 @@ import java.util.random.RandomGenerator;
 
 import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.settlement.Settlement;
 
 /**
  * What the people of a camp feel like doing. There is no timetable: the hour, the mood of the place and who somebody is
@@ -43,12 +44,14 @@ public final class CampRoutine {
 
 	private static boolean evening(long hour) { return hour >= 11500L && hour < 17500L; }
 
-	public static CampActivity choose(Situation now, RandomGenerator random) {
+	public static CampActivity choose(Situation now, RandomGenerator random) { return choose(now, Settlement.BASE, random); }
+
+	public static CampActivity choose(Situation now, Settlement settlement, RandomGenerator random) {
 		CampActivity[] all = CampActivity.values();
 		double total = 0.0D;
 		double[] weights = new double[all.length];
 		for (int i = 0; i < all.length; i++) {
-			weights[i] = weight(all[i], now);
+			weights[i] = weight(all[i], now) * settlement.kind().lean(all[i], now);
 			total += weights[i];
 		}
 		double roll = random.nextDouble() * total;
@@ -87,20 +90,27 @@ public final class CampRoutine {
 			case DANCE -> now.fire() && night && now.here() >= 3 ? 0.6D : 0.0D;
 			case PLAN -> now.tier() == CrossedArchetype.HUNTER || now.tier() == CrossedArchetype.NAMED_CREW
 					? (now.planning() ? 1.6D : 0.25D) * (now.leader() ? 3.0D : 0.6D) : 0.0D;
+			case WARM -> now.fire() ? evening ? 2.4D : night ? 2.0D : 0.8D : 0.0D;
+			case MARK -> now.planning() ? 1.6D : 0.9D;
+			case WATCH -> (simple ? 0.5D : 1.2D) * (night ? 1.3D : 1.0D);
+			case LOOKOUT -> simple ? 0.4D : now.planning() ? 2.6D : 1.8D;
+			case PATROL -> simple ? 0.4D : night ? 1.4D : 0.9D;
+			case CLIMB -> 0.0D;
 			case LISTEN, TEND_FIRE, STASH, BUILD, DIG, FETCH, NONE -> 0.0D;
 		};
 		weight *= switch (now.mood()) {
 			case EVERYDAY -> 1.0D;
 			case GATHERING -> switch (activity) {
 				case SIT, EAT -> 6.0D;
+				case WARM -> 4.0D;
 				case LAUGH, DANCE, SHARPEN -> 2.5D;
 				case SLEEP -> 0.2D;
 				default -> 0.35D;
 			};
 			case RESTLESS -> switch (activity) {
 				case PACE, ARGUE, KICK, STARE -> 3.0D;
-				case SHARPEN, SLOUCH, WANDER -> 1.5D;
-				case SLEEP, SIT -> 0.35D;
+				case SHARPEN, SLOUCH, WANDER, WATCH, PATROL -> 1.5D;
+				case SLEEP, SIT, WARM -> 0.35D;
 				default -> 1.0D;
 			};
 			case WILD -> switch (activity) {
@@ -118,11 +128,13 @@ public final class CampRoutine {
 		};
 		if (now.wary()) {
 			weight *= switch (activity) {
-				case PACE, SLOUCH, WANDER, STARE -> 3.0D;
-				case SLEEP, WORSHIP, DANCE, LAUGH, SIT -> 0.1D;
+				case PACE, SLOUCH, WANDER, STARE, WATCH, LOOKOUT, PATROL -> 3.0D;
+				case SLEEP, WORSHIP, DANCE, LAUGH, SIT, WARM, MARK -> 0.1D;
 				default -> 0.6D;
 			};
 		}
+		// The big man does not fit up a ladder either.
+		if (now.brute() && activity == CampActivity.LOOKOUT) { return 0.0D; }
 		// The big man does not dig through boxes. He takes the best place and picks fights.
 		if (now.brute()) {
 			weight *= switch (activity) {

@@ -1,0 +1,15 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "crossed_nomad:block/blue_boards_0"
+      },
+      {
+        "model": "crossed_nomad:block/blue_boards_1"
+      },
+      {
+        "model": "crossed_nomad:block/blue_boards_2"
+      }
+    ]
+  }
+}

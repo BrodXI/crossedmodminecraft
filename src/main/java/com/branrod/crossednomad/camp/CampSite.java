@@ -1,11 +1,16 @@
 package com.branrod.crossednomad.camp;
 
+import java.util.List;
+
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.marking.HeadStakeBlock;
+import com.branrod.crossednomad.structure.Blueprint;
+import com.branrod.crossednomad.structure.BuildPiece;
 import com.branrod.crossednomad.util.CrossedWorldModificationPolicy;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.CampfireBlock;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FallingBlock;
 import net.minecraft.block.LeavesBlock;
@@ -16,11 +21,13 @@ import net.minecraft.registry.RegistryKey;
 import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.shape.VoxelShape;
 import net.minecraft.world.Heightmap;
@@ -51,24 +58,27 @@ public final class CampSite {
 	}
 
 	/** The levelest spot within {@code reach} blocks for the middle of a camp, on top of the ground; null if there is none. */
-	public static BlockPos find(ServerWorld world, int x, int z, int reach) {
+	public static BlockPos find(ServerWorld world, int x, int z, int reach) { return find(world, x, z, reach, EDGE); }
+
+	/** @param edge how far out the camp itself goes, see {@link Blueprint#reach} */
+	public static BlockPos find(ServerWorld world, int x, int z, int reach, int edge) {
 		BlockPos best = null;
 		int least = Integer.MAX_VALUE;
 		for (int dx = -reach; dx <= reach; dx += 8) {
 			for (int dz = -reach; dz <= reach; dz += 8) {
-				if (!loaded(world, x + dx, z + dz)) { continue; }
+				if (!loaded(world, x + dx, z + dz, edge)) { continue; }
 				int middle = ground(world, x + dx, z + dz);
 				if (middle == NONE) { continue; }
 				int rough = (Math.abs(dx) + Math.abs(dz)) / 8;
 				for (int i = 0; i < 16 && rough < least; i++) {
 					double angle = i * Math.PI / 8.0D;
-					double out = i % 2 == 0 ? 9.0D : 5.0D;
+					double out = (i % 2 == 0 ? 9.0D : 5.0D) * edge / EDGE;
 					int there = ground(world, x + dx + (int) Math.round(Math.cos(angle) * out), z + dz + (int) Math.round(Math.sin(angle) * out));
 					rough += there == NONE || Math.abs(there - middle) > UNEVEN ? 1000 : 3 * Math.abs(there - middle);
 				}
 				if (rough >= least || rough >= 1000) { continue; }
 				BlockPos middleOfCamp = new BlockPos(x + dx, middle + 1, z + dz);
-				if (!fits(world, middleOfCamp)) { continue; }
+				if (!fits(world, middleOfCamp, edge)) { continue; }
 				least = rough;
 				best = middleOfCamp;
 			}
@@ -76,9 +86,9 @@ public final class CampSite {
 		return best;
 	}
 
-	private static boolean loaded(ServerWorld world, int x, int z) {
-		for (int cx = x - EDGE - 1 >> 4; cx <= x + EDGE + 1 >> 4; cx++) {
-			for (int cz = z - EDGE - 1 >> 4; cz <= z + EDGE + 1 >> 4; cz++) {
+	private static boolean loaded(ServerWorld world, int x, int z, int edge) {
+		for (int cx = x - edge - 1 >> 4; cx <= x + edge + 1 >> 4; cx++) {
+			for (int cz = z - edge - 1 >> 4; cz <= z + edge + 1 >> 4; cz++) {
 				if (!world.isChunkLoaded(ChunkPos.toLong(cx, cz)) || world.getChunk(cx, cz).getInhabitedTime() > LIVED_IN) { return false; }
 			}
 		}
@@ -86,10 +96,10 @@ public final class CampSite {
 	}
 
 	/** Every column is land, near enough to one height, with nothing but nature on it, and nobody sleeps nearby. */
-	private static boolean fits(ServerWorld world, BlockPos middle) {
-		for (int dx = -EDGE; dx <= EDGE; dx++) {
-			for (int dz = -EDGE; dz <= EDGE; dz++) {
-				if (dx * dx + dz * dz > EDGE * EDGE) { continue; }
+	private static boolean fits(ServerWorld world, BlockPos middle, int edge) {
+		for (int dx = -edge; dx <= edge; dx++) {
+			for (int dz = -edge; dz <= edge; dz++) {
+				if (dx * dx + dz * dz > edge * edge) { continue; }
 				int height = ground(world, middle.getX() + dx, middle.getZ() + dz);
 				if (height == NONE || Math.abs(height - middle.getY() + 1) > UNEVEN + 1) { return false; }
 			}
@@ -130,7 +140,7 @@ public final class CampSite {
 				|| state.isOf(Blocks.MOSS_CARPET) || state.isOf(Blocks.PINK_PETALS);
 	}
 
-	/** Clears and levels the ground and puts the camp up. {@code middle} comes from {@link #find}. */
+	/** Clears and levels the ground and puts the first kind of camp up. {@code middle} comes from {@link #find}. */
 	public static void build(ServerWorld world, BlockPos middle, Direction facing) {
 		for (int dx = -EDGE; dx <= EDGE; dx++) {
 			for (int dz = -EDGE; dz <= EDGE; dz++) {
@@ -200,7 +210,6 @@ public final class CampSite {
 
 	/** Nothing is remembered about this column, or nothing may be done to it. */
 	private static final byte UNKNOWN = Byte.MIN_VALUE;
-	private static final int WIDTH = 2 * EDGE + 1;
 	/** The most earth anybody moves for a camp in a hillside, and the deepest cut. */
 	public static final int MOST_DUG = 450;
 	private static final int DEEPEST = 9;
@@ -221,7 +230,7 @@ public final class CampSite {
 		int least = MOST_DUG + 1;
 		for (int dx = -reach; dx <= reach; dx += 8) {
 			for (int dz = -reach; dz <= reach; dz += 8) {
-				if (!loaded(world, x + dx, z + dz)) { continue; }
+				if (!loaded(world, x + dx, z + dz, EDGE)) { continue; }
 				for (Direction facing : Direction.Type.HORIZONTAL) {
 					BlockPos around = new BlockPos(x + dx, 0, z + dz);
 					int floor = height(world, around, facing, 0, 8);
@@ -296,19 +305,46 @@ public final class CampSite {
 		return false;
 	}
 
-	private static boolean covers(CampPlan.Shape shape, CampPlan.Column at) { return shape == CampPlan.Shape.OPEN || CampPlan.inTerrace(at); }
+	/**
+	 * Which way an entrance should look so that the least earth has to be moved for this camp, and that one can walk up to it.
+	 *
+	 * @param first where to start looking, so that not every camp on a plain looks the same way
+	 */
+	public static Direction facing(ServerWorld world, BlockPos middle, Blueprint print, int first) {
+		Direction best = Direction.fromHorizontal(first);
+		int least = Integer.MAX_VALUE;
+		int floor = middle.getY() - 1;
+		for (int i = 0; i < 4; i++) {
+			Direction facing = Direction.fromHorizontal(first + i);
+			int moved = 0;
+			for (CampPlan.Step step : print.steps(CampPlan.Part.GROUND)) {
+				for (CampPlan.Column column : step.columns()) {
+					int off = Math.abs(height(world, middle, facing, column.x(), column.z()) - floor) - print.slope(column);
+					moved += Math.max(0, off);
+				}
+			}
+			for (Vec3d front : print.fronts()) {
+				if (Math.abs(height(world, middle, facing, MathHelper.floor(front.x), MathHelper.floor(front.z)) - floor) > 2) { moved += 40; }
+			}
+			if (moved < least) {
+				least = moved;
+				best = facing;
+			}
+		}
+		return best;
+	}
 
 	/**
 	 * Marks out the site: fells what grows there and remembers how the land lies. A column that later looks different has
 	 * been somebody else's business in the meantime, and nobody digs there any more.
 	 */
-	public static byte[] markOut(ServerWorld world, Place place, CampPlan.Shape shape) {
-		byte[] heights = new byte[WIDTH * WIDTH];
+	public static byte[] markOut(ServerWorld world, Place place, Blueprint print) {
+		byte[] heights = new byte[(2 * print.reach() + 1) * (2 * print.reach() + 1)];
 		java.util.Arrays.fill(heights, UNKNOWN);
 		int floor = place.middle().getY() - 1;
-		for (CampPlan.Step step : CampPlan.of(CampPlan.Part.GROUND)) {
+		for (CampPlan.Step step : print.steps(CampPlan.Part.GROUND)) {
 			for (CampPlan.Column column : step.columns()) {
-				if (!covers(shape, column)) { continue; }
+				if (print.slope(column) == Blueprint.NATURAL) { continue; }
 				BlockPos at = at(place.middle(), place.facing(), column.x(), 0, column.z());
 				int height = ground(world, at.getX(), at.getZ());
 				if (height == NONE || Math.abs(height - floor) > 100) { continue; }
@@ -316,13 +352,13 @@ public final class CampSite {
 					BlockState state = world.getBlockState(at.withY(y));
 					if (!state.isAir()) { world.setBlockState(at.withY(y), Blocks.AIR.getDefaultState(), CLEARING); }
 				}
-				heights[index(column)] = (byte) (height - floor);
+				heights[index(print, column)] = (byte) (height - floor);
 			}
 		}
 		return heights;
 	}
 
-	private static int index(CampPlan.Column at) { return (at.x() + EDGE) * WIDTH + at.z() + EDGE; }
+	private static int index(Blueprint print, CampPlan.Column at) { return (at.x() + print.reach()) * (2 * print.reach() + 1) + at.z() + print.reach(); }
 
 	/** Grass and flowers, which nobody minds stepping on, or nothing at all. */
 	private static boolean clear(BlockState state) {
@@ -330,12 +366,14 @@ public final class CampSite {
 	}
 
 	/** Whether something neither nature nor these people put there is in one of the blocks around this one. */
-	private static boolean besideSomebodysWork(ServerWorld world, BlockPos pos) {
+	private static boolean besideSomebodysWork(ServerWorld world, BlockPos pos, Place place, Blueprint print) {
 		for (BlockPos near : BlockPos.iterate(pos.add(-1, -1, -1), pos.add(1, 1, 1))) {
 			BlockState state = world.getBlockState(near);
 			if (!state.getFluidState().isEmpty() || state.getBlock() instanceof CampPieceBlock || state.getBlock() instanceof HeadStakeBlock
 					|| state.isOf(Blocks.PACKED_MUD) || state.isOf(Blocks.BEDROCK)) { continue; }
-			if (!growth(state) && !earth(state)) { return true; }
+			if (growth(state) || earth(state)) { continue; }
+			// What belongs right there is theirs.
+			if (print.expected(CampLayout.unturn(near.subtract(place.middle()), place.facing())) != state.getBlock()) { return true; }
 		}
 		return false;
 	}
@@ -349,25 +387,25 @@ public final class CampSite {
 	 *
 	 * @param heights what {@link #markOut} remembered; kept up to date
 	 */
-	public static Result level(ServerWorld world, Place place, CampPlan.Shape shape, CampPlan.Column column, byte[] heights, int most, boolean seen) {
-		int index = index(column);
-		if (!covers(shape, column) || index >= heights.length || heights[index] == UNKNOWN) { return Result.LEFT_OUT; }
+	public static Result level(ServerWorld world, Place place, Blueprint print, CampPlan.Column column, byte[] heights, int most, boolean seen) {
+		int index = index(print, column);
+		int slope = print.slope(column);
+		if (slope == Blueprint.NATURAL || index >= heights.length || heights[index] == UNKNOWN) { return Result.LEFT_OUT; }
 		BlockPos at = at(place.middle(), place.facing(), column.x(), 0, column.z());
 		int floor = place.middle().getY() - 1;
 		int height = floor + heights[index];
 		BlockPos top = at.withY(height);
 		BlockState natural = world.getBlockState(top);
-		if (!earth(natural) || !clear(world.getBlockState(top.up())) || !clear(world.getBlockState(top.up(2))) || besideSomebodysWork(world, top.up())
+		if (!earth(natural) || !clear(world.getBlockState(top.up())) || !clear(world.getBlockState(top.up(2))) || besideSomebodysWork(world, top.up(), place, print)
 				|| !CrossedWorldModificationPolicy.canModifyAt(world, top, null) && seen) {
 			heights[index] = UNKNOWN;
 			return Result.LEFT_OUT;
 		}
-		double out = Math.hypot(column.x(), column.z());
-		int slope = shape == CampPlan.Shape.HILLSIDE ? 0 : (int) Math.max(0.0D, Math.ceil(out - LEVEL));
+		int worn = print.worn(column);
 		int wanted = Math.max(floor - slope, Math.min(floor + slope, height));
 		boolean level = height == wanted;
 		// Nothing to do here at all.
-		if (level && out > LEVEL) { return Result.LEFT_OUT; }
+		if (level && worn == 0) { return Result.LEFT_OUT; }
 		for (int moved = 0; height != wanted; moved++) {
 			if (moved == most) { return Result.MORE; }
 			BlockPos pos = at.withY(height > wanted ? height : height + 1);
@@ -389,7 +427,7 @@ public final class CampSite {
 			}
 			heights[index] = (byte) (height - floor);
 		}
-		BlockState surface = out > LEVEL ? natural : trodden(world, column, out, natural);
+		BlockState surface = worn == 0 ? natural : print.design().isEmpty() ? trodden(world, column, Math.hypot(column.x(), column.z()), natural) : trodden(at, worn, natural);
 		if (!surface.isAir()) { world.setBlockState(at.withY(wanted), surface, QUIET); }
 		if (seen) { crumble(world, at.withY(wanted), surface, true); }
 		return level ? Result.TRODDEN : Result.DONE;
@@ -400,19 +438,88 @@ public final class CampSite {
 		return trodden(world, at.x(), at.z(), out, natural, Direction.SOUTH);
 	}
 
-	/** Puts up one block. {@code seen} is somebody's handiwork in front of everybody; otherwise it was done some time ago. */
-	public static Result put(ServerWorld world, Place place, CampLayout.Piece piece, boolean seen) {
+	/** What feet have made of the ground: hardly anything, a path, or mud. Always the same in the same place. */
+	private static BlockState trodden(BlockPos at, int worn, BlockState natural) {
+		int roll = Math.floorMod((int) (MathHelper.hashCode(at.getX(), 7, at.getZ()) >> 8), 100);
+		if (!natural.isIn(BlockTags.DIRT)) { return worn == 3 && roll < 45 || worn == 2 && roll < 25 ? Blocks.PACKED_MUD.getDefaultState() : natural; }
+		return switch (worn) {
+			case 1 -> roll < 40 ? natural : roll < 82 ? Blocks.COARSE_DIRT.getDefaultState() : Blocks.ROOTED_DIRT.getDefaultState();
+			case 2 -> roll < 72 ? Blocks.COARSE_DIRT.getDefaultState() : roll < 86 ? Blocks.ROOTED_DIRT.getDefaultState() : Blocks.PACKED_MUD.getDefaultState();
+			default -> roll < 62 ? Blocks.PACKED_MUD.getDefaultState() : Blocks.COARSE_DIRT.getDefaultState();
+		};
+	}
+
+	/** Whether that piece stands there, whatever has become of it: a door may be open and a fire out. */
+	private static boolean stands(ServerWorld world, Place place, BuildPiece piece) {
+		if (piece instanceof CampLayout.Piece part) {
+			BlockPos pos = place.middle().add(CampLayout.turn(piece.at(), place.facing()));
+			BlockState there = world.getBlockState(pos);
+			return there.getBlock() instanceof CampPieceBlock block && block.piece(there) == part && block.origin(pos, there).equals(place.middle());
+		}
+		for (BuildPiece.Cell cell : piece.cells(place.facing())) {
+			if (!world.getBlockState(place.middle().add(CampLayout.turn(cell.at(), place.facing()))).isOf(cell.state().getBlock())) { return false; }
+		}
+		return true;
+	}
+
+	/** Puts up a whole structure at once, with nobody living in it. Returns how many steps could not be done here. */
+	public static int raise(ServerWorld world, Place place, Blueprint print) {
+		byte[] heights = markOut(world, place, print);
+		int missing = 0;
+		for (CampPlan.Step step : print.steps()) {
+			boolean done = true;
+			for (int cell = 0; cell < step.cells(); cell++) {
+				Result result;
+				do {
+					result = switch (step.part()) {
+						case GROUND -> level(world, place, print, step.columns().get(cell), heights, 64, false);
+						case SCREEN -> plantScreen(world, place, print, step.columns().get(cell), false);
+						default -> put(world, place, print, step.pieces().get(cell), false);
+					};
+				} while (result == Result.MORE);
+				done &= !step.pieces().isEmpty() ? result == Result.DONE : result != Result.OCCUPIED;
+			}
+			if (!done) { missing++; }
+		}
+		plantStakes(world, place, print);
+		lightFire(world, place, print, true);
+		return missing;
+	}
+
+	/** Puts up one piece, all of it or nothing. {@code seen} is somebody's handiwork in front of everybody; otherwise it was done some time ago. */
+	public static Result put(ServerWorld world, Place place, Blueprint print, BuildPiece piece, boolean seen) {
 		BlockPos pos = place.middle().add(CampLayout.turn(piece.at(), place.facing()));
-		BlockState wanted = CampPieceBlock.stateOf(piece, place.facing());
-		BlockState there = world.getBlockState(pos);
-		if (there.getBlock() instanceof CampPieceBlock block && block.piece(there) == piece && block.origin(pos, there).equals(place.middle())) { return Result.DONE; }
-		if (!clear(there) || besideSomebodysWork(world, pos) || seen && !CrossedWorldModificationPolicy.canModifyAt(world, pos, null)) { return Result.LEFT_OUT; }
-		VoxelShape shape = wanted.getCollisionShape(world, pos);
-		if (!shape.isEmpty() && !world.doesNotIntersectEntities(null, shape.offset(pos.getX(), pos.getY(), pos.getZ()))) { return Result.OCCUPIED; }
-		if (seen && wanted.contains(CampPieceBlock.Fire.LIT)) { wanted = wanted.with(CampPieceBlock.Fire.LIT, false); }
-		world.setBlockState(pos, wanted, QUIET);
-		// What is put up before somebody's eyes is empty until somebody puts something into it.
-		if (!seen && world.getBlockEntity(pos) instanceof CampCrateBlockEntity crate) { crate.setLootTable(LOOT, world.getRandom().nextLong()); }
+		if (stands(world, place, piece)) { return Result.DONE; }
+		List<BuildPiece.Cell> cells = piece.cells(place.facing());
+		boolean linked = !(piece instanceof CampLayout.Piece);
+		for (int i = 0; i < cells.size(); i++) {
+			BlockPos at = place.middle().add(CampLayout.turn(cells.get(i).at(), place.facing()));
+			if (!clear(world.getBlockState(at)) || besideSomebodysWork(world, at, place, print) || seen && !CrossedWorldModificationPolicy.canModifyAt(world, at, null)) { return Result.LEFT_OUT; }
+			// The other half of a door or a bed only has to fit the first one.
+			if (linked && i == 0 && !cells.get(i).state().canPlaceAt(world, at)) { return Result.LEFT_OUT; }
+		}
+		for (BuildPiece.Cell cell : cells) {
+			BlockPos at = place.middle().add(CampLayout.turn(cell.at(), place.facing()));
+			VoxelShape shape = cell.state().getCollisionShape(world, at);
+			if (!shape.isEmpty() && !world.doesNotIntersectEntities(null, shape.offset(at.getX(), at.getY(), at.getZ()))) { return Result.OCCUPIED; }
+		}
+		for (BuildPiece.Cell cell : cells) {
+			BlockPos at = place.middle().add(CampLayout.turn(cell.at(), place.facing()));
+			BlockState state = seen && cell.state().contains(Properties.LIT) ? cell.state().with(Properties.LIT, false) : cell.state();
+			world.setBlockState(at, state, QUIET);
+			// What is put up before somebody's eyes is empty until somebody puts something into it.
+			if (!seen && world.getBlockEntity(at) instanceof CampCrateBlockEntity crate) { crate.setLootTable(LOOT, world.getRandom().nextLong()); }
+		}
+		if (linked) {
+			// Fences reach for each other once all of it is there.
+			for (BuildPiece.Cell cell : cells) {
+				BlockPos at = place.middle().add(CampLayout.turn(cell.at(), place.facing()));
+				BlockState state = world.getBlockState(at);
+				world.setBlockState(at, Block.postProcessState(state, world, at), QUIET);
+				world.getBlockState(at).updateNeighbors(world, at, Block.NOTIFY_LISTENERS);
+			}
+		}
+		BlockState wanted = world.getBlockState(pos);
 		if (seen) {
 			var sound = wanted.getSoundGroup();
 			world.playSound(null, pos, sound.getPlaceSound(), net.minecraft.sound.SoundCategory.BLOCKS, 0.7F, sound.getPitch() * (0.75F + world.getRandom().nextFloat() * 0.2F));
@@ -423,12 +530,17 @@ public final class CampSite {
 	}
 
 	/** Whoever stands where this is to go. */
-	public static java.util.List<Entity> inTheWay(ServerWorld world, Place place, CampLayout.Piece piece) {
-		return world.getOtherEntities(null, new Box(place.middle().add(CampLayout.turn(piece.at(), place.facing()))), entity -> entity instanceof LivingEntity);
+	public static List<Entity> inTheWay(ServerWorld world, Place place, BuildPiece piece) {
+		Box all = null;
+		for (BlockPos cell : piece.covers()) {
+			Box box = new Box(place.middle().add(CampLayout.turn(cell, place.facing())));
+			all = all == null ? box : all.union(box);
+		}
+		return world.getOtherEntities(null, all, entity -> entity instanceof LivingEntity);
 	}
 
 	/** A bush, or whatever passes for one here. */
-	public static Result plantScreen(ServerWorld world, Place place, CampPlan.Column column, boolean seen) {
+	public static Result plantScreen(ServerWorld world, Place place, Blueprint print, CampPlan.Column column, boolean seen) {
 		BlockPos at = at(place.middle(), place.facing(), column.x(), 0, column.z());
 		int height = ground(world, at.getX(), at.getZ());
 		if (height == NONE || Math.abs(height - place.middle().getY()) > 6) { return Result.LEFT_OUT; }
@@ -437,7 +549,7 @@ public final class CampSite {
 		BlockState bush = Blocks.OAK_LEAVES.getDefaultState().with(LeavesBlock.PERSISTENT, true);
 		for (int up = 0; up < (Math.floorMod(column.x() * 5 + column.z(), 4) == 0 ? 1 : 2); up++) {
 			BlockPos pos = foot.up(up);
-			if (!clear(world.getBlockState(pos)) || besideSomebodysWork(world, pos) || seen && !CrossedWorldModificationPolicy.canModifyAt(world, pos, null)) { return Result.LEFT_OUT; }
+			if (!clear(world.getBlockState(pos)) || besideSomebodysWork(world, pos, place, print) || seen && !CrossedWorldModificationPolicy.canModifyAt(world, pos, null)) { return Result.LEFT_OUT; }
 			if (!world.getOtherEntities(null, new Box(pos), entity -> entity instanceof LivingEntity).isEmpty()) { return Result.OCCUPIED; }
 			if (dry && !Blocks.DEAD_BUSH.getDefaultState().canPlaceAt(world, pos)) { return up == 0 ? Result.LEFT_OUT : Result.DONE; }
 			world.setBlockState(pos, dry ? Blocks.DEAD_BUSH.getDefaultState() : bush, QUIET);
@@ -446,15 +558,30 @@ public final class CampSite {
 		return Result.DONE;
 	}
 
-	/** The two stakes at the way in, once the fence is up. */
-	public static void plantStakes(ServerWorld world, Place place) {
-		int[] sides = {-4, 3};
-		for (int i = 0; i < 2; i++) {
-			BlockPos pos = at(place.middle(), place.facing(), sides[i], 0, 8);
-			if (!besideSomebodysWork(world, pos)) {
-				HeadStakeBlock.plant(world, pos, place.facing(), i == 0 ? HeadStakeBlock.Style.FRESH : HeadStakeBlock.Style.OLD, null);
+	/** The stakes at the way in, once the fence is up. */
+	public static void plantStakes(ServerWorld world, Place place, Blueprint print) {
+		for (int i = 0; i < print.stakes().size(); i++) {
+			BlockPos pos = at(place.middle(), place.facing(), print.stakes().get(i).x(), 0, print.stakes().get(i).z());
+			if (!besideSomebodysWork(world, pos, place, print)) {
+				HeadStakeBlock.plant(world, pos, place.facing(), i % 2 == 0 ? HeadStakeBlock.Style.FRESH : HeadStakeBlock.Style.OLD, null);
 			}
 		}
+	}
+
+	/** Lights or puts out the fire of any camp. Returns false when there is nothing to do, or nothing left to do it with. */
+	public static boolean lightFire(ServerWorld world, Place place, Blueprint print, boolean lit) {
+		if (print.design().isEmpty()) { return lightFire(world, place.middle(), place.facing(), lit); }
+		if (print.fire() == null) { return false; }
+		BlockPos pos = place.middle().add(CampLayout.turn(print.fire(), place.facing()));
+		BlockState state = world.getBlockState(pos);
+		if (!(state.getBlock() instanceof CampfireBlock) || state.get(CampfireBlock.LIT) == lit || lit && !CampfireBlock.canBeLit(state)) { return false; }
+		if (!lit) { CampfireBlock.extinguish(null, world, pos, state); }
+		return world.setBlockState(pos, state.with(CampfireBlock.LIT, lit));
+	}
+
+	public static boolean burning(ServerWorld world, Place place, Blueprint print) {
+		if (print.design().isEmpty()) { return burning(world, place.middle(), place.facing()); }
+		return print.fire() != null && CampfireBlock.isLitCampfire(world.getBlockState(place.middle().add(CampLayout.turn(print.fire(), place.facing()))));
 	}
 
 	/** Lights the fire if it is out. Returns false when it burns already or somebody has torn it down. */

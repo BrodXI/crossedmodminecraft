@@ -290,6 +290,32 @@ public final class NamedCrewHierarchyGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	@GameTest(templateName = ARENA, batchId = "crew_defends_wolf", tickLimit = 20, required = true)
+	public void onlyRalliedMembersDefendAgainstTheSpecificAnimal(TestContext context) {
+		floor(context, 24);
+		var wolf = context.spawnEntity(EntityType.WOLF, new BlockPos(9, 2, 8));
+		var otherWolf = context.spawnEntity(EntityType.WOLF, new BlockPos(9, 2, 9));
+		NamedCrewCrossedEntity leader = fighter(context, 6.5D, 8.5D, null);
+		NamedCrewCrossedEntity guard = fighter(context, 6.5D, 12.5D, null);
+		NamedCrewCrossedEntity outsider = fighter(context, 7.5D, 9.5D, null);
+		UUID crewId = UUID.randomUUID();
+		leader.makeCrewLeader(crewId);
+		guard.assignCrewRole(crewId, leader.getUuid(), CrewRole.GUARD);
+		try {
+			context.assertTrue(leader.damage(context.getWorld().getDamageSources().mobAttack(wolf), 2.0F), "leader was hit");
+			context.assertTrue(guard.getTarget() == wolf, "nearby rallied guard defends its leader without food need");
+			context.assertTrue(!guard.canTrackLiveTarget(otherWolf), "the rally grants no right to hunt other animals");
+			outsider.setTarget(wolf);
+			context.assertTrue(outsider.getTarget() == null, "a stranger cannot inherit the rally");
+			leader.setAttacker(null);
+			context.assertTrue(guard.getTarget() == null, "when the threat is gone the rally expires");
+		} finally {
+			List.of(leader, guard, outsider).forEach(Crossed::discard);
+			wolf.discard(); otherWolf.discard();
+		}
+		context.complete();
+	}
+
 	@GameTest(templateName = ARENA, batchId = "crew_hierarchy_focus", required = true)
 	public void leaderPicksTheWeakerPlayerWithoutFlickering(TestContext context) {
 		floor(context, 24);

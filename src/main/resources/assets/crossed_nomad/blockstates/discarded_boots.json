@@ -1,0 +1,21 @@
+{
+  "variants": {
+    "": [
+      {
+        "model": "crossed_nomad:block/discarded_boots"
+      },
+      {
+        "model": "crossed_nomad:block/discarded_boots",
+        "y": 90
+      },
+      {
+        "model": "crossed_nomad:block/discarded_boots",
+        "y": 180
+      },
+      {
+        "model": "crossed_nomad:block/discarded_boots",
+        "y": 270
+      }
+    ]
+  }
+}

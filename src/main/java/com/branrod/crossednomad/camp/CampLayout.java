@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.branrod.crossednomad.structure.BuildPiece;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -33,7 +34,12 @@ public final class CampLayout {
 
 	/** One block of the camp. */
 	public record Piece(BlockPos at, Kind kind, int part, List<double[]> boxes, double[] outline, String material, String drop,
-			boolean marked, boolean board, BlockPos opens) {
+			boolean marked, boolean board, BlockPos opens) implements BuildPiece {
+		@Override
+		public List<Cell> cells(Direction facing) { return List.of(new Cell(this.at, CampPieceBlock.stateOf(this, facing))); }
+
+		@Override
+		public List<BlockPos> covers() { return List.of(this.at); }
 	}
 
 	private static final Map<Kind, List<Piece>> BY_KIND = new EnumMap<>(Kind.class);
@@ -62,6 +68,12 @@ public final class CampLayout {
 			default -> cell;
 		};
 	}
+
+	/** The way back: which cell of the plan lies there in the world. */
+	public static BlockPos unturn(BlockPos offset, Direction facing) { return turn(offset, facing.getAxis() == Direction.Axis.X ? facing.getOpposite() : facing); }
+
+	/** The way back for a point. */
+	public static Vec3d unturn(double x, double z, Direction facing) { return turn(x, 0.0D, z, facing.getAxis() == Direction.Axis.X ? facing.getOpposite() : facing); }
 
 	/** A point of the camp, turned from its plan into the world. */
 	public static Vec3d turn(double x, double y, double z, Direction facing) {

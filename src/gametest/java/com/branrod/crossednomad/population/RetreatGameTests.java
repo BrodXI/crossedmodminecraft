@@ -157,4 +157,30 @@ public final class RetreatGameTests implements FabricGameTest {
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "retreat_closed", tickLimit = 2100, required = true)
 	public void thoseShutInOpenOneFenceAndLeave(TestContext context) { leave(context, false, 2000, 1); }
+
+	/**
+	 * Whoever wants out presses against the fence. Then the middle of the body is in the cell of the fence itself, and from the
+	 * top of a fence both sides are in reach, so nobody was ever shut in and nobody opened anything.
+	 */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "retreat_pressed", tickLimit = 200, required = true)
+	public void whoeverIsPressedAgainstTheFenceStillOpensIt(TestContext context) {
+		Yard yard = new Yard(context, false);
+		context.runAtTick(60, yard::begin);
+		context.runAtTick(70, () -> {
+			Crossed one = yard.bodies.get(0);
+			one.setAiDisabled(true);
+			one.setTarget(null);
+			// The director says so itself, but not at any particular moment.
+			one.setWithdrawing(true);
+			one.refreshPositionAndAngles(yard.middle.getX() - RING + 0.5D + 0.125D + one.getWidth() / 2.0D, yard.middle.getY(), yard.middle.getZ() - 3.8D, 0.0F, 0.0F);
+			one.move(net.minecraft.entity.MovementType.SELF, new Vec3d(0.0D, -0.08D, 0.0D));
+			boolean leaving = one.isWithdrawing() && one.isOnGround();
+			boolean inFence = yard.fences.contains(one.getBlockPos());
+			boolean opens = RaidDestruction.breakOut(yard.world, one, yard.middle.getX() - 390.0D, yard.middle.getZ() - 92.0D);
+			yard.close();
+			context.assertTrue(leaving && inFence, "stands leaving at the fence: withdrawing " + one.isWithdrawing() + " on ground " + one.isOnGround() + " in the fence " + inFence + " target " + one.getTarget() + " " + one.getPos().subtract(Vec3d.of(yard.middle)));
+			context.assertTrue(opens, "sees that they are shut in and opens the fence");
+			context.complete();
+		});
+	}
 }

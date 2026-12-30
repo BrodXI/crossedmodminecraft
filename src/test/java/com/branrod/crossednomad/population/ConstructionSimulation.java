@@ -16,7 +16,7 @@ import com.branrod.crossednomad.population.SurvivalSimulation.Survivor;
  * How finished the camps are that a survivor comes across for the first time. The shipped engine, a modelled survivor, no
  * blocks: an accelerated simulation, not gameplay.
  *
- * <pre>java -cp &lt;test classpath&gt; com.branrod.crossednomad.population.ConstructionSimulation &lt;seeds&gt; &lt;days&gt; &lt;style&gt; [camps.constructionDays=4 ...]</pre>
+ * <pre>java -cp &lt;test classpath&gt; com.branrod.crossednomad.population.ConstructionSimulation &lt;seeds&gt; &lt;days&gt; &lt;style&gt; [camps.buildingDays=4 ...]</pre>
  */
 final class ConstructionSimulation {
 	private static final double IN_SIGHT = 128.0D;
