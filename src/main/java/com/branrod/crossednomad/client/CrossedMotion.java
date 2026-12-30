@@ -355,7 +355,7 @@ final class CrossedMotion {
 			this.swim = in.swim * (1.0F - this.out);
 			// They come as close as on land, but lying they are a whole length longer to the front. The hands still reach.
 			float over = Float.isNaN(in.victim) || dead ? 0.0F : MathHelper.clamp(HEAD - in.victim * 16.0F / in.size, 0.0F, Math.max(0.0F, 16.0F * this.room / in.size - HEAD));
-			this.back = to(this.back, over * this.swim, 0.35F, ticks, fresh);
+			this.back = to(this.back, over * this.swim, 0.5F, ticks, fresh);
 			strike(in, ticks, fresh);
 			if (in.hurt > this.lastHurt && !fresh && !dead) {
 				this.hit = 0.0F;
@@ -1076,7 +1076,7 @@ final class CrossedMotion {
 		// -------------------------------------------------------- out of the water
 
 		/** From the middle of a level body to the crown of its head. */
-		private static final float HEAD = 16.5F;
+		private static final float HEAD = 17.5F;
 		/** From the shoulder to the palm of a stretched arm. */
 		private static final float ARM = 10.2F;
 		/** The rear foot comes after the front one this long after landing. */
@@ -1685,7 +1685,7 @@ final class CrossedMotion {
 			state.room = 9.0F;
 		}
 		in.middle = body.getHeight() * 0.5F;
-		if (in.swim > 0.0F && (in.attacking || in.swinging || in.windingUp)) {
+		if (in.swim > 0.0F) {
 			for (Entity other : body.getWorld().getOtherEntities(body, body.getBoundingBox().expand(1.2D, 0.3D, 1.2D), CrossedMotion::prey)) {
 				double ox = MathHelper.lerp(tickDelta, other.lastRenderX, other.getX()) - x;
 				double oz = MathHelper.lerp(tickDelta, other.lastRenderZ, other.getZ()) - z;
