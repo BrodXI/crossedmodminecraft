@@ -33,7 +33,9 @@ import net.minecraft.world.Heightmap;
 /**
  * Every kind of settlement on natural land, one after another, with the command that a player would use: whether it stands,
  * how they live there, and what becomes of a survivor who is suddenly at their fire, then behind the camp, and then runs.
- * {@code -Psoak=tiers}. With {@code -Psoak=tiers-build} they put each of them up with their own hands instead.
+ * {@code -Psoak=tiers}. With {@code -Psoak=tiers-build} they put each of them up with their own hands instead. With
+ * {@code -Psoak=tiers-far} the survivor runs on until the camp is out of everybody's sight, where its people are only
+ * records, and walks back later: they have to be at home then, all of them.
  *
  * <p>Nobody is told whom to go after. The survivor is a script that cannot be killed, so the blows are counted and not what
  * they would have done.</p>
@@ -46,7 +48,7 @@ final class TierSoak {
 			new Kind("base", 8, CrossedArchetype.HUNTER), new Kind("holdfast", 5, CrossedArchetype.NAMED_CREW), new Kind("stronghold", 9, CrossedArchetype.NAMED_CREW));
 
 	private enum Stage {
-		LIVING(1200), INSIDE(800), BEHIND(800), RUNNING(480), AFTERWARDS(3600), BUILDING(26000);
+		LIVING(1200), INSIDE(800), BEHIND(800), RUNNING(480), AFTERWARDS(3600), COMING(480), BACK(1200), BUILDING(26000);
 
 		final int ticks;
 
@@ -58,6 +60,7 @@ final class TierSoak {
 	private static final double SPRINT = 0.28D;
 
 	private final boolean building = System.getProperty("crossed.soak", "").contains("build");
+	private final boolean far = System.getProperty("crossed.soak", "").contains("far");
 	private final SplittableRandom random = new SplittableRandom(29L);
 	private int kind;
 	private int tried;
@@ -89,8 +92,8 @@ final class TierSoak {
 		if (tick - this.since > 20) { this.times.add(took); }
 		observe(world, director, player);
 		int now = tick - this.since;
-		if (this.stage == Stage.RUNNING) {
-			Vec3d next = player.getPos().add(this.away.multiply(SPRINT));
+		if (this.stage == Stage.RUNNING || this.stage == Stage.COMING) {
+			Vec3d next = player.getPos().add(this.away.multiply(this.stage == Stage.RUNNING ? SPRINT : -SPRINT));
 			stand(world, player, next.x, next.z);
 		}
 		if (this.stage == Stage.BUILDING) {
@@ -102,7 +105,8 @@ final class TierSoak {
 			}
 		}
 		if (this.stage == Stage.AFTERWARDS && now % 600 == 0 && now < this.stage.ticks) { say(director, player, now, "so far"); }
-		if (now < this.stage.ticks) { return true; }
+		// Another 134 blocks: 268 from where they last had hold of them.
+		if (now < (this.far && this.stage == Stage.RUNNING ? 2 * this.stage.ticks : this.stage.ticks)) { return true; }
 		say(director, player, now, this.stage == Stage.BUILDING ? "NOT FINISHED, missing " + missing(world) : this.stage == Stage.LIVING || this.stage == Stage.AFTERWARDS ? "END, missing " + missing(world) : "END");
 		switch (this.stage) {
 			case LIVING -> {
@@ -127,7 +131,9 @@ final class TierSoak {
 			}
 			case BEHIND -> begin(Stage.RUNNING, tick);
 			case RUNNING -> begin(Stage.AFTERWARDS, tick);
-			case AFTERWARDS, BUILDING -> next(player);
+			case AFTERWARDS -> { if (this.far) { begin(Stage.COMING, tick); } else { next(player); } }
+			case COMING -> begin(Stage.BACK, tick);
+			case BACK, BUILDING -> next(player);
 		}
 		return true;
 	}
