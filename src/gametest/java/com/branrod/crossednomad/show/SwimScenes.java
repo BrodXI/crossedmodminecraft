@@ -30,6 +30,8 @@ final class SwimScenes {
 	/** The first dry column of the far shelf. */
 	private static final int BANK = 26;
 	private static final Vec3d BESIDE = new Vec3d(0.9D, 1.5D, 2.9D);
+	private static final Vec3d ABOVE = new Vec3d(-0.3D, 1.5D, 2.7D);
+	private static final Vec3d BELOW = new Vec3d(-0.4D, -1.1D, 3.0D);
 	private static final Vec3d AT_BANK = new Vec3d(BANK, SHORE + 0.1D, LANE);
 
 	private SwimScenes() { }
@@ -40,9 +42,11 @@ final class SwimScenes {
 						tick -> new Vec3d(Math.min(30.0D, 13.0D + 0.17D * tick), SURFACE, LANE), true, new Vec3d(0.0D, SHORE - 0.3D, 0.0D), BESIDE),
 				new ShowScene("arms-under", 90, world -> tank(world, Blocks.GRASS_BLOCK.getDefaultState(), 0, 0), cast(ModEntities.HUNTER_CROSSED, 8.5D, Items.AIR, false),
 						tick -> new Vec3d(Math.min(30.0D, 13.0D + 0.17D * tick), SURFACE, LANE), true, new Vec3d(0.0D, SHORE - 0.7D, 0.0D), new Vec3d(1.6D, -1.1D, 3.0D)),
-				attack("attack-bare", ModEntities.HUNTER_CROSSED, Items.AIR, false),
-				attack("attack-armed", ModEntities.NAMED_CREW_CROSSED, Items.IRON_AXE, false),
-				attack("attack-brute", ModEntities.NAMED_CREW_CROSSED, Items.AIR, true),
+				attack("attack-bare", ModEntities.HUNTER_CROSSED, Items.AIR, false, ABOVE),
+				attack("attack-under", ModEntities.HUNTER_CROSSED, Items.AIR, false, BELOW),
+				attack("attack-armed", ModEntities.NAMED_CREW_CROSSED, Items.IRON_AXE, false, ABOVE),
+				attack("attack-armed-under", ModEntities.NAMED_CREW_CROSSED, Items.IRON_AXE, false, BELOW),
+				attack("attack-brute", ModEntities.NAMED_CREW_CROSSED, Items.AIR, true, ABOVE),
 				out("out-low", 0, 0, ModEntities.NAMED_CREW_CROSSED, false, 110),
 				out("out-slab", 0, 1, ModEntities.NAMED_CREW_CROSSED, false, 260),
 				out("out-high", 1, 0, ModEntities.HUNTER_CROSSED, false, 260),
@@ -52,7 +56,7 @@ final class SwimScenes {
 						tick -> new Vec3d(31.5D, SHORE, LANE + 5.0D), false, AT_BANK.add(0.0D, 0.0D, 3.0D), new Vec3d(-1.2D, 1.5D, 3.6D)));
 	}
 
-	private static ShowScene attack(String name, EntityType<? extends Crossed> type, net.minecraft.item.Item held, boolean brute) {
+	private static ShowScene attack(String name, EntityType<? extends Crossed> type, net.minecraft.item.Item held, boolean brute, Vec3d camera) {
 		Vec3d prey = new Vec3d(18.5D, SURFACE, LANE);
 		return new ShowScene(name, 150, world -> {
 			tank(world, Blocks.GRASS_BLOCK.getDefaultState(), 0, 0);
@@ -69,7 +73,7 @@ final class SwimScenes {
 			stand.equipStack(EquipmentSlot.HEAD, new ItemStack(Items.PLAYER_HEAD));
 			stand.equipStack(EquipmentSlot.CHEST, new ItemStack(Items.LEATHER_CHESTPLATE));
 			world.spawnEntity(stand);
-		}, cast(type, 13.5D, held, brute), tick -> prey, false, new Vec3d(17.6D, SHORE - 0.4D, LANE), new Vec3d(-0.3D, 1.5D, 2.7D));
+		}, cast(type, 13.5D, held, brute), tick -> prey, false, new Vec3d(17.6D, SHORE - 0.4D, LANE), camera);
 	}
 
 	private static ShowScene out(String name, int higher, int slab, EntityType<? extends Crossed> type, boolean brute, int ticks) {
