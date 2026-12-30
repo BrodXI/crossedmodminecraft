@@ -430,16 +430,14 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				&& CrossedSwimPursuit.safeShoreEntry(this.mob, world, probe)) {
 			return false;
 		}
+		// The top of a bench or a slab is the floor of the cell above it. No higher than an ordinary step it is ground
+		// like any other, for whoever walks along it as well as for whoever stands before it.
+		double raised = CrossedMotionModel.safeParkourStandY(world, probe.up(), this.mob.getWidth());
+		if (Double.isFinite(raised) && raised - this.mob.getY() <= CrossedGroundCorridor.STEP_HEIGHT) { return false; }
 		for (int drop = 0; drop <= Math.max(0, this.mob.getMaximumPlannedDrop()); drop++) {
 			BlockPos stand = probe.down(drop);
 			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
 					&& CrossedMotionModel.isSafeParkourStand(world, stand, this.mob.getWidth())) {
-				return false;
-			}
-			// A slab fills part of its own cell and is stood on from the one above. Taken for a void, it froze Named on it.
-			if (drop == 0 && world.isChunkLoaded(new ChunkPos(stand).toLong())
-					&& CrossedMotionModel.safeParkourStandY(world, stand.up(), this.mob.getWidth())
-							<= this.mob.getY() + CrossedGroundCorridor.STEP_HEIGHT) {
 				return false;
 			}
 			// Open water is a surface to swim in, not a void to stop short of.
