@@ -43,6 +43,8 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 	private static final List<Hit> HITS = new ArrayList<>();
 	/** Every arrow that got to somebody, also in the half second after another hit in which vanilla lets nothing hurt them. */
 	private static final List<UUID> REACHED = new ArrayList<>();
+	/** Who struck a blow, for the same reason also when it could not hurt. */
+	private static final List<UUID> STRUCK = new ArrayList<>();
 	/** What they reckoned with: how likely each arrow was to hit a teammate, when it was loosed. */
 	private static final List<String> RECKONED = new ArrayList<>();
 	private static final java.util.Set<UUID> LOOSED = new java.util.HashSet<>();
@@ -54,6 +56,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 	private static synchronized void listen() {
 		HITS.clear();
 		REACHED.clear();
+		STRUCK.clear();
 		RECKONED.clear();
 		LOOSED.clear();
 		reckoned = 0.0D;
@@ -66,6 +69,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 			}
 		});
 		ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+			if (source.getSource() == source.getAttacker() && source.getAttacker() instanceof Crossed striker) { STRUCK.add(striker.getUuid()); }
 			if (source.getSource() instanceof PersistentProjectileEntity && source.getAttacker() != entity) {
 				REACHED.add(entity.getUuid());
 				if (entity instanceof Crossed && source.getAttacker() != null) {
@@ -249,7 +253,7 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		List<Crossed> mates = List.of(range.person(ModEntities.PACK_CROSSED, -1, 4, Items.IRON_AXE), range.person(ModEntities.PACK_CROSSED, 1, 4, Items.IRON_AXE), range.person(ModEntities.PACK_CROSSED, 0, 6, Items.IRON_AXE));
 		run(context, range, tick -> {
 			if (tick < 800) { return false; }
-			long blows = HITS.stream().filter(hit -> !hit.arrow && hit.by.equals(shooter.getUuid())).count();
+			long blows = STRUCK.stream().filter(shooter.getUuid()::equals).count();
 			CrossedNomad.LOGGER.info("[FriendlyFire] at arm's length: {} shots, {} on teammates, {} on the player, {} blows", shots(range.people), arrowsAmong(mates), arrowsOn(guest.player()), blows);
 			context.assertTrue(arrowsAmong(mates) == 0, "hit teammates " + arrowsAmong(mates) + " times with " + shots(range.people) + " shots at arm's length");
 			context.assertTrue(blows >= 3, "struck only " + blows + " blows in 800 ticks beside the player");
