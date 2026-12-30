@@ -624,7 +624,8 @@ final class CrossedMotion {
 			for (int i = 0; i < SPRUNG.length; i++) {
 				int at = SPRUNG[i];
 				float aim = this.now[at];
-				if (fresh) {
+				// A spring never gets rid of a value that is no number by itself, and the part would stay invisible.
+				if (fresh || !Float.isFinite(this.flesh[i] + this.pull[i])) {
 					this.flesh[i] = aim;
 					this.pull[i] = 0.0F;
 					continue;
@@ -1844,7 +1845,8 @@ final class CrossedMotion {
 				this.gripRight[i] = right * cos - front * sin;
 				this.gripFront[i] = front * cos + right * sin;
 				this.gripUp[i] -= up;
-				if (in.felt && (!Float.isNaN(in.edgeFront[i]) || !this.leaving)) {
+				// The pose needs its edge until the last of it has faded, also when they have dropped back into the water by then.
+				if (in.felt && (!Float.isNaN(in.edgeFront[i]) || !this.leaving && this.out <= 0.0F)) {
 					this.edgeFront[i] = in.edgeFront[i] * unit;
 					this.edgeUp[i] = in.edgeUp[i] * unit;
 				}

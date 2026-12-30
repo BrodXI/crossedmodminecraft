@@ -296,6 +296,97 @@ class CrossedMotionTest {
 		assertTrue(state.out <= 0.0F && state.tilt == 0.0F, "never stands up again, " + what);
 	}
 
+	/**
+	 * Over a narrow bank and straight into the water behind it, with no other edge in sight: the pose of the climb was still
+	 * fading out and had lost its edge. The springs above the hips kept that for good, and only the legs were left.
+	 */
+	@Test
+	void whoeverDropsBackIntoTheWaterKeepsTheUpperBody() {
+		for (long body = 0; body < 12; body++) {
+			for (int dry = 1; dry <= 16; dry++) {
+				CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+				float age = 0.0F;
+				double front = 1.6D, up = 1.2D;
+				boolean climbed = false;
+				for (int frame = 0; frame < 4 * (30 + dry + 30); frame++) {
+					int tick = frame / 4;
+					CrossedMotion.Input in = swimmer(age += 0.25F, 0.12F * 0.25F);
+					in.tilt = 78.0F;
+					front -= in.front;
+					if (tick < 30) {
+						in.height = Math.min(up, 0.02D);
+						up -= in.height;
+						in.swim = Math.max(0.0F, 1.0F - frame / 80.0F);
+						if (frame % 4 == 0) {
+							in.felt = true;
+							in.edgeFront[0] = in.edgeFront[1] = (float) Math.max(0.3D, front);
+							in.edgeUp[0] = in.edgeUp[1] = (float) up;
+						}
+					} else if (tick < 30 + dry) {
+						in.swim = 0.0F;
+						in.ground = true;
+						in.water = false;
+					} else {
+						in.swim = 0.0F;
+						in.height = -0.02D;
+						in.felt = frame % 4 == 0;
+					}
+					state.advance(in);
+					climbed |= state.out > 0.9F;
+					whole(state, "body " + body + ", " + dry + " ticks on the bank, tick " + tick);
+				}
+				assertTrue(climbed, "never took hold of the bank, body " + body);
+			}
+		}
+	}
+
+	/** Every order in which water, ground and edges can come and go, also with pictures missing. */
+	@Test
+	void noWayInOrOutOfTheWaterLosesAnybody() {
+		for (long body = 0; body < 400; body++) {
+			java.util.Random random = new java.util.Random(body);
+			CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+			float age = 0.0F, swim = 0.0F, speed = 0.0F, rise = 0.0F, front = 1.5F, up = 1.0F;
+			boolean water = false, ground = true, edge = false;
+			for (int tick = 0; tick < 400; tick++) {
+				if (random.nextInt(5) == 0) { water = random.nextInt(4) > 0; }
+				if (random.nextInt(5) == 0) { ground = random.nextInt(3) == 0; }
+				if (random.nextInt(8) == 0) { edge = random.nextBoolean(); front = 0.3F + 1.4F * random.nextFloat(); up = -0.2F + 2.0F * random.nextFloat(); }
+				if (random.nextInt(8) == 0) { speed = 0.3F * random.nextFloat() - 0.05F; rise = ground ? 0.0F : 0.4F * random.nextFloat() - 0.2F; }
+				swim = Math.clamp(swim + (water && !ground ? 0.09F : -0.09F), 0.0F, 1.0F);
+				float ticks = random.nextInt(30) == 0 ? 1.0F + 7.0F * random.nextFloat() : 1.0F;
+				CrossedMotion.Input in = ground(age += ticks);
+				in.front = speed * ticks;
+				in.height = rise * ticks;
+				in.turned = random.nextInt(6) == 0 ? 60.0F * random.nextFloat() - 30.0F : 0.0F;
+				in.water = water;
+				in.ground = ground;
+				in.swim = swim;
+				in.tilt = 78.0F * swim;
+				in.attacking = body % 2 == 0;
+				if (water && !ground) {
+					in.felt = true;
+					for (int hand = 0; hand < 2; hand++) {
+						if (edge && random.nextInt(6) > 0) { in.edgeFront[hand] = front; in.edgeUp[hand] = up; }
+					}
+				}
+				state.advance(in);
+				whole(state, "body " + body + ", tick " + tick);
+			}
+		}
+	}
+
+	/** One number that is none, and the part it belongs to is not drawn at all. */
+	private void whole(CrossedMotion.State state, String when) {
+		for (int i = 0; i < CrossedMotion.SIZE; i++) { assertTrue(Float.isFinite(state.now[i]), "value " + i + " is lost, " + when); }
+		assertTrue(Float.isFinite(state.tilt) && Float.isFinite(state.out) && Float.isFinite(state.back), "the body is lost, " + when);
+		this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+		for (String name : new String[] {"head", "body", "right_arm", "left_arm", "right_leg", "left_leg"}) {
+			ModelPart part = this.root.getChild(name);
+			assertTrue(Float.isFinite(part.pitch + part.yaw + part.roll + part.pivotX + part.pivotY + part.pivotZ), name + " vanishes, " + when);
+		}
+	}
+
 	/** From the model to the world: to the right, up and ahead, in pixels of this body. */
 	private static Vector3f world(Vector3f at, CrossedMotion.State state, float unit, double x, double y, float size) {
 		float lean = (float) Math.toRadians(state.tilt), middle = 0.975F * unit;
