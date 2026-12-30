@@ -1,5 +1,57 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - UNEVEN GROUND STEP BY STEP, NOT INSTALLED, NOT MERGED
+
+The user asked for a rework of the lower body on uneven ground: "floaty, stiff, and disconnected from the ground". Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same. It takes the place of `spring` and `descend` in the two sections below.
+
+- **Diagnosis**, on movement recorded in the game: chasing over the hill they had no boot on the ground 41 % of the time, up to 15.8 ticks at once, and standing boots hung up to 15 pixels in the air. The game keeps a body at full height until 7 to 10 pixels past a lip, drops it late, and throws it up a block at once; the legs waited for that.
+- **Now (`begin`, `survey`, `plan`, `pace`, `swing`, `touch`, `settle`):** near an edge the steps are planned one by one. `survey` finds the edges and treads ahead, `plan` picks the foothold and stretches or shortens the stride, `pace` moves the hips from one support to the next, `swing` takes the boot over the edge. On flat ground `settle` goes back to the common stride, which is unchanged. The height of the body is smoothed in the drawing only, so for some ticks it is drawn up to about a block above or below its hitbox.
+- **Leaps, falls and vaults** keep their own poses.
+- **Result**, same recordings, five bodies: off the ground 20 % of the time and 3.0 ticks at most in the chase, 2.5 or less walking, 4.7 in a chase over broken ground; no standing boot hangs; hip jerk down by about a third in the chase.
+- **Found in the film:** with pictures missing (a stutter, or a body coming back into view) the body floated above the stairs. `advance` now goes through long gaps in pieces of half a tick, and after more than six ticks the boots are set down anew.
+- **Tests:** `CrossedTerrainMotionTest` (11), three of them new.
+- **Limits:** up to 17 rays a tick and the planning rays for each Crossed within 48 blocks; the cost with many in view is not measured. The Brute keeps his own clips. Not checked: a real graphics card, several players, play by hand.
+
+## 2026-12-30 - DOWN A BLOCK, AND HIPS THAT WORK, NOT INSTALLED, NOT MERGED
+
+The user on the block step clip: "definitely better but not perfect, and also going downward needs to be fixed. Maybe its because the lower torso is so static and still". Drawing only (`CrossedMotion`).
+
+- **Hips, measured (40 bodies, peak to peak in degrees, walking):** forward and back 1.6 before, 10 now (20 in a chase); turning 18, now 31; side to side 9, now 17. Up a block they tuck in below the knee, down they sink after the leg (`slope`: `work` and `dip`). `CrossedGaitTest.hipsAreNeverStill`.
+- **Down:** before, the hips sank to 5 pixels above the edge and both boots landed in front of the body. `steps` now sees the edge of a drop of 9 to 21 pixels and `descend` takes over: the standing boot stays on top and then trails, the other reaches down and lands in front, and `landing` makes the knees give. A fast one may land past the next edge, so the ground below the boot is looked at again every tick. `CrossedTerrainMotionTest.aBlockIsLeftWithOneLongStepDown`.
+- Slabs and snow are stepped down as before, only with the new hips.
+
+## 2026-12-30 - UP A BLOCK WITH A PUSH AND A KNEE, NOT INSTALLED, NOT MERGED
+
+The user on the second hill clips: "it still feels weird and unnatural. I dont like how his feet move to get on the blocks". Drawing only (`CrossedMotion`).
+
+- **Cause:** the game throws the body up a block at once, wherever the stride happens to be. The boots went on with a stride meant for level ground, so they hung beside the block with both feet below the body.
+- **Now:** `spring` takes over from the moment they leave the ground for the top of a block of 9 to 21 pixels. The boot best placed for it pushes off and trails behind, long; the other goes up with the knee and lands on top; the hips rise evenly to the top and no higher. The stride goes on from there. Lower steps (slabs, snow) and the way down are as before.
+- **Test:** `aBlockIsTakenWithAPushAndAKnee`. Getting up in one long stride: 60 of 60 bodies walking and running; with the code before 26 and 44.
+
+## 2026-12-30 - UPRIGHT, AND LIMBS THAT SWING BACK, NOT INSTALLED, NOT MERGED
+
+The user on the first hill clips: too weird, limbs always in front, hunched over. That was true of all gaits, so the rules are now in [docs/ANIMATION.md](docs/ANIMATION.md), guarded by `CrossedGaitTest` (all 4 fail on the code before).
+
+- **Measured, 60 bodies:** a chaser leaned 34 degrees, now 13; ready to fight 22, now 10; walking 13, now 5. In a chase the hands get 7.4 pixels behind the shoulder (4.2 before) and 7.4 in front. Ready to fight, both hands were always in front; now one is drawn back.
+- **Old fault found:** in a run the boot came so close to the hip that the thigh whirled right round once in every stride. `folded` limits it.
+- **Hills:** the boot now comes below the body and the knee lifts it, they stand up at once on the step, and the hips stay over the boots. The hand on the ledge and on the knee is gone.
+- A sign cut off by another now blends (`cut`) instead of snapping.
+- **Blows, vaults, taunts:** the free arm now swings back when the other strikes, holds or reaches, and nobody doubles up over a blow (at most 32 degrees, 49 before). Only the two-handed smash keeps both hands in front.
+- **Checked:** GitHub run 52797462306 on `f75ebda8`: JUnit green, GameTests 832/832. Filmed in the real client: runs 52794358110 (gaits, hills, bends) and 52797422562 (vaults, attacks); the filming code is in `1dc65b89`.
+- **Not gone through yet:** swimming, climbing, camp poses, the Brute. Which land poses keep both hands in front on purpose is listed in `docs/ANIMATION.md`.
+
+## 2026-12-30 - UP HILLS WITH THEIR LEGS, NOT INSTALLED, NOT MERGED
+
+The user asked for a procedural feeling animation for going up blocks, hills and rough ground. Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same.
+
+- **How:** the client looks at the real ground (`Input.soil`, rays within 48 blocks of the camera). Along the way it makes a profile (`look`); every boot looks for its own foothold where it will come down (`seek`), and stays on it. The body follows the slope of the profile (`heave`, at most 9 pixels below or 6 above its real place) instead of the hop that the game makes. `slope` adds the lean, the push over the upper leg, and arms out going down.
+- **Steps, leaps and falls:** `hop` decides when the feet leave the ground. A step up or down of about a block, with no gap before it, is walked; everything else keeps the pose in the air. A vault comes first. On level ground every value is the same as before (`levelGroundLooksAsBefore`).
+- **Trap:** a client sees positions stretched over three ticks, and the ground flag ahead of them. The steady rise that gives looked like a ladder to the check for bodies without a mind, so that check now pauses during a step.
+- **Tests:** `CrossedTerrainMotionTest` (6).
+- **Measured** on movement recorded in the game (four scenes, three seeds each; offline tool, not in the repository): planted boots hanging in the air 12 to 23 % of the time before, 0 % now (2.5 % in one of the twelve); boots inside the ground 2 to 14 % before, 0.1 to 1.2 % now. The price: running, the hips move a little less evenly (mean 0.6 instead of 0.45 pixels a tick of change).
+- **Seen in the real client** (GitHub, software rendering, run 52789829157, before and after): hill and broken ground, walking and running, plus vaults and bends, which look as before. The filming code is in `f968c406` and was taken out again.
+- **Limits:** the Brute keeps his own clips and does not use this. Beyond 48 blocks they move as before. Not checked: the cost of the rays with many Crossed in view, a real graphics card, several players, play by hand.
+
 ## 2026-12-30 - HITS, BENDS, VAULTS, HAND SIGNALS, LAUGHTER, WINDOWS, NOT INSTALLED, NOT MERGED
 
 Six animations the user picked. Pull requests 8 and 11 are in main and merged in here.

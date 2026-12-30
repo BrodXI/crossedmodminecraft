@@ -29,7 +29,7 @@ Tests: `CrossedBaseMigrationSaveCompatGameTests`, `CrossedRaidTest`, `TerrainObj
 
 ## Client rendering
 
-Everything is in `client/`: `CrossedEntityRenderer`, `CrossedPersonModel` and `CrossedMotion` for ordinary Crossed, `NamedCrewRenderer` for crews, `Brute*` for the Brute, `Camp*` for camp poses and tools, `MarkingRenderer` and `HeadStakeRenderer` for base markings. Textures are in `src/main/resources/assets/crossed_nomad/textures/`. Client GameTests are disabled, so rendering needs a manual check.
+Rules for every animation: [How the Crossed should move](../ANIMATION.md). Everything is in `client/`: `CrossedEntityRenderer`, `CrossedPersonModel` and `CrossedMotion` for ordinary Crossed, `NamedCrewRenderer` for crews, `Brute*` for the Brute, `Camp*` for camp poses and tools, `MarkingRenderer` and `HeadStakeRenderer` for base markings. Textures are in `src/main/resources/assets/crossed_nomad/textures/`. Client GameTests are disabled, so rendering needs a manual check. On uneven ground `CrossedMotion` draws the body up to 9 pixels beside its real place and puts each boot on the real blocks, so do not read the position of an entity from its picture.
 
 ## Mixins
 

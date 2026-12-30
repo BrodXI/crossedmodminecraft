@@ -3,6 +3,7 @@
 These files hold durable project knowledge that should be available to both human contributors and cloud/local coding agents.
 
 - `ARCHITECTURE.md` - stable architectural responsibilities and traversal design boundaries.
+- `ANIMATION.md` - how the Crossed should move, and how to check it. Read before any animation work.
 - `TESTING.md` - unit versus GameTest strategy and validation workflow.
 - `DEPLOYMENT.md` - verified Prism deployment procedure and safety rules.
 - `AI_WORKFLOW.md` - what belongs in GitHub and how local/cloud AI work should be divided.
