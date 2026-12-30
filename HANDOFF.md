@@ -8,7 +8,9 @@ The user asked for a procedural feeling animation for going up blocks, hills and
 - **Steps, leaps and falls:** `hop` decides when the feet leave the ground. A step up or down of about a block, with no gap before it, is walked; everything else keeps the pose in the air. A vault comes first. On level ground every value is the same as before (`levelGroundLooksAsBefore`).
 - **Trap:** a client sees positions stretched over three ticks, and the ground flag ahead of them. The steady rise that gives looked like a ladder to the check for bodies without a mind, so that check now pauses during a step.
 - **Tests:** `CrossedTerrainMotionTest` (6).
-- **Limits:** the Brute keeps his own clips and does not use this. Beyond 48 blocks they move as before. The cost of the rays has not been measured.
+- **Measured** on movement recorded in the game (four scenes, three seeds each; offline tool, not in the repository): planted boots hanging in the air 12 to 23 % of the time before, 0 % now (2.5 % in one of the twelve); boots inside the ground 2 to 14 % before, 0.1 to 1.2 % now. The price: running, the hips move a little less evenly (mean 0.6 instead of 0.45 pixels a tick of change).
+- **Seen in the real client** (GitHub, software rendering, run 52789829157, before and after): hill and broken ground, walking and running, plus vaults and bends, which look as before. The filming code is in `f968c406` and was taken out again.
+- **Limits:** the Brute keeps his own clips and does not use this. Beyond 48 blocks they move as before. Not checked: the cost of the rays with many Crossed in view, a real graphics card, several players, play by hand.
 
 ## 2026-12-30 - HITS, BENDS, VAULTS, HAND SIGNALS, LAUGHTER, WINDOWS, NOT INSTALLED, NOT MERGED
 
