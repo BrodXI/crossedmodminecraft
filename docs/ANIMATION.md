@@ -17,11 +17,14 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 9. **Feet have to explain the height.** When the game throws the body up, one boot pushes off the ground and its leg stays behind, long; the other knee goes up and the boot is set down on top, and the hips rise over it. Never both feet tucked under a body that hangs in the air. (User, 2026-12-30, on the second hill clips: "I dont like how his feet move to get on the blocks".)
 10. **Down is a step too.** One leg reaches down in front, long, the other trails; the knee gives on landing and the arms and hips take it up. Nobody sits down at the edge or lands on two boots side by side. (User, 2026-12-30: "going downward needs to be fixed".)
 11. **The hips are never still.** They tip, turn and drop to one side with every step, tuck in below a lifted knee and sink after a leg that reaches down, while the chest swings the other way. (User, 2026-12-30: "the lower torso is so static and still that it makes it feel unnatural".)
+12. **Uneven ground is walked step by step.** Every step has its own foothold, picked before the edge is reached. The boot that stands does not move in the world, and the hips go from one support to the next: up by a leg that gets longer, down over a knee that gives. The game keeps a body at full height until 7 to 10 pixels past a lip and then drops it in 4 or 5 ticks, and throws it up a block at once. Whoever draws that as it is, draws people who float. (User, 2026-12-30: "floaty, stiff, and disconnected from the ground".)
 
 ## Checking
 
 - Look from the side at normal speed, old next to new, in the real client. A still picture hides stiffness.
 - In a side view, freeze the widest moment of a stride: one hand and one boot must be clearly behind the body.
+- Over uneven ground measure how long nobody has a boot down, how far a standing boot slides or hangs, and how fast the hips go up and down (`CrossedTerrainMotionTest`).
+- Try it with missing pictures too: a slow computer, or a body that comes back into view. A step that is worked out in one go over several ticks throws the hips far past where they belong; this only showed in the film, never in tests at a steady rate.
 - Measure the hands against the shoulders and the thighs over time, not only the boots. A thigh that whirled round once in every running stride went unnoticed for a long time because only boots were measured.
 
 ## Where it stands (2026-12-30)

@@ -1,5 +1,17 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - UNEVEN GROUND STEP BY STEP, NOT INSTALLED, NOT MERGED
+
+The user asked for a rework of the lower body on uneven ground: "floaty, stiff, and disconnected from the ground". Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same. It takes the place of `spring` and `descend` in the two sections below.
+
+- **Diagnosis**, on movement recorded in the game: chasing over the hill they had no boot on the ground 41 % of the time, up to 15.8 ticks at once, and standing boots hung up to 15 pixels in the air. The game keeps a body at full height until 7 to 10 pixels past a lip, drops it late, and throws it up a block at once; the legs waited for that.
+- **Now (`begin`, `survey`, `plan`, `pace`, `swing`, `touch`, `settle`):** near an edge the steps are planned one by one. `survey` finds the edges and treads ahead, `plan` picks the foothold and stretches or shortens the stride, `pace` moves the hips from one support to the next, `swing` takes the boot over the edge. On flat ground `settle` goes back to the common stride, which is unchanged. The height of the body is smoothed in the drawing only, so for some ticks it is drawn up to about a block above or below its hitbox.
+- **Leaps, falls and vaults** keep their own poses.
+- **Result**, same recordings, five bodies: off the ground 20 % of the time and 3.0 ticks at most in the chase, 2.5 or less walking, 4.7 in a chase over broken ground; no standing boot hangs; hip jerk down by about a third in the chase.
+- **Found in the film:** with pictures missing (a stutter, or a body coming back into view) the body floated above the stairs. `advance` now goes through long gaps in pieces of half a tick, and after more than six ticks the boots are set down anew.
+- **Tests:** `CrossedTerrainMotionTest` (11), three of them new.
+- **Limits:** up to 17 rays a tick and the planning rays for each Crossed within 48 blocks; the cost with many in view is not measured. The Brute keeps his own clips. Not checked: a real graphics card, several players, play by hand.
+
 ## 2026-12-30 - DOWN A BLOCK, AND HIPS THAT WORK, NOT INSTALLED, NOT MERGED
 
 The user on the block step clip: "definitely better but not perfect, and also going downward needs to be fixed. Maybe its because the lower torso is so static and still". Drawing only (`CrossedMotion`).
