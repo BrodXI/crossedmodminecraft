@@ -17,8 +17,10 @@ import com.branrod.crossednomad.camp.CampLayout;
 import com.branrod.crossednomad.camp.CampPlan;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.entity.ai.CrossedFireLane;
 import com.branrod.crossednomad.structure.Blueprint;
 import com.branrod.crossednomad.structure.BuildPiece;
+import com.branrod.crossednomad.util.CrossedNaturalPathProbe;
 
 import net.minecraft.block.CampfireBlock;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -292,8 +294,18 @@ final class TierSoak {
 			CrossedNomad.LOGGER.info("[Soak] TIER   {} at {} on {} {} target {} sees {} idle {} leader {} group {} foraging {} | {}", body.getArchetype(), body.getPos(),
 					level.getBlockState(body.getBlockPos().down()).getBlock().getTranslationKey(), body.isTouchingWater() ? "in water" : "", body.getTarget() == null ? "none" : body.getTarget() == player ? "survivor" : body.getTarget().getType().toString(),
 					body.canSee(player), body.getNavigation().isIdle(), id.equals(group.leaderId()), group.objective(), group.foraging(), body.getTerrainDebugSummary());
+			if (body.getTarget() == player && body.shouldUseRangedAttack(player)) {
+				// Those with a bow or crossbow: whether somebody is in their way, and what way in they would have.
+				var stand = CrossedFireLane.findClearStand(body, player).orElse(null);
+				var aside = stand == null ? null : CrossedNaturalPathProbe.findFreshPathTo(body, stand, 0);
+				var in = CrossedNaturalPathProbe.findFreshPathTo(body, player.getBlockPos(), 2);
+				CrossedNomad.LOGGER.info("[Soak] TIER     shots left {}, clear {} at risk {}, held for {}, a better place {} {}, the way in {}, ranged role {}", body.getRangedShotsRemaining(), CrossedFireLane.isClear(body, player), CrossedFireLane.risk(body, player), body.getHeldFireTicks(player),
+						stand, way(aside), way(in), body.isDedicatedRangedRole());
+			}
 		}
 	}
+
+	private static String way(net.minecraft.entity.ai.pathing.Path path) { return path == null ? "none" : path.getLength() + " steps" + (path.reachesTarget() ? "" : ", not all the way"); }
 
 	private static double at(long[] sorted, double share) { return sorted.length == 0 ? 0.0D : sorted[Math.min(sorted.length - 1, (int) (share * sorted.length))] / 1.0E6D; }
 }
