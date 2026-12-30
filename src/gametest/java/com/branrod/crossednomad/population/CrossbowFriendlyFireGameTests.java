@@ -224,6 +224,29 @@ public final class CrossbowFriendlyFireGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Seen in a simulation: two stood seven and ten blocks away for minutes, because no place they liked could be reached. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_unreachable", tickLimit = 700, required = true)
+	public void whoeverCannotReachABetterPlaceGoesInWithTheOthers(TestContext context) {
+		Range range = new Range(context);
+		Guest guest = range.guest(0, 5);
+		// They see over the fences, and nobody gets over them.
+		for (int z = -12; z <= 9; z++) {
+			range.wall(-2, z, Blocks.OAK_FENCE, 1);
+			range.wall(2, z, Blocks.OAK_FENCE, 1);
+		}
+		for (int x = -1; x <= 1; x++) {
+			range.wall(x, -12, Blocks.OAK_FENCE, 1);
+			range.wall(x, 9, Blocks.OAK_FENCE, 1);
+		}
+		Crossed shooter = range.person(ModEntities.HUNTER_CROSSED, 0, -5, Items.CROSSBOW);
+		for (int x = -1; x <= 1; x++) { range.bystander(x, 4); }
+		run(context, range, tick -> {
+			if (shooter.distanceTo(guest.player()) < 4.0F) { return true; }
+			context.assertTrue(tick < 600, "stands " + shooter.distanceTo(guest.player()) + " away and aims, after " + shots(range.people) + " shots, held for " + shooter.getHeldFireTicks(guest.player()));
+			return false;
+		});
+	}
+
 	/** The same on open ground: they take a step to the side and shoot past. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "friendly_fire_open", tickLimit = 1500, required = true)
 	public void onOpenGroundTheyStepAsideAndShootPast(TestContext context) {
