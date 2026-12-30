@@ -332,6 +332,8 @@ final class CrossedMotion {
 		private int lead;
 		private float base, baseUp, brink = 99.0F, climbed16, before16, stepTime, stepAge;
 		private boolean lands;
+		/** Since the boots were set down anew, after nobody had seen the body for a while. */
+		private float unseen = 99.0F;
 		/** How high the hips are above the feet of the entity, and how fast they move up in the world. Kept in every gait, so that one can take over from another. */
 		private float hips = HIP, hipSpeed;
 		/** How fast each boot in the air moves along the way, seen from the body. */
@@ -391,7 +393,48 @@ final class CrossedMotion {
 		/** The same number between 0 and 1 for the same body and question. */
 		private float share(long question) { return (mixed(this.seed + question * 0x9E3779B97F4A7C15L) >>> 40) / (float) (1 << 24); }
 
+		/** The longest piece of time that a step is worked out in, in ticks. */
+		private static final float PIECE = 0.5F;
+		/** After a longer gap than this nobody knows where the boots were: they are simply set down where the body is now. */
+		private static final float MISSED = 6.0F;
+
+		/**
+		 * A game that stutters, or somebody who was out of sight for a moment, leaves whole steps between two pictures. They are gone
+		 * through piece by piece, as if nothing had been missed: in one go the hips would be thrown far past where they belong.
+		 */
 		void advance(Input in) {
+			float ticks = in.age - this.lastAge;
+			int pieces = in.soil != null && ticks > 1.01F && ticks <= MISSED ? MathHelper.ceil(ticks / PIECE) : 1;
+			if (pieces == 1) {
+				move(in);
+				return;
+			}
+			float age = in.age, turned = in.turned;
+			double front = in.front, right = in.right, height = in.height;
+			Soil soil = in.soil;
+			in.front /= pieces;
+			in.right /= pieces;
+			in.height /= pieces;
+			in.turned /= pieces;
+			float unit = 16.0F / in.size;
+			for (int piece = 1; piece <= pieces; piece++) {
+				float left = 1.0F - (float) piece / pieces;
+				in.age = piece == pieces ? age : age - ticks * left;
+				float aside = (float) right * left * unit, ahead = (float) front * left * unit, up = (float) height * left * unit;
+				in.soil = (toRight, toFront) -> {
+					float high = soil.at(toRight - aside, toFront - ahead);
+					return high == Soil.WALL || high == Soil.NOTHING ? high : high + up;
+				};
+				move(in);
+			}
+			in.front = front;
+			in.right = right;
+			in.height = height;
+			in.turned = turned;
+			in.soil = soil;
+		}
+
+		private void move(Input in) {
 			float ticks = in.age - this.lastAge;
 			this.lastAge = in.age;
 			boolean fresh = !(ticks >= 0.0F && ticks <= 20.0F);
@@ -425,7 +468,8 @@ final class CrossedMotion {
 			leave(in, ticks, fresh);
 			boolean climbing = in.climbing || this.steadyRise > 3.0F && !this.leaving && !this.hopping && !this.gait;
 			float drawn = this.heave;
-			terrain(in, ticks, fresh, climbing || dead);
+			boolean lost = fresh || ticks > MISSED;
+			terrain(in, ticks, lost, climbing || dead);
 			// A body without a mind never reports the ground it stands on; whoever neither rises nor falls is not in the air.
 			boolean aloft = !in.ground && this.level < 4.0F && !in.water && !in.riding && !climbing && in.swim <= 0.0F && !this.hopping && !this.gait;
 			if (aloft) {
@@ -491,7 +535,7 @@ final class CrossedMotion {
 			// Uphill the way is longer than it looks from above.
 			float steps = this.soil == null ? 0.0F : 0.8F * Math.min(6.0F * ticks, Math.abs((float) in.height * 16.0F / in.size + this.heave - drawn));
 			if (!this.gait) { this.phase = MathHelper.fractionalPart(this.phase + (covered + steps) / (reach() / stance())); }
-			tread(in, off, covered, ticks, fresh);
+			tread(in, off, covered, ticks, lost);
 			if (in.swim > 0.0F) {
 				// A chase through water covers about 2.9 px a tick: a round in 13 ticks, a good 2 blocks long. Hardly moving they still paddle.
 				float pace = (float) Math.hypot(this.speed, 16.0F * this.rise / in.size);
@@ -812,6 +856,11 @@ final class CrossedMotion {
 			this.lead = right && left ? behind(0) >= behind(1) ? 0 : 1 : right ? 1 : left ? 0 : this.step[0] >= this.step[1] ? 0 : 1;
 			int stand = 1 - this.lead;
 			float reach = pacing();
+			for (int foot = 0; foot < 2; foot++) {
+				// Set down in mid-air, because nobody saw where they left the ground: the step starts from the ground below.
+				float real = this.unseen < 10.0F && planted(foot) ? sole(this.footRight[foot], this.footFront[foot]) : this.footUp[foot];
+				if (Math.abs(real - this.footUp[foot]) > 5.0F && Math.abs(real) < 40.0F) { this.footUp[foot] = real; }
+			}
 			if (right || left) {
 				this.base = along(stand);
 				this.baseUp = this.footUp[stand];
@@ -933,7 +982,9 @@ final class CrossedMotion {
 			this.brink -= ((float) in.front * this.forward + (float) in.right * this.sideways) / way() * 16.0F / in.size;
 			this.stepAge += ticks;
 			boolean leaps = !in.ground && this.rise > 0.12F && this.baseUp < -20.0F && this.climbed16 < 0.3F;
-			if (this.speed < 0.2F || this.forward < 0.45F || !this.known || leaps || this.baseUp < -44.0F || this.baseUp > 44.0F) {
+			if (this.speed < 0.2F || this.forward < 0.45F || !this.known || leaps || this.baseUp < -44.0F || this.baseUp > 44.0F
+					// Whoever has had no ground for that long is not taking a step.
+					|| this.stepAge > 14.0F && !planted(stand) && this.hips > Math.max(ground(0.0F), ground(12.0F)) + 18.0F) {
 				abandon();
 				return;
 			}
@@ -2051,7 +2102,11 @@ final class CrossedMotion {
 				}
 				if (this.gait) { this.hopping = false; } else { hop(in, ticks); }
 			}
-			if ((!able || fresh) && this.gait) { abandon(); }
+			this.unseen = fresh ? 0.0F : this.unseen + ticks;
+			if (fresh) {
+				this.gait = this.lands = false;
+				this.hipSpeed = 0.0F;
+			} else if (!able && this.gait) { abandon(); }
 			float want = 0.0F;
 			float slope = 0.0F;
 			if (this.known && (in.ground || this.hopping)) {

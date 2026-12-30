@@ -69,9 +69,10 @@ class CrossedTerrainMotionTest {
 			return in;
 		}
 
+		/** As far as the rays of the game go: from 1.42 blocks above the feet to 2.48 below. */
 		float seen(double x, double y, float front) {
 			double high = (this.land.applyAsDouble(x + front / 16.0D) - y) * 16.0D;
-			return high > 22.7D ? CrossedMotion.Soil.WALL : high < -22.7D ? CrossedMotion.Soil.NOTHING : (float) high;
+			return high > 22.7D ? CrossedMotion.Soil.WALL : high < -39.6D ? CrossedMotion.Soil.NOTHING : (float) high;
 		}
 
 		double x(int frame) { return this.lastX + (this.x - this.lastX) * (frame + 1.0D) / FRAMES; }
@@ -209,6 +210,103 @@ class CrossedTerrainMotionTest {
 				assertTrue(lowest > 7.5D, "sits down before the edge, hips " + lowest + " px above it, body " + body + " at " + speed);
 			}
 			assertTrue(strides >= 57, "got down in one long step only " + strides + " of 60 times at " + speed);
+		}
+	}
+
+	/** Over a whole hill: the longest time without a boot on the ground, how far a boot slides while it stands, and how fast the hips ever go up or down. */
+	private static double[] stepsOver(double speed, long body) {
+		CrossedMotion.State state = new CrossedMotion.State(body);
+		Walk walk = new Walk(CrossedTerrainMotionTest::hill, speed);
+		double air = 0.0D, longest = 0.0D, slide = 0.0D, fastest = 0.0D, last = Double.NaN;
+		double[] stood = {Double.NaN, Double.NaN};
+		for (int tick = 0; tick < 300 && walk.x < 27.0D; tick++) {
+			walk.tick();
+			for (int frame = 0; frame < FRAMES; frame++) {
+				state.advance(walk.picture(frame, true));
+				double feet = walk.y(frame) * 16.0D + state.now[CrossedMotion.RAISE], hips = feet + 12.0D - state.now[CrossedMotion.DROP];
+				boolean stands = false;
+				for (int foot = 0; foot < 2; foot++) {
+					int at = foot == 0 ? CrossedMotion.RIGHT_FOOT : CrossedMotion.LEFT_FOOT;
+					double x = walk.x(frame) * 16.0D + state.now[at + 2];
+					double ground = 16.0D * Math.max(walk.land.applyAsDouble((x - 1.5D) / 16.0D), walk.land.applyAsDouble((x + 3.5D) / 16.0D));
+					stands |= feet + state.now[at + 1] < ground + 1.5D;
+					if (!state.planted(foot)) { stood[foot] = Double.NaN; continue; }
+					if (Double.isNaN(stood[foot])) { stood[foot] = x; }
+					if (tick > 10) { slide = Math.max(slide, Math.abs(x - stood[foot])); }
+				}
+				air = stands ? 0.0D : air + 1.0D / FRAMES;
+				if (tick > 10) {
+					longest = Math.max(longest, air);
+					fastest = Math.max(fastest, Math.abs(hips - last) * FRAMES);
+				}
+				last = hips;
+			}
+		}
+		return new double[] {longest, slide, fastest};
+	}
+
+	/** The game drops a body off a ledge late and in one go, and throws it up a block at once. The legs neither wait for that nor follow it. */
+	@Test
+	void nobodyFloatsSlidesOrJerksOverAHill() {
+		for (double speed : new double[] {0.11D, 0.24D}) {
+			for (long body = 0; body < 40; body++) {
+				double[] seen = stepsOver(speed, body);
+				String who = ", body " + body + " at " + speed;
+				assertTrue(seen[0] < 5.0D, "off the ground for " + seen[0] + " ticks" + who);
+				assertTrue(seen[1] < 0.5D, "a standing boot slides " + seen[1] + " px" + who);
+				assertTrue(seen[2] < 10.0D, "hips move " + seen[2] + " px in a tick" + who);
+			}
+		}
+	}
+
+	/** A game that stutters, or a body that nobody looked at for a while: the body is still drawn with its feet near the ground. */
+	@Test
+	void missingPicturesLiftNobodyOffTheGround() {
+		for (int gap : new int[] {FRAMES, 2 * FRAMES, 3 * FRAMES + 1, 5 * FRAMES, 11 * FRAMES}) {
+			for (long body = 0; body < 40; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				Walk walk = new Walk(CrossedTerrainMotionTest::hill, 0.24D);
+				double front = 0.0D, height = 0.0D;
+				int picture = 0;
+				for (int tick = 0; tick < 200 && walk.x < 27.0D; tick++) {
+					walk.tick();
+					for (int frame = 0; frame < FRAMES; frame++) {
+						CrossedMotion.Input in = walk.picture(frame, true);
+						front += in.front;
+						height += in.height;
+						if ((picture++ + body) % gap != 0) { continue; }
+						in.front = front;
+						in.height = height;
+						front = height = 0.0D;
+						state.advance(in);
+						double x = walk.x(frame), y = walk.y(frame) * 16.0D, hips = y + 12.0D + state.now[CrossedMotion.RAISE] - state.now[CrossedMotion.DROP];
+						double ground = 16.0D * Math.max(walk.land.applyAsDouble(x), Math.max(walk.land.applyAsDouble(x - 0.6D), walk.land.applyAsDouble(x + 0.6D)));
+						assertTrue(hips < Math.max(ground, y) + 19.0D, "hips " + (hips - ground) + " px above the ground at x " + x + ", body " + body + ", a picture every " + gap + " frames");
+					}
+				}
+			}
+		}
+	}
+
+	/** The knee that carries them gives before the edge, whatever foot they come with. */
+	@Test
+	void theKneeGivesBeforeALedge() {
+		for (double speed : new double[] {0.11D, 0.24D}) {
+			for (long body = 0; body < 40; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body);
+				Walk walk = new Walk(x -> x < 6.0D ? 1.0D : 0.0D, speed);
+				walk.x = 0.01D * body;
+				walk.y = 1.0D;
+				double low = 99.0D;
+				for (int tick = 0; tick < 90 && walk.x < 5.95D; tick++) {
+					walk.tick();
+					for (int frame = 0; frame < FRAMES; frame++) {
+						state.advance(walk.picture(frame, true));
+						if (walk.x(frame) > 5.7D && walk.x(frame) < 5.95D) { low = Math.min(low, 12.0D + state.now[CrossedMotion.RAISE] - state.now[CrossedMotion.DROP]); }
+					}
+				}
+				assertTrue(low > 7.5D && low < 9.7D, "hips " + low + " px above the ledge, body " + body + " at " + speed);
+			}
 		}
 	}
 
