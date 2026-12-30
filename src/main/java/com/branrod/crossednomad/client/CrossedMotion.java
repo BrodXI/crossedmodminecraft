@@ -75,38 +75,38 @@ final class CrossedMotion {
 	/** Lean, twist, sway, nod, right arm, left arm, drop, push, right foot ahead, left foot ahead: drawn back, landing, followed through. */
 	private enum Blow {
 		SLASH(new float[][] {
-				{0.0F, 0.65F, -0.1F, 0.0F, -2.5F, -0.3F, 0.5F, -1.2F, -0.7F, 0.2F, 0.2F, -0.9F, 0.6F, -1.0F, -3.0F, 2.0F},
-				{0.35F, -0.35F, 0.08F, 0.1F, -1.5F, 0.2F, 0.1F, -0.25F, 0.3F, 0.0F, 0.4F, -0.8F, 1.6F, 2.5F, -1.0F, 4.0F},
-				{0.5F, -0.8F, 0.15F, 0.15F, -0.5F, 0.9F, 0.0F, -0.3F, 0.6F, 0.0F, 0.5F, -0.7F, 2.0F, 3.0F, 0.0F, 4.0F}}),
+				{0.0F, 0.65F, -0.1F, 0.0F, -2.5F, -0.3F, 0.5F, -1.2F, -0.5F, 0.2F, 0.2F, -0.9F, 0.6F, -1.0F, -3.0F, 2.0F},
+				{0.26F, -0.35F, 0.08F, 0.1F, -1.5F, 0.2F, 0.1F, -0.25F, 0.45F, 0.0F, 0.4F, -0.8F, 1.6F, 2.5F, -1.0F, 4.0F},
+				{0.34F, -0.8F, 0.15F, 0.15F, -0.5F, 0.9F, 0.0F, -0.3F, 0.8F, 0.0F, 0.5F, -0.7F, 2.0F, 3.0F, 0.0F, 4.0F}}),
 		CHOP(new float[][] {
-				{-0.22F, 0.3F, 0.0F, -0.15F, -2.9F, 0.1F, 0.1F, -1.3F, -1.1F, 0.2F, 0.1F, -0.9F, 0.0F, -1.5F, -3.0F, 2.0F},
-				{0.5F, -0.2F, 0.0F, 0.2F, -1.5F, 0.1F, 0.0F, -0.15F, 0.2F, 0.0F, 0.3F, -0.6F, 2.0F, 3.0F, -1.0F, 4.0F},
-				{0.75F, -0.35F, 0.0F, 0.3F, -0.35F, 0.35F, 0.0F, -0.2F, 0.5F, 0.0F, 0.4F, -0.5F, 2.6F, 3.0F, 0.0F, 4.0F}}),
+				{-0.22F, 0.3F, 0.0F, -0.15F, -2.9F, 0.1F, 0.1F, -1.3F, -0.7F, 0.2F, 0.1F, -0.9F, 0.0F, -1.5F, -3.0F, 2.0F},
+				{0.36F, -0.2F, 0.0F, 0.2F, -1.5F, 0.1F, 0.0F, -0.15F, 0.45F, 0.0F, 0.3F, -0.6F, 2.0F, 3.0F, -1.0F, 4.0F},
+				{0.50F, -0.35F, 0.0F, 0.3F, -0.35F, 0.35F, 0.0F, -0.2F, 0.8F, 0.0F, 0.4F, -0.5F, 2.6F, 3.0F, 0.0F, 4.0F}}),
 		THRUST(new float[][] {
-				{0.1F, 0.75F, 0.0F, 0.0F, 0.5F, 0.0F, 0.15F, -2.0F, -1.2F, 0.3F, 0.0F, -0.5F, 1.5F, -1.5F, -3.0F, 2.0F},
-				{0.4F, -0.45F, 0.0F, 0.0F, -1.55F, 0.05F, 0.0F, -0.05F, 0.4F, 0.0F, 0.4F, -1.0F, 1.8F, 4.0F, -2.0F, 5.0F},
-				{0.45F, -0.55F, 0.05F, 0.05F, -1.35F, 0.2F, 0.0F, -0.3F, 0.45F, 0.0F, 0.45F, -0.9F, 2.0F, 3.6F, -2.0F, 5.0F}}),
+				{0.1F, 0.75F, 0.0F, 0.0F, 0.8F, 0.0F, 0.15F, -1.7F, -1.0F, 0.3F, 0.0F, -0.5F, 1.5F, -1.5F, -3.0F, 2.0F},
+				{0.28F, -0.45F, 0.0F, 0.0F, -1.55F, 0.05F, 0.0F, -0.05F, 0.6F, 0.0F, 0.4F, -1.0F, 1.8F, 4.0F, -2.0F, 5.0F},
+				{0.30F, -0.55F, 0.05F, 0.05F, -1.35F, 0.2F, 0.0F, -0.3F, 0.7F, 0.0F, 0.45F, -0.9F, 2.0F, 3.6F, -2.0F, 5.0F}}),
 		BACKHAND(new float[][] {
-				{0.15F, -0.7F, 0.0F, 0.0F, -1.3F, 1.1F, 0.0F, -1.3F, -0.3F, 0.0F, 0.3F, -0.6F, 1.0F, -0.5F, 2.0F, -2.0F},
-				{0.25F, 0.35F, 0.0F, 0.0F, -1.5F, -0.35F, 0.1F, -0.2F, -0.6F, 0.3F, 0.1F, -1.2F, 1.2F, 2.0F, 4.0F, -1.0F},
-				{0.2F, 0.75F, 0.0F, 0.0F, -1.2F, -0.9F, 0.3F, -0.3F, -0.8F, 0.5F, 0.0F, -1.2F, 1.0F, 2.0F, 4.0F, 0.0F}}),
+				{0.15F, -0.7F, 0.0F, 0.0F, -1.3F, 1.1F, 0.0F, -1.3F, 0.35F, 0.0F, 0.3F, -0.6F, 1.0F, -0.5F, 2.0F, -2.0F},
+				{0.18F, 0.35F, 0.0F, 0.0F, -1.5F, -0.35F, 0.1F, -0.2F, 0.1F, 0.05F, 0.1F, -1.0F, 1.2F, 2.0F, 4.0F, -1.0F},
+				{0.12F, 0.75F, 0.0F, 0.0F, -1.2F, -0.9F, 0.3F, -0.3F, 0.45F, 0.0F, 0.0F, -0.9F, 1.0F, 2.0F, 4.0F, 0.0F}}),
 		SMASH(new float[][] {
 				{-0.3F, 0.0F, 0.0F, -0.25F, -2.9F, 0.25F, 0.0F, -0.9F, -2.9F, 0.25F, 0.0F, -0.9F, 0.0F, -1.5F, -2.0F, 1.0F},
-				{0.55F, 0.0F, 0.0F, 0.15F, -1.45F, 0.3F, 0.0F, -0.15F, -1.45F, 0.3F, 0.0F, -0.15F, 2.2F, 3.0F, 0.0F, 4.0F},
-				{0.85F, 0.0F, 0.0F, 0.2F, -0.6F, 0.3F, 0.0F, -0.2F, -0.6F, 0.3F, 0.0F, -0.2F, 3.0F, 3.0F, 0.0F, 4.0F}}),
+				{0.40F, 0.0F, 0.0F, 0.15F, -1.45F, 0.3F, 0.0F, -0.15F, -1.45F, 0.3F, 0.0F, -0.15F, 2.2F, 3.0F, 0.0F, 4.0F},
+				{0.55F, 0.0F, 0.0F, 0.2F, -0.6F, 0.3F, 0.0F, -0.2F, -0.6F, 0.3F, 0.0F, -0.2F, 3.0F, 3.0F, 0.0F, 4.0F}}),
 		LUNGE(new float[][] {
-				{0.25F, 0.1F, 0.0F, -0.1F, 0.2F, 0.0F, 0.3F, -1.9F, 0.2F, 0.0F, 0.3F, -1.9F, 2.4F, -1.5F, -2.0F, 1.0F},
-				{0.5F, 0.0F, 0.0F, -0.2F, -1.6F, 0.12F, 0.0F, -0.1F, -1.6F, 0.12F, 0.0F, -0.1F, 1.5F, 4.5F, -2.0F, 5.0F},
-				{0.35F, 0.25F, 0.05F, -0.1F, -1.25F, 0.5F, 0.0F, -0.9F, -1.25F, 0.4F, 0.0F, -1.1F, 1.8F, 2.5F, -2.0F, 5.0F}}),
+				{0.15F, 0.1F, 0.0F, -0.1F, 0.8F, 0.0F, 0.3F, -1.4F, 0.8F, 0.0F, 0.3F, -1.4F, 2.4F, -1.5F, -2.0F, 1.0F},
+				{0.36F, 0.0F, 0.0F, -0.2F, -1.6F, 0.12F, 0.0F, -0.1F, 0.55F, 0.0F, 0.3F, -0.9F, 1.5F, 4.5F, -2.0F, 5.0F},
+				{0.26F, 0.25F, 0.05F, -0.1F, -1.25F, 0.5F, 0.0F, -0.9F, 0.75F, 0.0F, 0.3F, -0.8F, 1.8F, 2.5F, -2.0F, 5.0F}}),
 		UPPERCUT(new float[][] {
-				{0.45F, 0.55F, -0.15F, -0.1F, 0.5F, 0.0F, 0.3F, -0.7F, -0.9F, 0.4F, 0.0F, -1.4F, 3.0F, 0.0F, -3.0F, 2.0F},
-				{0.05F, -0.4F, 0.1F, -0.1F, -1.4F, 0.3F, 0.0F, -1.2F, 0.2F, 0.0F, 0.4F, -1.0F, 0.5F, 2.5F, -1.0F, 3.0F},
-				{-0.15F, -0.6F, 0.1F, -0.25F, -2.5F, 0.4F, 0.0F, -0.8F, 0.4F, 0.0F, 0.5F, -0.9F, 0.0F, 2.5F, 0.0F, 3.0F}}),
+				{0.30F, 0.55F, -0.15F, -0.1F, 0.8F, 0.0F, 0.3F, -0.7F, -0.7F, 0.4F, 0.0F, -1.4F, 3.0F, 0.0F, -3.0F, 2.0F},
+				{0.05F, -0.4F, 0.1F, -0.1F, -1.4F, 0.3F, 0.0F, -1.2F, 0.45F, 0.0F, 0.4F, -1.0F, 0.5F, 2.5F, -1.0F, 3.0F},
+				{-0.15F, -0.6F, 0.1F, -0.25F, -2.5F, 0.4F, 0.0F, -0.8F, 0.65F, 0.0F, 0.5F, -0.9F, 0.0F, 2.5F, 0.0F, 3.0F}}),
 		/** Work, not rage: at a door, a wall, a carving. */
 		HACK(new float[][] {
-				{0.05F, 0.3F, 0.0F, 0.0F, -2.3F, 0.0F, 0.15F, -1.1F, -0.8F, 0.3F, 0.0F, -0.8F, 0.4F, 0.0F, -2.0F, 1.5F},
-				{0.25F, -0.2F, 0.0F, 0.05F, -1.35F, 0.15F, 0.0F, -0.2F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F},
-				{0.28F, -0.25F, 0.0F, 0.08F, -1.05F, 0.25F, 0.0F, -0.35F, -0.7F, 0.3F, 0.0F, -0.9F, 0.9F, 1.0F, -2.0F, 1.5F}}),
+				{0.05F, 0.3F, 0.0F, 0.0F, -2.3F, 0.0F, 0.15F, -1.1F, -0.2F, 0.0F, 0.15F, -0.7F, 0.4F, 0.0F, -2.0F, 1.5F},
+				{0.18F, -0.2F, 0.0F, 0.05F, -1.35F, 0.15F, 0.0F, -0.2F, 0.35F, 0.0F, 0.15F, -0.7F, 0.9F, 1.0F, -2.0F, 1.5F},
+				{0.20F, -0.25F, 0.0F, 0.08F, -1.05F, 0.25F, 0.0F, -0.35F, 0.45F, 0.0F, 0.15F, -0.7F, 0.9F, 1.0F, -2.0F, 1.5F}}),
 		/** An arm heaved up out of the water and brought down on whoever swims ahead. */
 		WATER_SMASH(new float[][] {
 				{-0.20F, 0.75F, 0.0F, -1.05F, 0.55F, 0.0F, 1.9F, -1.3F, -0.5F, 0.0F, 2.4F, -0.3F, 0.0F, 0.0F, 0.0F, 0.0F},
@@ -935,8 +935,9 @@ final class CrossedMotion {
 					v[JAW] += 0.12F * w;
 				}
 				case 1 -> { // Bends down, sniffs, listens.
-					v[LEAN] += 0.62F * w;
-					v[DROP] += 2.2F * w;
+					v[LEAN] += 0.48F * w;
+					v[DROP] += 1.8F * w;
+					limb(v, side == RIGHT_ARM ? LEFT_ARM : RIGHT_ARM, 0.55F, 0.0F, 0.25F, -0.6F, 0.8F * w);
 					v[NOD] += (-0.42F + 0.10F * wave(t, 5.0F, 0.0F)) * w;
 					v[SHAKE] += 0.6F * wave(t, 34.0F, 0.0F) * w;
 					limb(v, side, -0.9F, 0.0F, 0.35F, -0.5F, 0.8F * w);
@@ -975,6 +976,7 @@ final class CrossedMotion {
 				case 7 -> { // Snatches at something that is not there.
 					float grab = Math.max(0.0F, wave(t, 13.0F, 0.0F));
 					limb(v, side, -1.0F - 0.75F * grab, 0.2F * grab, 0.3F, -1.5F + 1.35F * grab, w);
+					limb(v, side == RIGHT_ARM ? LEFT_ARM : RIGHT_ARM, 0.15F + 0.6F * grab, 0.0F, 0.2F, -0.7F, w);
 					v[TWIST] += -0.42F * hand * grab * w;
 					v[LEAN] += (0.10F + 0.20F * grab) * w;
 					v[JAW] += 0.30F * grab * w;
@@ -1049,6 +1051,7 @@ final class CrossedMotion {
 			int cell = MathHelper.floor(at);
 			float go = (at - cell) * period;
 			int hand = share(800 + cell) > 0.5F ? RIGHT_ARM : LEFT_ARM;
+			int other = hand == RIGHT_ARM ? LEFT_ARM : RIGHT_ARM;
 			switch ((int) (share(900 + cell) * 5.0F)) {
 				case 0, 1 -> { // As if to jump at you, and back again.
 					float dart = smooth(ramp(go, 0.0F, 3.0F)) * (1.0F - smooth(ramp(go, 5.0F, 13.0F)));
@@ -1057,6 +1060,7 @@ final class CrossedMotion {
 					v[NOD] -= 0.25F * dart;
 					v[JAW] += 0.32F * dart;
 					limb(v, hand, -1.75F, 0.1F, 0.25F, -0.35F, 0.9F * dart);
+					limb(v, other, 0.75F, 0.0F, 0.30F, -0.9F, 0.9F * dart);
 				}
 				case 2 -> { // Arms wide, screaming.
 					float w = smooth(ramp(go, 0.0F, 4.0F)) * (1.0F - smooth(ramp(go, 20.0F, 28.0F)));
@@ -1065,12 +1069,13 @@ final class CrossedMotion {
 					v[NOD] += (-0.30F + 0.05F * shake) * w;
 					v[SHAKE] += 0.10F * wave(t, 6.0F, 0.0F) * w;
 					v[JAW] += SCREAM * w;
-					limb(v, RIGHT_ARM, -0.35F, 0.0F, 1.05F + 0.06F * shake, -0.8F, w);
-					limb(v, LEFT_ARM, -0.35F, 0.0F, 1.05F - 0.06F * shake, -0.8F, w);
+					limb(v, RIGHT_ARM, 0.25F, 0.0F, 1.05F + 0.06F * shake, -0.8F, w);
+					limb(v, LEFT_ARM, 0.25F, 0.0F, 1.05F - 0.06F * shake, -0.8F, w);
 				}
 				case 3 -> { // Beckons: come on.
 					float w = smooth(ramp(go, 0.0F, 4.0F)) * (1.0F - smooth(ramp(go, 22.0F, 29.0F)));
 					limb(v, hand, -1.25F, 0.05F, 0.25F, -0.95F + 0.65F * wave(t, 7.0F, 0.0F), w);
+					limb(v, other, 0.45F, 0.0F, 0.25F, -0.6F, w);
 					v[NOD] += (-0.10F + 0.10F * wave(t, 7.0F, 0.0F)) * w;
 				}
 				default -> { }
@@ -1777,7 +1782,7 @@ final class CrossedMotion {
 			// As low as the arm needs it, but never into the ground.
 			float above = this.barHigh - this.barUp;
 			p[RAISE] = -MathHelper.clamp(12.5F - this.barHigh + above, 0.0F, Math.min(11.0F, Math.max(0.0F, above)));
-			p[LEAN] = 0.62F;
+			p[LEAN] = 0.42F;
 			p[SWAY] = -0.42F * side;
 			p[HIP_SWAY] = -0.45F * side;
 			p[TWIST] = 0.25F * side;
@@ -1794,7 +1799,7 @@ final class CrossedMotion {
 			foot(p, near, -4.0F, up - 0.8F, 3.0F);
 			p[far + 3] = p[near + 3] = 0.5F;
 			limb(p, hold, -0.9F, 0.0F, 0.3F, -0.3F, 1.0F);
-			limb(p, free, -0.5F, 0.0F, 1.25F, -0.7F, 1.0F);
+			limb(p, free, 0.75F, 0.0F, 0.85F, -0.7F, 1.0F);
 			for (int i = 0; i < RIGHT_GRIP; i++) { v[i] = MathHelper.lerp(this.vault, v[i], p[i]); }
 		}
 

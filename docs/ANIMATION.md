@@ -21,4 +21,10 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 - In a side view, freeze the widest moment of a stride: one hand and one boot must be clearly behind the body.
 - Measure the hands against the shoulders and the thighs over time, not only the boots. A thigh that whirled round once in every running stride went unnoticed for a long time because only boots were measured.
 
-Swimming, climbing, blows and the Brute's own clips have not been gone through with these rules yet.
+## Where it stands (2026-12-30)
+
+Gone through: standing, ready to fight, walking, running, hills, leaps, blows on land, vaults, taunts and idle gestures, noticing somebody.
+
+Both hands stay in front on purpose: the two-handed smash, aiming a crossbow, hands on a window or a bank, beating the chest, hugging themselves, holding a wound just hit.
+
+Not gone through yet: swimming, climbing, camp poses, and the Brute's own clips.

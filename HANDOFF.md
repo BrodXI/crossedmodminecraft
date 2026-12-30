@@ -2,13 +2,14 @@
 
 ## 2026-12-30 - UPRIGHT, AND LIMBS THAT SWING BACK, NOT INSTALLED, NOT MERGED
 
-The user on the first hill clips: too weird, limbs always in front, hunched over. That was true of all gaits, so the rules are now in [docs/ANIMATION.md](docs/ANIMATION.md), guarded by `CrossedGaitTest` (all 3 fail on the code before).
+The user on the first hill clips: too weird, limbs always in front, hunched over. That was true of all gaits, so the rules are now in [docs/ANIMATION.md](docs/ANIMATION.md), guarded by `CrossedGaitTest` (all 4 fail on the code before).
 
 - **Measured, 60 bodies:** a chaser leaned 34 degrees, now 13; ready to fight 22, now 10; walking 13, now 5. In a chase the hands get 7.4 pixels behind the shoulder (4.2 before) and 7.4 in front. Ready to fight, both hands were always in front; now one is drawn back.
 - **Old fault found:** in a run the boot came so close to the hip that the thigh whirled right round once in every stride. `folded` limits it.
 - **Hills:** the boot now comes below the body and the knee lifts it, they stand up at once on the step, and the hips stay over the boots. The hand on the ledge and on the knee is gone.
 - A sign cut off by another now blends (`cut`) instead of snapping.
-- **Not gone through yet:** swimming, climbing, blows, the Brute.
+- **Blows, vaults, taunts:** the free arm now swings back when the other strikes, holds or reaches, and nobody doubles up over a blow (at most 32 degrees, 49 before). Only the two-handed smash keeps both hands in front.
+- **Not gone through yet:** swimming, climbing, camp poses, the Brute. Which land poses keep both hands in front on purpose is listed in `docs/ANIMATION.md`.
 
 ## 2026-12-30 - UP HILLS WITH THEIR LEGS, NOT INSTALLED, NOT MERGED
 

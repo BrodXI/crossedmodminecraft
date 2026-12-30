@@ -83,6 +83,33 @@ class CrossedGaitTest {
 		assertTrue(ready.back > 3.0D && ready.before < 0.75D, ready.toString());
 	}
 
+	/** Whichever hand strikes, the other one swings the opposite way. Only a two-handed blow keeps both in front. */
+	@Test
+	void theOtherHandGoesBackInABlow() {
+		int both = 0, frames = 0;
+		for (long body = 0; body < 100; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body);
+			for (int frame = 0; frame < 500; frame++) {
+				CrossedMotion.Input in = new CrossedMotion.Input();
+				int beat = frame / 4 % 22;
+				in.age = frame * 0.25F;
+				in.ground = true;
+				in.attacking = true;
+				in.armed = body % 2 == 0;
+				in.swinging = frame > 40 && beat < 6;
+				in.swingTicks = beat;
+				in.windingUp = frame > 40 && beat >= 15;
+				state.advance(in);
+				this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+				if (frame < 60 || state.blowWeight() < 0.9F) { continue; }
+				frames++;
+				if (ahead(this.root.getChild("right_arm"), "right_forearm") > 1.0F && ahead(this.root.getChild("left_arm"), "left_forearm") > 1.0F) { both++; }
+				assertTrue(Math.toDegrees(this.root.getChild("body").pitch) < 38.0D, "doubled up over a blow, body " + body);
+			}
+		}
+		assertTrue(both < 0.25D * frames, "both hands in front " + both + " of " + frames);
+	}
+
 	/** A knee cannot be folded so far that the thigh whirls round the hip. */
 	@Test
 	void thighsSwingAndNeverTurnRound() {
