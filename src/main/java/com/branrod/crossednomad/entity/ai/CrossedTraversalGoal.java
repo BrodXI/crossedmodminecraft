@@ -5165,7 +5165,7 @@ public final class CrossedTraversalGoal extends Goal {
 		int near = CrossedFireLane.closeInTo(this.mob);
 		boolean mayCloseIn = this.mob.getHeldFireTicks(target) >= FIRE_LANE_CLOSE_IN_TICKS && this.mob.squaredDistanceTo(target) > (near + 1.0D) * (near + 1.0D);
 		// They are already as close as somebody who only shoots will go, and still have nothing to shoot at.
-		boolean bowAsideDue = !mayCloseIn && this.mob.isDedicatedRangedRole() && this.mob.getHeldFireTicks(target) >= BOW_ASIDE_AFTER_TICKS;
+		boolean bowAsideDue = !mayCloseIn && this.mob.isDedicatedRangedRole() && this.mob.getHeldFireTicks(target) >= (CrossedFireLane.isAtArmsLength(this.mob, target) ? FIRE_LANE_CLOSE_IN_TICKS : BOW_ASIDE_AFTER_TICKS);
 		BlockPos stand = (mayCloseIn || bowAsideDue) && this.fireLaneStandOutOfReach ? null : CrossedFireLane.findClearStand(this.mob, target).orElse(null);
 		this.fireLaneStandOutOfReach = false;
 		if (stand != null) { return walkForFireLane(world, stand, 0, now); }

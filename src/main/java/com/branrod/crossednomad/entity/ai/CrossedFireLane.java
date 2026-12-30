@@ -45,6 +45,7 @@ public final class CrossedFireLane {
 	private static final double NEAREST_STAND = 4.5D;
 	/** Those who only shoot back off from anybody closer. */
 	private static final double NEAREST_DEDICATED_STAND = 7.5D;
+	private static final double ARMS_LENGTH = 3.0D;
 	private static final double FARTHEST_WALK = 18.0D;
 	private static final int STANDS_LOOKED_AT = 4;
 	private static final double HELP_RADIUS = 16.0D;
@@ -60,9 +61,13 @@ public final class CrossedFireLane {
 	}
 
 	public static boolean isClear(Crossed shooter, LivingEntity target) {
+		// The arrow starts so close that it may well not touch them, and goes into whoever is behind or beside.
+		if (isAtArmsLength(shooter, target) && !around(shooter, shooter.getBoundingBox().expand(ARMS_LENGTH), target).isEmpty()) { return false; }
 		Vec3d launch = launchFrom(shooter.getPos(), shooter);
 		return risk(shooter, target) <= accepted(shooter, launch, target);
 	}
+
+	static boolean isAtArmsLength(Crossed shooter, LivingEntity target) { return shooter.squaredDistanceTo(target) < ARMS_LENGTH * ARMS_LENGTH; }
 
 	private static double accepted(Crossed shooter, Vec3d launch, LivingEntity target) {
 		return Math.max(MAX_RISK, MAX_RISK_FOR_A_HIT * chanceOn(shooter, launch, target));
