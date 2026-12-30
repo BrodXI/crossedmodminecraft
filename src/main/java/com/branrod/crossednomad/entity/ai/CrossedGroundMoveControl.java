@@ -430,6 +430,10 @@ public final class CrossedGroundMoveControl extends MoveControl {
 				&& CrossedSwimPursuit.safeShoreEntry(this.mob, world, probe)) {
 			return false;
 		}
+		// The top of a bench or a slab is the floor of the cell above it. No higher than an ordinary step it is ground
+		// like any other, for whoever walks along it as well as for whoever stands before it.
+		double raised = CrossedMotionModel.safeParkourStandY(world, probe.up(), this.mob.getWidth());
+		if (Double.isFinite(raised) && raised - this.mob.getY() <= CrossedGroundCorridor.STEP_HEIGHT) { return false; }
 		for (int drop = 0; drop <= Math.max(0, this.mob.getMaximumPlannedDrop()); drop++) {
 			BlockPos stand = probe.down(drop);
 			if (world.isChunkLoaded(new ChunkPos(stand).toLong())
