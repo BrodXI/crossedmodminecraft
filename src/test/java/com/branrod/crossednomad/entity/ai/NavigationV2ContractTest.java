@@ -412,4 +412,17 @@ final class NavigationV2ContractTest {
 				actorIntersects);
 	}
 
+	/** Every tick the crossing gives a new lift; it must hold a height and not add up. */
+	@Test
+	void crossingAShoreStaysCloseAboveIt() {
+		for (double start : new double[] {0.02D, 0.1D, 0.3D}) {
+			double above = start;
+			double velocity = 0.0D;
+			for (int tick = 0; tick < 40; tick++) {
+				above += CrossedTerrainActionExecutor.shoreCrossingVelocity(above, velocity);
+				velocity = -0.0784D;
+				assertTrue(above > 0.015D && above <= Math.max(start, 0.13D), "height " + above + " after " + tick);
+			}
+		}
+	}
 }

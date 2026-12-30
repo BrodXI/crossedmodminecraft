@@ -60,7 +60,7 @@ public final class CrossedSwimMotion {
 
 	/** Upward speed that carries a body leaving the water just over a bank this far above its feet; vanilla always gives 0.3. */
 	public static double leaveWater(double rise) {
-		return Math.min(0.3D, -0.04D + Math.sqrt(0.0016D + 0.16D * (Math.max(0.0D, rise) + 0.08D)));
+		return Math.min(0.3D, -0.04D + Math.sqrt(0.0016D + 0.16D * (Math.max(0.0D, rise) + 0.15D)));
 	}
 
 	/** Where to swim so a moving quarry is met rather than followed. */

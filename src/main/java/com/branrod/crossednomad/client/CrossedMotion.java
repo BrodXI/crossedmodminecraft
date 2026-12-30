@@ -1363,13 +1363,13 @@ final class CrossedMotion {
 		in.size = size;
 		in.swim = body.getLeaningPitch(tickDelta);
 		if (in.swim > 0.0F) {
-			float free = room(body, x, y + body.getHeight() * 0.5D, z, -sin, cos, REACH * size);
+			float free = room(body, x, y + body.getHeight() * 0.5D, z, -sin, cos, 2.0F * REACH * size);
 			float ticks = age - state.lastAge;
 			// It closes as fast as they swim and opens slowly, so that turning past a corner does not throw them down.
-			state.room = ticks >= 0.0F && ticks < 20.0F ? MathHelper.clamp(free, state.room - 0.45F * ticks, state.room + 0.12F * ticks) : free;
+			state.room = ticks >= 0.0F && ticks < 20.0F ? MathHelper.clamp(free, state.room - 0.3F * ticks, state.room + 0.12F * ticks) : free;
 			float tilt = CrossedEntityRenderer.SWIM_LEAN + body.getPitch(tickDelta);
 			// Stood up against a wall there is no room for a crawl either.
-			if (tilt > 1.0F) { in.swim *= Math.min(1.0F, lying(tilt, state.room, size) / tilt); }
+			if (tilt > 1.0F) { in.swim *= Math.min(1.0F, lying(tilt, state.room, size) / Math.min(tilt, CrossedEntityRenderer.SWIM_LEAN)); }
 		} else {
 			state.room = 9.0F;
 		}
@@ -1410,10 +1410,15 @@ final class CrossedMotion {
 		return free;
 	}
 
-	/** Degrees a swimmer may tilt from upright without reaching into a wall; straight up and straight down always fit. */
+	/**
+	 * Degrees a swimmer may tilt from upright without reaching into a wall. Beside one they always stand up and never
+	 * on their heads, and the limit gives way gradually, so that the body cannot flip from one tick to the next.
+	 */
 	static float lying(float tilt, float room, float size) {
-		float most = (float) Math.toDegrees(Math.asin(MathHelper.clamp(room / (REACH * size), 0.0F, 1.0F)));
-		return tilt <= 90.0F ? Math.min(tilt, most) : Math.max(tilt, 180.0F - most);
+		float share = Math.max(0.0F, room / (REACH * size));
+		// The exact limit, then its tangent up to level, then on to straight down.
+		float most = share < 0.7F ? (float) Math.toDegrees(Math.asin(share)) : share < 1.27F ? 44.4F + 80.0F * (share - 0.7F) : 90.0F + 130.0F * (share - 1.27F);
+		return Math.min(tilt, most);
 	}
 
 	/** What is left of a swimmer's tilt beside a wall. */

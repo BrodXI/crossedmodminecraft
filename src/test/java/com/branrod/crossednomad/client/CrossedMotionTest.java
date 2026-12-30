@@ -122,22 +122,21 @@ class CrossedMotionTest {
 		}
 	}
 
-	/** Flat out, head and hands reached into a wall they swam up to. */
+	/** Flat out, head and hands reached into a wall they swam up to; later, a small change of depth flipped them upside down there. */
 	@Test
 	void swimmersStandUpAgainstAWall() {
 		for (float size : new float[] {0.94F, 1.1F, 1.3F}) {
 			for (float tilt = 0.0F; tilt <= 168.0F; tilt += 3.0F) {
-				float last = 0.0F;
-				for (float room = 0.3F; room <= 2.0F; room += 0.02F) {
+				for (float room = 0.3F; room <= 2.6F * size; room += 0.02F) {
 					float lies = CrossedMotion.lying(tilt, room, size);
 					float out = 1.3F * size * (float) Math.sin(Math.toRadians(lies));
 					assertTrue(out <= room + 0.001F, "reaches " + out + " with " + room + " free");
-					if (tilt <= 90.0F) {
-						assertTrue(lies >= last && lies <= tilt, "more room, flatter");
-						last = lies;
-					}
+					// As fast as they swim and as fast as they turn up or down, in one tick.
+					float closer = CrossedMotion.lying(tilt, room - 0.18F * size, size);
+					assertTrue(room < 0.5F || Math.abs(closer - lies) < 20.0F, "turns " + (closer - lies) + " in a tick, " + room + " free");
+					assertTrue(Math.abs(CrossedMotion.lying(tilt + 8.0F, room, size) - lies) <= 8.01F, "flips at " + tilt);
 				}
-				assertTrue(tilt == CrossedMotion.lying(tilt, 2.0F, size), "in the open nothing changes");
+				assertTrue(tilt == CrossedMotion.lying(tilt, 2.6F * size, size), "in the open nothing changes");
 			}
 		}
 	}

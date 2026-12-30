@@ -79,6 +79,8 @@ final class CrossedTerrainActionExecutor {
 	private static final double MOVE_DISTANCE_IMPROVEMENT = 0.05D;
 	private static final double MAX_WORK_DISTANCE_SQUARED = 12.25D;
 	private static final double WATER_EXIT_SPEED = 1.15D;
+	/** Height over a dry bank at which the crossing is made. */
+	private static final double SHORE_CLEARANCE = 0.1D;
 	private static final double WATER_EXIT_ARRIVAL_DISTANCE_SQUARED = 0.16D;
 	private static final double PILLAR_CENTER_DISTANCE_SQUARED = 0.04D;
 	private static final double PLACEMENT_SOURCE_CENTER_DISTANCE_SQUARED = 0.25D;
@@ -701,6 +703,7 @@ final class CrossedTerrainActionExecutor {
 			this.mob.setVelocity(
 					velocity.x,
 					settle ? Math.min(0.08D, velocity.y)
+							: dryShore ? shoreCrossingVelocity(this.mob.getY() - destinationY, velocity.y)
 							: waterExitVerticalVelocity(steeringPhase, velocity.y),
 					velocity.z);
 		}
@@ -810,6 +813,12 @@ final class CrossedTerrainActionExecutor {
 			case CROSS_AFTER_ASCENT -> Math.max(0.025D, Math.min(0.08D, currentY));
 			default -> currentY;
 		};
+	}
+
+	/** The lift only has to clear the edge: renewed all the way across a slab, it carried them almost a block up. */
+	static double shoreCrossingVelocity(double above, double currentY) {
+		return above <= SHORE_CLEARANCE ? waterExitVerticalVelocity(WaterExitSteeringPhase.CROSS_AFTER_ASCENT, currentY)
+				: Math.max(-0.06D, SHORE_CLEARANCE - above);
 	}
 
 	static WaterExitDestination classifyWaterExitDestination(

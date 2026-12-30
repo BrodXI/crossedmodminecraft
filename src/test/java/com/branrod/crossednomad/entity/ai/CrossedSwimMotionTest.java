@@ -27,14 +27,14 @@ final class CrossedSwimMotionTest {
 	/** Once out of the water only gravity acts: over the bank, but not a hop. */
 	@Test
 	void leavesTheWaterNoHigherThanTheBankIs() {
-		for (double bank = 0.0D; bank <= 0.6D; bank += 0.05D) {
+		for (double bank = 0.0D; bank <= 0.55D; bank += 0.05D) {
 			double y = 0.0D;
 			double top = 0.0D;
 			for (double speed = CrossedSwimMotion.leaveWater(bank); speed > 0.0D; speed = (speed - 0.08D) * 0.98D) {
 				y += speed;
 				top = Math.max(top, y);
 			}
-			assertTrue(top > bank + 0.02D && top < bank + 0.2D, "bank " + bank + " rise " + top);
+			assertTrue(top > bank + 0.05D && top < bank + 0.25D, "bank " + bank + " rise " + top);
 		}
 		assertEquals(0.3D, CrossedSwimMotion.leaveWater(1.0D), 1.0E-9D);
 	}
