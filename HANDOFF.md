@@ -1,5 +1,13 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - UP A BLOCK WITH A PUSH AND A KNEE, NOT INSTALLED, NOT MERGED
+
+The user on the second hill clips: "it still feels weird and unnatural. I dont like how his feet move to get on the blocks". Drawing only (`CrossedMotion`).
+
+- **Cause:** the game throws the body up a block at once, wherever the stride happens to be. The boots went on with a stride meant for level ground, so they hung beside the block with both feet below the body.
+- **Now:** `spring` takes over from the moment they leave the ground for the top of a block of 9 to 21 pixels. The boot best placed for it pushes off and trails behind, long; the other goes up with the knee and lands on top; the hips rise evenly to the top and no higher. The stride goes on from there. Lower steps (slabs, snow) and the way down are as before.
+- **Test:** `aBlockIsTakenWithAPushAndAKnee`. Getting up in one long stride: 60 of 60 bodies walking and running; with the code before 26 and 44.
+
 ## 2026-12-30 - UPRIGHT, AND LIMBS THAT SWING BACK, NOT INSTALLED, NOT MERGED
 
 The user on the first hill clips: too weird, limbs always in front, hunched over. That was true of all gaits, so the rules are now in [docs/ANIMATION.md](docs/ANIMATION.md), guarded by `CrossedGaitTest` (all 4 fail on the code before).

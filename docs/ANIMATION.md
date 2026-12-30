@@ -14,6 +14,7 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 6. **Stand over the boots.** The hips are above the feet that carry them, with nearly straight legs. A crouch is a short moment, never the way they stand or walk. After a step up they stand up at once.
 7. **Smooth.** No value jumps when a pose starts, ends or is cut off by another: blend from where the body is. Nothing stops dead, weight follows through (`follow`).
 8. **Alive.** Bodies differ in rhythm, reach and habit, but a habit must keep rules 1 to 3. Special arm styles stay the minority.
+9. **Feet have to explain the height.** When the game throws the body up, one boot pushes off the ground and its leg stays behind, long; the other knee goes up and the boot is set down on top, and the hips rise over it. Never both feet tucked under a body that hangs in the air. (User, 2026-12-30, on the second hill clips: "I dont like how his feet move to get on the blocks".)
 
 ## Checking
 
