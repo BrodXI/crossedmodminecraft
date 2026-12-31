@@ -15,6 +15,7 @@ import com.branrod.crossednomad.population.CampLifeGameTests.Site;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
+import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.Vec3d;
 
 /** Whoever has a leader or a camp follows on the road, but not in a heap: seen in play, a dozen swam across a river as one lump. */
@@ -28,6 +29,8 @@ public final class LooseOrderGameTests implements FabricGameTest {
 	private static void march(TestContext context, int people, IntFunction<CrossedArchetype> tiers, boolean crew, GroupObjective errand) {
 		Site site = WayfaringGameTests.band(context, ROAD, tiers, people);
 		site.crew.crew = crew;
+		// On foot and swimming: two in a boat sit closer than this, and BoatGameTests looks at those.
+		site.bodies.forEach(body -> body.setCarriedBoat(ItemStack.EMPTY, false));
 		WayfaringGameTests.water(site, 40, 55, 14);
 		int goal = site.middle.getX() + 100;
 		List<Double> land = new ArrayList<>();

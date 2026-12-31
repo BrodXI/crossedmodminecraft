@@ -289,6 +289,8 @@ final class CrossedMotion {
 		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
 		/** In a boat weapons and shields are put away until there is somebody to use them on: the next bench is too near. */
 		boolean stowed;
+		/** Sits behind the one at the oars. */
+		float behind;
 		/** Sits at the oars, with each hand on its way after the grip. */
 		float row;
 		private final Vector3f[] oar = {new Vector3f(), new Vector3f()};
@@ -535,6 +537,7 @@ final class CrossedMotion {
 			this.climb = to(this.climb, climbing && !in.ground ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.ride = to(this.ride, in.riding ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			oars(in, ticks, fresh);
+			this.behind = to(this.behind, in.afloat && in.oars == null ? 1.0F : 0.0F, 0.35F, ticks, fresh);
 			this.sneak = to(this.sneak, in.sneaking ? 1.0F : 0.0F, 0.3F, ticks, fresh);
 
 			if (in.attacking && !this.wasAttacking && !fresh) { this.noticed = -3.0F * this.d; } else { this.noticed += ticks; }
@@ -1450,6 +1453,7 @@ final class CrossedMotion {
 			if (this.vault > 0.0F) { vaulting(v); }
 			if (this.ride > 0.0F) { riding(v, this.ride); }
 			if (this.row > 0.0F) { rowing(v, smooth(this.row)); }
+			if (this.behind > 0.0F) { sternward(v, smooth(this.behind)); }
 			if (this.landed < 9.0F) {
 				float give = this.landing * (this.landed < 1.6F ? this.landed / 1.6F : 1.0F - smooth(ramp(this.landed, 1.6F, 9.0F)));
 				if (!this.caught) { v[DROP] += 4.6F * give; }
@@ -2563,11 +2567,21 @@ final class CrossedMotion {
 			v[LEAN] = MathHelper.lerp(w, v[LEAN], 0.06F + 0.20F * push);
 			v[TWIST] = MathHelper.lerp(w, v[TWIST], 0.16F * (this.pushed[1] - this.pushed[0]));
 			v[SWAY] = MathHelper.lerp(w, v[SWAY], 0.0F);
-			// Back on the bench, or the grips would end in the ribs.
-			v[PUSH] = MathHelper.lerp(w, v[PUSH], -4.5F + 0.5F * push);
+			// Back on the bench, or the grips would end in the ribs, but not into the lap of the one behind.
+			v[PUSH] = MathHelper.lerp(w, v[PUSH], -1.0F + 0.5F * push);
 			v[RAISE] = MathHelper.lerp(w, v[RAISE], 3.0F);
 			v[NOD] += 0.05F * push * w;
 			v[SHRUG] = MathHelper.lerp(w, v[SHRUG], 0.1F + 0.2F * push);
+		}
+
+		/** Leaning back on the stern, knees drawn up and hands on them: the back and the elbows of the rower come close with every stroke. */
+		private void sternward(float[] v, float w) {
+			v[PUSH] = MathHelper.lerp(w, v[PUSH], -2.0F);
+			v[LEAN] = MathHelper.lerp(w, v[LEAN], 0.3F * v[LEAN] - 0.20F);
+			v[RIGHT_FOOT + 2] = MathHelper.lerp(w, v[RIGHT_FOOT + 2], 1.5F);
+			v[LEFT_FOOT + 2] = MathHelper.lerp(w, v[LEFT_FOOT + 2], 1.5F);
+			limb(v, RIGHT_ARM, -0.15F, 0.0F, 0.12F, -0.8F, 0.9F * w);
+			limb(v, LEFT_ARM, -0.15F, 0.0F, 0.12F, -0.8F, 0.9F * w);
 		}
 
 		private void holdOars(float[] v) {

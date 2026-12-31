@@ -38,7 +38,7 @@ final class RowingScenes {
 	private RowingScenes() { }
 
 	static List<ShowScene> all() {
-		return List.of(scene("row-side", 130, new Vec3d(0.0D, 1.0D, -3.8D)), scene("row-front", 130, new Vec3d(3.6D, 1.5D, 1.6D)), scene("row-behind", 130, new Vec3d(-3.4D, 2.6D, 1.6D)),
+		return List.of(scene("row-side", 130, new Vec3d(0.3D, 0.9D, -4.2D)), scene("row-front", 130, new Vec3d(3.6D, 1.5D, 1.6D)), scene("row-behind", 130, new Vec3d(-3.4D, 2.6D, 1.6D)),
 				scene("row-above", 130, new Vec3d(0.6D, 4.4D, -0.8D)), scene("row-turn", 330, new Vec3d(2.8D, 2.4D, -3.4D)));
 	}
 

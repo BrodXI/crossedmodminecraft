@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.IntFunction;
+import java.util.stream.Collectors;
 
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.boat.BoatCrossing;
@@ -44,6 +45,8 @@ public final class BoatGameTests implements FabricGameTest {
 		final Map<UUID, Vec3d> last = new HashMap<>();
 		final Set<BoatEntity> rowed = new HashSet<>();
 		final Set<Crossed> sailors = new HashSet<>();
+		/** In a boat at the end of the last tick. The game moves a body onto its seat only in the tick after it gets in. */
+		Set<Crossed> seated = Set.of();
 		BoatCrossing crossing;
 		boolean left;
 		int boats = -1;
@@ -78,16 +81,17 @@ public final class BoatGameTests implements FabricGameTest {
 			}
 			for (BoatEntity boat : afloat()) {
 				if (boat.hasPassengers()) { this.rowed.add(boat); }
-				if (tick % 20 != 0) { continue; }
-				if (boat.getFirstPassenger() instanceof Crossed rower && rower.age > 40) {
+				if (boat.getFirstPassenger() instanceof Crossed rower && this.seated.contains(rower)) {
 					this.context.assertTrue(boat.getY() - rower.getY() > 0.35D, "sits as deep as a player, not on top: " + (rower.getY() - boat.getY()));
 				}
+				if (tick % 20 != 0) { continue; }
 				// Over a second, since boats that bump into each other get a push.
 				Vec3d was = this.last.put(boat.getUuid(), boat.getPos());
 				double speed = was == null ? 0.0D : was.subtract(boat.getPos()).horizontalLength() / 20.0D;
 				this.fastest = Math.max(this.fastest, speed);
 				this.context.assertTrue(speed <= ROWING, "faster than a player rows: " + speed);
 			}
+			this.seated = this.site.bodies.stream().filter(body -> body.getVehicle() instanceof BoatEntity).collect(Collectors.toSet());
 			if (this.from == 0L && this.crossing != null) { this.from = tick; }
 			if (!this.left && this.crossing != null && this.crossing.phase() == BoatCrossing.Phase.ROWING) {
 				this.left = true;

@@ -118,6 +118,44 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** The game puts the two benches 12.8 px apart. Whatever the rower does, the one behind keeps clear of their back and head. */
+	@Test
+	void theOneBehindKeepsClearOfTheRower() {
+		for (long body = 0; body < 20; body++) {
+			CrossedMotion.State rower = new CrossedMotion.State(body), behind = new CrossedMotion.State(body + 100L);
+			for (int frame = 0; frame < 1200; frame++) {
+				CrossedMotion.Input in = ground(frame * 0.25F);
+				in.riding = in.afloat = true;
+				in.oars = new Vector3f[2];
+				for (int hand = 0; hand < 2; hand++) {
+					in.oars[hand] = CrossedMotion.grip(frame * (float) Math.PI / 32.0F, hand, false).add(0.0F, 6.6F, -3.2F);
+					in.pushed[hand] = (in.oars[hand].z + 0.2F) / 2.8F;
+				}
+				rower.advance(in);
+				this.rig.apply(rower.now, 0.0F, 0.0F, rower.standing);
+				float back = 3.2F - Math.max(at(this.root.getChild("body"), 0.0F, 0.0F, 2.0F).z, at(this.root.getChild("body"), 0.0F, 12.0F, 2.0F).z);
+				float nape = 3.2F - at(this.root.getChild("head"), 0.0F, -4.0F, 4.0F).z;
+				in = ground(frame * 0.25F);
+				in.riding = in.afloat = true;
+				behind.advance(in);
+				this.rig.apply(behind.now, 0.0F, 0.0F, behind.standing);
+				float face = -9.6F - at(this.root.getChild("head"), 0.0F, -4.0F, -4.0F).z;
+				assertTrue(nape - face > 3.0F, "heads " + (nape - face) + " px apart, body " + body + " frame " + frame);
+				for (String side : new String[] {"right", "left"}) {
+					float hand = -9.6F - hand(this.root, side).z, toes = -9.6F - boot(this.root, side).z + 4.0F;
+					assertTrue(back - hand > 1.0F, "a hand " + (back - hand) + " px from the back in front, body " + body + " frame " + frame);
+					assertTrue(back - toes > 0.0F, "a boot " + (back - toes) + " px from the back in front, body " + body + " frame " + frame);
+				}
+			}
+		}
+	}
+
+	private static Vector3f at(ModelPart part, float x, float y, float z) {
+		MatrixStack matrices = new MatrixStack();
+		part.rotate(matrices);
+		return matrices.peek().getPositionMatrix().transformPosition(new Vector3f(x, y, z).div(16.0F)).mul(16.0F);
+	}
+
 	/** The boat covers the ground, not they: at full speed they sit as they do in one that lies still. Once they ran sitting down. */
 	@Test
 	void nobodyRunsInABoat() {
