@@ -9,6 +9,7 @@ The user asked for groups that weigh boats against swimming, use as few as they 
 - **Found by filming and measuring:** a carrier who stopped a block short of the bank never launched the last boat; boats stayed a little too far behind a swimmer and hardly ever struck. Both fixed, the test shore now has steps.
 - **Who carries one:** Named 75 %, Hunters 60 %, Packs 50 %, Scattered 25 %; people from older saves get theirs when they are loaded. A stolen boat always drops when they die, their own in 8.5 % of cases.
 - **Limits:** a player in a boat rows as fast as they do. One arrow can break a boat, also theirs. Boats with a chest are used but left behind. A route is searched over 5000 places at most, so a maze of islands can end on the wrong shore. Rivers under 12 blocks are swum. Not checked: play by hand, several players, currents and ice, a real ocean, more than one crossing at a time.
+- **Tests on the final code:** 921 JUnit passed; 868 of 871 GameTests in the full run. The three others: two `DRY_SETTLE` tests of `NamedCrewWaterPursuitGameTests` (their setup fails when the machine is busy; 6 of 6 passed alone) and `WayfaringGameTests.theScatteredAreSpreadWiderAndStillArrive` (by chance: 1 of 6 repeats here, 1 of 6 on main).
 - **Film:** `tools/film/film.py boats`.
 
 ## 2026-12-31 - BANDS THAT FIGHT TOGETHER, THE YELL, AND LAVA, NOT INSTALLED, NOT MERGED
