@@ -87,6 +87,11 @@ public final class MultiplayerSoak implements ModInitializer {
 	private ServerPlayerEntity player(String name) { return this.world.getServer().getPlayerManager().getPlayer(name); }
 
 	private void tick(MinecraftServer server) {
+		if (this.scene >= this.scenes.size()) {
+			// The games have to hear that it is over before they lose the server.
+			if (++this.tick == 40) { server.stop(false); }
+			return;
+		}
 		ServerPlayerEntity a = player("Anna"), b = player("Ben");
 		if (this.scene < 0) {
 			if (++this.waited < 100) { return; }
@@ -130,9 +135,6 @@ public final class MultiplayerSoak implements ModInitializer {
 		this.guests.forEach(CampLifeGameTests.Guest::leave);
 		this.out.close();
 		say("DONE");
-		this.scene = -1;
-		this.waited = Integer.MIN_VALUE;
-		this.world.getServer().stop(false);
 	}
 
 	private static void say(String text) { CrossedNomad.LOGGER.info("[Multiplayer] {}", text); }

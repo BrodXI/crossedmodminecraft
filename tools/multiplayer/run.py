@@ -4,7 +4,7 @@
 `apart` (natural world, six players far from each other) needs no games and runs on its own: run.py apart --ticks 4000.
 Prints what the server says and where the games saw something else than the server had. Logs and pictures: build/run/multiplayer.
 """
-import argparse, collections, os, re, shutil, subprocess, sys, time
+import argparse, collections, os, re, shutil, signal, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,7 +29,8 @@ def start(name, side, properties, arguments, classpath):
         flat = properties["crossed.multiplayer"] != "apart"
         (where / "server.properties").write_text(f"online-mode=false\nserver-ip=127.0.0.1\nserver-port={PORT}\nlevel-seed=1234\nmax-tick-time=-1\nspawn-protection=0\nview-distance=8\n"
                                                  + ("level-type=minecraft\\:flat\ngenerate-structures=false\n" if flat else ""))
-    return subprocess.Popen(command, cwd=where, stdout=open(RUN / f"{name}.log", "w"), stderr=subprocess.STDOUT, env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"})
+    return subprocess.Popen(command, cwd=where, stdout=open(RUN / f"{name}.log", "w"), stderr=subprocess.STDOUT, env={**os.environ, "LIBGL_ALWAYS_SOFTWARE": "1"},
+                            start_new_session=True)
 
 
 def read(name):
@@ -124,7 +125,9 @@ if __name__ == "__main__":
         for game in games: game.wait(60)
     finally:
         for one in [server, *games]:
-            if one.poll() is None: one.terminate()
+            # The game itself is a child of xvfb-run, and one left over would join the next server.
+            try: os.killpg(one.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
     for line in (RUN / "server.log").read_text().splitlines():
         if "[Multiplayer]" in line: print(line.split("[Multiplayer] ")[1])
     for name in ("server", *NAMES):
