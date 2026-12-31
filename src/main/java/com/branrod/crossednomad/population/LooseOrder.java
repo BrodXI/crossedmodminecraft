@@ -32,6 +32,7 @@ final class LooseOrder {
 	private static final long OVER_TICKS = 100L;
 	/** Nobody treads on the leader's heels. */
 	private static final double ELBOW_ROOM = 3.0D;
+	private static final double SHOULDER = 1.5D;
 	/** Farther from the leader than this, they fall in behind again before anything else. */
 	private static final double LOST = 30.0D;
 
@@ -149,9 +150,11 @@ final class LooseOrder {
 	}
 
 	/** Behind their place a little faster, in front of it a little slower, and nobody quite like the next one. */
-	static double pace(double pace, Crossed lead, Crossed body, int rank, int followers, double wayX, double wayZ, double tight) {
+	static double pace(double pace, Crossed lead, Crossed body, int rank, List<Crossed> ranks, double wayX, double wayZ, double tight) {
+		// Two in the same spot at the same pace would go on like that. One of them drops back.
+		if (body.isInRange(lead, SHOULDER) || ranks.subList(0, rank).stream().anyMatch(other -> body.isInRange(other, SHOULDER))) { return pace * 0.72D; }
 		double along = (body.getX() - lead.getX()) * wayX + (body.getZ() - lead.getZ()) * wayZ;
-		double late = offset(rank, followers, body.getUuid())[0] * tight - along;
+		double late = offset(rank, ranks.size(), body.getUuid())[0] * tight - along;
 		double own = (body.getUuid().getMostSignificantBits() >> 20 & 0xFF) / 255.0D * 0.06D - 0.03D;
 		return pace * (1.0D + own + Math.max(-0.12D, Math.min(0.16D, late * 0.015D)));
 	}

@@ -1284,7 +1284,7 @@ public final class PopulationDirector {
 				// Their place keeps them together. Only whoever has lost touch goes to the leader first.
 				body.getCampRole().setWayfaring(!LooseOrder.lost(lead, body));
 				own = this.order.place(lead, body, rank, ranks.size(), own, travel.wayX, travel.wayZ, tight, group.objective().evasive(), land, this.ticks);
-				if (!lead.isSneaking()) { speed = LooseOrder.pace(pace, lead, body, rank, ranks.size(), travel.wayX, travel.wayZ, tight); }
+				if (!lead.isSneaking()) { speed = LooseOrder.pace(pace, lead, body, rank, ranks, travel.wayX, travel.wayZ, tight); }
 			}
 			BlockPos gate = body.getTarget() == null ? this.camps.gate(body) : null;
 			if (gate != null) {
@@ -1292,7 +1292,7 @@ public final class PopulationDirector {
 				own = gate;
 			}
 			if (own == null) { own = travel.waypoint; }
-			if (own == null || !own.equals(body.getRoamDestination())) { body.setRoamDestination(own, speed); }
+			if (own == null || !own.equals(body.getRoamDestination()) || speed != body.getRoamSpeed()) { body.setRoamDestination(own, speed); }
 		}
 	}
 
