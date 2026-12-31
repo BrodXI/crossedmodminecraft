@@ -30,7 +30,7 @@ While somebody searches on their own account, `entity/WindowPeek.java` may give 
 
 ## Combat
 
-Melee and ranged goals hold LOOK only; movement stays with traversal. Range and visibility are rechecked at firing. Ranged specialists have limited shots, stored on the entity.
+Melee and ranged goals hold LOOK only; movement stays with traversal. Range and visibility are rechecked at firing. Ranged specialists have limited shots, stored on the entity. The ranged goal runs every tick, so its draw and reload times are real ticks. Specialists come on to 17 blocks once they can shoot (for 2 seconds at most) and stand there.
 
 Before the shot `entity/ai/CrossedFireLane.java` weighs how likely the arrow hits a teammate (arc, spread, where they are going) against how likely it hits the target. If a teammate is in the way they keep aiming. After half a second `CrossedTraversalGoal.moveToClearFireLane` walks to a better place around the target. After about 50 ticks they may shoot at somebody a teammate is fighting; their own target, memory and movement stay as they are. With no place at all, or none they can reach, for 60 ticks they walk in on foot. Whoever has the ranged role stops at ten blocks; after 200 ticks without a shot within twelve blocks, standing or moving about, they put the bow aside for 300 ticks (`Crossed.putTheBowAside`) and fight like somebody without arrows. At arm's length with others around nobody shoots. Damage between Crossed is not switched off. Shooting and striking are two goals of the same priority, so `CrossedRangedAttackGoal` has to end by itself once somebody is close enough to strike.
 
