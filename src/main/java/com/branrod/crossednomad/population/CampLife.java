@@ -79,7 +79,12 @@ final class CampLife {
 	private static final Item[] FOOD = {Items.ROTTEN_FLESH, Items.ROTTEN_FLESH, Items.BEEF, Items.BREAD, Items.BONE, Items.MUTTON};
 
 	/** The ground a group is living on. */
-	private record Ground(PopulationCamp camp, Vec3d middle, Direction facing, boolean built, double radius) {
+	private record Ground(PopulationCamp camp, Vec3d middle, Direction facing, boolean built, double radius, Halt halt) {
+		Ground(PopulationCamp camp, Vec3d middle, Direction facing, boolean built, double radius) { this(camp, middle, facing, built, radius, null); }
+	}
+
+	/** Where a band on the road takes a break, and the trunks lying about there. */
+	record Halt(Vec3d middle, List<BlockPos> logs, double radius) {
 	}
 
 	private static final class Errand {
@@ -598,6 +603,11 @@ final class CampLife {
 		live(group, new Ground(null, new Vec3d(group.targetX(), lead.getY(), group.targetZ()), Direction.SOUTH, false, 10.0D), here, now);
 	}
 
+	/** A band on the road, resting for a while. Everybody sees to themselves, and goes on when they feel like it. */
+	void takeBreak(PopulationGroup group, Halt halt, List<Crossed> here, long now) {
+		live(group, new Ground(null, halt.middle(), Direction.SOUTH, false, halt.radius(), halt), here, now);
+	}
+
 	private void live(PopulationGroup group, Ground ground, List<Crossed> here, long now) {
 		alert(here);
 		spare(ground);
@@ -762,7 +772,7 @@ final class CampLife {
 		Errand post = wary || camp == null ? null : post(group, ground, company, body, now0, dice);
 		if (post != null) { return take(body, post); }
 		for (int attempt = 0; attempt < 5; attempt++) {
-			CampActivity activity = camp == null ? abroad(dice) : CampRoutine.choose(now0, group.settlement(), dice);
+			CampActivity activity = ground.halt() != null ? resting(dice, group) : camp == null ? abroad(dice) : CampRoutine.choose(now0, group.settlement(), dice);
 			if (activity == CampActivity.SLEEP && busy) { continue; }
 			// The fire is for everybody, but never for all of them at once.
 			if (FIRESIDE.contains(activity) && company.size() > 2 && company.stream().filter(other -> other != body && atTheFire(other)).count() >= Math.max(2, (int) Math.ceil(0.6D * company.size()))) { continue; }
@@ -806,6 +816,16 @@ final class CampLife {
 	private boolean atTheFire(Crossed body) {
 		Errand errand = this.errands.get(body.getUuid());
 		return errand != null && FIRESIDE.contains(errand.activity);
+	}
+
+	private static final CampActivity[] AT_REST = {CampActivity.SIT, CampActivity.SIT, CampActivity.SIT, CampActivity.SIT, CampActivity.EAT, CampActivity.EAT, CampActivity.EAT,
+			CampActivity.WANDER, CampActivity.WANDER, CampActivity.STARE, CampActivity.STARE, CampActivity.SLOUCH, CampActivity.SORT, CampActivity.SHARPEN,
+			CampActivity.LAUGH, CampActivity.KICK, CampActivity.ARGUE};
+
+	/** Nobody eats what they have not got. */
+	private static CampActivity resting(java.util.random.RandomGenerator dice, PopulationGroup group) {
+		CampActivity activity = AT_REST[dice.nextInt(AT_REST.length)];
+		return activity == CampActivity.EAT && group.food() < GroupEconomy.FOOD_PER_ITEM ? CampActivity.SIT : activity;
 	}
 
 	private static CampActivity abroad(java.util.random.RandomGenerator dice) {
@@ -967,6 +987,7 @@ final class CampLife {
 			if (activity == CampActivity.RUMMAGE || activity == CampActivity.PLAN || activity == CampActivity.LISTEN || activity == CampActivity.STASH
 					|| activity == CampActivity.TEND_FIRE || activity == CampActivity.WARM || activity == CampActivity.MARK || activity == CampActivity.WATCH || activity == CampActivity.LOOKOUT || activity == CampActivity.TORMENT || activity == CampActivity.CARVE || activity == CampActivity.WORSHIP) { return null; }
 		}
+		if (ground.halt() != null && onLog(ground, body, errand)) { return errand; }
 		BlockPos container = activity == CampActivity.SORT && !ground.built() ? container(ground) : null;
 		BlockPos at = container != null ? ground(ground, container.getX() + 0.5D + this.random().nextBetween(-1, 1), container.getZ() + 0.5D + this.random().nextBetween(-1, 1))
 				: open(ground, body, 1.0D, ground.radius());
@@ -978,6 +999,34 @@ final class CampLife {
 		errand.look = container != null ? Vec3d.ofCenter(container) : errand.place.add(Math.cos(angle) * 3.0D, low ? 0.0D : 1.4D, Math.sin(angle) * 3.0D);
 		errand.posture = posture(activity);
 		return errand;
+	}
+
+	/** A trunk to sit on is better than the ground. They get up on it from the side their legs will hang down. */
+	private boolean onLog(Ground ground, Crossed body, Errand errand) {
+		if (errand.activity != CampActivity.SIT && errand.activity != CampActivity.EAT && errand.activity != CampActivity.SHARPEN || this.random().nextInt(5) == 0) { return false; }
+		List<BlockPos> logs = new ArrayList<>(ground.halt().logs());
+		Collections.shuffle(logs, new java.util.Random(this.random().nextLong()));
+		int asked = 0;
+		for (BlockPos log : logs) {
+			if (!this.world.getBlockState(log).isIn(net.minecraft.registry.tag.BlockTags.LOGS)) { continue; }
+			List<Direction> sides = new ArrayList<>(List.of(Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST));
+			sides.sort(java.util.Comparator.comparingDouble(side -> Vec3d.ofCenter(log.offset(side)).squaredDistanceTo(ground.middle())));
+			for (Direction side : sides.subList(0, 2)) {
+				BlockPos stand = log.offset(side);
+				Vec3d place = new Vec3d(log.getX() + 0.5D + side.getOffsetX() * 0.15D, log.getY() + 1.0D, log.getZ() + 0.5D + side.getOffsetZ() * 0.15D);
+				if (!CrossedNavigationHelper.isValidGroundPos(this.world, stand) || taken(body, place) || !fits(body, place, true)) { continue; }
+				if (!found(body, stand)) {
+					if (++asked == 2) { return false; }
+					continue;
+				}
+				errand.stand = stand;
+				errand.place = place;
+				errand.look = place.add(side.getOffsetX() * 3.0D, 0.6D, side.getOffsetZ() * 3.0D);
+				errand.posture = CampPosture.SEAT;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Has one of them do this now if there is a place for it. For tests and for looking at it. */

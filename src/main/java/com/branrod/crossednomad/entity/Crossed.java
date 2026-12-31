@@ -257,6 +257,8 @@ import net.minecraft.util.math.MathHelper;
 	/** Fluid depth at the feet up to which a swimmer against a wall is climbing out rather than over a ledge. */
 	private static final double BANK_DEPTH = 1.5D;
 	private boolean swimsFreely;
+	private static final Identifier CROSSING_WATER = Identifier.of(CrossedNomad.MOD_ID, "crossing_water");
+	private boolean crossingWater;
 
 		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
 			super(entityType, world);
@@ -302,10 +304,10 @@ import net.minecraft.util.math.MathHelper;
 		this.goalSelector.add(9, new WanderAroundFarGoal(this, getWanderSpeed()) {
 			// Somebody in hiding does not go for a stroll.
 			@Override
-			public boolean canStart() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.canStart(); }
+			public boolean canStart() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && !campRole.wayfaring() && super.canStart(); }
 
 			@Override
-			public boolean shouldContinue() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && super.shouldContinue(); }
+			public boolean shouldContinue() { return !isSneaking() && !windowPeek.busy() && !campRole.resident() && !campRole.wayfaring() && super.shouldContinue(); }
 		});
 		this.goalSelector.add(10, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F) {
 			@Override
@@ -383,9 +385,24 @@ import net.minecraft.util.math.MathHelper;
 			tickPlayerTargetMemory();
 			tickPriorityTargeting();
 			tickPrey();
+			tickCrossingWater();
 				tickThreatAudio();
 			tickTerrainDebugLogging();
 		}
+	}
+
+	/**
+	 * On their way somewhere they swim across like anybody who wants to get to the other side. By themselves the game's mobs
+	 * manage less than half a block a second and look as if they meant to stay in there. A chase has its own way of swimming.
+	 */
+	private void tickCrossingWater() {
+		boolean crossing = this.roamDestination != null && this.isTouchingWater() && getTarget() == null && !isSwimPursuing();
+		if (crossing == this.crossingWater) { return; }
+		this.crossingWater = crossing;
+		EntityAttributeInstance efficiency = this.getAttributeInstance(EntityAttributes.GENERIC_WATER_MOVEMENT_EFFICIENCY);
+		if (efficiency == null) { return; }
+		efficiency.removeModifier(CROSSING_WATER);
+		if (crossing) { efficiency.addTemporaryModifier(new net.minecraft.entity.attribute.EntityAttributeModifier(CROSSING_WATER, 0.7D, net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_VALUE)); }
 	}
 
 	/** Rare spatial cues accompany real, locally witnessed pursuit and last-known searches. */
@@ -1504,6 +1521,12 @@ import net.minecraft.util.math.MathHelper;
 		LivingEntity prey = super.getTarget();
 		if (!(prey instanceof PassiveEntity) || isPriorityCivilian(prey)) {
 			this.prey = null;
+			return;
+		}
+		if (this.age % 20 == 0 && isPrey(prey) && !defendingAgainstAnimal(prey) && !PopulationDirector.needsMeat(this)) {
+			// Somebody else has brought down enough for all of them.
+			this.prey = null;
+			setTarget(null);
 			return;
 		}
 		double distance = Math.sqrt(this.squaredDistanceTo(prey));
@@ -3727,6 +3750,12 @@ import net.minecraft.util.math.MathHelper;
 				&& this.getWorld().getGameRules().getBoolean(net.minecraft.world.GameRules.DO_MOB_LOOT)
 				&& PopulationDirector.needsMeat(this);
 	}
+
+	/** An animal worth hunting for its meat. */
+	public static boolean isPrey(LivingEntity animal) { return animal.isAlive() && !animal.isBaby() && animal.getType().isIn(FOOD_PREY); }
+
+	/** Has given up on this one for a while. */
+	public boolean hasForgone(LivingEntity animal) { return this.forgonePrey.getOrDefault(animal.getUuid(), 0) > this.age; }
 
 	/** A death invalidates getTarget(); only the raw target of the existing hunt can yield food. */
 	public boolean isFoodKill(LivingEntity victim) {

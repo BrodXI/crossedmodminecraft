@@ -66,6 +66,7 @@ public final class PopulationSoak implements ModInitializer {
 	private volatile Approach approach;
 	private final ConstructionSoak construction = new ConstructionSoak();
 	private final TierSoak tiers = new TierSoak();
+	private final RoamSoak roam = new RoamSoak();
 	private int approaches = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
 	private int arrived;
 	private boolean placed;
@@ -130,6 +131,8 @@ public final class PopulationSoak implements ModInitializer {
 		if (SCENARIO.contains("raid")) { buildCamp(world); }
 		// A new world has hardly a band able to raid.
 		if (SCENARIO.contains("approach")) { ConfigManager.get().progression.worldAgeOffsetDays = 90.0D; }
+		// Nor one of Packs.
+		if (SCENARIO.contains("roam")) { ConfigManager.get().progression.worldAgeOffsetDays = 30.0D; }
 		server.getTickManager().startSprint(TICKS + 200);
 		if (SCENARIO.contains("approach")) { watchSlowTicks(server.getThread()); }
 		CrossedNomad.LOGGER.info("[Soak] {} begins with population {}", SCENARIO, this.startPopulation);
@@ -240,6 +243,7 @@ public final class PopulationSoak implements ModInitializer {
 		}
 		if (SCENARIO.contains("construction")) { this.construction.tick(world, director, this.player, this.tick); }
 		if (SCENARIO.contains("tiers") && !this.tiers.tick(world, director, this.player, this.tick, took)) { this.tick = Math.max(this.tick, TICKS); }
+		if (SCENARIO.contains("roam")) { this.roam.tick(world, director, this.player, this.tick); }
 		if (SCENARIO.contains("raid")) { watchRaid(world, director); }
 		if (SCENARIO.contains("approach") && this.tick > 400) { watchApproach(world, director); }
 		this.maxBodies = Math.max(this.maxBodies, director.bodyCount());

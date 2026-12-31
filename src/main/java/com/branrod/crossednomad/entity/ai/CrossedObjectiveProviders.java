@@ -226,7 +226,7 @@ public final class CrossedObjectiveProviders {
 		Crossed leader = CrossedTraversalGuidance.leader(mob);
 		// At home everybody goes about their own business. The camp holds them together, not the leader. Whoever is out
 		// scavenging walks with the party; their crew's leader may well have stayed at home.
-		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging() || mob.getCampRole().prioritizesHomeward()) && targetSnapshot.target() == null) {
+		if (leader == null || leader == mob || (mob.getCampRole().resident() || mob.getCampRole().foraging() || mob.getCampRole().wayfaring() || mob.getCampRole().prioritizesHomeward()) && targetSnapshot.target() == null) {
 			return null;
 		}
 		double distance = mob.squaredDistanceTo(leader);

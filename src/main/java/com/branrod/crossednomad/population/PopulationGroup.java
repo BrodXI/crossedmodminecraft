@@ -65,6 +65,13 @@ public final class PopulationGroup {
 	int stops;
 	/** The Named crew all of them ride with, wherever each part of it happens to be. See {@link NamedCrew}. */
 	UUID crewId;
+	/** For those who live on the road: which way they have been going, as an angle. Not a number until they have set out once. */
+	double heading = Double.NaN;
+	/** When they last thought about where to go next. */
+	long wanderedAt;
+	/** Patches of land they have been to lately, the latest last. */
+	private final java.util.ArrayDeque<Long> trail = new java.util.ArrayDeque<>();
+	private static final int TRAIL = 8;
 
 	public PopulationGroup(UUID id, double x, double z, long now) {
 		this.id = id;
@@ -172,6 +179,15 @@ public final class PopulationGroup {
 		return Math.floorMod(key.getLeastSignificantBits() ^ key.getMostSignificantBits() >>> 17, 1000L) / 1000.0D;
 	}
 
+	/** This patch of land holds nothing new for a while. */
+	void beenTo(long patch) {
+		this.trail.remove(patch);
+		this.trail.addLast(patch);
+		while (this.trail.size() > TRAIL) { this.trail.removeFirst(); }
+	}
+
+	boolean knows(long patch) { return this.trail.contains(patch); }
+
 	double distanceSquared(double px, double pz) {
 		double dx = this.x - px;
 		double dz = this.z - pz;
@@ -246,6 +262,9 @@ public final class PopulationGroup {
 		if (this.barren != null) { nbt.putLong("Barren", this.barren); }
 		nbt.putByte("Stops", (byte) this.stops);
 		putUuid(nbt, "CrewId", this.crewId);
+		if (!Double.isNaN(this.heading)) { nbt.putDouble("Heading", this.heading); }
+		nbt.putLong("Wandered", this.wanderedAt);
+		if (!this.trail.isEmpty()) { nbt.putLongArray("Trail", this.trail.stream().mapToLong(Long::longValue).toArray()); }
 		NbtList list = new NbtList();
 		for (PopulationMember member : this.members) { list.add(member.writeNbt()); }
 		nbt.put("Members", list);
@@ -288,6 +307,9 @@ public final class PopulationGroup {
 		if (nbt.contains("Barren")) { group.barren = nbt.getLong("Barren"); }
 		group.stops = nbt.getByte("Stops");
 		group.crewId = getUuid(nbt, "CrewId");
+		if (nbt.contains("Heading")) { group.heading = nbt.getDouble("Heading"); }
+		group.wanderedAt = nbt.getLong("Wandered");
+		for (long patch : nbt.getLongArray("Trail")) { group.beenTo(patch); }
 		NbtList list = nbt.getList("Members", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < list.size(); i++) {
 			PopulationMember member = PopulationMember.fromNbt(list.getCompound(i));
