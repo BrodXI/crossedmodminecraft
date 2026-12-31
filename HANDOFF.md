@@ -1,5 +1,29 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-31 - BANDS THAT FIGHT TOGETHER, THE YELL, AND LAVA, NOT INSTALLED, NOT MERGED
+
+The user, on four findings from his videos: bands trickle in one by one; one who spots a player goes alone; burning ones keep chasing. He asked for gathering, attacks from several sides, a yell, water for the burning, and camps that are given up when there is lava in them. How it works: [Targeting and combat](docs/domains/targeting-combat.md), [Population](docs/domains/population.md#lava-in-a-camp).
+
+- **Causes:** only Named crews got orders to wait and surround; a target was private to whoever saw it; nothing reacted to burning, and nothing looked out for lava.
+- **Now:** `BandTactics` (Scattered, Packs and Hunters wait about 7 blocks off for those close behind, 5 to 6.5 seconds at most and not again for 12, then come from their own sides; a running player is chased at once). `Outcry` (whoever spots a player yells, heard by their own group within 32 blocks; each looks up after a moment; who sees the player joins, who does not goes to where the player was seen or shrugs it off). `WaterRun` (burning: water within 14 blocks first). `CampfireFootwork` also keeps them off lava and fire. `CampLava` and `PopulationEngine.lavaIn` (the camp is given up, for about two groups in three after a visit to where one of them saw a player just before; nobody moves back until the lava is gone).
+- **In lava** a Crossed now wades as strongly as a player does; a vanilla mob has a third of that and burned up on the spot.
+- **Measured** (`BandSkirmishBenchmark`, six against one player in iron who strikes back, 6 fights each, main `13bcfba` / now):
+
+| | Damage done | Ticks with three or more at the player | Ticks around the player | Set on fire, of six |
+| --- | --- | --- | --- | --- |
+| Open ground, Scattered | 8.4 / 20.5 | 60 / 149 | 0 / 48 | |
+| Open ground, Pack | 25.5 / 44.5 | 47 / 130 | 0 / 61 | |
+| Open ground, Hunters | 85.1 / 93.7 | 130 / 178 | 0 / 19 | |
+| Out of water, Pack | 26.0 / 41.9 | 73 / 106 | 0 / 8 | |
+| Out of water, Hunters | 72.8 / 73.1 | 107 / 141 | 0 / 20 | |
+| Lava at the player, Scattered | 2.5 / 2.0 | 0 / 78 | 0 / 6 | 5.8 / 0.2 |
+| Lava at the player, Pack | 4.3 / 3.8 | 11 / 105 | 0 / 5 | 5.0 / 0.2 |
+| Lava at the player, Hunters | 13.2 / 32.2 | 7 / 134 | 0 / 15 | 3.8 / 0.7 |
+
+- **Tests:** `BandGameTests` (8), `EncampmentGameTests.lavaDrivesThemOutOfTheirCamp`, `CampEngineTest` (2 more). With the new behaviour switched off seven of the GameTests fail; the others are controls. The pull request names the run on the final code.
+- **A trap in tests:** a wide arena needs chunk tickets of its own. Without them whoever crosses into the next chunk stands still, only where the arena happens to lie badly (`BandGameTests.floor`).
+- **Limits:** Six fights a scene is little; the small differences for Hunters are within luck. Scattered and Packs hurt a player who stands between lava no more than before. Scattered never crossed the water in the benchmark, before or now. Burning ones with no water near fight on. All who go to look still head for the same block. Lava poured right onto somebody can still kill them. Not checked: play by hand, several players, cost with large numbers.
+
 ## 2026-12-31 - LOOSE ORDER BEHIND A LEADER, NOT INSTALLED
 
 The user, on a video with a dozen stacked in a river and fifteen wading in shoulder to shoulder; asked for loose spacing for every group with a leader or a camp. How it works: [Population](docs/domains/population.md#behind-a-leader).
