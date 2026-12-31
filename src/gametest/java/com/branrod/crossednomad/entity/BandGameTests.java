@@ -154,6 +154,24 @@ public final class BandGameTests implements FabricGameTest {
 		});
 	}
 
+	/** The lava lies between the pool and the player. They used to climb out straight into it. */
+	@GameTest(templateName = ARENA, batchId = "band_out_of_the_water", tickLimit = 260, required = true)
+	public void whoComesOutOfTheWaterGoesRoundTheLava(TestContext context) {
+		floor(context);
+		for (int x = 6; x <= 9; x++) { for (int z = 14; z <= 17; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.WATER); } }
+		PlayerEntity player = player(context, 20.5D, 15.5D);
+		player.setInvulnerable(true);
+		for (int z = 14; z <= 16; z++) { context.setBlockState(new BlockPos(11, 2, z), Blocks.LAVA); }
+		List<Crossed> band = new ArrayList<>();
+		for (int i = 0; i < 2; i++) { band.add(body(context, ModEntities.PACK_CROSSED, 7.5D, 14.5D + 2 * i)); }
+		context.runAtTick(80L, () -> band.forEach(one -> one.setTarget(player)));
+		context.runAtEveryTick(() -> {
+			context.assertTrue(band.stream().noneMatch(Crossed::isInLava), "walked into the lava");
+			if (band.stream().allMatch(one -> one.squaredDistanceTo(player) < 25.0D)) { done(context, band, player); return; }
+			context.assertTrue(context.getTick() < 250L, "never got round it");
+		});
+	}
+
 	/** The player is the other way. Before, they went on burning until they reached the player or fell. */
 	@GameTest(templateName = ARENA, batchId = "band_burning", tickLimit = 320, required = true)
 	public void whoBurnsRunsForTheWaterFirst(TestContext context) {

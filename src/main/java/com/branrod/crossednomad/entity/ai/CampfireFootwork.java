@@ -42,7 +42,7 @@ final class CampfireFootwork {
 				|| movement.horizontalLengthSquared() > 2.25D
 				|| !mob.getCampRole().resident() && this.watch <= 0
 				|| !(mob.getWorld() instanceof ServerWorld world)
-				|| mob.isTouchingWater() || mob.hasVehicle()
+				|| mob.isTouchingWater() && !this.lava || mob.hasVehicle()
 				|| Math.abs(movement.y) > 0.60D) { return movement; }
 		var traversal = mob.getTraversalGoal();
 		if (traversal != null && (traversal.isCommittedPhysicalEdgeTransition() || traversal.isTerrainServiceSteering())) {
@@ -128,7 +128,7 @@ final class CampfireFootwork {
 
 	Vec3d steer(Crossed mob) {
 		if ((mob.age + mob.getId()) % LOOK_OUT == 0 && mob.getWorld() instanceof ServerWorld near) {
-			this.lava = !mob.isTouchingWater() && moltenNear(near, mob);
+			this.lava = moltenNear(near, mob);
 			if (this.lava) { this.watch = Math.max(this.watch, 2 * LOOK_OUT); }
 		}
 		boolean watching = this.watch > 0;
