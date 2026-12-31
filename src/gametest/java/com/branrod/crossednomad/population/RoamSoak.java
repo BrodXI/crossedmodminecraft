@@ -27,6 +27,8 @@ import net.minecraft.world.Heightmap;
 final class RoamSoak {
 	/** How long one band is followed. */
 	private static final int EACH = Integer.getInteger("crossed.soak.each", 12000);
+	/** The bands are filled up to so many. */
+	private static final int PEOPLE = Integer.getInteger("crossed.soak.people", 3);
 	private static final double BEHIND = 40.0D;
 	/** Nobody walks into the world close to somebody who might see it. */
 	private static final double WAITING = 100.0D;
@@ -45,10 +47,13 @@ final class RoamSoak {
 		PopulationGroup group = director.state().group(this.band);
 		if (group == null || tick - this.since >= EACH) {
 			group = director.state().groups().stream()
-					.filter(one -> !this.done.contains(one.id()) && one.size() >= 3 && one.size() <= 9 && !one.foraging() && one.parent() == null && one.homeVillage() == null
+					.filter(one -> !this.done.contains(one.id()) && one.size() >= 3 && one.size() <= Math.max(9, PEOPLE) && !one.foraging() && one.parent() == null && one.homeVillage() == null
 							&& one.raidId() == null && one.settlement() == Settlement.ENCAMPMENT && director.engine().campOf(one) == null)
 					.min(Comparator.comparingDouble(one -> one.distanceSquared(player.getX(), player.getZ()))).orElse(null);
 			if (group == null) { return; }
+			// So large a band is rare. The nearest one gets company.
+			java.util.SplittableRandom random = new java.util.SplittableRandom(tick);
+			while (group.size() < PEOPLE) { PopulationSeeder.add(group, group.highestTier(), random); }
 			this.band = group.id();
 			this.done.add(this.band);
 			this.since = tick;

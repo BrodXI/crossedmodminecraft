@@ -223,4 +223,48 @@ public final class WayfaringGameTests implements FabricGameTest {
 			return site.bodies.stream().allMatch(body -> body.getX() > site.middle.getX() + 46);
 		});
 	}
+
+	/** Seen in play: a dozen that hung about on a terraced hillside, and later in the inlet at its foot. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "wayfaring_dozen", tickLimit = 3700, required = true)
+	public void aDozenGetOverAHillsideAndThroughTheInletBehindIt(TestContext context) {
+		int people = 12;
+		Site site = band(context, ROAD, CrossedArchetype.PACK, people);
+		for (int dx = 20; dx <= 50; dx++) {
+			int height = Math.min((dx - 17) / 3, (53 - dx) / 3);
+			for (int dz = -14; dz <= 14; dz++) {
+				for (int y = 0; y < height; y++) { site.world.setBlockState(site.middle.add(dx, y, dz), Blocks.GRASS_BLOCK.getDefaultState(), 18); }
+			}
+		}
+		water(site, 56, 67, 14);
+		Map<UUID, Integer> wet = new HashMap<>();
+		List<Double> near = new ArrayList<>();
+		run(context, site, false, 3600L, "getting over the hill and the inlet", tick -> {
+			if (tick == 40) { site.crew.assign(GroupObjective.ROAM, site.middle.getX() + 100, site.middle.getZ(), 1_000_000L); }
+			for (Crossed body : site.bodies) {
+				if (body.isTouchingWater()) { context.assertTrue(wet.merge(body.getUuid(), 1, Integer::sum) < 600, "somebody stays in the inlet: " + body.getPos().subtract(Vec3d.of(site.middle))); }
+				if (tick % 20 == 0 && body.getX() > site.middle.getX() + 15 && body.getX() < site.middle.getX() + 70) {
+					near.add(Math.sqrt(site.bodies.stream().filter(other -> other != body).mapToDouble(body::squaredDistanceTo).min().orElse(0.0D)));
+				}
+			}
+			if (site.bodies.stream().filter(body -> body.getX() > site.middle.getX() + 70).count() < people - 1) { return false; }
+			context.assertTrue(median(near) >= 1.5D, "with room between them: " + median(near));
+			return true;
+		});
+	}
+
+	/** Whoever watches them from afar can tell that they have come for something. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "wayfaring_search", tickLimit = 1300, required = true)
+	public void whereTheyWereGoingTheySpreadOutAndSearch(TestContext context) {
+		Site site = band(context, 0, CrossedArchetype.PACK, 6);
+		Set<UUID> searched = new HashSet<>();
+		double[] widest = {0.0D};
+		run(context, site, false, 1200L, "searching the place, " + searched, tick -> {
+			if (tick == 20) { site.crew.assign(GroupObjective.ROAM, site.crew.x + 4.0D, site.crew.z, 1_000_000L); }
+			for (Crossed body : site.bodies) {
+				if (body.getCampPosture() != CampPosture.STAND && body.getCampActivity() == com.branrod.crossednomad.camp.CampActivity.SORT) { searched.add(body.getUuid()); }
+				for (Crossed other : site.bodies) { widest[0] = Math.max(widest[0], body.distanceTo(other)); }
+			}
+			return tick > 300 && searched.size() >= 3 && widest[0] > 14.0D;
+		});
+	}
 }

@@ -31,6 +31,7 @@ Every Crossed in the Overworld is one record in `PopulationState` (saved as `cro
 - Group sizes: 20% alone, 40% 2-4, 25% 5-9, 10% 10-20, 4% 21-50, 1% crew.
 - Day, night and light do not matter.
 - Groups roam around their own ground. Only migration moves that ground.
+- Scattered and Packs without a camp wander over up to about 240 blocks of it, in stretches of 130 to 300 blocks that keep their heading (`PopulationEngine.pressOn`), past cleared villages and deserted camps, with a break now and then. See [Wayfaring](domains/population.md#bands-without-a-camp).
 - Deaths leave a loss that fades by half every `lossMemoryDays`. Groups avoid such land and newcomers stay away from it.
 - Newcomers only appear at least `replenishMinDistance` from every player.
 - A group becomes physical on natural open ground, never near a bed or in lit rooms, at least `minAppearDistance` away, and never where a player is looking at it.

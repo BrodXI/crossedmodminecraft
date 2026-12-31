@@ -738,9 +738,9 @@ public final class PopulationEngine {
 				group.objectiveUntil = now() + 400L + this.random.nextInt(2400);
 				PopulationCamp camp = campOf(group);
 				if (camp == null && wanders(group)) {
-					// A look around, and on.
+					// They go through the place, and on.
 					group.beenTo(GroupEconomy.patchAt(group.x, group.z));
-					group.objectiveUntil = now() + 200L + this.random.nextInt(700);
+					group.objectiveUntil = now() + 400L + this.random.nextInt(900);
 				}
 				if (temporary(camp) && athome(group, camp)) { cameBack(group, camp); }
 			}

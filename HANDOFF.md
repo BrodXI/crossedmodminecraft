@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-31 - SCATTERED AND PACKS ON THE ROAD, NOT INSTALLED, NOT MERGED
+
+The user on three videos: groups wander, bunch up, stand about and turn round; they should roam far, loosely, without a leader, hunt when hungry and take breaks. How it works: [Population](docs/domains/population.md#bands-without-a-camp).
+
+- **Causes, measured on natural land:** everybody walked to the leader's next waypoint, so they stood 1.4 to 1.7 blocks apart; 74 to 91 % of the starts in a Pack fell into the same second; they stood still about half the time; a new destination could lie in any direction; resting and strolling did not care about water, and roaming mobs swim at 0.4 blocks a second.
+- **Now, same measurement (two worlds, 15 minutes each):** Packs 3.0 blocks apart, still 26 %, 30 % of starts together; Scattered 7.9 apart, still 28 %, 19 % together. No body appeared in sight. Longest swim 72 seconds, over 90 blocks of water.
+- **Balance** (`EncampmentSimulation`, 60 days): encounters a day 0.865 ± 0.044 (24 worlds) against 0.789 ± 0.037 (32 worlds) before, starved the same, camps 324 against 276. Slightly more meetings are likely, not proven.
+- **Tests:** `WanderingTest` (4), `WayfaringGameTests` (6; four of them fail on the code before).
+- **Limits:** Named crews, bands with a camp, raids and warnings move as before. Not checked: play by hand, several players.
+
 ## 2026-12-30 - UNEVEN GROUND STEP BY STEP, NOT INSTALLED, NOT MERGED
 
 The user asked for a rework of the lower body on uneven ground: "floaty, stiff, and disconnected from the ground". Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same. It takes the place of `spring` and `descend` in the two sections below.

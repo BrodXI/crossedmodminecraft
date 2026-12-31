@@ -13,6 +13,7 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 | `population/PopulationState.java` | The only record of who exists; saved as `crossed_nomad_population` |
 | `population/PopulationEngine.java` | All rules, no Minecraft world access. Tests and simulations run this same code |
 | `population/PopulationDirector.java` | Turns records into entities and back; `register()` has the event wiring, `tick()` and `pulse()` the rhythm |
+| `population/Wayfaring.java` | How a band without a camp moves, hunts and rests once it is physical. No leader |
 | `population/VillageWatcher.java` | Generated villages and who is really in them |
 | `population/CampLife.java`, `camp/` | Camps, their construction and daily routine |
 | `structure/` | What camps look like: designs, components, blocks. [Structures](../STRUCTURES.md) |
@@ -31,6 +32,20 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 - It pauses without players, in Peaceful, with `doMobSpawning` off or with spawning disabled in the config.
 - There is no aggression score. What a group does comes from what its members know.
 
+## Bands without a camp
+
+Scattered and Packs that neither have a camp or crew nor are out on a raid, warning or errand for others (`PopulationEngine.wanders`).
+
+- **Where to** is decided for the record, physical or not. `wander` draws the next errand, `pressOn` weighs twelve possible stretches by heading, distance from their ground, food and where they were lately (`PopulationGroup.trail`), `sights` adds cleared villages and deserted camps. Fresh survivor remains are left out on purpose: they drew bands to players and multiplied the encounters.
+- **How** is `Wayfaring`. The place of the band is the middle of its people (median), not its leader. Each has a lane, a place along the way and a pace of their own; who falls too far back hurries, who gets too far ahead waits. The values that make a Pack closer than Scattered are in `Wayfaring.Bond`.
+- **Stuck:** 45 seconds without getting nearer and they go round, then give the errand up and turn elsewhere.
+- **Hunger:** short of food they look for animals on the way, a few go after one, and `Crossed.needsMeat` ends it when they have enough.
+- **Arrived**, they go through the place for a minute or less, spread out: kneeling over what lies about, a few steps on, a look round (`CampLife.SEARCHING`). From afar that looks different from a break.
+- **Breaks:** `halt` looks for dry, level ground, near logs or trees if there are any. People arrive, sit, eat (only if there is food), stand, stroll and leave each at their own time (`CampLife.takeBreak`).
+- **Water:** nobody rests in it. Who roams through it without a target gets a temporary swimming bonus (`Crossed.tickCrossingWater`), because vanilla lets mobs swim at about 0.4 blocks a second.
+
+Measure it on natural land with `runPopulationSoak -Psoak=roam` and `tools/roam/measure.py`.
+
 ## Investigating apparent duplicates
 
 Compare entity UUIDs first, then the generation stored on each body, then `/crossednomad population`. The same UUID twice means the generation check failed.
@@ -39,4 +54,5 @@ Compare entity UUIDs first, then the generation stored on each body, then `/cros
 
 - JUnit: `PopulationEngineTest`, `PopulationMemberTest`, `PopulationHeatTest`, `PopulationWarningTest`, `PopulationWatchTest`, `CampEngineTest`, `CampConstructionTest`, `OverlandRouteTest`, `EcosystemTest`, `SurvivalBalanceTest`, `VillagerConversionManagerTest`
 - GameTests: `PopulationGameTests`, `CampLifeGameTests`, `StructureGameTests`, `CampEntryGameTests`, `CampConstructionGameTests`, `MarkingVisitGameTests`, `RetreatGameTests`, `GroupFactionGameTests`, `VillagerConversionGameTests`
+- Bands without a camp: `WanderingTest` (JUnit), `WayfaringGameTests`
 - Real server: `PopulationSoak`, see [Testing](../TESTING.md)

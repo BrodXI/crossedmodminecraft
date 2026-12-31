@@ -83,8 +83,8 @@ final class CampLife {
 		Ground(PopulationCamp camp, Vec3d middle, Direction facing, boolean built, double radius) { this(camp, middle, facing, built, radius, null); }
 	}
 
-	/** Where a band on the road takes a break, and the trunks lying about there. */
-	record Halt(Vec3d middle, List<BlockPos> logs, double radius) {
+	/** Where a band on the road takes a break, and the trunks lying about there. Or a place they have come to and go through. */
+	record Halt(Vec3d middle, List<BlockPos> logs, double radius, boolean searching) {
 	}
 
 	private static final class Errand {
@@ -772,7 +772,7 @@ final class CampLife {
 		Errand post = wary || camp == null ? null : post(group, ground, company, body, now0, dice);
 		if (post != null) { return take(body, post); }
 		for (int attempt = 0; attempt < 5; attempt++) {
-			CampActivity activity = ground.halt() != null ? resting(dice, group) : camp == null ? abroad(dice) : CampRoutine.choose(now0, group.settlement(), dice);
+			CampActivity activity = ground.halt() != null ? ground.halt().searching() ? SEARCHING[dice.nextInt(SEARCHING.length)] : resting(dice, group) : camp == null ? abroad(dice) : CampRoutine.choose(now0, group.settlement(), dice);
 			if (activity == CampActivity.SLEEP && busy) { continue; }
 			// The fire is for everybody, but never for all of them at once.
 			if (FIRESIDE.contains(activity) && company.size() > 2 && company.stream().filter(other -> other != body && atTheFire(other)).count() >= Math.max(2, (int) Math.ceil(0.6D * company.size()))) { continue; }
@@ -821,6 +821,10 @@ final class CampLife {
 	private static final CampActivity[] AT_REST = {CampActivity.SIT, CampActivity.SIT, CampActivity.SIT, CampActivity.SIT, CampActivity.EAT, CampActivity.EAT, CampActivity.EAT,
 			CampActivity.WANDER, CampActivity.WANDER, CampActivity.STARE, CampActivity.STARE, CampActivity.SLOUCH, CampActivity.SORT, CampActivity.SHARPEN,
 			CampActivity.LAUGH, CampActivity.KICK, CampActivity.ARGUE};
+
+	/** They have got where they were going. Everybody goes through another part of it: on their knees, a few steps on, a look round. */
+	private static final CampActivity[] SEARCHING = {CampActivity.SORT, CampActivity.SORT, CampActivity.SORT, CampActivity.SORT, CampActivity.WANDER, CampActivity.WANDER,
+			CampActivity.WANDER, CampActivity.STARE, CampActivity.STARE, CampActivity.KICK};
 
 	/** Nobody eats what they have not got. */
 	private static CampActivity resting(java.util.random.RandomGenerator dice, PopulationGroup group) {

@@ -369,7 +369,12 @@ final class Wayfaring {
 
 	private void rest(PopulationGroup group, Journey journey, Bond bond, List<Crossed> idle, Vec3d middle, long now) {
 		if (idle.isEmpty()) { return; }
+		// Arrived, they go through the place, spread out. Any other stop is a break.
+		boolean searching = group.objective() == GroupObjective.ROAM && !journey.onTheWay;
 		if (journey.halt == null || !journey.halt.middle().isInRange(middle, 64.0D)) { journey.halt = halt(idle, middle, bond); }
+		if (journey.halt.searching() != searching) {
+			journey.halt = searching ? new CampLife.Halt(journey.halt.middle(), journey.halt.logs(), 2.0D * bond.camp(), true) : halt(idle, middle, bond);
+		}
 		List<Crossed> there = new ArrayList<>();
 		for (Crossed body : idle) {
 			Walker walker = this.walkers.get(body.getUuid());
@@ -383,7 +388,7 @@ final class Wayfaring {
 				if (walker.to != null) { body.setRoamDestination(walker.to, 1.0D); }
 				continue;
 			}
-			if (body.getTarget() == null && !body.getPos().isInRange(journey.halt.middle(), bond.camp() + 16.0D)) {
+			if (body.getTarget() == null && !body.getPos().isInRange(journey.halt.middle(), journey.halt.radius() + 16.0D)) {
 				this.camps.release(body);
 				this.director.catchUp(group, body, journey.halt.middle().x, journey.halt.middle().z);
 				continue;
@@ -425,7 +430,7 @@ final class Wayfaring {
 				seats = logs;
 			}
 		}
-		return new CampLife.Halt(Vec3d.ofBottomCenter(best), seats, bond.camp());
+		return new CampLife.Halt(Vec3d.ofBottomCenter(best), seats, bond.camp(), false);
 	}
 
 	private BlockPos surface(double x, double y, double z) {
