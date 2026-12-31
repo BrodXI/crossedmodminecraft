@@ -23,7 +23,7 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 
 ## Checking
 
-- Look from the side at normal speed, old next to new, in the real client. A still picture hides stiffness.
+- Look from the side at normal speed, old next to new, in the real client. `tools/film/film.py` makes such a clip with one command ([how](../tools/film/README.md)). A still picture hides stiffness.
 - In a side view, freeze the widest moment of a stride: one hand and one boot must be clearly behind the body.
 - Over uneven ground measure how long nobody has a boot down, how far a standing boot slides or hangs, and how fast the hips go up and down (`CrossedTerrainMotionTest`).
 - Try it with missing pictures too: a slow computer, or a body that comes back into view. A step that is worked out in one go over several ticks throws the hips far past where they belong; this only showed in the film, never in tests at a steady rate.

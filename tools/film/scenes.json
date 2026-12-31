@@ -1,0 +1,33 @@
+{
+  "files": {
+    "LandScenes": {"run": "sky"}, "TerrainScenes": {"run": "sky"}, "SwimScenes": {"run": "sky"}, "ShoreScenes": {"run": "sky"},
+    "RoadScenes": {"run": "road", "with": ["population/RoadShow"]},
+    "BandScenes": {"run": "band", "with": ["population/CampShow"]}
+  },
+  "clips": {
+    "fight": {"file": "BandScenes", "about": "six Crossed attack a player who hits back", "parts": [{"scene": "attack", "title": "Group attack: six against a player who hits back", "from": 4, "to": 334}]},
+    "yell": {"file": "BandScenes", "about": "one spots the player and yells, the player runs off", "parts": [{"scene": "yell", "title": "One spots the player and yells, the player runs off", "from": 20, "to": 340}]},
+    "lava": {"file": "BandScenes", "about": "lava poured onto two of six attackers", "parts": [{"scene": "lava", "title": "Lava poured onto two of them", "align": "lava", "from": -20, "to": 280}]},
+    "camp": {"file": "BandScenes", "about": "lava poured into a Pack's camp", "parts": [{"scene": "camp", "title": "Lava poured into their camp", "align": "lava", "from": -20, "to": 380}]},
+    "river": {"file": "RoadScenes", "about": "thirteen behind a Hunter cross a river", "parts": [{"scene": "led-river", "title": "Thirteen behind their leader, over a river", "from": 20, "to": 620}]},
+    "roam": {"file": "RoadScenes", "about": "a Pack of eleven without a leader on the road", "parts": [{"scene": "road-pack-river", "title": "A Pack on the road", "from": 20, "to": 620}]},
+    "break": {"file": "RoadScenes", "about": "a Pack takes a break", "parts": [{"scene": "road-break", "title": "A Pack on a break", "from": 100, "to": 800}]},
+    "hunt": {"file": "RoadScenes", "about": "a hungry Pack hunts cows", "parts": [{"scene": "road-hunt", "title": "A hungry Pack hunts", "from": 20, "to": 600}]},
+    "hills": {"file": "TerrainScenes", "close": true, "about": "one runs over a hill and walks over broken ground", "parts": [
+      {"scene": "terrain-chase", "title": "Running over a hill", "from": 5, "to": 145}, {"scene": "terrain-chase", "title": "Running over a hill, 4x slower", "from": 45, "to": 75, "slow": 4},
+      {"scene": "terrain-broken", "title": "Walking over broken ground", "from": 5, "to": 225}]},
+    "climb-out": {"file": "ShoreScenes", "close": true, "about": "one climbs out of the water, level and onto a high bank", "parts": [
+      {"scene": "hands-bar", "title": "normal speed", "from": 36, "to": 66}, {"scene": "hands-bar", "title": "4x slower", "from": 36, "to": 66, "slow": 4},
+      {"scene": "hands-high", "title": "normal speed", "from": 56, "to": 100}, {"scene": "hands-high", "title": "4x slower", "from": 56, "to": 100, "slow": 4}]},
+    "shore": {"file": "ShoreScenes", "about": "four chase through ragged shallows", "parts": [{"scene": "shore-jagged", "title": "Four chasing through the shallows", "from": 5, "to": 395}]},
+    "swim": {"file": "SwimScenes", "close": true, "about": "swimming and striking in the water", "parts": [
+      {"scene": "arms", "title": "Swimming", "from": 5, "to": 105}, {"scene": "attack-armed", "title": "Striking in the water", "from": 20, "to": 145}, {"scene": "attack-armed", "title": "Striking in the water, 4x slower", "from": 60, "to": 90, "slow": 4}]},
+    "hits": {"file": "LandScenes", "close": true, "about": "hit reactions and attacks on land", "parts": [
+      {"scene": "land-hits", "title": "Being hit", "from": 5, "to": 165}, {"scene": "land-attack", "title": "Attacking", "from": 5, "to": 125}, {"scene": "land-attack", "title": "Attacking, 4x slower", "from": 40, "to": 70, "slow": 4}]},
+    "vault": {"file": "LandScenes", "close": true, "about": "vaulting low walls and sharp turns", "parts": [
+      {"scene": "land-vault", "title": "Vaulting", "from": 5, "to": 125}, {"scene": "land-vault", "title": "Vaulting, 4x slower", "from": 20, "to": 50, "slow": 4}, {"scene": "land-bends", "title": "Sharp turns", "from": 5, "to": 195}]},
+    "signals": {"file": "LandScenes", "close": true, "about": "hand signals, laughter and a face at the window", "parts": [
+      {"scene": "land-point", "title": "Pointing out the player", "from": 5, "to": 65}, {"scene": "land-orders", "title": "A leader gives orders", "from": 5, "to": 195},
+      {"scene": "land-laugh", "title": "Laughing fit", "from": 5, "to": 115}, {"scene": "land-window-inside", "title": "At the window", "from": 20, "to": 195}]}
+  }
+}

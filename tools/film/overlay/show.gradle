@@ -1,0 +1,23 @@
+
+// Appended to build.gradle of the filming checkout by tools/film/film.py.
+def showRunDirectory = layout.buildDirectory.dir("run/show")
+loom {
+	runs {
+		clientShow {
+			client()
+			source sourceSets.gametest
+			runDir "build/run/show"
+			property "crossed.show", providers.gradleProperty("show").getOrElse("all")
+			programArgs "--width", "960", "--height", "540", "--username", "Survivor"
+		}
+	}
+}
+tasks.named("runClientShow").configure {
+	doFirst {
+		def runDirectory = showRunDirectory.get().asFile
+		project.delete(new File(runDirectory, "show"), new File(runDirectory, "saves"))
+		runDirectory.mkdirs()
+		new File(runDirectory, "options.txt").setText("version:3955\npauseOnLostFocus:false\nonboardAccessibility:false\ntutorialStep:none\nskipMultiplayerWarning:true\n"
+				+ "renderDistance:4\nsimulationDistance:5\nmaxFps:120\nenableVsync:false\nfov:-0.5\nfovEffectScale:0.0\nsoundCategory_master:0.0\n", "UTF-8")
+	}
+}
