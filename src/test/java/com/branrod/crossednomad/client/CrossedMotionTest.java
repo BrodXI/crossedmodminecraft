@@ -340,6 +340,20 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** Whatever took the upper body away, it is back with the next picture, also for whoever has long been walking on dry land. */
+	@Test
+	void aLostUpperBodyComesBackOnLand() {
+		CrossedMotion.State state = new CrossedMotion.State(7919L);
+		float age = 0.0F;
+		for (int tick = 0; tick < 60; tick++) {
+			CrossedMotion.Input in = ground(++age);
+			in.front = 0.1D;
+			if (tick == 30) { java.util.Arrays.fill(state.flesh, Float.NaN); }
+			state.advance(in);
+			whole(state, "tick " + tick);
+		}
+	}
+
 	/** From the beach through water one block deep and out again. The game bobs the body up and down in there; they walk on the bottom all the same. */
 	@Test
 	void shallowWaterIsWadedThroughOnTheBottom() {
@@ -411,6 +425,59 @@ class CrossedMotionTest {
 		assertTrue(standing > 1000 && hanging < 0.02D * standing, all);
 		assertTrue(behind > 0.5D * ahead, all);
 		assertTrue(headMoves < 0.8D * bodyMoves, all);
+	}
+
+	/** Recorded in the game: where a slow walker was, tick by tick, on the way out of water one block deep. The bank begins at 27, its top is at 11. */
+	private static final String OUT_OF_THE_SHALLOWS = "25.86,10.47,w 25.86,10.44,w 25.86,10.46,w 25.86,10.51,w 25.86,10.54,w 25.86,10.56,w 25.86,10.57,w 25.86,10.58,w 25.86,10.58,w 25.86,10.57,w 25.86,10.56,w 25.86,10.55,w "
+			+ "25.86,10.54,w 25.87,10.52,w 25.88,10.50,w 25.89,10.48,w 25.91,10.50,w 25.92,10.55,w 25.94,10.59,w 25.96,10.61,w 25.98,10.62,w 26.00,10.63,w 26.02,10.63,w 26.04,10.62,w "
+			+ "26.06,10.61,w 26.08,10.60,w 26.10,10.59,w 26.12,10.57,w 26.14,10.55,w 26.16,10.53,w 26.18,10.51,w 26.20,10.49,w 26.22,10.47,w 26.24,10.45,w 26.26,10.46,w 26.29,10.51,w "
+			+ "26.31,10.54,w 26.33,10.57,w 26.35,10.58,w 26.37,10.58,w 26.39,10.58,w 26.41,10.58,w 26.43,10.57,w 26.46,10.56,w 26.48,10.54,w 26.50,10.53,w 26.52,10.51,w 26.54,10.49,w "
+			+ "26.56,10.51,w 26.58,10.56,w 26.61,10.59,w 26.63,10.62,w 26.65,10.63,w 26.67,10.64,w 26.69,10.64,w 26.70,10.63,w 26.70,10.93,w 26.70,11.23,a 26.71,11.45,a 26.72,11.58,a "
+			+ "26.74,11.63,a 26.75,11.60,a 26.76,11.50,a 26.78,11.32,a 26.79,11.06,a 26.80,11.00,g 26.80,11.00,g 26.81,11.00,g 26.81,11.00,g 26.81,11.00,g 26.81,11.00,g 26.85,11.00,g "
+			+ "26.93,11.00,g 27.01,11.00,g 27.11,11.00,g 27.20,11.00,g 27.30,11.00,g 27.40,11.00,g 27.50,11.00,g 27.61,11.00,g 27.71,11.00,g 27.81,11.00,g 27.91,11.00,g 28.01,11.00,g "
+			+ "28.12,11.00,g 28.22,11.00,g 28.32,11.00,g 28.42,11.00,g 28.52,11.00,g 28.63,11.00,g 28.73,11.00,g 28.83,11.00,g 28.93,11.00,g 29.03,11.00,g 29.14,11.00,g 29.24,11.00,g ";
+
+	/** The game throws them out of the water, ten pixels higher than the bank. They step up onto it all the same, and never hang above it. */
+	@Test
+	void nobodyHopsOutOfShallowWater() {
+		String[] way = OUT_OF_THE_SHALLOWS.trim().split(" ");
+		for (long body = 0; body < 40; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+			float age = 0.0F;
+			double x = Double.NaN, y = 0.0D;
+			Vector3f[] last = null;
+			// A client hears that they stand on the ground before it has drawn them down there.
+			int early = (int) (body % 4);
+			for (int tick = 0; tick < way.length; tick++) {
+				String[] at = way[tick].split(",");
+				double toX = Double.parseDouble(at[0]), toY = Double.parseDouble(at[1]);
+				if (Double.isNaN(x)) { x = toX; y = toY; }
+				for (int part = 1; part <= 4; part++) {
+					double nowX = x + (toX - x) * part / 4.0D, nowY = y + (toY - y) * part / 4.0D;
+					CrossedMotion.Input in = ground(age += 0.25F);
+					in.front = (toX - x) / 4.0D;
+					in.height = (toY - y) / 4.0D;
+					in.water = at[2].equals("w");
+					in.ground = way[Math.min(tick + early, way.length - 1)].endsWith("g");
+					in.depth = in.water ? (float) Math.max(0.0D, 10.89D - nowY) : 0.0F;
+					in.soil = (right, front) -> (float) (((nowX + front / 16.0D < 27.0D ? 10.0D : 11.0D) - nowY) * 16.0D);
+					state.advance(in);
+					String when = "body " + body + ", ground flag " + early + " ticks early, at " + nowX + " " + nowY;
+					whole(state, when);
+					Vector3f[] boots = {world(boot(this.root, "right"), state, 16.0F, nowX, nowY, 1.0F), world(boot(this.root, "left"), state, 16.0F, nowX, nowY, 1.0F)};
+					float lower = Math.min(boots[0].y, boots[1].y) - 11.0F * 16.0F;
+					// The ankle is two pixels above the sole, more with the heel up.
+					assertTrue(lower < 6.0F, "both boots " + lower + " px above the bank, " + when);
+					// While they wait at the bank they stand on the bottom, not in the air beside its top.
+					assertTrue(nowX > 26.82D || lower < -8.0F, "stands " + lower + " px from the top of the bank, " + when);
+					// The same walk over dry land has 7.3 in the moment they set off up the block.
+					for (int i = 0; last != null && i < 2; i++) { assertTrue(boots[i].distance(last[i]) < 9.5F, "boot " + i + " jumps " + boots[i].distance(last[i]) + " px, " + when); }
+					last = boots;
+				}
+				x = toX;
+				y = toY;
+			}
+		}
 	}
 
 	/** Every order in which water, ground and edges can come and go, also with pictures missing. */

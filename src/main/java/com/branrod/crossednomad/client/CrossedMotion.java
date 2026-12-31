@@ -270,6 +270,8 @@ final class CrossedMotion {
 		/** Walks on the bottom of shallow water: how far below its real place it is drawn for that, and how much of the legs is under water. */
 		boolean wading;
 		float bottom, wet;
+		/** Ticks since the game threw them up out of the water. */
+		private float thrown;
 		private float airTime;
 		private float level = 9.0F;
 		private boolean leading;
@@ -294,7 +296,7 @@ final class CrossedMotion {
 		private float fallFront, fallRight;
 		private final float[] dying = new float[SIZE];
 		/** What the upper body really does: it is pulled after the pose, comes late and swings past it. */
-		private final float[] flesh = new float[SPRUNG.length];
+		final float[] flesh = new float[SPRUNG.length];
 		private final float[] pull = new float[SPRUNG.length];
 		/** Where the boots really are, to the right and to the front of the body in model pixels, and where a stepping one left the ground. */
 		private final float[] footRight = new float[2], footFront = new float[2], leftRight = new float[2], leftFront = new float[2];
@@ -568,25 +570,29 @@ final class CrossedMotion {
 		}
 
 		/** Deeper than this nobody wades: it would come up to the neck. And so far off the bottom the game lifts whoever bobs in there. */
-		private static final float NECK = 25.0F, BOBS = 18.0F;
+		private static final float NECK = 25.0F, BOBS = 18.0F, THROWN = 34.0F;
 
 		/**
 		 * The game lets nobody stand in water: they bob up and down in it, however shallow it is. Whoever can reach the bottom is
 		 * drawn walking on it. From here on the ground below the water is simply the ground, so they step down into it, stride
-		 * through it and stand in it as they do on land.
+		 * through it and stand in it as they do on land. At a bank the game throws them out of the water, higher than the bank, and
+		 * sets them down with no more than an elbow over its edge: until the middle of the body is over the bank they still go by the
+		 * ground below them, and then take it with one step.
 		 */
 		private void wade(Input in, float ticks, boolean fresh, boolean dead) {
 			float unit = 16.0F / in.size;
 			float below = 0.0F;
-			boolean able = in.water && in.soil != null && !dead && !in.riding && !in.climbing && !in.brute && in.swim < 0.5F && !this.leaving;
+			this.thrown = in.water ? 0.0F : this.thrown + ticks;
+			boolean out = !in.water && this.wading && !fresh && (in.ground || this.thrown < 16.0F);
+			boolean able = (in.water || out) && in.soil != null && !dead && !in.riding && !in.climbing && !in.brute && in.swim < 0.5F && !this.leaving;
 			if (able) {
 				float high = in.soil.at(0.0F, 0.0F);
 				below = Math.max(0.0F, -high);
-				able = below < BOBS && high < STEP && in.depth * unit + below < NECK;
+				able = high < STEP && (out ? below < (this.thrown < 16.0F ? THROWN : STEP) && (below > 3.0F || !in.ground) : below < BOBS && in.depth * unit + below < NECK);
 			}
 			this.wading = able;
 			float before = this.bottom;
-			if (!in.water && before > 0.0F && !fresh && in.soil != null && !dead && !in.riding && !in.climbing) {
+			if (!in.water && !able && before > 0.0F && !fresh && in.soil != null && !dead && !in.riding && !in.climbing) {
 				// Out of the water they go on from where they are drawn, as over any other step.
 				this.bottom = 0.0F;
 				this.wet = to(this.wet, 0.0F, 0.35F, ticks, false);
@@ -594,8 +600,8 @@ final class CrossedMotion {
 				return;
 			}
 			float want = able ? below : 0.0F;
-			this.bottom = fresh ? want : MathHelper.clamp(want, before - (able ? 6.0F : 1.6F) * ticks, before + 3.0F * ticks);
-			this.wet = to(this.wet, able ? ramp(in.depth * unit + this.bottom, 3.0F, 13.0F) : 0.0F, 0.35F, ticks, fresh);
+			this.bottom = fresh ? want : MathHelper.clamp(want, before - (able ? 6.0F : 1.6F) * ticks, before + (out ? 6.0F : 3.0F) * ticks);
+			this.wet = to(this.wet, in.water && able ? ramp(in.depth * unit + this.bottom, 3.0F, 13.0F) : 0.0F, 0.35F, ticks, fresh);
 			if (!able) { return; }
 			float drawn = this.bottom;
 			Soil soil = in.soil;
@@ -1816,7 +1822,6 @@ final class CrossedMotion {
 			foot(v, LEFT_FOOT, 0.7F, 3.1F + 2.7F * pull, 2.2F);
 		}
 
-		/** Upright in deep water: legs circling, hands pressing down. */
 		/** The legs push against the water, so the chest goes ahead and turns farther; the arms swing as on land, only out to the side and over the water. */
 		private void wading(float[] v, float t) {
 			float w = this.wet;
@@ -1833,6 +1838,7 @@ final class CrossedMotion {
 			}
 		}
 
+		/** Upright in deep water: legs circling, hands sweeping beside the body. */
 		private void treading(float[] v, float t) {
 			clear(v);
 			float round = t / 19.0F;
