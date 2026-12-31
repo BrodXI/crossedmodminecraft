@@ -128,6 +128,32 @@ public final class BandGameTests implements FabricGameTest {
 		});
 	}
 
+	/** Lava runs up to the pool. They dithered at the edge of the water, stepping back from the lava, until they were burnt. */
+	@GameTest(templateName = ARENA, batchId = "band_burning_beside_lava", tickLimit = 200, required = true)
+	public void whoBurnsGetsIntoWaterBesideLava(TestContext context) {
+		floor(context);
+		for (int x = 6; x <= 10; x++) { for (int z = 16; z <= 19; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.WATER); } }
+		PlayerEntity player = player(context, 19.5D, 11.5D);
+		player.setInvulnerable(true);
+		context.setBlockState(new BlockPos(12, 2, 15), Blocks.LAVA);
+		List<Crossed> band = new ArrayList<>();
+		for (int i = 0; i < 2; i++) { band.add(body(context, ModEntities.PACK_CROSSED, 15.5D, 15.5D + 2 * i)); }
+		context.runAtTick(60L, () -> band.forEach(one -> {
+			one.setHealth(one.getMaxHealth());
+			one.setTarget(player);
+			one.setOnFireFor(15.0F);
+		}));
+		context.runAtEveryTick(() -> {
+			if (context.getTick() < 65L) { return; }
+			if (band.stream().noneMatch(Crossed::isOnFire)) {
+				context.assertTrue(band.stream().allMatch(Crossed::isAlive), "too late");
+				done(context, band, player);
+				return;
+			}
+			context.assertTrue(context.getTick() < 135L, "still burning beside the water");
+		});
+	}
+
 	/** The player is the other way. Before, they went on burning until they reached the player or fell. */
 	@GameTest(templateName = ARENA, batchId = "band_burning", tickLimit = 320, required = true)
 	public void whoBurnsRunsForTheWaterFirst(TestContext context) {

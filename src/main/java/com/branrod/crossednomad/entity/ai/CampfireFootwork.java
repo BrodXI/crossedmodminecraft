@@ -146,7 +146,8 @@ final class CampfireFootwork {
 			this.step = null;
 			return null;
 		}
-		boolean touching = hot(world, mob, at, 0.0D) || lavaComing(world, mob, at);
+		// Whoever is alight already has to get to water and does not back away from what has not reached them.
+		boolean touching = hot(world, mob, at, 0.0D) || !mob.isOnFire() && lavaComing(world, mob, at);
 		if (!touching && !this.detour && this.step == null) { return null; }
 		if (this.step != null && --this.stepTicks > 0) {
 			Vec3d toward = new Vec3d(this.step.x - at.x, 0, this.step.z - at.z);
@@ -189,7 +190,7 @@ final class CampfireFootwork {
 				leftFire |= !touches;
 				if (!leftFire || hot(world, mob, sample, 0.35D) || detour && stride < 6
 						|| world.getBlockCollisions(mob, mob.getBoundingBox().offset(sample.subtract(at)).contract(EPS)).iterator().hasNext()) { continue; }
-				if (lavaComing(world, mob, sample)) { continue; }
+				if (!(mob.isOnFire() && !mob.isInLava()) && lavaComing(world, mob, sample)) { continue; }
 				BlockPos feet = BlockPos.ofFloored(sample);
 				if (!CrossedNavigationHelper.isValidGroundPos(world, feet)) { continue; }
 				double cost = stride * 0.20D;
