@@ -28,11 +28,17 @@ final class CampfireFootwork {
 	private int stepTicks;
 	private boolean detour;
 	private boolean lava;
+	/** The part of the water they swim to, away from lava. */
+	private Vec3d clear;
+	private double room;
+	private static final double SWIMS_OFF = 1.6D;
 	/** How often somebody looks out for lava, which flows and is poured, and how close they let it come. */
 	private static final int LOOK_OUT = 4;
 	private static final double WARY = 2.0D, TOO_CLOSE = 0.30D;
 
 	void notice() { this.watch = 60; }
+
+	boolean swimsOff() { return this.clear != null; }
 
 	/** There is lava or fire within a step or two. */
 	boolean seesLava() { return this.lava; }
@@ -113,7 +119,7 @@ final class CampfireFootwork {
 		Box box = mob.getBoundingBox().expand(WARY, 0, WARY);
 		if (!loaded(world, box)) { return false; }
 		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), MathHelper.floor(box.minY) - 1, MathHelper.floor(box.minZ),
-				MathHelper.floor(box.maxX), MathHelper.floor(box.minY) + 1, MathHelper.floor(box.maxZ))) {
+				MathHelper.floor(box.maxX), MathHelper.floor(box.minY) + (mob.isTouchingWater() ? 2 : 1), MathHelper.floor(box.maxZ))) {
 			if (molten(world.getBlockState(pos))) { return true; }
 		}
 		return false;
@@ -123,8 +129,10 @@ final class CampfireFootwork {
 	 * Lava is about to run over the ground they stand on. It is when it still has a step to make; lava that has settled may be
 	 * passed closely, or they never get round it.
 	 */
-	private static boolean lavaComing(ServerWorld world, Crossed mob, Vec3d at) {
-		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(TOO_CLOSE, 0, TOO_CLOSE);
+	private static boolean lavaComing(ServerWorld world, Crossed mob, Vec3d at) { return lavaComing(world, mob, at, TOO_CLOSE); }
+
+	private static boolean lavaComing(ServerWorld world, Crossed mob, Vec3d at, double margin) {
+		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(margin, 0, margin);
 		if (!loaded(world, box.expand(1, 0, 1))) { return false; }
 		int runsOut = world.getDimension().ultrawarm() ? 1 : 2;
 		int y = MathHelper.floor(box.minY + 0.2D);
@@ -153,6 +161,12 @@ final class CampfireFootwork {
 		// the first hit; any other actor can react to a *confirmed* campfire hit.
 		if (!watching && this.step == null && (mob.getTarget() == null || !mob.getCampRole().resident()
 				|| ((mob.age + mob.getId()) & 3) != 0)) { return null; }
+		Vec3d swim = this.lava && mob.isTouchingWater() && mob.getWorld() instanceof ServerWorld pool ? swimClear(pool, mob) : null;
+		if (swim != null) {
+			this.step = null;
+			return swim;
+		}
+		this.clear = null;
 		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() && !mob.isInLava() || mob.isTouchingWater()
 				|| mob.hasVehicle()) { this.step = null; return null; }
 		Vec3d at = mob.getPos();
@@ -180,6 +194,36 @@ final class CampfireFootwork {
 		this.step = findStep(world, mob, at, touching, this.detour);
 		this.stepTicks = 24;
 		return this.step;
+	}
+
+	/**
+	 * Lava runs out over water as well, and over whoever swims there. They keep to a part of the pool it does not come near,
+	 * until it lies still.
+	 */
+	private Vec3d swimClear(ServerWorld world, Crossed mob) {
+		BlockPos feet = mob.getBlockPos();
+		while (world.isChunkLoaded(feet) && world.getFluidState(feet).isIn(FluidTags.WATER)) { feet = feet.up(); }
+		Vec3d top = new Vec3d(mob.getX(), feet.getY(), mob.getZ());
+		if (!lavaComing(world, mob, top, SWIMS_OFF)) { return this.clear != null && lavaComing(world, mob, top, SWIMS_OFF + 1.0D) ? mob.getPos() : null; }
+		if (this.clear != null && !lavaComing(world, mob, new Vec3d(this.clear.x, top.y, this.clear.z), this.room)) { return new Vec3d(this.clear.x, mob.getY(), this.clear.z); }
+		this.clear = null;
+		if (mob.age < this.retryAfter) { return null; }
+		this.retryAfter = mob.age + 4;
+		// In a small pool the lava is never far. Then as far from it as they can get.
+		for (double room = SWIMS_OFF + 0.2D; room > 0.0D; room -= 0.6D) {
+			for (int stride = 2; stride <= 16; stride++) {
+				for (int i = 0; i < DIRECTIONS * 2; i++) {
+					double angle = Math.PI * i / DIRECTIONS;
+					Vec3d sample = top.add(Math.cos(angle) * 0.25D * stride, 0, Math.sin(angle) * 0.25D * stride);
+					if (!WaterRun.isWater(world, BlockPos.ofFloored(sample).down()) || lavaComing(world, mob, sample, room)
+							|| !clearOfFire(world, mob, mob.getPos(), sample.x - top.x, 0, sample.z - top.z)) { continue; }
+					this.clear = sample;
+					this.room = room;
+					return new Vec3d(sample.x, mob.getY(), sample.z);
+				}
+			}
+		}
+		return null;
 	}
 
 	private static Vec3d findStep(ServerWorld world, Crossed mob, Vec3d at, boolean touching, boolean detour) {

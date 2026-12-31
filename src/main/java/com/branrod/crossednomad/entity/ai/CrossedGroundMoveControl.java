@@ -48,6 +48,8 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	/** Genuine damage only arms a short local watch; it is never cancelled or reduced. */
 	public void noticeCampfireContact() { this.campfireFootwork.notice(); }
 
+	boolean swimsFromLava() { return this.campfireFootwork.swimsOff(); }
+
 	public boolean seesLava() { return this.campfireFootwork.seesLava(); }
 
 	/** Apply local ground footwork after actual travel has combined movement inputs. */
@@ -145,7 +147,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 		}
 		Vec3d cool = this.campfireFootwork.steer(this.mob);
 		if (cool != null && this.mob.getTarget() != null && !this.mob.isOnFire() && !this.mob.isInLava()
-				&& Math.hypot(cool.x - this.mob.getX(), cool.z - this.mob.getZ()) < SIDESTEP) {
+				&& Math.hypot(cool.x - this.mob.getX(), cool.z - this.mob.getZ()) < (this.mob.isTouchingWater() ? 0.3D : SIDESTEP)) {
 			sidestep(cool.x - this.mob.getX(), cool.z - this.mob.getZ());
 			return;
 		}
@@ -158,8 +160,8 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			super.moveTo(cool.x, cool.y, cool.z, 1.0D);
 			this.state = State.MOVE_TO;
 			super.tick();
-			// A mob wades through lava with a third of the strength a player has there, and burns up in it.
-			if (this.mob.isInLava()) { this.mob.setForwardSpeed(1.0F); }
+			// A mob wades through lava, and swims, with a third of the strength a player has there, and burns up in it.
+			if (this.mob.isInLava() || this.mob.isTouchingWater()) { this.mob.setForwardSpeed(1.0F); }
 			this.targetX = x;
 			this.targetY = y;
 			this.targetZ = z;
@@ -250,7 +252,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	/** A step back or aside with the eyes on the opponent. Whoever turned round for every one of them spun on the spot. */
 	private void sidestep(double dx, double dz) {
 		double length = Math.max(1.0E-6D, Math.hypot(dx, dz));
-		float speed = (float) this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+		float speed = length < 0.1D ? 0.0F : (float) this.mob.getAttributeValue(EntityAttributes.GENERIC_MOVEMENT_SPEED);
 		float yaw = this.mob.getYaw() * MathHelper.RADIANS_PER_DEGREE;
 		this.filteredSpeed = 0.0D;
 		this.mob.setMovementSpeed(speed);

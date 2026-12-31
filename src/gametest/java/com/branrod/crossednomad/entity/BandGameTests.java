@@ -269,6 +269,28 @@ public final class BandGameTests implements FabricGameTest {
 		});
 	}
 
+	/** They got into the pool, and stood there at the edge until the lava ran over it. */
+	@GameTest(templateName = ARENA, batchId = "band_lava_over_the_pool", tickLimit = 410, required = true)
+	public void whoIsInThePoolGetsAwayFromLavaThatRunsOverIt(TestContext context) {
+		floor(context);
+		for (int x = 9; x <= 13; x++) { for (int z = 20; z <= 23; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.WATER); } }
+		PlayerEntity player = player(context, 22.5D, 15.5D);
+		player.setInvulnerable(true);
+		List<Crossed> band = List.of(body(context, ModEntities.PACK_CROSSED, 12.5D, 20.5D), body(context, ModEntities.PACK_CROSSED, 11.5D, 22.5D));
+		context.setBlockState(new BlockPos(16, 2, 15), Blocks.LAVA);
+		context.setBlockState(new BlockPos(15, 2, 19), Blocks.LAVA);
+		context.runAtTick(50L, () -> band.forEach(one -> {
+			Vec3d mark = context.getAbsolute(new Vec3d(13.1D - band.indexOf(one), 1.2D, 20.35D));
+			one.refreshPositionAndAngles(mark.x, mark.y, mark.z, 180.0F, 0.0F);
+			one.setTarget(player);
+		}));
+		context.runAtEveryTick(() -> {
+			for (Crossed one : band) { context.assertTrue(!one.isInLava(), "the lava ran over number " + band.indexOf(one) + " at " + one.getPos().subtract(context.getAbsolute(Vec3d.ZERO)) + ", tick " + context.getTick()); }
+			if (context.getTick() > 100L && band.stream().allMatch(one -> one.squaredDistanceTo(player) < 64.0D)) { done(context, band, player); return; }
+			context.assertTrue(context.getTick() < 400L, "never came out of the pool");
+		});
+	}
+
 	/** With others in the way the archer chose a place beyond the player, turned back half way there, and set out again. */
 	@GameTest(templateName = ARENA, batchId = "band_archer_lane", tickLimit = 40, required = true)
 	public void anArcherDoesNotLookForAPlaceRightPastThePlayer(TestContext context) {

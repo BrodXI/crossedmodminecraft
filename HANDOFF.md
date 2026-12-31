@@ -11,20 +11,22 @@ The user, on four findings from his videos: bands trickle in one by one; one who
 
 | | Damage done | Ticks with three or more at the player | Ticks around the player | Set on fire, of six |
 | --- | --- | --- | --- | --- |
-| Open ground, Scattered | 8.4 / 20.5 | 60 / 149 | 0 / 48 | |
-| Open ground, Pack | 25.5 / 44.5 | 47 / 130 | 0 / 61 | |
-| Open ground, Hunters | 85.1 / 93.7 | 130 / 178 | 0 / 19 | |
-| Out of water, Pack | 26.0 / 41.9 | 73 / 106 | 0 / 8 | |
-| Out of water, Hunters | 72.8 / 73.1 | 107 / 141 | 0 / 20 | |
-| Lava at the player, Scattered | 2.5 / 2.0 | 0 / 78 | 0 / 6 | 5.8 / 0.2 |
-| Lava at the player, Pack | 4.3 / 3.8 | 11 / 105 | 0 / 5 | 5.0 / 0.2 |
-| Lava at the player, Hunters | 13.2 / 32.2 | 7 / 134 | 0 / 15 | 3.8 / 0.7 |
+| Open ground, Scattered | 8.4 / 20.3 | 60 / 150 | 0 / 46 |  |
+| Open ground, Pack | 25.5 / 57.4 | 47 / 156 | 0 / 39 |  |
+| Open ground, Hunters | 85.1 / 70.3 | 130 / 120 | 0 / 20 |  |
+| Out of water, Pack | 26.0 / 42.0 | 73 / 126 | 0 / 4 |  |
+| Out of water, Hunters | 72.8 / 75.8 | 107 / 135 | 0 / 34 |  |
+| Lava at the player, Scattered | 2.5 / 2.0 | 0 / 140 | 0 / 3 | 5.8 / 0.2 |
+| Lava at the player, Pack | 4.3 / 4.5 | 11 / 124 | 0 / 7 | 5.0 / 0.2 |
+| Lava at the player, Hunters | 13.2 / 29.9 | 7 / 134 | 0 / 20 | 3.8 / 0.2 |
 
 - **Filmed** in the real client, before and now: the attack, the yell, lava poured onto two of them, lava in a camp. It showed two faults that are fixed: whoever burned kept stepping back from lava beside the pool instead of getting in, and climbed out of the water into lava. The scenes are not in the repository. Repeating the new tests then showed two more: they took settled lava for lava on its way and jittered beside it for ever (`lavaComing` now asks the fluid tick scheduler), and ran for water that lava had covered (`WaterRun.isWater`).
-- **Tests:** `BandGameTests` (11), `EncampmentGameTests.lavaDrivesThemOutOfTheirCamp`, `CampEngineTest` (2 more). With the new behaviour switched off seven of the GameTests fail; the others are controls. The pull request names the run on the final code.
+- **The spinning in the film** (user: "some spinning issues with the cross bow guy and some guy with the lava"): both turned on the server, only with this change (up to 1258 and 982 degrees in 40 ticks). The archer kept the heading of the straight run that brought it into range (`pursuitSteering` is now cleared when ranged movement takes over), so it went on, backed off and came again; it also chose places to shoot from right past the player (`CrossedFireLane.closest`) or a little too near. Whoever gave way to lava turned round for each short step and went at the lava again at once: short steps are now made facing the opponent (`sidestep`), and they wait while lava is still running towards their way (`waitsForLava`). A side effect: archers now really stay at their distance, up to 21 blocks.
+- **Pools and lava:** burning beside a pool they step straight in (`waterAt`); in it they swim away from lava that runs over it (`swimClear`, climbing out waits meanwhile). Before, they stood at the edge until it covered them.
+- **Tests:** `BandGameTests` (16), `EncampmentGameTests.lavaDrivesThemOutOfTheirCamp`, `CampEngineTest` (2 more). Each fault above has a test that failed before its fix. The pull request names the run on the final code.
 - **A trap in tests:** a wide arena needs chunk tickets of its own. Without them whoever crosses into the next chunk stands still, only where the arena happens to lie badly (`BandGameTests.floor`).
 - **A test that fails by chance:** `LooseOrderGameTests.aNamedCrewKeepsItsDistanceOnTheRoad`, about one run in ten, on main too (25 repeats each: over the 15 % limit twice on main, three times here).
-- **Limits:** A Pack member notices a player within 24 blocks (Scattered 16) without seeing them, as before, so the yell mostly matters beyond that. Six fights a scene is little; the small differences for Hunters are within luck. Scattered and Packs hurt a player who stands between lava no more than before. Scattered never crossed the water in the benchmark, before or now. Burning ones with no water near fight on. All who go to look still head for the same block. Lava poured right onto somebody can still kill them. Not checked: play by hand, several players, cost with large numbers.
+- **Limits:** A Pack member notices a player within 24 blocks (Scattered 16) without seeing them, as before, so the yell mostly matters beyond that. Six fights a scene is little: the same scene gave Hunters at the lava between 11 and 32 on four versions, on open ground between 70 and 94. Scattered and Packs hurt a player who stands between lava no more than before. Scattered never crossed the water in the benchmark, before or now. Burning ones with no water near fight on. All who go to look still head for the same block. Lava poured right onto somebody can still kill them. Not checked: play by hand, several players, cost with large numbers.
 
 ## 2026-12-31 - LOOSE ORDER BEHIND A LEADER, NOT INSTALLED
 

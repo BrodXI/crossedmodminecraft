@@ -961,6 +961,12 @@ public final class CrossedTraversalGoal extends Goal {
 				this.arrived = false;
 				this.nextProbeAt = 0L;
 			}
+			if (this.mob.getMoveControl() instanceof CrossedGroundMoveControl feet && feet.swimsFromLava()) {
+				// Climbing out has to wait, or it drags them to the very bank the lava comes over.
+				if (this.waterExit.isActive()) { this.waterExit.cancel(); }
+				stopOwnedPath();
+				return;
+			}
 			if (trySwimPursuit(next, now)) { return; }
 			if (this.waterExit.isActive()) {
 				stopOwnedPath();
