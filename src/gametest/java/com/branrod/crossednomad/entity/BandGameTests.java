@@ -17,6 +17,7 @@ import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 
@@ -237,6 +238,77 @@ public final class BandGameTests implements FabricGameTest {
 				done(context, band, player);
 			}
 		});
+	}
+
+	/** An archer came nearer than archers like it, backed off, came nearer again, and turned round each time. */
+	@GameTest(templateName = ARENA, batchId = "band_archer_turns", tickLimit = 260, required = true)
+	public void anArcherInFrontOfAStandingPlayerDoesNotSpin(TestContext context) {
+		floor(context);
+		PlayerEntity player = player(context, 27.5D, 15.5D);
+		player.setInvulnerable(true);
+		List<Crossed> band = List.of(body(context, ModEntities.PACK_CROSSED, 4.5D, 15.5D));
+		band.getFirst().assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
+		band.getFirst().equipStack(net.minecraft.entity.EquipmentSlot.MAINHAND, new net.minecraft.item.ItemStack(net.minecraft.item.Items.BOW));
+		band.getFirst().setTarget(player);
+		Turning turning = new Turning(band);
+		context.runAtEveryTick(() -> {
+			turning.watch(context);
+			if (context.getTick() == 250L) {
+				context.assertTrue(band.getFirst().squaredDistanceTo(player) < 21.0D * 21.0D, "never came into range");
+				done(context, band, player);
+			}
+		});
+	}
+
+	/** Lava between them and the player. Each step back from it turned them round, and the next one towards the player again. */
+	@GameTest(templateName = ARENA, batchId = "band_lava_turns", tickLimit = 260, required = true)
+	public void nobodySpinsInFrontOfLava(TestContext context) {
+		floor(context);
+		PlayerEntity player = player(context, 22.5D, 15.5D);
+		player.setInvulnerable(true);
+		List<Crossed> band = new ArrayList<>();
+		for (int i = 0; i < 6; i++) { band.add(body(context, ModEntities.PACK_CROSSED, 9.5D - i, 13.5D + i % 3 * 2)); }
+		band.forEach(one -> one.setTarget(player));
+		boolean[] poured = {false};
+		Turning turning = new Turning(band);
+		context.runAtEveryTick(() -> {
+			if (!poured[0] && band.stream().filter(one -> one.squaredDistanceTo(player) < 64.0D).count() >= 2) {
+				poured[0] = true;
+				band.stream().sorted(Comparator.comparingDouble(player::squaredDistanceTo)).limit(2).map(Crossed::getBlockPos).toList()
+						.forEach(pos -> context.getWorld().setBlockState(pos, Blocks.LAVA.getDefaultState()));
+			}
+			turning.watch(context);
+			if (context.getTick() == 250L) {
+				context.assertTrue(poured[0], "nobody came near");
+				done(context, band, player);
+			}
+		});
+	}
+
+	/** Nobody turns right round within two seconds while there is one standing player to look at. */
+	private static final class Turning {
+		private static final int WINDOW = 40;
+		private final List<Crossed> band;
+		private final float[] last;
+		private final float[][] turned;
+
+		Turning(List<Crossed> band) {
+			this.band = band;
+			this.last = new float[band.size()];
+			this.turned = new float[band.size()][WINDOW];
+		}
+
+		void watch(TestContext context) {
+			int tick = (int) context.getTick();
+			for (int i = 0; i < this.band.size(); i++) {
+				Crossed one = this.band.get(i);
+				if (tick > 5) { this.turned[i][tick % WINDOW] = MathHelper.wrapDegrees(one.bodyYaw - this.last[i]); }
+				this.last[i] = one.bodyYaw;
+				float net = 0.0F;
+				for (float turn : this.turned[i]) { net += turn; }
+				context.assertTrue(!one.isAlive() || Math.abs(net) < 360.0F, "number " + i + " turned " + (int) net + " degrees in two seconds, tick " + tick);
+			}
+		}
 	}
 
 	// -------------------------------------------------------------- fixtures

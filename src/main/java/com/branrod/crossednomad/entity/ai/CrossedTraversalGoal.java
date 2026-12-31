@@ -951,6 +951,8 @@ public final class CrossedTraversalGoal extends Goal {
 				this.mob.getNavigation().setSpeed(next.speed());
 			}
 			if (handleRangedMovement(next, now, resolutionTarget)) {
+				// The straight run that brought them into range is over. Left standing, it took them on towards the player.
+				this.pursuitSteering.clear();
 				this.arrived = false;
 				return;
 			}

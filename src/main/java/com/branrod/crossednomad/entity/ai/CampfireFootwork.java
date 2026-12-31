@@ -37,6 +37,16 @@ final class CampfireFootwork {
 	/** There is lava or fire within a step or two. */
 	boolean seesLava() { return this.lava; }
 
+	/** That way lava is still on its way. They wait until it lies still instead of going at it and stepping back again. */
+	boolean waitsForLava(Crossed mob, double dx, double dz) {
+		double length = Math.hypot(dx, dz);
+		if (!this.lava || length < 1.0E-3D || mob.isOnFire() || !mob.isOnGround() || mob.isInFluid() || !(mob.getWorld() instanceof ServerWorld world)) { return false; }
+		for (double ahead = 0.25D; ahead <= 0.5D; ahead += 0.25D) {
+			if (lavaComing(world, mob, mob.getPos().add(dx / length * ahead, 0, dz / length * ahead))) { return true; }
+		}
+		return false;
+	}
+
 	Vec3d avoidEntry(Crossed mob, Vec3d movement) {
 		if (movement.horizontalLengthSquared() < TOUCH * TOUCH
 				|| movement.horizontalLengthSquared() > 2.25D
