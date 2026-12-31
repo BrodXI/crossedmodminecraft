@@ -68,6 +68,20 @@ public final class SceneMenuGameTests implements FabricGameTest {
 
 		long staged() { return this.state.groups().stream().flatMap(group -> group.members().stream()).filter(member -> member.staged).count(); }
 
+		/** Land that has just been loaded does not tick yet, and nobody is set down there before it does. */
+		void onceItTicks(TestContext context, Runnable then) {
+			boolean[] begun = {false};
+			context.forEachRemainingTick(() -> {
+				if (begun[0]) { return; }
+				for (int dx = -128; dx <= 128; dx += 16) {
+					for (int dz = -128; dz <= 128; dz += 16) { if (!this.world.shouldTickEntity(this.player.getBlockPos().add(dx, 0, dz))) { return; } }
+				}
+				begun[0] = true;
+				try { then.run(); } finally { leave(); }
+				context.complete();
+			});
+		}
+
 		void leave() {
 			this.director.dismissStaged();
 			this.world.getServer().getPlayerManager().remove(this.player);
@@ -75,10 +89,10 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		}
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_start", required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_start", tickLimit = 400, required = true)
 	public void theyComeOutOfSightAndKnowWhatTheyAreAfter(TestContext context) {
 		Site site = new Site(context);
-		try {
+		site.onceItTicks(context, () -> {
 			for (Scene scene : new Scene[] {Scene.PACK, Scene.HUNT, Scene.CREW, Scene.RAID}) {
 				SceneMenu.Outcome outcome = site.start(scene, scene.people());
 				context.assertTrue(outcome.started(), scene + " has to start in a world without anybody: " + outcome.text());
@@ -103,14 +117,13 @@ public final class SceneMenuGameTests implements FabricGameTest {
 			context.assertTrue(site.state.raids().isEmpty() && site.state.metric(Metric.RAIDS_ABORTED) == 0 && site.state.metric(Metric.RAIDS_REPELLED) == 0, "a cleared raid is no raid that was beaten");
 			String fault = site.director.checkConsistency();
 			context.assertTrue(fault == null, "clearing has left " + fault);
-		} finally { site.leave(); }
-		context.complete();
+		});
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_clear", required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_clear", tickLimit = 400, required = true)
 	public void clearingLeavesThoseAloneWhoWereThereBefore(TestContext context) {
 		Site site = new Site(context);
-		try {
+		site.onceItTicks(context, () -> {
 			PopulationGroup locals = new PopulationGroup(UUID.randomUUID(), site.player.getX() + 900.0D, site.player.getZ(), 0L);
 			PopulationDirector.fill(locals, CrossedArchetype.HUNTER, 6, new SplittableRandom(3L));
 			locals.leader();
@@ -123,8 +136,7 @@ public final class SceneMenuGameTests implements FabricGameTest {
 			context.assertTrue(site.director.dismissStaged() == 4, "whoever the menu brought goes, wherever they are now");
 			context.assertTrue(site.state.group(locals.id()) == locals && locals.size() == 6, "and the six locals stay");
 			context.assertTrue(site.director.dismissStaged() == 0, "nobody is left to clear");
-		} finally { site.leave(); }
-		context.complete();
+		});
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_refuse", required = true)
