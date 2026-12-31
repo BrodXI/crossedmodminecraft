@@ -1,5 +1,16 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-31 - BOATS, NOT INSTALLED, NOT MERGED
+
+The user asked for groups that weigh boats against swimming, use as few as they need, take other people's boats first, leave together, chase and search at sea, fight from boats, survive losing one and take them along again. How it works: [Boats](docs/domains/navigation.md#boats).
+
+- **Research:** `BoatEntity`, `VehicleEntity`, `Entity` and `LivingEntity` of 1.21.1, decompiled. With a mob in front the server moves the boat but never works the oars, so `BoatRowingMixin` presses the four keys. Any mob that touches an empty boat is put into it, so boats were traps for Crossed; that has ended.
+- **Measured** (`BoatGameTests`, seven Packs, 80 blocks of water, 5 runs): all seven over in 531 to 648 ticks, in four boats. On main `2670cb51`, 4 runs: the first one over after 1852 to 2246 ticks, five or six of seven after 2400; in one run nobody. Never faster than 0.400 blocks a tick over a second. Chasing a swimmer: 5 or 6 strikes from the boats in about 390 ticks, boarding included. Server time of one crossing: 0.01 to 0.15 ms a tick on average; the decision 0.02 ms or less once warm.
+- **Found by filming and measuring:** a carrier who stopped a block short of the bank never launched the last boat; boats stayed a little too far behind a swimmer and hardly ever struck. Both fixed, the test shore now has steps.
+- **Who carries one:** Named 75 %, Hunters 60 %, Packs 50 %, Scattered 25 %; people from older saves get theirs when they are loaded. A stolen boat always drops when they die, their own in 8.5 % of cases.
+- **Limits:** a player in a boat rows as fast as they do. One arrow can break a boat, also theirs. Boats with a chest are used but left behind. A route is searched over 5000 places at most, so a maze of islands can end on the wrong shore. Rivers under 12 blocks are swum. Not checked: play by hand, several players, currents and ice, a real ocean, more than one crossing at a time.
+- **Film:** `tools/film/film.py boats`.
+
 ## 2026-12-31 - BANDS THAT FIGHT TOGETHER, THE YELL, AND LAVA, NOT INSTALLED, NOT MERGED
 
 The user, on four findings from his videos: bands trickle in one by one; one who spots a player goes alone; burning ones keep chasing. He asked for gathering, attacks from several sides, a yell, water for the burning, and camps that are given up when there is lava in them. How it works: [Targeting and combat](docs/domains/targeting-combat.md), [Population](docs/domains/population.md#lava-in-a-camp).
