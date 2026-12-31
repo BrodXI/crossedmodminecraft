@@ -104,6 +104,8 @@ public final class PopulationState extends PersistentState {
 	final Map<UUID, NamedCrew> crews = new LinkedHashMap<>();
 	/** Fractions of people who may harden, carried over from one count to the next. */
 	double hardeningOwed;
+	/** Whether somebody has allowed the scene menu in this world. */
+	boolean scenes;
 	long clock;
 	private Consumer<PopulationState> beforeSave;
 
@@ -178,6 +180,7 @@ public final class PopulationState extends PersistentState {
 		if (this.beforeSave != null) { this.beforeSave.accept(this); }
 		nbt.putInt("Version", 1);
 		nbt.putLong("Clock", this.clock);
+		if (this.scenes) { nbt.putBoolean("Scenes", true); }
 		NbtList groupList = new NbtList();
 		for (PopulationGroup group : this.groups.values()) { groupList.add(group.writeNbt()); }
 		nbt.put("Groups", groupList);
@@ -269,6 +272,7 @@ public final class PopulationState extends PersistentState {
 	public static PopulationState fromNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registries) {
 		PopulationState state = new PopulationState();
 		state.clock = nbt.getLong("Clock");
+		state.scenes = nbt.getBoolean("Scenes");
 		NbtList groupList = nbt.getList("Groups", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < groupList.size(); i++) {
 			PopulationGroup group = PopulationGroup.fromNbt(groupList.getCompound(i));

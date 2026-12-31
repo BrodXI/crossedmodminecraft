@@ -1,6 +1,6 @@
 # Scene menu for playtesting
 
-Status: draft, waiting for the user's OK. Nothing is built.
+Status: approved by the user on 2026-12-31 with one change: a real, modern looking menu screen that a key opens and closes, instead of a list in chat. How it works now: [Population](../../domains/population.md#scene-menu).
 
 ## Why
 
@@ -21,21 +21,21 @@ The user wants to try any feature of the mod in a session of about 20 minutes in
 
 | | For | Against |
 | --- | --- | --- |
-| **Clickable list in chat over commands (chosen)** | Extends `/crossednomad`, works on servers, needs nothing on the client | Plain looks |
-| Screen of its own, opened by a key | Nicer to look at | Client screen, key and network messages for the same result |
+| **Screen of its own, opened by a key (chosen by the user)** | Nice to look at, quick to use | Client screen and key |
+| Clickable list in chat | Needs nothing on the client | Plain looks |
 | Data pack or command blocks | No mod code | Cannot create real groups, raids or crossings |
 
-The user picked the menu over a faster clock and over an automatic playtest session. The chat list as its form is Claude's call.
+The user picked the menu over a faster clock and over an automatic playtest session. The first draft had the chat list; the user asked for the screen. The screen sends the commands below, so there are no network messages.
 
 ## Use
 
-- `/crossednomad scene`: the list; clicking a line starts that scene.
-- `/crossednomad scene <name> [size]`: the same without the list.
+- **K** (can be changed under Controls): opens and closes the menu. Clicking a scene closes it and starts the scene. The group size is chosen below; gear and clearing have buttons.
+- `/crossednomad scene <name> [size]`: what the menu sends; works without it too.
 - `/crossednomad scene kit`: iron armor, sword, bow, arrows, food, blocks, a boat, a lava bucket.
 - `/crossednomad scene clear`: removes everybody the menu brought and ends their raids. Broken blocks stay broken.
 - `/crossednomad scene enable`: needed once per world and saved with it, so that no scene starts in a real world by accident.
 
-Operators only (permission level 2), like the other test commands.
+Operators only (permission level 2), like the other test commands. The server offers these commands only to them, and the scenes only once they are on, so the menu knows from the command tree which of its three views to show.
 
 ## Scenes
 
@@ -71,4 +71,4 @@ Target, to be measured: everything but `marks` is under way within two minutes. 
 
 ## Left to the builder
 
-Exact distances and default sizes, wording of the list, class names.
+Exact distances and default sizes, wording, looks, class names.

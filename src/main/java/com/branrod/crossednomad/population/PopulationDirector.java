@@ -318,6 +318,8 @@ public final class PopulationDirector {
 	public PopulationEngine engine() { return this.engine; }
 	public PopulationState state() { return this.state; }
 	VillageWatcher villages() { return this.villages; }
+	ServerWorld world() { return this.world; }
+	boolean keeps(ServerWorld world) { return this.world == world; }
 	public int bodyCount() { return this.bodies.size(); }
 	public Crossed body(UUID memberId) { return this.bodies.get(memberId); }
 
@@ -481,6 +483,39 @@ public final class PopulationDirector {
 				member.capture(captured(entry.getValue()));
 			}
 		}
+	}
+
+	/** Takes everybody the scene menu has brought out of the world again, wherever they are by now. */
+	int dismissStaged() {
+		int gone = 0;
+		for (PopulationRaid raid : List.copyOf(this.state.raids())) {
+			PopulationGroup group = this.state.group(raid.group());
+			if (group == null || !group.leader().staged) { continue; }
+			// Not a raid that failed: nobody is to learn anything from it.
+			this.state.raids.remove(raid.id());
+			group.raidId = null;
+			this.engine.chooseRoutine(group);
+			CrossedRaidManager.end(this.world, raid.id(), "cleared");
+		}
+		for (PopulationGroup group : List.copyOf(this.state.groups())) { gone += dismiss(group); }
+		this.state.markDirty();
+		return gone;
+	}
+
+	/** Those of them that the scene menu has brought. */
+	int dismiss(PopulationGroup group) {
+		int gone = 0;
+		for (PopulationMember member : List.copyOf(group.members())) {
+			if (!member.staged) { continue; }
+			Crossed body = this.bodies.remove(member.id());
+			this.state.loseMember(group, member);
+			gone++;
+			if (body == null) { continue; }
+			BoatCrossings.stow(body);
+			body.stopRiding();
+			body.discard();
+		}
+		return gone;
 	}
 
 	/** Turns a body back into a record. Everything it carries and remembers goes with it. */
@@ -1763,6 +1798,18 @@ public final class PopulationDirector {
 		return lines;
 	}
 
+	/** The mixture that somebody of this tier leads. */
+	static void fill(PopulationGroup group, CrossedArchetype leader, int people, java.util.random.RandomGenerator random) {
+		for (int i = 0; i < people; i++) {
+			PopulationSeeder.add(group, switch (leader) {
+				case SCATTERED -> CrossedArchetype.SCATTERED;
+				case PACK -> i < Math.max(1, 2 * people / 3) ? CrossedArchetype.PACK : CrossedArchetype.SCATTERED;
+				case HUNTER -> i < Math.max(1, people / 3) ? CrossedArchetype.HUNTER : CrossedArchetype.PACK;
+				case NAMED_CREW -> i < Math.max(1, people / 3) ? CrossedArchetype.NAMED_CREW : i < 2 * people / 3 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK;
+			}, random);
+		}
+	}
+
 	/** For trying things out: puts a camp and a crew of its own in front of a player, who may well watch. Null if there is no fitting ground. */
 	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size) { return settleInFrontOf(player, size, false); }
 
@@ -1771,22 +1818,20 @@ public final class PopulationDirector {
 
 	/** @param leader who leads them, and so what kind of settlement it is; somebody Named comes with a crew */
 	public BlockPos settleInFrontOf(ServerPlayerEntity player, int size, boolean building, CrossedArchetype leader) {
+		return settle(player, player.getYaw(), 27.0D, size, building, leader);
+	}
+
+	/** @param off how much farther from the player than the camp itself reaches */
+	BlockPos settle(ServerPlayerEntity player, float bearing, double off, int size, boolean building, CrossedArchetype leader) {
 		var kind = com.branrod.crossednomad.settlement.Settlement.of(leader, leader == CrossedArchetype.NAMED_CREW).kind();
 		var random = new java.util.SplittableRandom(this.world.getRandom().nextLong());
 		com.branrod.crossednomad.camp.CampPlan plan = building ? kind.home(random.nextInt(), size, leader) : kind.whole(random.nextInt(), size, leader);
 		int reach = plan.blueprint().reach();
-		double yaw = Math.toRadians(player.getYaw());
-		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, (int) (player.getX() - Math.sin(yaw) * (reach + 27.0D)), (int) (player.getZ() + Math.cos(yaw) * (reach + 27.0D)), 24, reach);
+		double yaw = Math.toRadians(bearing);
+		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, (int) (player.getX() - Math.sin(yaw) * (reach + off)), (int) (player.getZ() + Math.cos(yaw) * (reach + off)), 24, reach);
 		if (middle == null || player.getBlockPos().isWithinDistance(middle, reach + 1.0D)) { return null; }
 		PopulationGroup crew = new PopulationGroup(PopulationSeeder.uuid(random), middle.getX(), middle.getZ(), this.state.clock());
-		for (int i = 0; i < size; i++) {
-			PopulationSeeder.add(crew, switch (leader) {
-				case SCATTERED -> CrossedArchetype.SCATTERED;
-				case PACK -> i < Math.max(1, 2 * size / 3) ? CrossedArchetype.PACK : CrossedArchetype.SCATTERED;
-				case HUNTER -> i < Math.max(1, size / 3) ? CrossedArchetype.HUNTER : CrossedArchetype.PACK;
-				case NAMED_CREW -> i < Math.max(1, size / 3) ? CrossedArchetype.NAMED_CREW : i < 2 * size / 3 ? CrossedArchetype.HUNTER : CrossedArchetype.PACK;
-			}, random);
-		}
+		fill(crew, leader, size, random);
 		crew.crew = leader == CrossedArchetype.NAMED_CREW;
 		crew.leader();
 		this.state.add(crew);

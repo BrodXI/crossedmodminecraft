@@ -1364,15 +1364,18 @@ public final class PopulationEngine {
 	}
 
 	PopulationWarning beginWarning(PopulationGroup group, PopulationMemory base) {
+		CrossedNomadConfig.Warnings warnings = this.config.get().warnings;
+		return beginWarning(group, base, group.highestTier() == CrossedArchetype.NAMED_CREW ? warnings.namedMarkingNights : warnings.hunterMarkingNights);
+	}
+
+	PopulationWarning beginWarning(PopulationGroup group, PopulationMemory base, int nights) {
 		if (group.raidId != null || group.warning != null || group.size() + away(group) < this.config.get().raids.minRaidMembers) { return null; }
 		for (PopulationRaid raid : this.state.raids.values()) {
 			if (base.distanceSquared(raid.x(), raid.z()) < 256.0D * 256.0D) { return null; }
 		}
-		CrossedNomadConfig.Warnings warnings = this.config.get().warnings;
 		PopulationCamp home = campOf(group);
 		if (!athome(group, home)) { home = null; }
-		group.warning = new PopulationWarning(base.copy(), group.highestTier() == CrossedArchetype.NAMED_CREW
-				? warnings.namedMarkingNights : warnings.hunterMarkingNights, now());
+		group.warning = new PopulationWarning(base.copy(), nights, now());
 		group.watch = null;
 		group.scoutAttempts = 0;
 		group.recruitAttempts = 0;

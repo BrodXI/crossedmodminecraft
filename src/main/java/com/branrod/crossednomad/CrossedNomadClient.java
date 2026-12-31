@@ -10,6 +10,7 @@ import com.branrod.crossednomad.client.CrossedPeople;
 import com.branrod.crossednomad.client.HeadStakeRenderer;
 import com.branrod.crossednomad.client.MarkingRenderer;
 import com.branrod.crossednomad.client.NamedCrewRenderer;
+import com.branrod.crossednomad.client.SceneScreen;
 import com.branrod.crossednomad.network.ClientNetworking;
 import com.branrod.crossednomad.registry.ModBlocks;
 import com.branrod.crossednomad.registry.StructureBlocks;
@@ -30,6 +31,7 @@ public final class CrossedNomadClient implements ClientModInitializer {
 		ClientNetworking.register();
 		CrossedNomadHud.register();
 		MarkingRenderer.register();
+		SceneScreen.register();
 		CampModels.register();
 		BlockRenderLayerMap.INSTANCE.putBlocks(RenderLayer.getCutout(), ModBlocks.RAID_FIRE, ModBlocks.CAMP_PART, ModBlocks.CAMP_CRATE, ModBlocks.CAMP_LADDER, ModBlocks.CAMP_FIRE);
 		EntityModelLayerRegistry.registerModelLayer(HeadStakeRenderer.LAYER, HeadStakeRenderer::model);

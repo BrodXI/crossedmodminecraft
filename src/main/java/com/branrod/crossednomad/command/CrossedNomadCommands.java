@@ -69,6 +69,7 @@ public final class CrossedNomadCommands {
 						.then(CommandManager.literal("nearby")
 								.executes(context -> executeActivityNearby(context.getSource()))))
 				.then(MarkCommands.create())
+				.then(SceneCommands.create())
 				.then(CommandManager.literal("crew")
 						.requires(source -> source.hasPermissionLevel(2))
 						.then(CommandManager.literal("spawn")

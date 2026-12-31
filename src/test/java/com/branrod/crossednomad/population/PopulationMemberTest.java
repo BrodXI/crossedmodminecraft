@@ -43,4 +43,16 @@ class PopulationMemberTest {
 		old.remove("Z");
 		assertTrue(PopulationMember.fromNbt(old).couldHaveReached(3000.0D, -2000.0D, 1001L), "nobody knows where they were, so they may be here");
 	}
+
+	@Test
+	void whoTheSceneMenuBroughtIsStillKnownAfterASave() {
+		PopulationMember member = new PopulationMember(UUID.randomUUID(), CrossedArchetype.PACK);
+		assertFalse(PopulationMember.fromNbt(member.writeNbt()).staged, "nobody else is ever taken for one of them");
+		member.staged = true;
+		assertTrue(PopulationMember.fromNbt(member.writeNbt()).staged);
+		PopulationState state = new PopulationState();
+		assertFalse(PopulationState.fromNbt(state.writeNbt(new NbtCompound(), null), null).scenes, "off unless somebody turns it on");
+		state.scenes = true;
+		assertTrue(PopulationState.fromNbt(state.writeNbt(new NbtCompound(), null), null).scenes);
+	}
 }
