@@ -1,0 +1,59 @@
+# Gradle output for RTK in cloud sessions. RTK's own Gradle filter drops the name of a failed GameTest,
+# the reason and compiler errors, and stops reading after 10 MiB (a full build here prints about 40).
+# Runs that are read for their log lines (soaks, benchmarks, single GameTest classes) are not filtered.
+schema_version = 1
+
+[filters.crossed-gradle]
+description = "Gradle builds and tests: failures with their reasons, and the result"
+match_command = "^gradlew\\s(.*\\s)?(clean|build|check|test|assemble|jar|remapJar|runGameTest|\\w*[cC]lasses|compile\\w+)(\\s|$)"
+exclude_command = "-Psoak|-PgametestClasses|[bB]ench|\\s(--info|--debug|--stacktrace|--full-stacktrace|--dry-run|-[idsSm])(\\s|$)"
+strip_ansi = true
+keep_lines_matching = [
+  "^BUILD ",
+  "^\\d+ actionable tasks?",
+  "^> Task .* FAILED$",
+  "^FAILURE:",
+  "^\\* (What went wrong|Where):",
+  "^(Execution failed|A problem|Could not)",
+  "^> [^TCR]",
+  "^> (Could|Compilation|Cannot|There)",
+  # compiler
+  "error:|warning: \\[",
+  "^\\s+(symbol|location|required|found|reason):",
+  "^\\d+ (errors?|warnings?)$",
+  # JUnit
+  " FAILED$",
+  "^\\s+\\S*(Error|Exception|Failure)\\S* at \\S+:\\d+",
+  "^\\s*Caused by: ",
+  "\\d+ tests? completed",
+  # GameTests and the game's own errors
+  "/(ERROR|FATAL)\\]",
+  "^[\\w.$]+(Error|Exception)(:|$)",
+  "^\\s+at .*com\\.branrod\\.",
+  "GAME TESTS COMPLETE|required tests (passed|failed)|optional tests failed",
+  "\\(Minecraft\\)\\s+- ",
+]
+
+[[tests.crossed-gradle]]
+name = "a failed GameTest keeps its name, reason and line"
+input = """
+> Task :compileJava
+[18:16:31] [Server thread/INFO] (crossed_nomad) [TraversalCancel] mob=1
+Caused by: net.minecraft.test.GameTestException: 4.2 blocks off
+	at knot/net.minecraft.test.TestContext.assertTrue(TestContext.java:909)
+	at knot/com.branrod.crossednomad.gametest.SomeGameTests.stays(SomeGameTests.java:45) ~[gametest/:?]
+[18:16:32] [Server thread/ERROR] (Minecraft) somegametests.stays failed at 1, -60, 2! 4.2 blocks off
+[18:16:32] [Server thread/INFO] (Minecraft) 1 required tests failed :(
+[18:16:32] [Server thread/INFO] (Minecraft)    - somegametests.stays
+> Task :runGameTest FAILED
+BUILD FAILED in 43s
+"""
+expected = """
+Caused by: net.minecraft.test.GameTestException: 4.2 blocks off
+	at knot/com.branrod.crossednomad.gametest.SomeGameTests.stays(SomeGameTests.java:45) ~[gametest/:?]
+[18:16:32] [Server thread/ERROR] (Minecraft) somegametests.stays failed at 1, -60, 2! 4.2 blocks off
+[18:16:32] [Server thread/INFO] (Minecraft) 1 required tests failed :(
+[18:16:32] [Server thread/INFO] (Minecraft)    - somegametests.stays
+> Task :runGameTest FAILED
+BUILD FAILED in 43s
+"""

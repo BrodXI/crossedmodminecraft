@@ -11,5 +11,30 @@
       "mcp__claude-code-remote__get_event",
       "mcp__claude-artifacts__publish_version"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/rtk-install.sh",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] && [ -x ~/.local/bin/rtk ] || exit 0; ~/.local/bin/rtk hook claude | sed \"s#rtk gradlew #rtk ./gradlew #g\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
