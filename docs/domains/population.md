@@ -14,6 +14,7 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 | `population/PopulationEngine.java` | All rules, no Minecraft world access. Tests and simulations run this same code |
 | `population/PopulationDirector.java` | Turns records into entities and back; `register()` has the event wiring, `tick()` and `pulse()` the rhythm |
 | `population/Wayfaring.java` | How a band without a camp moves, hunts and rests once it is physical. No leader |
+| `population/LooseOrder.java` | Who follows a leader on the road: everybody's own place beside and behind |
 | `population/VillageWatcher.java` | Generated villages and who is really in them |
 | `population/CampLife.java`, `camp/` | Camps, their construction and daily routine |
 | `structure/` | What camps look like: designs, components, blocks. [Structures](../STRUCTURES.md) |
@@ -46,6 +47,18 @@ Scattered and Packs that neither have a camp or crew nor are out on a raid, warn
 
 Measure it on natural land with `runPopulationSoak -Psoak=roam` and `tools/roam/measure.py`.
 
+## Behind a leader
+
+Everybody else on the road (bands of a Hunter, Named crews, bands with a camp, foraging parties, warnings, the march to a raid) goes through `PopulationDirector.walk`. The leader alone chooses the next stretch.
+
+- **Places:** `LooseOrder` gives each follower a lane and a distance along the way, mostly behind the leader. Guards get the innermost lanes. Sneaking, evasive errands and searched routes have less room.
+- **No room:** where a place is under water, over a drop or in a camp, they try a little farther along the lane, then closer lanes, and only then the leader's own stop. Who is held up for three seconds comes closer.
+- **Not in step:** each takes notice of a new stretch up to two seconds later than the leader and walks at a pace of their own; who is behind their place hurries. Evasive groups all follow at once.
+- **With the leader:** while they are within 30 blocks of the leader the objective `GROUP_REJOIN` stays out of it (`CampRole.wayfaring`), because it pulls everybody to the block the leader stands on. Farther off it brings them back.
+- With a target none of this applies.
+
+Measure it with `runPopulationSoak -Psoak=roam -Psoak.led`.
+
 ## Investigating apparent duplicates
 
 Compare entity UUIDs first, then the generation stored on each body, then `/crossednomad population`. The same UUID twice means the generation check failed.
@@ -54,5 +67,5 @@ Compare entity UUIDs first, then the generation stored on each body, then `/cros
 
 - JUnit: `PopulationEngineTest`, `PopulationMemberTest`, `PopulationHeatTest`, `PopulationWarningTest`, `PopulationWatchTest`, `CampEngineTest`, `CampConstructionTest`, `OverlandRouteTest`, `EcosystemTest`, `SurvivalBalanceTest`, `VillagerConversionManagerTest`
 - GameTests: `PopulationGameTests`, `CampLifeGameTests`, `StructureGameTests`, `CampEntryGameTests`, `CampConstructionGameTests`, `MarkingVisitGameTests`, `RetreatGameTests`, `GroupFactionGameTests`, `VillagerConversionGameTests`
-- Bands without a camp: `WanderingTest` (JUnit), `WayfaringGameTests`
+- Bands without a camp: `WanderingTest` (JUnit), `WayfaringGameTests`. Behind a leader: `LooseOrderTest` (JUnit), `LooseOrderGameTests`
 - Real server: `PopulationSoak`, see [Testing](../TESTING.md)
