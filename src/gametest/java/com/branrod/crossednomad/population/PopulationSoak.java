@@ -67,6 +67,9 @@ public final class PopulationSoak implements ModInitializer {
 	private final ConstructionSoak construction = new ConstructionSoak();
 	private final TierSoak tiers = new TierSoak();
 	private final RoamSoak roam = new RoamSoak();
+	private final SceneSoak scenes = new SceneSoak();
+	private final java.util.List<ServerPlayerEntity> players = new java.util.ArrayList<>();
+	private EmbeddedChannel otherChannel;
 	private int approaches = Math.max(0, Integer.getInteger("crossed.soak.from", -1));
 	private int arrived;
 	private boolean placed;
@@ -125,6 +128,16 @@ public final class PopulationSoak implements ModInitializer {
 		this.channel = new EmbeddedChannel(connection);
 		server.getPlayerManager().onPlayerConnect(connection, this.player, client);
 		this.player.changeGameMode(GameMode.SURVIVAL);
+		this.players.add(this.player);
+		if (SCENARIO.contains("two")) {
+			var second = ConnectedClientData.createDefault(new GameProfile(new UUID(5L, 6L), "soak-two"), false);
+			var other = new ServerPlayerEntity(server, world, second.gameProfile(), second.syncedOptions());
+			var wire = new ClientConnection(NetworkSide.SERVERBOUND);
+			this.otherChannel = new EmbeddedChannel(wire);
+			server.getPlayerManager().onPlayerConnect(wire, other, second);
+			other.changeGameMode(GameMode.SURVIVAL);
+			this.players.add(other);
+		}
 		BlockPos spawn = world.getSpawnPos();
 		put(world, spawn.getX(), spawn.getZ());
 		this.home = this.player.getBlockPos();
@@ -230,10 +243,13 @@ public final class PopulationSoak implements ModInitializer {
 		}
 		Object message;
 		while ((message = this.channel.readOutbound()) != null) { ReferenceCountUtil.release(message); }
+		while (this.otherChannel != null && (message = this.otherChannel.readOutbound()) != null) { ReferenceCountUtil.release(message); }
 		if (this.tick % 40 == 0) {
-			this.player.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 200, 4, true, false));
-			this.player.setHealth(20.0F);
-			this.player.getHungerManager().add(20, 1.0F);
+			for (ServerPlayerEntity one : this.players) {
+				one.addStatusEffect(new StatusEffectInstance(StatusEffects.RESISTANCE, 200, 4, true, false));
+				one.setHealth(20.0F);
+				one.getHungerManager().add(20, 1.0F);
+			}
 		}
 		if (SCENARIO.contains("walk") && this.tick % 2 == 0) {
 			double angle = this.tick * 0.12D / 700.0D;
@@ -244,6 +260,7 @@ public final class PopulationSoak implements ModInitializer {
 		if (SCENARIO.contains("construction")) { this.construction.tick(world, director, this.player, this.tick); }
 		if (SCENARIO.contains("tiers") && !this.tiers.tick(world, director, this.player, this.tick, took)) { this.tick = Math.max(this.tick, TICKS); }
 		if (SCENARIO.contains("roam")) { this.roam.tick(world, director, this.player, this.tick); }
+		if (SCENARIO.contains("scenes")) { this.scenes.tick(world, director, this.players, (x, z) -> put(world, x, z)); }
 		if (SCENARIO.contains("raid")) { watchRaid(world, director); }
 		if (SCENARIO.contains("approach") && this.tick > 400) { watchApproach(world, director); }
 		this.maxBodies = Math.max(this.maxBodies, director.bodyCount());

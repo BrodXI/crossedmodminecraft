@@ -1,0 +1,215 @@
+package com.branrod.crossednomad.population;
+
+import java.util.Comparator;
+import java.util.SplittableRandom;
+import java.util.UUID;
+
+import com.branrod.crossednomad.config.CrossedNomadConfig;
+import com.branrod.crossednomad.entity.Crossed;
+import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.population.PopulationState.Metric;
+import com.branrod.crossednomad.population.SceneMenu.Scene;
+import com.mojang.authlib.GameProfile;
+
+import io.netty.channel.embedded.EmbeddedChannel;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.network.ClientConnection;
+import net.minecraft.network.NetworkSide;
+import net.minecraft.server.network.ConnectedClientData;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.test.GameTest;
+import net.minecraft.test.TestContext;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.GameMode;
+import net.minecraft.world.GameRules;
+import net.minecraft.world.Heightmap;
+
+/** What the scene menu brings, what it takes away again, and when it says no. How the scenes play out on natural land is for the soak. */
+public final class SceneMenuGameTests implements FabricGameTest {
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("scene_menu", Comparator.comparingLong(ChunkPos::toLong), 1200);
+
+	/** Somebody alone on the open ground of the test world, in a population of its own without anybody in it. */
+	private static final class Site {
+		final ServerWorld world;
+		final PopulationState state = new PopulationState();
+		final CrossedNomadConfig config = CrossedNomadConfig.createDefault();
+		final PopulationDirector director;
+		final ServerPlayerEntity player;
+		private final EmbeddedChannel channel;
+
+		Site(TestContext context) { this(context, true); }
+
+		/** @param always whether the population goes on whatever the world's rules say */
+		Site(TestContext context, boolean always) {
+			this.world = context.getWorld();
+			BlockPos at = context.getAbsolutePos(new BlockPos(4, 0, 4));
+			for (int dx = -144; dx <= 144; dx += 16) {
+				for (int dz = -144; dz <= 144; dz += 16) {
+					ChunkPos chunk = new ChunkPos(at.add(dx, 0, dz));
+					this.world.getChunkManager().addTicket(TICKET, chunk, 2, chunk);
+					this.world.getChunk(chunk.x, chunk.z);
+				}
+			}
+			this.director = new PopulationDirector(this.world, this.state, () -> this.config, 1L, always);
+			var client = ConnectedClientData.createDefault(new GameProfile(UUID.randomUUID(), "scene-starter"), false);
+			this.player = new ServerPlayerEntity(this.world.getServer(), this.world, client.gameProfile(), client.syncedOptions());
+			var connection = new ClientConnection(NetworkSide.SERVERBOUND);
+			this.channel = new EmbeddedChannel(connection);
+			this.world.getServer().getPlayerManager().onPlayerConnect(connection, this.player, client);
+			this.player.changeGameMode(GameMode.CREATIVE);
+			this.player.refreshPositionAndAngles(at.getX(), this.world.getTopY(Heightmap.Type.MOTION_BLOCKING, at.getX(), at.getZ()), at.getZ(), 0.0F, 0.0F);
+		}
+
+		SceneMenu.Outcome start(Scene scene, int people) { return SceneMenu.start(this.director, this.config, this.player, scene, people); }
+
+		long staged() { return this.state.groups().stream().flatMap(group -> group.members().stream()).filter(member -> member.staged).count(); }
+
+		/** Land that has just been loaded does not tick yet, and nobody is set down there before it does. */
+		void onceItTicks(TestContext context, Runnable then) {
+			boolean[] begun = {false};
+			context.forEachRemainingTick(() -> {
+				if (begun[0]) { return; }
+				for (int dx = -128; dx <= 128; dx += 16) {
+					for (int dz = -128; dz <= 128; dz += 16) { if (!this.world.shouldTickEntity(this.player.getBlockPos().add(dx, 0, dz))) { return; } }
+				}
+				begun[0] = true;
+				try { then.run(); } finally { leave(); }
+				context.complete();
+			});
+		}
+
+		void leave() {
+			this.director.dismissStaged();
+			this.world.getServer().getPlayerManager().remove(this.player);
+			this.channel.finishAndReleaseAll();
+		}
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_start", tickLimit = 400, required = true)
+	public void theyComeOutOfSightAndKnowWhatTheyAreAfter(TestContext context) {
+		Site site = new Site(context);
+		site.onceItTicks(context, () -> {
+			for (Scene scene : new Scene[] {Scene.PACK, Scene.HUNT, Scene.CREW, Scene.RAID}) {
+				SceneMenu.Outcome outcome = site.start(scene, scene.people());
+				context.assertTrue(outcome.started(), scene + " has to start in a world without anybody: " + outcome.text());
+				context.assertTrue(site.staged() == scene.people(), scene + " brings as many as asked for, not " + site.staged());
+				PopulationGroup group = site.state.groups().iterator().next();
+				for (PopulationMember member : group.members()) {
+					Crossed body = site.director.body(member.id());
+					context.assertTrue(body != null, scene + ": everybody is there at once");
+					context.assertTrue(body.getZ() < site.player.getZ() && body.distanceTo(site.player) >= 48.0F, scene + ": behind the player and well off, not at " + body.getPos());
+					context.assertTrue(body.getTarget() == null, scene + ": nobody has the player as a target from the start");
+				}
+				GroupObjective wanted = switch (scene) {
+					case PACK -> GroupObjective.ROAM;
+					case HUNT -> GroupObjective.INVESTIGATE;
+					case CREW -> GroupObjective.MIGRATE;
+					default -> group.objective();
+				};
+				context.assertTrue(group.objective() == wanted, scene + " has the errand " + group.objective());
+				context.assertTrue((group.raidId() != null) == (scene == Scene.RAID), scene + ": only the raid is a raid");
+				context.assertTrue(site.director.dismissStaged() == scene.people() && site.staged() == 0 && site.director.bodyCount() == 0, scene + ": clearing takes everybody away");
+			}
+			context.assertTrue(site.state.raids().isEmpty() && site.state.metric(Metric.RAIDS_ABORTED) == 0 && site.state.metric(Metric.RAIDS_REPELLED) == 0, "a cleared raid is no raid that was beaten");
+			String fault = site.director.checkConsistency();
+			context.assertTrue(fault == null, "clearing has left " + fault);
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_clear", tickLimit = 400, required = true)
+	public void clearingLeavesThoseAloneWhoWereThereBefore(TestContext context) {
+		Site site = new Site(context);
+		site.onceItTicks(context, () -> {
+			PopulationGroup locals = new PopulationGroup(UUID.randomUUID(), site.player.getX() + 900.0D, site.player.getZ(), 0L);
+			PopulationDirector.fill(locals, CrossedArchetype.HUNTER, 6, new SplittableRandom(3L));
+			locals.leader();
+			site.state.add(locals);
+			SceneMenu.Outcome outcome = site.start(Scene.HUNT, 4);
+			context.assertTrue(outcome.started(), outcome.text());
+			PopulationGroup brought = site.state.groups().stream().filter(group -> group != locals).findFirst().orElseThrow();
+			// One of them has joined the locals since.
+			site.state.moveMember(brought, locals, brought.members().getLast());
+			context.assertTrue(site.director.dismissStaged() == 4, "whoever the menu brought goes, wherever they are now");
+			context.assertTrue(site.state.group(locals.id()) == locals && locals.size() == 6, "and the six locals stay");
+			context.assertTrue(site.director.dismissStaged() == 0, "nobody is left to clear");
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_refuse", required = true)
+	public void whatCannotStartSaysWhyAndBringsNobody(TestContext context) {
+		Site site = new Site(context, false);
+		var server = site.world.getServer();
+		Difficulty before = site.world.getDifficulty();
+		GameRules.BooleanRule spawning = site.world.getGameRules().get(GameRules.DO_MOB_SPAWNING);
+		boolean spawned = spawning.get();
+		try {
+			server.setDifficulty(Difficulty.PEACEFUL, true);
+			refused(context, site, Scene.PACK, "Peaceful");
+			server.setDifficulty(Difficulty.NORMAL, true);
+			spawning.set(false, server);
+			refused(context, site, Scene.PACK, "doMobSpawning");
+			spawning.set(true, server);
+			refused(context, site, Scene.BOATS, "No water");
+			site.config.raids.raidsEnabled = false;
+			refused(context, site, Scene.RAID, "switched off");
+			refused(context, site, Scene.MARKS, "switched off");
+			site.config.raids.raidsEnabled = true;
+			site.config.population.maxPhysicalTotal = 4;
+			refused(context, site, Scene.HUNT, "Too many");
+		} finally {
+			spawning.set(spawned, server);
+			server.setDifficulty(before, true);
+			site.leave();
+		}
+		context.complete();
+	}
+
+	private static void refused(TestContext context, Site site, Scene scene, String why) {
+		SceneMenu.Outcome outcome = site.start(scene, scene.people());
+		context.assertTrue(!outcome.started() && outcome.text().contains(why), scene + " should be refused for " + why + ", not: " + outcome.text());
+		context.assertTrue(site.state.groups().isEmpty() && site.director.bodyCount() == 0, scene + " must not bring anybody then");
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_marks", required = true)
+	public void marksBeginAtNightfallWithOneNightOfWarning(TestContext context) {
+		Site site = new Site(context);
+		long time = site.world.getTimeOfDay();
+		try {
+			site.world.setTimeOfDay(6000L);
+			SceneMenu.Outcome outcome = site.start(Scene.MARKS, 7);
+			context.assertTrue(outcome.started(), outcome.text());
+			PopulationGroup group = site.state.groups().iterator().next();
+			context.assertTrue(group.warning != null && group.raidId() == null, "they give their warning first");
+			context.assertTrue(site.world.getTimeOfDay() == 13000L, "it is nightfall, not " + site.world.getTimeOfDay());
+		} finally {
+			site.world.setTimeOfDay(time);
+			site.leave();
+		}
+		context.complete();
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_commands", required = true)
+	public void onlyOperatorsAndOnlyOnceItIsTurnedOn(TestContext context) {
+		var server = context.getWorld().getServer();
+		var scenes = server.getCommandManager().getDispatcher().getRoot().getChild("crossednomad").getChild("scene");
+		var operator = server.getCommandSource().withLevel(2);
+		var guest = server.getCommandSource().withLevel(0);
+		PopulationState state = PopulationDirector.get().state();
+		boolean before = state.scenes;
+		try {
+			state.scenes = false;
+			context.assertTrue(!scenes.canUse(guest), "nobody else may use it");
+			context.assertTrue(scenes.canUse(operator) && scenes.getChild("enable").canUse(operator), "an operator can turn it on");
+			for (Scene scene : Scene.values()) { context.assertTrue(!scenes.getChild(scene.id()).canUse(operator), scene + " is not to be had before that"); }
+			server.getCommandManager().executeWithPrefix(operator, "crossednomad scene enable");
+			context.assertTrue(state.scenes && !scenes.getChild("enable").canUse(operator), "it is on now");
+			for (Scene scene : Scene.values()) { context.assertTrue(scenes.getChild(scene.id()).canUse(operator), scene + " is to be had now"); }
+			context.assertTrue(!scenes.canUse(guest), "and still for nobody else");
+		} finally { state.scenes = before; }
+		context.complete();
+	}
+}

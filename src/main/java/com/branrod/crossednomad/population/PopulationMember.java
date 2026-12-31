@@ -33,6 +33,8 @@ public final class PopulationMember {
 	private double z;
 	/** Whether anybody has ever known where they are. */
 	private boolean placed;
+	/** Brought by the scene menu, and gone again with it. */
+	boolean staged;
 
 	public PopulationMember(UUID id, CrossedArchetype tier) {
 		this.id = id;
@@ -172,6 +174,7 @@ public final class PopulationMember {
 		nbt.putByte("Tier", (byte) this.tier.ordinal());
 		if (this.generation != 0) { nbt.putInt("Gen", this.generation); }
 		if (this.physical) { nbt.putBoolean("Physical", true); }
+		if (this.staged) { nbt.putBoolean("Staged", true); }
 		if (this.squad != 0) { nbt.putInt("Squad", this.squad); }
 		if (this.intelligence != 1.0F) { nbt.putFloat("Int", this.intelligence); }
 		if (this.experience != 0.0F) { nbt.putFloat("Exp", this.experience); }
@@ -202,6 +205,7 @@ public final class PopulationMember {
 		member.generation = nbt.getInt("Gen");
 		member.physical = nbt.getBoolean("Physical");
 		member.squad = nbt.getInt("Squad");
+		member.staged = nbt.getBoolean("Staged");
 		if (nbt.contains("Int")) { member.setIntelligence(nbt.getFloat("Int")); }
 		member.experience = nbt.getFloat("Exp");
 		if (nbt.contains("Body", NbtElement.COMPOUND_TYPE)) {

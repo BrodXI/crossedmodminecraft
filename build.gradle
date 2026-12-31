@@ -56,11 +56,12 @@ tasks.named("processGametestResources").configure {
 	}
 }
 
-//   runPopulationSoak -Psoak=<walk|villages|raid|approach|construction|construction-live|tiers|tiers-build|tiers-far|roam|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
+//   runPopulationSoak -Psoak=<walk|villages|raid|approach|construction|construction-live|tiers|tiers-build|tiers-far|roam|scenes|scenes-two|off-walk> [-Psoak.ticks=N] [-Psoak.seed=N] [-Psoak.keep]
 //   approach: raids on natural land, one place after another; -Psoak.from=N does only the place after the Nth
 //   construction-live: -Psoak.at=x,y,z,yaw,x,y,z is where the command is given and where the onlooker stands then, -Psoak.days=N the days for a whole camp;
 //   more places after that, x,z each, are where a party of four sets out for home
 //   roam: follows bands without a camp, or with -Psoak.led those behind a Hunter or Named (filled up to -Psoak.people=N) for -Psoak.each=N ticks each and writes roam.csv, see tools/roam/measure.py
+//   scenes: every scene of the scene menu at place after place, with -Psoak.from=N only the Nth; scenes-two has a second player near the first
 //   -Psoak.at=x,z,bearing (with soak.from) does only this place, with the band coming from that side (degrees, 0 is east)
 def soak = providers.gradleProperty("soak").orNull
 def soakRunDirectory = layout.buildDirectory.dir("run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none"))
