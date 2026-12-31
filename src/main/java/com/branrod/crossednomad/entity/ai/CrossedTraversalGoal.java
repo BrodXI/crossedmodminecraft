@@ -95,6 +95,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private static final double RANGED_REPOSITION_DISTANCE = 6.0D;
 	private static final double RANGED_REPOSITION_SPEED = 1.08D;
 	private static final int RANGED_REPOSITION_RECHECK_TICKS = 18;
+	private static final double RANGED_STAND_DISTANCE_SQUARED = 17.0D * 17.0D;
+	private static final int RANGED_COME_CLOSER_TICKS = 40;
 	private static final int FIRE_LANE_PATIENCE_TICKS = 10;
 	private static final int FIRE_LANE_CLOSE_IN_TICKS = 60;
 	private static final int BOW_ASIDE_AFTER_TICKS = 200;
@@ -375,6 +377,8 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean fireLaneStandOutOfReach;
 	private int failedRangedRepositions;
 	private long rangedRepositionBlockedUntil;
+	/** Since when they could shoot, or negative. */
+	private long rangedInRangeSince = -1L;
 	private int failedTerrainPlanAttempts;
 	private boolean worldModificationRestricted;
 	private Path certifiedSafePath;
@@ -5148,6 +5152,7 @@ public final class CrossedTraversalGoal extends Goal {
 		}
 
 		if (this.mob.shouldUseRangedAttack(target, visible)) {
+			if (dedicated && comesCloser(distanceSquared, now)) { return false; }
 			if (moveToClearFireLane(target, now)) { return true; }
 			cancelTerrainTask("ranged-attack-ready");
 			stopOwnedPath();
@@ -5156,9 +5161,20 @@ public final class CrossedTraversalGoal extends Goal {
 			return true;
 		}
 
+		this.rangedInRangeSince = -1L;
 		if (this.ownedRangedReposition) { stopOwnedPath(); }
 		this.nextRangedRepositionAt = 0L;
 		return false;
+	}
+
+	/**
+	 * Whoever only shoots comes a few steps further than their shots reach. At the very edge the next step back of the target
+	 * broke off every one. Not for long: whom they cannot get nearer to, they shoot at from where they are.
+	 */
+	private boolean comesCloser(double distanceSquared, long now) {
+		if (this.rangedInRangeSince < 0L) { this.rangedInRangeSince = now; }
+		if (distanceSquared <= RANGED_STAND_DISTANCE_SQUARED) { this.rangedInRangeSince = 0L; }
+		return now - this.rangedInRangeSince < RANGED_COME_CLOSER_TICKS;
 	}
 
 	/** A teammate has been in the way for a moment: a few steps around the target instead of waiting for them to go. */

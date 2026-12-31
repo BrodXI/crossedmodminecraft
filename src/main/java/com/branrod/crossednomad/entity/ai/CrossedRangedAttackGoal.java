@@ -9,7 +9,7 @@ import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.util.math.Vec3d;
 
 public class CrossedRangedAttackGoal extends Goal {
-	private static final int LOST_SIGHT_GRACE_TICKS = 8;
+	private static final int LOST_SIGHT_GRACE_TICKS = 16;
 	/** So long they wait for their own target, or step aside, before they look for somebody else to shoot at. */
 	private static final int HELP_OTHERS_AFTER_TICKS = 50;
 
@@ -27,6 +27,10 @@ public class CrossedRangedAttackGoal extends Goal {
 		this.mob = mob;
 		this.setControls(EnumSet.of(Control.LOOK));
 	}
+
+	/** Or the game runs it every other tick, and drawing and reloading take twice as long as they say. */
+	@Override
+	public boolean shouldRunEveryTick() { return true; }
 
 	@Override
 	public boolean canStart() {
@@ -128,7 +132,7 @@ public class CrossedRangedAttackGoal extends Goal {
 			this.warmupTicks = this.mob.getRangedAttackWarmupTicks();
 			this.mob.holdFire(target);
 			long held = this.mob.getHeldFireTicks(target);
-			shotAt = held >= HELP_OTHERS_AFTER_TICKS && this.mob.age % 10 < 2 ? CrossedFireLane.findTeammatesFoe(this.mob, target) : null;
+			shotAt = held >= HELP_OTHERS_AFTER_TICKS && this.mob.age % 10 == 0 ? CrossedFireLane.findTeammatesFoe(this.mob, target) : null;
 			if (shotAt == null) { return; }
 			this.mob.getLookControl().lookAt(shotAt, 30.0F, 30.0F);
 		}

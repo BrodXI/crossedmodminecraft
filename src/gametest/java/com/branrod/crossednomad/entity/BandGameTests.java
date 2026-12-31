@@ -269,6 +269,48 @@ public final class BandGameTests implements FabricGameTest {
 		});
 	}
 
+	/** The game runs a goal every other tick unless told otherwise. Their reload took twice as long as it says. */
+	@GameTest(templateName = ARENA, batchId = "band_archer_reload", tickLimit = 260, required = true)
+	public void anArcherReloadsAsFastAsItSays(TestContext context) {
+		floor(context);
+		PlayerEntity player = player(context, 24.5D, 15.5D);
+		player.setInvulnerable(true);
+		Crossed archer = archer(context, 11.5D, player);
+		List<Long> shots = new ArrayList<>();
+		java.util.Set<UUID> seen = new java.util.HashSet<>();
+		context.runAtEveryTick(() -> {
+			context.getWorld().getEntitiesByClass(net.minecraft.entity.projectile.PersistentProjectileEntity.class, archer.getBoundingBox().expand(24.0D), arrow -> arrow.getOwner() == archer)
+					.forEach(arrow -> { if (seen.add(arrow.getUuid())) { shots.add(context.getTick()); } });
+			if (shots.size() == 3) {
+				int most = archer.getRangedAttackWarmupTicks() + archer.getRangedAttackCooldownTicks() + 12 + 4;
+				context.assertTrue(shots.get(2) - shots.get(0) <= 2 * most, "shots at " + shots + ", at most " + most + " apart");
+				done(context, List.of(archer), player);
+			}
+		});
+	}
+
+	/** At the very edge of their range the next step back of the player broke off every shot. */
+	@GameTest(templateName = ARENA, batchId = "band_archer_well_in_range", tickLimit = 220, required = true)
+	public void anArcherComesWellIntoRange(TestContext context) {
+		floor(context);
+		PlayerEntity player = player(context, 27.5D, 15.5D);
+		player.setInvulnerable(true);
+		Crossed archer = archer(context, 3.5D, player);
+		context.runAtTick(200L, () -> {
+			double off = archer.distanceTo(player);
+			context.assertTrue(off < 18.0D && off > 8.0D, "stands " + off + " blocks off");
+			done(context, List.of(archer), player);
+		});
+	}
+
+	private static Crossed archer(TestContext context, double x, PlayerEntity player) {
+		Crossed archer = body(context, ModEntities.PACK_CROSSED, x, 15.5D);
+		archer.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
+		archer.equipStack(net.minecraft.entity.EquipmentSlot.MAINHAND, new net.minecraft.item.ItemStack(net.minecraft.item.Items.BOW));
+		archer.setTarget(player);
+		return archer;
+	}
+
 	/** They got into the pool, and stood there at the edge until the lava ran over it. */
 	@GameTest(templateName = ARENA, batchId = "band_lava_over_the_pool", tickLimit = 410, required = true)
 	public void whoIsInThePoolGetsAwayFromLavaThatRunsOverIt(TestContext context) {
