@@ -208,7 +208,7 @@ class CrossedMotionTest {
 		float[] held = new float[2];
 		Vector3f[] spot = new Vector3f[2];
 		boolean[] took = new boolean[2];
-		float lowest = 0.0F, tilted = 0.0F;
+		float lowest = 0.0F, bent = 0.0F, deepest = 99.0F, hangs = 0.0F;
 		int after = 0;
 		for (int tick = 0; tick < 200 && after < 30; tick++) {
 			double toX = x, toY = y;
@@ -250,7 +250,14 @@ class CrossedMotionTest {
 				}
 				state.advance(in);
 				this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
-				tilted = Math.max(tilted, state.out > 0.9F && y > top - 0.4F ? state.tilt : 0.0F);
+				if (y > top && state.out > 0.0F) {
+					float right = world(boot(this.root, "right"), state, unit, nowX, nowY, size).y, left = world(boot(this.root, "left"), state, unit, nowX, nowY, size).y;
+					hangs = Math.max(hangs, Math.min(right, left) - top * unit);
+				}
+				if (y > top - 0.6F && state.out > 0.0F) {
+					bent = Math.max(bent, state.tilt + (state.now[CrossedMotion.HIP_LEAN] + state.now[CrossedMotion.LEAN]) * 57.3F);
+					if (ground) { deepest = Math.min(deepest, 12.0F - state.now[CrossedMotion.DROP] + state.now[CrossedMotion.RAISE]); }
+				}
 				if (state.out <= 0.0F && last == null) { continue; }
 				Vector3f[] now = new Vector3f[5];
 				for (int i = 0; i < 2; i++) {
@@ -291,7 +298,10 @@ class CrossedMotionTest {
 		}
 		assertTrue(after == 30, "never got out, " + what);
 		assertTrue(took[0] && took[1], "climbs without both hands, " + what);
-		assertTrue(tilted > 35.0F, "stands up straight on the edge, " + what);
+		// The user: "they shouldnt be fully crouched down".
+		assertTrue(bent < 45.0F, "bends down by " + bent + " degrees on the way up, " + what);
+		assertTrue(hangs < 6.0F, "both boots " + hangs + " px above the bank, " + what);
+		assertTrue(deepest > 7.0F, "crouches on the bank with the hips " + deepest + " px up, " + what);
 		assertTrue(lowest < 2.0F, "reaches " + lowest + " px into the bank, " + what);
 		assertTrue(state.out <= 0.0F && state.tilt == 0.0F, "never stands up again, " + what);
 	}
@@ -477,6 +487,58 @@ class CrossedMotionTest {
 				x = toX;
 				y = toY;
 			}
+		}
+	}
+
+	/** Recorded in the game: out of deep water onto a bank level with it. The bank begins at 20, its top is at 11. */
+	private static final String OUT_OF_THE_DEEP = "18.01,9.64,s 18.17,9.64,s 18.33,9.64,s 18.49,9.64,s 18.64,9.67,s 18.79,9.72,s 18.92,9.80,s 19.06,9.89,s 19.20,9.95,s 19.35,10.01,w 19.50,10.08,w 19.64,10.16,w "
+			+ "19.70,10.24,w 19.70,10.52,w 19.70,10.77,w 19.70,10.96,w 19.72,11.10,a 19.76,11.16,a 19.82,11.13,a 19.89,11.03,a 19.97,11.00,g 20.15,11.00,g 20.36,11.00,g 20.57,11.00,g "
+			+ "20.79,11.00,g 21.01,11.00,g 21.24,11.00,g ";
+
+	/** The boot that is on the bank stays there while they stand up over it, whenever the client hears that they are on the ground. */
+	@Test
+	void theBootOnTheBankCarriesThem() {
+		String[] way = OUT_OF_THE_DEEP.trim().split(" ");
+		for (long body = 0; body < 40; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+			float age = 0.0F, swim = 1.0F;
+			double x = 18.17D, y = 9.64D;
+			int early = (int) (body % 4);
+			boolean on = false;
+			for (int tick = 0; tick < way.length; tick++) {
+				String[] at = way[tick].split(",");
+				double toX = Double.parseDouble(at[0]), toY = Double.parseDouble(at[1]);
+				float toSwim = Math.clamp(swim + (at[2].equals("s") ? 0.09F : -0.09F), 0.0F, 1.0F);
+				for (int part = 1; part <= 4; part++) {
+					double nowX = x + (toX - x) * part / 4.0D, nowY = y + (toY - y) * part / 4.0D;
+					CrossedMotion.Input in = ground(age += 0.25F);
+					in.front = (toX - x) / 4.0D;
+					in.height = (toY - y) / 4.0D;
+					in.swim = swim + (toSwim - swim) * part / 4.0F;
+					in.tilt = 78.0F * in.swim * (float) Math.clamp((20.0D - nowX) / 1.5D, 0.0D, 1.0D);
+					in.water = at[2].equals("s") || at[2].equals("w");
+					in.ground = way[Math.min(tick + early, way.length - 1)].endsWith("g");
+					in.depth = in.water ? (float) Math.max(0.0D, 10.89D - nowY) : 0.0F;
+					in.soil = (right, front) -> { double there = nowX + front / 16.0D; return (float) (((there < 20.0D || there > 21.0D ? 8.0D : 11.0D) - nowY) * 16.0D); };
+					if (part == 1 && in.water && !in.ground && nowX < 20.0D && nowX > 18.3D) {
+						in.felt = true;
+						in.edgeFront[0] = in.edgeFront[1] = (float) (20.0D - nowX);
+						in.edgeUp[0] = in.edgeUp[1] = (float) (11.0D - nowY);
+					}
+					state.advance(in);
+					String when = "body " + body + ", ground flag " + early + " ticks early, tick " + tick + ", at " + nowX + " " + nowY;
+					whole(state, when);
+					if (nowX > 20.9D) { continue; }
+					Vector3f right = world(boot(this.root, "right"), state, 16.0F, nowX, nowY, 1.0F), left = world(boot(this.root, "left"), state, 16.0F, nowX, nowY, 1.0F);
+					float lower = Math.min(right.y, left.y) - 11.0F * 16.0F;
+					on |= Math.min(Math.abs(right.y - 178.0F), Math.abs(left.y - 178.0F)) < 1.5F && nowY > 10.5D;
+					assertTrue(lower < 5.5F, "both boots " + lower + " px above the bank, " + when);
+				}
+				x = toX;
+				y = toY;
+				swim = toSwim;
+			}
+			assertTrue(on, "no boot was ever set down on the bank, body " + body);
 		}
 	}
 

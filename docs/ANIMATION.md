@@ -18,7 +18,7 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 10. **Down is a step too.** One leg reaches down in front, long, the other trails; the knee gives on landing and the arms and hips take it up. Nobody sits down at the edge or lands on two boots side by side. (User, 2026-12-30: "going downward needs to be fixed".)
 11. **The hips are never still.** They tip, turn and drop to one side with every step, tuck in below a lifted knee and sink after a leg that reaches down, while the chest swings the other way. (User, 2026-12-30: "the lower torso is so static and still that it makes it feel unnatural".)
 12. **Uneven ground is walked step by step.** Every step has its own foothold, picked before the edge is reached. The boot that stands does not move in the world, and the hips go from one support to the next: up by a leg that gets longer, down over a knee that gives. The game keeps a body at full height until 7 to 10 pixels past a lip and then drops it in 4 or 5 ticks, and throws it up a block at once. Whoever draws that as it is, draws people who float. (User, 2026-12-30: "floaty, stiff, and disconnected from the ground".)
-13. **Shallow water is waded, not swum.** Where the bottom can be reached with the head above the surface they walk on it, however much the game bobs the hitbox. The arms go out over the water but still swing to the front and back. A bank low enough to step on from the bottom is stepped on; hands are for banks reached from deep water. (User, 2026-12-30: "smooth, anatomically consistent transitions between swimming, wading, walking, and running".)
+13. **Shallow water is waded, not swum.** Where the bottom can be reached with the head above the surface they walk on it, however much the game bobs the hitbox. The arms go out over the water but still swing to the front and back. A bank low enough to step on from the bottom is stepped on; hands are for banks reached from deep water. There too nobody lies down or gets on all fours: the hands push on the edge, one boot goes on top, and they stand up over it. (User, 2026-12-30: "they shouldnt be fully crouched down".) (User, 2026-12-30: "smooth, anatomically consistent transitions between swimming, wading, walking, and running".)
 14. **"None" must never get into a spring.** `NaN` means "no value" for edges and holds. If a pose that is still fading reads one, the part gets no angle and is not drawn, and a spring that has swallowed it never gives it back. Keep the last real value until the pose is gone.
 
 ## Checking
@@ -32,8 +32,8 @@ Read this before adding or changing any motion in `client/CrossedMotion`. `Cross
 
 ## Where it stands (2026-12-30)
 
-Gone through: standing, ready to fight, walking, running, hills, leaps, blows on land, vaults, taunts and idle gestures, noticing somebody, wading, treading water.
+Gone through: standing, ready to fight, walking, running, hills, leaps, blows on land, vaults, taunts and idle gestures, noticing somebody, wading, treading water, climbing out of the water.
 
 Both hands stay in front on purpose: the two-handed smash, aiming a crossbow, hands on a window or a bank, beating the chest, hugging themselves, holding a wound just hit.
 
-Not gone through yet: the swimming strokes, climbing out of deep water by hand, climbing, camp poses, and the Brute's own clips.
+Not gone through yet: the swimming strokes, climbing, camp poses, and the Brute's own clips.
