@@ -5,6 +5,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
+import com.branrod.crossednomad.entity.ai.CrossedFireLane;
 import com.branrod.crossednomad.gametest.GameTestEntityAccess;
 import com.branrod.crossednomad.registry.ModEntities;
 
@@ -174,7 +175,15 @@ public final class BandGameTests implements FabricGameTest {
 		for (int z = 14; z <= 16; z++) { context.setBlockState(new BlockPos(x, 2, z), Blocks.LAVA); }
 		List<Crossed> band = new ArrayList<>();
 		for (int i = 0; i < 2; i++) { band.add(body(context, ModEntities.PACK_CROSSED, 7.5D, 14.5D + 2 * i)); }
-		context.runAtTick(80L, () -> band.forEach(one -> one.setTarget(player)));
+		// Until the lava lies still nothing happens to them, wherever they swim. Then they are in the part of the pool it has left open.
+		band.forEach(one -> one.setInvulnerable(true));
+		context.runAtTick(80L, () -> band.forEach(one -> {
+			Vec3d mark = context.getAbsolute(new Vec3d(6.5D, 1.2D, 14.5D + 2 * band.indexOf(one)));
+			one.refreshPositionAndAngles(mark.x, mark.y, mark.z, -90.0F, 0.0F);
+			one.setInvulnerable(false);
+			one.extinguish();
+			one.setTarget(player);
+		}));
 		context.runAtEveryTick(() -> {
 			// Where it runs into the pool itself, it can come over somebody who swims there.
 			context.assertTrue(!dry || band.stream().noneMatch(Crossed::isInLava), "stepped into the lava");
@@ -260,6 +269,33 @@ public final class BandGameTests implements FabricGameTest {
 		});
 	}
 
+	/** With others in the way the archer chose a place beyond the player, turned back half way there, and set out again. */
+	@GameTest(templateName = ARENA, batchId = "band_archer_lane", tickLimit = 40, required = true)
+	public void anArcherDoesNotLookForAPlaceRightPastThePlayer(TestContext context) {
+		floor(context);
+		PlayerEntity player = player(context, 15.5D, 15.5D);
+		List<Crossed> band = new ArrayList<>();
+		Crossed archer = body(context, ModEntities.PACK_CROSSED, 6.5D, 15.5D);
+		band.add(archer);
+		// A half ring of them on the archer's side.
+		for (int turn = -75; turn <= 75; turn += 15) {
+			double angle = Math.toRadians(turn);
+			band.add(body(context, ModEntities.PACK_CROSSED, 15.5D - 3.0D * Math.cos(angle), 15.5D + 3.0D * Math.sin(angle)));
+		}
+		band.forEach(one -> one.setAiDisabled(true));
+		archer.assignCrewRole(UUID.randomUUID(), null, CrewRole.RANGED);
+		context.runAtTick(3L, () -> {
+			CrossedFireLane.findClearStand(archer, player).ifPresent(stand -> {
+				Vec3d from = archer.getPos(), way = Vec3d.ofBottomCenter(stand).subtract(from);
+				for (double along = 0.0D; along <= 1.0D; along += 0.05D) {
+					double gap = from.add(way.multiply(along)).distanceTo(player.getPos());
+					context.assertTrue(gap > 6.0D, "the way to " + way + " leads past the player at " + gap);
+				}
+			});
+			done(context, band, player);
+		});
+	}
+
 	/** Lava between them and the player. Each step back from it turned them round, and the next one towards the player again. */
 	@GameTest(templateName = ARENA, batchId = "band_lava_turns", tickLimit = 260, required = true)
 	public void nobodySpinsInFrontOfLava(TestContext context) {
@@ -282,6 +318,32 @@ public final class BandGameTests implements FabricGameTest {
 				context.assertTrue(poured[0], "nobody came near");
 				done(context, band, player);
 			}
+		});
+	}
+
+	/** One step from the pool, with the corner of it on fire, they were led away from the water again instead of straight in. */
+	@GameTest(templateName = ARENA, batchId = "band_pool_edge", tickLimit = 60, required = true)
+	public void whoBurnsBesideThePoolStepsStraightIn(TestContext context) {
+		floor(context);
+		for (int x = 9; x <= 13; x++) { for (int z = 20; z <= 23; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.WATER); } }
+		PlayerEntity player = player(context, 24.5D, 12.5D);
+		player.setInvulnerable(true);
+		List<Crossed> band = List.of(body(context, ModEntities.PACK_CROSSED, 17.5D, 20.5D));
+		Crossed one = band.getFirst();
+		one.setTarget(player);
+		one.setOnFireFor(15.0F);
+		context.runAtTick(6L, () -> {
+			context.setBlockState(new BlockPos(14, 1, 20), Blocks.SOUL_SAND);
+			context.setBlockState(new BlockPos(14, 2, 20), Blocks.SOUL_FIRE);
+			Vec3d edge = context.getAbsolute(new Vec3d(14.35D, 2.0D, 21.45D));
+			one.refreshPositionAndAngles(edge.x, edge.y, edge.z, 135.0F, 0.0F);
+		});
+		context.runAtEveryTick(() -> {
+			if (context.getTick() < 7L) { return; }
+			Vec3d at = one.getPos().subtract(context.getAbsolute(Vec3d.ZERO));
+			context.assertTrue(Math.abs(at.x) < 14.9D || context.getTick() < 8L, "led away from the water, at " + at + " tick " + context.getTick());
+			if (one.isTouchingWater()) { done(context, band, player); return; }
+			context.assertTrue(context.getTick() < 30L, "still beside the water at " + at);
 		});
 	}
 

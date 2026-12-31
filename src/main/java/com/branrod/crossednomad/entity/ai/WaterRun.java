@@ -72,7 +72,7 @@ final class WaterRun {
 	}
 
 	/** Water they can get into. With lava on top of it they cannot. */
-	private static boolean isWater(ServerWorld world, BlockPos pos) {
+	static boolean isWater(ServerWorld world, BlockPos pos) {
 		if (!world.isChunkLoaded(pos) || !world.getFluidState(pos).isIn(FluidTags.WATER)) { return false; }
 		BlockPos above = pos.up();
 		return !world.getFluidState(above).isIn(FluidTags.LAVA) && world.getBlockState(above).getCollisionShape(world, above).isEmpty();

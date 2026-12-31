@@ -168,7 +168,7 @@ final class CampfireFootwork {
 			Vec3d toward = new Vec3d(this.step.x - at.x, 0, this.step.z - at.z);
 			if (toward.horizontalLengthSquared() > 0.09D) {
 				Vec3d probe = at.add(toward.normalize().multiply(Math.min(0.20D, toward.length())));
-				if (clearStep(world, mob, probe) && (touching || !hot(world, mob, probe, 0))) { return this.step; }
+				if ((clearStep(world, mob, probe) || mob.isOnFire() && waterAt(world, mob, probe) != null) && (touching || !hot(world, mob, probe, 0))) { return this.step; }
 			}
 		}
 		boolean arrived = this.step != null && !touching && !hot(world, mob, at, 0.22D)
@@ -194,6 +194,13 @@ final class CampfireFootwork {
 			boolean leftFire = !touching;
 			for (int stride = 1; stride <= (mob.isInLava() ? 20 : 12); stride++) {
 				Vec3d sample = at.add(dx * stride, 0, dz * stride);
+				Vec3d water = mob.isOnFire() && !mob.isInLava() ? waterAt(world, mob, sample) : null;
+				if (water != null) {
+					// Nothing beats that, whatever way they had in mind.
+					double cost = stride * 0.20D - 100.0D;
+					if (cost < bestCost) { best = water; bestCost = cost; }
+					break;
+				}
 				if (!clearStep(world, mob, sample)) { break; }
 				boolean touches = hot(world, mob, sample, 0);
 				if (touches && mob.isInLava()) {
@@ -222,6 +229,14 @@ final class CampfireFootwork {
 			}
 		}
 		return best;
+	}
+
+	/** The middle of the water under that place, if they fit in there and nothing burns over it. */
+	private static Vec3d waterAt(ServerWorld world, Crossed mob, Vec3d sample) {
+		BlockPos pos = BlockPos.ofFloored(sample.x, sample.y - 0.5D, sample.z);
+		if (!world.isChunkLoaded(pos) || !WaterRun.isWater(world, pos) || hot(world, mob, sample, 0)
+				|| world.getBlockCollisions(mob, mob.getBoundingBox().offset(sample.subtract(mob.getPos())).contract(EPS)).iterator().hasNext()) { return null; }
+		return new Vec3d(pos.getX() + 0.5D, sample.y, pos.getZ() + 0.5D);
 	}
 
 	private static boolean clearStep(ServerWorld world, Crossed mob, Vec3d sample) {

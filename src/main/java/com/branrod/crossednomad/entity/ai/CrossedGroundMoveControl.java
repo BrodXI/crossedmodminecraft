@@ -38,7 +38,7 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	private static final float SWIM_TURN = 18.0F;
 	private boolean sprintJumped;
 	/** Up to this far they give way without turning round. */
-	private static final double SIDESTEP = 0.8D;
+	private static final double SIDESTEP = 1.25D;
 	private boolean sidestepped;
 	private float airSpeed;
 	private long steeredAt = Long.MIN_VALUE;
