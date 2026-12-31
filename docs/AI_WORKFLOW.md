@@ -59,6 +59,15 @@ Good uses:
 
 Cloud agents should begin with `CLAUDE.md`, `HANDOFF.md`, and the project skill. They must not claim to have inspected Prism, local gameplay videos, local logs, or uncommitted files unless those artifacts were deliberately provided.
 
+### Shortened command output (RTK)
+
+Cloud sessions run Bash commands through [RTK](https://github.com/rtk-ai/rtk), which shortens their output. `.claude/settings.json` installs a pinned, checksum-verified version when a session starts (`.claude/hooks/rtk-install.sh`) and rewrites commands (`git status` becomes `rtk git status`). Without `CLAUDE_CODE_REMOTE=true`, so on a PC, both hooks do nothing.
+
+- Use `./gradlew`; `sh ./gradlew` is not shortened. Gradle has its own filter, `.claude/hooks/rtk-filters.toml`, because RTK's drops failed GameTests and compiler errors. Runs with `-PgametestClasses`, soaks and benchmarks are not filtered.
+- Lines are missing? `rtk recall <id>` (the id is in the output, at most the first 10 MiB are kept) or `rtk bypass <command>`. Commands that write to a file or a pipe are mostly left alone.
+- To update RTK, change the version and both checksums (`checksums.txt` of the release) in `rtk-install.sh`.
+- Threads of a claude.ai project skip repository hooks. There, the setup script of the cloud environment puts the same two hooks into `~/.claude/settings.json`.
+
 ## Local Claude / local coding agents
 
 Use local execution when work depends on:
