@@ -247,7 +247,8 @@ final class Wayfaring {
 			if (Math.hypot(ahead, aside) < bond.lost()) { walker.blocked--; }
 			return;
 		}
-		if (now < walker.waits) { return; }
+		// Nobody treads water because they are in no hurry.
+		if (now < walker.waits && !body.isTouchingWater()) { return; }
 		if (walker.at == null || !walker.at.isInRange(body.getPos(), 1.0D)) {
 			walker.at = body.getPos();
 			walker.standing = now;

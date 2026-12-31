@@ -253,18 +253,21 @@ public final class WayfaringGameTests implements FabricGameTest {
 	}
 
 	/** Whoever watches them from afar can tell that they have come for something. */
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "wayfaring_search", tickLimit = 1300, required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "wayfaring_search", tickLimit = 2500, required = true)
 	public void whereTheyWereGoingTheySpreadOutAndSearch(TestContext context) {
-		Site site = band(context, 0, CrossedArchetype.PACK, 6);
+		Site site = band(context, ROAD, CrossedArchetype.PACK, 6);
 		Set<UUID> searched = new HashSet<>();
 		double[] widest = {0.0D};
-		run(context, site, false, 1200L, "searching the place, " + searched, tick -> {
-			if (tick == 20) { site.crew.assign(GroupObjective.ROAM, site.crew.x + 4.0D, site.crew.z, 1_000_000L); }
+		run(context, site, false, 2400L, "searching the place, " + searched, tick -> {
+			if (tick == 20) { site.crew.assign(GroupObjective.ROAM, site.crew.x + 45.0D, site.crew.z, 1_000_000L); }
+			// How long they stay is drawn by lot. Here they have time.
+			site.crew.objectiveUntil = 1_000_000L;
+			if (Vec3d.ofCenter(site.middle).x + 20.0D > Wayfaring.middle(site.bodies).x) { return false; }
 			for (Crossed body : site.bodies) {
 				if (body.getCampPosture() != CampPosture.STAND && body.getCampActivity() == com.branrod.crossednomad.camp.CampActivity.SORT) { searched.add(body.getUuid()); }
 				for (Crossed other : site.bodies) { widest[0] = Math.max(widest[0], body.distanceTo(other)); }
 			}
-			return tick > 300 && searched.size() >= 3 && widest[0] > 14.0D;
+			return searched.size() >= 3 && widest[0] > 14.0D;
 		});
 	}
 }
