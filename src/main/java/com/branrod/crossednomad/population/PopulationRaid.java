@@ -1,5 +1,7 @@
 package com.branrod.crossednomad.population;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 import net.minecraft.nbt.NbtCompound;
@@ -7,7 +9,7 @@ import net.minecraft.nbt.NbtCompound;
 /** A deliberate attack one leader decided on, from the decision until everyone has gone home. */
 public final class PopulationRaid {
 	public enum Outcome {
-		/** The survivor they came for died. */
+		/** The survivor they came for died, and so did everybody who was there to defend the place. */
 		SUCCEEDED,
 		/** Losses broke the attack. */
 		REPELLED,
@@ -30,6 +32,8 @@ public final class PopulationRaid {
 	int deaths;
 	/** Physically faced a player at some point. */
 	boolean engaged;
+	/** Defenders they have killed, so that nobody who comes back holds the place for ever. Not saved: at worst somebody has to fall twice. */
+	final Set<UUID> fallen = new HashSet<>();
 
 	PopulationRaid(UUID id, UUID group, UUID discovery, UUID witness, UUID subject, int x, int y, int z, long startedAt, int initialMembers) {
 		this.id = id;

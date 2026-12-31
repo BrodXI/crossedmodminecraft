@@ -1,0 +1,9 @@
+// Writes down how to start the game with the mod, for run.py, which needs several of them at once.
+allprojects {
+	afterEvaluate {
+		tasks.register("writeLaunch") {
+			dependsOn "configureLaunch", "downloadAssets", "gametestClasses", "classes"
+			doLast { new File(project.projectDir, "build/multiplayer-classpath.txt").setText(sourceSets.gametest.runtimeClasspath.asPath, "UTF-8") }
+		}
+	}
+}

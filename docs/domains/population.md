@@ -25,6 +25,7 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 
 ## Rules that are easy to break
 
+- Bodies near players: at most `maxPhysicalPerPlayer` around one, at most `maxPhysicalTotal` in all. Players more than 208 blocks apart divide the total (`PopulationDirector.share`), those together share the same people.
 - A record is simulated or physical, never both. `PopulationState.groupOf` decides who exists.
 - Folding a body back into its record raises the generation. A copy that loads later from an old chunk has a lower one and is discarded.
 - There is no natural biome spawning. Nothing but the director may create Crossed in the Overworld on its own initiative; eggs, commands and converted villagers are adopted when they load.

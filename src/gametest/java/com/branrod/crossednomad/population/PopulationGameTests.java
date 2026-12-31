@@ -455,6 +455,41 @@ public final class PopulationGameTests implements FabricGameTest {
 		context.complete();
 	}
 
+	/** It used to be over for everybody at the place as soon as one of them was killed. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_raid_defenders", required = true, tickLimit = 200)
+	public void aRaidGoesOnUntilTheLastDefenderHasFallen(TestContext context) {
+		Fixture fixture = fixture(context, CrossedArchetype.HUNTER, 6);
+		ServerWorld world = context.getWorld();
+		BlockPos place = context.getAbsolutePos(new BlockPos(4, 2, 4));
+		var owner = CampLifeGameTests.Guest.join(world, Vec3d.ofBottomCenter(place), GameMode.SURVIVAL, "owner");
+		var friend = CampLifeGameTests.Guest.join(world, Vec3d.ofBottomCenter(place.east()), GameMode.SURVIVAL, "friend");
+		var watching = CampLifeGameTests.Guest.join(world, Vec3d.ofBottomCenter(place.west()), GameMode.CREATIVE, "watching");
+		// The game protects whoever has just joined for three seconds.
+		context.runAtTick(80L, () -> {
+			List<Crossed> bodies = embody(context, fixture);
+			PopulationDirector.attach(fixture.director);
+			try {
+				UUID raid = fixture.director.engine().orderRaid(fixture.group, owner.player().getUuid(), place.getX(), place.getY(), place.getZ()).id();
+				var blow = world.getDamageSources().mobAttack(bodies.getFirst());
+				owner.player().damage(blow, 1000.0F);
+				context.assertTrue(owner.player().isDead(), "the owner is dead");
+				context.assertTrue(fixture.state.raid(raid) != null, "the other one is still there, so it goes on");
+				// Whoever comes back to their bed in the place does not make it endless.
+				owner.player().setHealth(20.0F);
+				friend.player().damage(blow, 1000.0F);
+				context.assertTrue(fixture.state.raid(raid) == null, "everybody has fallen once, so it is over");
+				context.assertEquals(fixture.state.metric(PopulationState.Metric.RAIDS_SUCCEEDED), 1, "and they have won");
+			} finally {
+				PopulationDirector.detach(fixture.director);
+				bodies.forEach(Crossed::discard);
+				owner.leave();
+				friend.leave();
+				watching.leave();
+			}
+			context.complete();
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "population_village_share", required = true)
 	public void nineInTenVillagesAreAbandonedInEveryBiome(TestContext context) {
 		ServerWorld world = context.getWorld();
