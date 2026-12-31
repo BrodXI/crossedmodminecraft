@@ -6,7 +6,11 @@
   "environment": "*",
   "entrypoints": {
     "main": [
-      "com.branrod.crossednomad.population.PopulationSoak"
+      "com.branrod.crossednomad.population.PopulationSoak",
+      "com.branrod.crossednomad.population.MultiplayerSoak"
+    ],
+    "client": [
+      "com.branrod.crossednomad.multiplayer.MultiplayerWitness"
     ],
     "fabric-gametest": [
       "com.branrod.crossednomad.gametest.CrossedTerrainGameTests",

@@ -21,6 +21,7 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 - Active raids are held in memory, saved as `crossed_nomad_raids` and reloaded on server start. Damage is saved separately as `crossed_nomad_raid_damage`.
 - `updateRaid` runs every 100 ticks and returns the reason a raid ends: no loaded raiders, timer, deaths, players gone, broken cohesion, target unreachable, place wrecked, defenders out of reach, nobody found.
 - `refreshRaidObjectives` reassigns the location when a member's objective is missing, expired or over 16 blocks away.
+- `PopulationDirector.survivorDied`: the raid has succeeded once everybody within 64 blocks of the place has been killed once (`PopulationRaid.fallen`). Coming back from a bed there does not prolong it; creative and spectating players do not count.
 - The end is reported to the population, which decides what the group does next, usually a retreat.
 
 ## Invariants

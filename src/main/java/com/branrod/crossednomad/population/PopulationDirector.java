@@ -575,6 +575,7 @@ public final class PopulationDirector {
 		int budget = ARRIVALS_PER_PULSE;
 		CrossedNomadConfig.Population limits = this.config.get().population;
 		if (this.terrain.survivors().isEmpty()) { return; }
+		int share = share(this.terrain.survivors(), limits);
 		for (PopulationGroup group : List.copyOf(this.state.groups())) {
 			if (budget <= 0 || this.bodies.size() >= limits.maxPhysicalTotal) { return; }
 			if (group.physicalCount() == group.size() || this.nextEntry.getOrDefault(group.id(), 0L) > this.ticks) { continue; }
@@ -584,9 +585,10 @@ public final class PopulationDirector {
 			if (athome && (this.camps.pending(camp) || this.camps.behind(camp)) && this.terrain.nearestSurvivorSquared(camp.x, camp.z) > 96.0D * 96.0D) { continue; }
 			double[] entry = athome && this.terrain.ticking(camp.x, camp.z) ? new double[] {camp.x, camp.z} : entrance(group);
 			if (entry == null) { continue; }
-			if (crowdedAround(entry[0], entry[1], limits.maxPhysicalPerPlayer)) { continue; }
+			int room = roomAround(entry[0], entry[1], share);
+			if (room <= 0) { continue; }
 			boolean already = group.physical();
-			int came = bringIn(group, athome ? camp : null, entry[0], entry[1], budget);
+			int came = bringIn(group, athome ? camp : null, entry[0], entry[1], Math.min(budget, room));
 			budget -= came;
 			if (came > 0) {
 				this.failedEntries.remove(group.id());
@@ -616,7 +618,18 @@ public final class PopulationDirector {
 		return null;
 	}
 
-	private boolean crowdedAround(double x, double z, int limit) {
+	/** How many may be around one survivor. Those far apart divide what the server can carry; those together have the same people around them. */
+	static int share(List<PopulationWorld.Survivor> survivors, CrossedNomadConfig.Population limits) {
+		List<PopulationWorld.Survivor> apart = new ArrayList<>();
+		for (PopulationWorld.Survivor survivor : survivors) {
+			if (apart.stream().allMatch(other -> Math.hypot(other.x() - survivor.x(), other.z() - survivor.z()) > KEEP_RANGE)) { apart.add(survivor); }
+		}
+		return Math.min(limits.maxPhysicalPerPlayer, Math.max(1, limits.maxPhysicalTotal / Math.max(1, apart.size())));
+	}
+
+	/** How many more may come in here before anybody near it has too many around. */
+	private int roomAround(double x, double z, int limit) {
+		int room = limit;
 		for (PopulationWorld.Survivor survivor : this.terrain.survivors()) {
 			double dx = survivor.x() - x;
 			double dz = survivor.z() - z;
@@ -625,9 +638,9 @@ public final class PopulationDirector {
 			for (Crossed body : this.bodies.values()) {
 				if (body.squaredDistanceTo(survivor.x(), body.getY(), survivor.z()) <= KEEP_RANGE * KEEP_RANGE) { near++; }
 			}
-			if (near >= limit) { return true; }
+			room = Math.min(room, limit - near);
 		}
-		return false;
+		return room;
 	}
 
 	private int bringIn(PopulationGroup group, PopulationCamp camp, double x, double z, int budget) {
@@ -1648,10 +1661,16 @@ public final class PopulationDirector {
 		if (!(source.getAttacker() instanceof Crossed killer)) { return; }
 		PopulationGroup group = this.state.groupOf(killer.getUuid());
 		PopulationRaid raid = group == null ? null : this.state.raid(group.raidId());
-		if (raid != null && (player.getUuid().equals(raid.subject())
-				|| player.squaredDistanceTo(raid.x(), player.getY(), raid.z()) <= 64.0D * 64.0D)) {
-			this.engine.finishRaid(raid.id(), PopulationRaid.Outcome.SUCCEEDED);
+		if (raid == null || !player.getUuid().equals(raid.subject()) && !defends(player, raid)) { return; }
+		raid.fallen.add(player.getUuid());
+		for (ServerPlayerEntity other : this.world.getPlayers()) {
+			if (other.isAlive() && !other.isSpectator() && !other.isCreative() && !raid.fallen.contains(other.getUuid()) && defends(other, raid)) { return; }
 		}
+		this.engine.finishRaid(raid.id(), PopulationRaid.Outcome.SUCCEEDED);
+	}
+
+	private static boolean defends(ServerPlayerEntity player, PopulationRaid raid) {
+		return player.squaredDistanceTo(raid.x(), player.getY(), raid.z()) <= 64.0D * 64.0D;
 	}
 
 	private void liveRaidEnded(UUID raidId, boolean reachedTarget, String reason) {
