@@ -21,7 +21,7 @@
       {"scene": "hands-high", "title": "normal speed", "from": 56, "to": 100}, {"scene": "hands-high", "title": "4x slower", "from": 56, "to": 100, "slow": 4}]},
     "shore": {"file": "ShoreScenes", "about": "four chase through ragged shallows", "parts": [{"scene": "shore-jagged", "title": "Four chasing through the shallows", "from": 5, "to": 395}]},
     "swim": {"file": "SwimScenes", "close": true, "about": "swimming and striking in the water", "parts": [
-      {"scene": "arms", "title": "Swimming", "from": 5, "to": 105}, {"scene": "attack-armed", "title": "Striking in the water", "from": 20, "to": 145}, {"scene": "attack-armed", "title": "Striking in the water, 4x slower", "from": 60, "to": 90, "slow": 4}]},
+      {"scene": "arms", "title": "Swimming", "from": 12, "to": 105}, {"scene": "attack-armed", "title": "Striking in the water", "from": 20, "to": 145}, {"scene": "attack-armed", "title": "Striking in the water, 4x slower", "from": 60, "to": 90, "slow": 4}]},
     "hits": {"file": "LandScenes", "close": true, "about": "hit reactions and attacks on land", "parts": [
       {"scene": "land-hits", "title": "Being hit", "from": 5, "to": 165}, {"scene": "land-attack", "title": "Attacking", "from": 5, "to": 125}, {"scene": "land-attack", "title": "Attacking, 4x slower", "from": 40, "to": 70, "slow": 4}]},
     "vault": {"file": "LandScenes", "close": true, "about": "vaulting low walls and sharp turns", "parts": [
