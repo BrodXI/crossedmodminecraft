@@ -58,6 +58,28 @@ final class CampEngineTest {
 			return crew;
 		}
 
+		/** Scattered on the road, without anybody who plans. */
+		PopulationGroup band(int size) {
+			PopulationGroup band = new PopulationGroup(PopulationSeeder.uuid(this.random), 0.0D, 0.0D, 0L);
+			for (int i = 0; i < size; i++) { PopulationSeeder.add(band, CrossedArchetype.PACK, this.random); }
+			band.leader();
+			this.state.add(band);
+			return band;
+		}
+
+		/** Their camp, with a site out in the world and all of them there. */
+		PopulationCamp lived(PopulationGroup group) {
+			for (int step = 0; step < 60000; step++) {
+				this.engine.step(100L);
+				PopulationCamp camp = this.engine.campOf(group);
+				if (camp != null && this.engine.athome(group, camp)) {
+					camp.built = true;
+					return camp;
+				}
+			}
+			throw new AssertionError("no camp in all that time");
+		}
+
 		PopulationGroup party() {
 			for (int step = 0; step < 6000; step++) {
 				this.engine.step(100L);
@@ -111,6 +133,64 @@ final class CampEngineTest {
 		assertTrue(occupancies.contains(0) && occupancies.contains(9) && (occupancies.contains(1) || occupancies.contains(2)), "seen " + occupancies);
 		assertTrue(full > steps / 6 && full < steps * 5 / 6, "everybody together " + full + " of " + steps);
 		assertTrue(hours.size() >= 8, "no fixed hour for leaving, but only " + hours);
+	}
+
+	/** Lava in the camp: they take what they can carry, never come back to it and settle somewhere else in time. */
+	@Test
+	void aCampWithLavaInItIsLeftForGood() {
+		int settled = 0;
+		for (int seed = 0; seed < 8; seed++) {
+			for (boolean simple : new boolean[] {false, true}) {
+				Land land = new Land(seed);
+				PopulationGroup crew = simple ? land.band(6) : land.crew(9);
+				PopulationCamp camp = land.lived(crew);
+				double x = camp.x(), z = camp.z();
+				land.engine.lavaIn(camp);
+				assertTrue(camp.abandoned() && camp.scorched() && land.engine.campOf(crew) == null, "nobody lives there any more");
+				assertTrue(crew.objective().travels() && Math.hypot(crew.targetX() - x, crew.targetZ() - z) > 64.0D, "on their way to somewhere else, not " + crew.objective());
+				land.state = PopulationState.fromNbt(land.state.writeNbt(new net.minecraft.nbt.NbtCompound(), null), null);
+				land.start();
+				crew = land.state.group(crew.id());
+				assertTrue(land.state.camps().stream().anyMatch(PopulationCamp::scorched), "a save remembers");
+				PopulationCamp next = null;
+				for (long tick = 0; tick < 40L * DAY && next == null; tick += 100L) {
+					land.engine.step(100L);
+					for (PopulationCamp other : land.state.camps()) {
+						if (other.scorched()) { assertTrue(other.abandoned(), "nobody moves back in"); continue; }
+						assertTrue(Math.hypot(other.x() - x, other.z() - z) > 48.0D, "right next to the lava");
+						if (land.state.group(crew.id()) == crew && land.engine.campOf(crew) == other) { next = other; }
+					}
+				}
+				if (next != null) { settled++; }
+				assertNull(land.engine.checkConsistency());
+			}
+		}
+		assertTrue(settled >= 12, "only " + settled + " of 16 found another place in 40 days");
+	}
+
+	/** The bold go after whoever they saw there, the others only leave. Without having seen anybody nobody knows whom to go after. */
+	@Test
+	void whoeverWasSeenPouringItIsHuntedByTheBold() {
+		int hunting = 0;
+		for (int seed = 0; seed < 30; seed++) {
+			Land land = new Land(seed);
+			PopulationGroup crew = land.crew(9);
+			PopulationCamp camp = land.lived(crew);
+			UUID player = UUID.randomUUID();
+			int x = (int) camp.x() + 12, z = (int) camp.z() - 9;
+			// Seen long ago is no reason to blame anybody.
+			boolean lately = seed % 3 != 0;
+			land.engine.sawSurvivor(crew.leader().id(), player, x, 64, z);
+			if (!lately) { land.state.clock += 5000L; }
+			land.engine.lavaIn(camp);
+			assertTrue(camp.abandoned());
+			if (crew.objective() == GroupObjective.INVESTIGATE) {
+				assertTrue(lately, "nobody was there");
+				assertTrue(crew.targetX() == x && crew.targetZ() == z, "to where they saw them");
+				hunting++;
+			}
+		}
+		assertTrue(hunting >= 6 && hunting <= 19, hunting + " of 20 went after the player");
 	}
 
 	@Test

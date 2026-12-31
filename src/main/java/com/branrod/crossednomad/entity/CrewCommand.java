@@ -32,6 +32,7 @@ final class CrewCommand {
 	private static final int HOLD_TICKS = 50;
 	private static final int HOLD_COOLDOWN_TICKS = 240;
 	private static final double HOLD_BREAK_DISTANCE_SQUARED = 3.6D * 3.6D;
+	static final double HOLD_DISTANCE = 5.0D;
 	private static final double IN_POSITION = Math.toRadians(45.0D);
 
 	record Order(UUID targetUuid, double approachBearing, boolean hold, long until) { }

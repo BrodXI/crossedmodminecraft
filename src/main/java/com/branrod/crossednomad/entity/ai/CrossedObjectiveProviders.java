@@ -176,15 +176,17 @@ public final class CrossedObjectiveProviders {
 	}
 
 	private static CrossedObjectiveProvider pursuitProvider() {
+		WaterRun water = new WaterRun();
 		return new CrossedObjectiveProvider() {
 			@Override
 			public TraversalObjective currentObjective(Crossed mob) {
-				return aroundOrStraight(mob, TargetSnapshot.capture(mob, false));
+				return currentObjective(mob, TargetSnapshot.capture(mob, false));
 			}
 
 			@Override
 			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
-				return aroundOrStraight(mob, targetSnapshot);
+				TraversalObjective burning = water.objective(mob);
+				return burning != null ? burning : aroundOrStraight(mob, targetSnapshot);
 			}
 		};
 	}
@@ -219,7 +221,7 @@ public final class CrossedObjectiveProviders {
 
 	/** Role-sensitive Named spacing with the historical generic operation hard-return fallback. */
 	private static TraversalObjective formation(Crossed mob, TargetSnapshot targetSnapshot) {
-		if (mob.hasBrokenCohesion()) {
+		if (mob.hasBrokenCohesion() || mob.getOutcry().answering()) {
 			return null;
 		}
 		boolean namedFormation = mob.getArchetype() == CrossedArchetype.NAMED_CREW && mob.isNamedCrewMember();

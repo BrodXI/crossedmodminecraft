@@ -3,15 +3,20 @@ package com.branrod.crossednomad.entity.ai;
 import com.branrod.crossednomad.camp.CampPieceBlock;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedNavigationHelper;
+import net.minecraft.block.AbstractFireBlock;
+import net.minecraft.block.BlockState;
 import net.minecraft.block.CampfireBlock;
 import net.minecraft.entity.damage.DamageTypes;
+import net.minecraft.registry.tag.DamageTypeTags;
+import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 
-/** Short-range grounded steering, including the grazing edge of a raised vanilla hearth. */
+/** Short-range grounded steering, including the grazing edge of a raised vanilla hearth, and lava or fire wherever they are. */
 final class CampfireFootwork {
 	private static final int DIRECTIONS = 8;
 	private static final double EPS = 1.0E-4D;
@@ -22,6 +27,9 @@ final class CampfireFootwork {
 	private Vec3d step;
 	private int stepTicks;
 	private boolean detour;
+	/** How often somebody looks out for lava, which flows and is poured, and how close they let it come. */
+	private static final int LOOK_OUT = 4;
+	private static final double WARY = 2.0D, TOO_CLOSE = 0.30D;
 
 	void notice() { this.watch = 60; }
 
@@ -30,7 +38,7 @@ final class CampfireFootwork {
 				|| movement.horizontalLengthSquared() > 2.25D
 				|| !mob.getCampRole().resident() && this.watch <= 0
 				|| !(mob.getWorld() instanceof ServerWorld world)
-				|| mob.isInFluid() || mob.hasVehicle()
+				|| mob.isTouchingWater() || mob.hasVehicle()
 				|| Math.abs(movement.y) > 0.60D) { return movement; }
 		var traversal = mob.getTraversalGoal();
 		if (traversal != null && (traversal.isCommittedPhysicalEdgeTransition() || traversal.isTerrainServiceSteering())) {
@@ -38,7 +46,7 @@ final class CampfireFootwork {
 		}
 		// A survivor can knock an actor onto the fire. Do not turn hostile hits into immunity.
 		var source = mob.getRecentDamageSource();
-		if (mob.hurtTime > 0 && source != null && !source.isOf(DamageTypes.CAMPFIRE)) { return movement; }
+		if (mob.hurtTime > 0 && source != null && !source.isOf(DamageTypes.CAMPFIRE) && !source.isIn(DamageTypeTags.IS_FIRE)) { return movement; }
 		Vec3d at = mob.getPos();
 		if (!loaded(world, mob.getBoundingBox().expand(Math.max(Math.abs(movement.x), Math.abs(movement.z)), 0,
 				Math.max(Math.abs(movement.x), Math.abs(movement.z)))) || hot(world, mob, at, 0)) { return movement; }
@@ -66,7 +74,7 @@ final class CampfireFootwork {
 		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(swept.minX), MathHelper.floor(swept.minY), MathHelper.floor(swept.minZ),
 				MathHelper.floor(swept.maxX), MathHelper.floor(swept.maxY), MathHelper.floor(swept.maxZ))) {
 			var state = world.getBlockState(pos);
-			if (!(state.getBlock() instanceof CampPieceBlock.Fire) && CampfireBlock.isLitCampfire(state)) { return false; }
+			if (!(state.getBlock() instanceof CampPieceBlock.Fire) && burning(state)) { return false; }
 		}
 		// Legacy hearths only burn at their central flames; retain their authored
 		// centre-radius checks rather than treating the entire old prop as fire.
@@ -82,7 +90,40 @@ final class CampfireFootwork {
 		return true;
 	}
 
+	private static boolean burning(BlockState state) { return CampfireBlock.isLitCampfire(state) || molten(state); }
+
+	private static boolean molten(BlockState state) { return state.getFluidState().isIn(FluidTags.LAVA) || state.getBlock() instanceof AbstractFireBlock; }
+
+	/** Near enough to look where they put their feet. */
+	private static boolean moltenNear(ServerWorld world, Crossed mob) {
+		Box box = mob.getBoundingBox().expand(WARY, 0, WARY);
+		if (!loaded(world, box)) { return false; }
+		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), MathHelper.floor(box.minY) - 1, MathHelper.floor(box.minZ),
+				MathHelper.floor(box.maxX), MathHelper.floor(box.minY) + 1, MathHelper.floor(box.maxZ))) {
+			if (molten(world.getBlockState(pos))) { return true; }
+		}
+		return false;
+	}
+
+	/** Lava touches the ground they stand on, or is about to run over it. */
+	private static boolean lavaComing(ServerWorld world, Crossed mob, Vec3d at) {
+		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(TOO_CLOSE, 0, TOO_CLOSE);
+		if (!loaded(world, box.expand(1, 0, 1))) { return false; }
+		int runsOut = world.getDimension().ultrawarm() ? 1 : 2;
+		int y = MathHelper.floor(box.minY + 0.2D);
+		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), y, MathHelper.floor(box.minZ), MathHelper.floor(box.maxX), y, MathHelper.floor(box.maxZ))) {
+			if (molten(world.getBlockState(pos))) { return true; }
+			for (Direction side : Direction.values()) {
+				if (side == Direction.DOWN) { continue; }
+				var fluid = world.getFluidState(pos.offset(side));
+				if (fluid.isIn(FluidTags.LAVA) && (side == Direction.UP || fluid.getLevel() > runsOut)) { return true; }
+			}
+		}
+		return false;
+	}
+
 	Vec3d steer(Crossed mob) {
+		if (((mob.age + mob.getId()) % LOOK_OUT) == 0 && mob.getWorld() instanceof ServerWorld near && !mob.isTouchingWater() && moltenNear(near, mob)) { this.watch = Math.max(this.watch, 2 * LOOK_OUT); }
 		boolean watching = this.watch > 0;
 		if (watching) { this.watch--; }
 		if (!watching && this.step == null) { this.detour = false; }
@@ -90,7 +131,7 @@ final class CampfireFootwork {
 		// the first hit; any other actor can react to a *confirmed* campfire hit.
 		if (!watching && this.step == null && (mob.getTarget() == null || !mob.getCampRole().resident()
 				|| ((mob.age + mob.getId()) & 3) != 0)) { return null; }
-		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() || mob.isInFluid()
+		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() || mob.isTouchingWater()
 				|| mob.hasVehicle()) { this.step = null; return null; }
 		Vec3d at = mob.getPos();
 		// Do not interpret an unknown starting footprint as contact or choose a direction from it.
@@ -98,7 +139,7 @@ final class CampfireFootwork {
 			this.step = null;
 			return null;
 		}
-		boolean touching = hot(world, mob, at, 0.0D);
+		boolean touching = hot(world, mob, at, 0.0D) || lavaComing(world, mob, at);
 		if (!touching && !this.detour && this.step == null) { return null; }
 		if (this.step != null && --this.stepTicks > 0) {
 			Vec3d toward = new Vec3d(this.step.x - at.x, 0, this.step.z - at.z);
@@ -128,7 +169,7 @@ final class CampfireFootwork {
 			double angle = Math.PI * 2 * i / directions;
 			double dx = Math.cos(angle) * 0.20D, dz = Math.sin(angle) * 0.20D;
 			boolean leftFire = !touching;
-			for (int stride = 1; stride <= 12; stride++) {
+			for (int stride = 1; stride <= (mob.isInLava() ? 20 : 12); stride++) {
 				Vec3d sample = at.add(dx * stride, 0, dz * stride);
 				if (!clearStep(world, mob, sample)) { break; }
 				boolean touches = hot(world, mob, sample, 0);
@@ -136,6 +177,7 @@ final class CampfireFootwork {
 				leftFire |= !touches;
 				if (!leftFire || hot(world, mob, sample, 0.35D) || detour && stride < 6
 						|| world.getBlockCollisions(mob, mob.getBoundingBox().offset(sample.subtract(at)).contract(EPS)).iterator().hasNext()) { continue; }
+				if (lavaComing(world, mob, sample)) { continue; }
 				BlockPos feet = BlockPos.ofFloored(sample);
 				if (!CrossedNavigationHelper.isValidGroundPos(world, feet)) { continue; }
 				double cost = stride * 0.20D;
@@ -192,7 +234,7 @@ final class CampfireFootwork {
 			if (state.getBlock() instanceof CampPieceBlock.Fire) {
 				// The old multi-cell hearth only burns its authored central flames.
 				if (at.y < pos.getY() + 0.9D && CampPieceBlock.Fire.burnsAt(world, at)) { return true; }
-			} else if (CampfireBlock.isLitCampfire(state)) { return true; }
+			} else if (burning(state)) { return true; }
 		}
 		return false;
 	}

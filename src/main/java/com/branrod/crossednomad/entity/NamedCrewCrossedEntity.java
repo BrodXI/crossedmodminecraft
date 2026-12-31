@@ -57,7 +57,6 @@ public class NamedCrewCrossedEntity extends Crossed {
 	private boolean crewRoleLoadoutApplied;
 	private CrewSkill crewStrength = CrewSkill.UNRANKED;
 	private CrewSkill crewIntelligence = CrewSkill.UNRANKED;
-	private CrewCommand.Order crewOrder;
 	long nextFocusReviewTick;
 	long holdUntil;
 	long nextHoldTick;
@@ -309,24 +308,8 @@ public class NamedCrewCrossedEntity extends Crossed {
 		return leader != null && leader.getAttacker() == target && leader.age - leader.getLastAttackedTime() < 100;
 	}
 
-	void receiveOrder(CrewCommand.Order order) {
-		this.crewOrder = order;
-	}
-
-	private boolean isUnderOrdersAgainst(LivingEntity target) {
-		return this.crewOrder != null && target != null && this.getWorld().getTime() <= this.crewOrder.until()
-				&& target.getUuid().equals(this.crewOrder.targetUuid());
-	}
-
 	@Override
-	public double getCrewApproachBearing(LivingEntity target) {
-		return isUnderOrdersAgainst(target) ? this.crewOrder.approachBearing() : Double.NaN;
-	}
-
-	@Override
-	public boolean isHoldingApproach(LivingEntity target) {
-		return isUnderOrdersAgainst(target) && this.crewOrder.hold() && this.hurtTime == 0;
-	}
+	public double getHoldDistance() { return CrewCommand.HOLD_DISTANCE; }
 
 	/** A coordinated crew takes turns: nobody wastes a swing on a victim still shrugging off the last hit. */
 	@Override

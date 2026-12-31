@@ -1458,6 +1458,8 @@ import net.minecraft.util.math.MathHelper;
 		this.campRole.tick();
 		this.windowPeek.tick();
 		this.bodyLanguage.tick();
+		this.outcry.tick();
+		this.bandTactics.tick();
 	}
 
 	/** Whoever sits, lies or leans keeps their body where it is and turns only their head. */
@@ -1643,13 +1645,34 @@ import net.minecraft.util.math.MathHelper;
 
 	/** World bearing, in radians around the target, this member was told to close in from; NaN for none. */
 	public double getCrewApproachBearing(LivingEntity target) {
-		return Double.NaN;
+		return isUnderOrdersAgainst(target) ? this.crewOrder.approachBearing() : Double.NaN;
 	}
 
 	/** True while this member was told to wait a few steps short of the target for its crewmates. */
 	public boolean isHoldingApproach(LivingEntity target) {
-		return false;
+		return isUnderOrdersAgainst(target) && this.crewOrder.hold() && this.hurtTime == 0;
 	}
+
+	/** How far from the target they wait, in blocks. */
+	public double getHoldDistance() { return BandTactics.RING; }
+
+	/** What a leader or the others said last, or null. */
+	private CrewCommand.Order crewOrder;
+
+	void receiveOrder(CrewCommand.Order order) { this.crewOrder = order; }
+
+	boolean isUnderOrdersAgainst(LivingEntity target) {
+		return this.crewOrder != null && target != null && this.getWorld().getTime() <= this.crewOrder.until()
+				&& target.getUuid().equals(this.crewOrder.targetUuid());
+	}
+
+	private final BandTactics bandTactics = new BandTactics(this);
+
+	BandTactics getBandTactics() { return this.bandTactics; }
+
+	private final Outcry outcry = new Outcry(this);
+
+	public Outcry getOutcry() { return this.outcry; }
 
 	/** Longest jump chain this individual plans ahead, within the planner's own hard cap. */
 	public int getParkourPlanHops() {

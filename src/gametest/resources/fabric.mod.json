@@ -80,6 +80,7 @@
       "com.branrod.crossednomad.gametest.CrossedSwimPursuitGameTests",
       "com.branrod.crossednomad.entity.NamedCrewHierarchyGameTests",
       "com.branrod.crossednomad.entity.BodyLanguageGameTests",
+      "com.branrod.crossednomad.entity.BandGameTests",
       "com.branrod.crossednomad.population.EncampmentGameTests",
       "com.branrod.crossednomad.population.CrossbowFriendlyFireGameTests",
       "com.branrod.crossednomad.marking.BaseMarkingGameTests"

@@ -49,6 +49,8 @@ public final class PopulationEngine {
 	private static final double AT_CAMP = 40.0D;
 	/** Two bands do not put up camps next door to each other. */
 	private static final double NEIGHBOURS = 200.0D;
+	/** Nobody settles this near to a camp with lava in it. */
+	private static final double SCORCHED = 48.0D;
 	private static final int MAX_CAMPS = 256;
 	/** How far from the middle of their ground a band stops for a few days. */
 	private static final double STOPPING_RANGE = 200.0D;
@@ -236,6 +238,80 @@ public final class PopulationEngine {
 		group.territoryX = group.targetX;
 		group.territoryZ = group.targetZ;
 		return true;
+	}
+
+	/** A survivor seen around their camp this lately is the one who poured the lava, as far as they are concerned. */
+	private static final long BLAMED = 1200L;
+	private static final double AROUND_CAMP = 64.0D;
+	/** The timid ones, about every third band, only want to get away. */
+	private static final double VENGEFUL = 0.35D;
+
+	/**
+	 * There is lava in the camp somebody lives in. They take what they can carry and never come back to it. If they have
+	 * seen who was there, the bold go after them first; everybody else is on the road again until they find another place.
+	 */
+	public void lavaIn(PopulationCamp camp) {
+		if (camp.abandoned) { return; }
+		PopulationGroup group = this.state.group(camp.owner);
+		if (group == null) { return; }
+		camp.scorched = true;
+		this.state.markDirty();
+		if (camp.siege) {
+			leave(camp);
+			// The threat stands. They only camp somewhere else for it.
+			if (group.warning != null && group.objective == GroupObjective.CAMP) {
+				PopulationMemory base = group.warning.target();
+				double angle = Math.atan2(camp.z - base.z(), camp.x - base.x());
+				double away = Math.sqrt(camp.distanceSquared(base.x(), base.z()));
+				for (double turn : new double[] {0.5D, -0.5D, 1.0D, -1.0D, 1.6D, -1.6D}) {
+					double x = base.x() + Math.cos(angle + turn) * away, z = base.z() + Math.sin(angle + turn) * away;
+					if (camp.distanceSquared(x, z) > square(SCORCHED) && this.world.suitability((int) x, (int) z) > 0.0D && peacefulVillageNear(x, z, 48) == null) {
+						camp(group, x, z);
+						break;
+					}
+				}
+			}
+			return;
+		}
+		// Out on a raid, a visit or an errand: that goes on, and there is no camp to come back to afterwards.
+		boolean busy = group.raidId != null || group.warning != null || group.objective.evasive();
+		GroupObjective before = group.objective;
+		double toX = group.targetX, toZ = group.targetZ;
+		long until = group.objectiveUntil;
+		UUID about = group.subjectDiscovery;
+		if (wanders(group) || busy || !moveOn(group, camp)) {
+			this.economy.pack(group, camp);
+			leave(camp);
+			head(group, GroupObjective.ROAM, camp.x, camp.z, this.random.nextDouble() * Math.PI * 2.0D, 140.0D + this.random.nextInt(160), DAY);
+			if (group.objective == GroupObjective.ROAM) {
+				group.heading = Math.atan2(group.targetZ - group.z, group.targetX - group.x);
+				if (!wanders(group)) {
+					group.territoryX = group.targetX;
+					group.territoryZ = group.targetZ;
+				}
+			}
+		}
+		if (busy) {
+			group.assign(before, toX, toZ, until);
+			group.subjectDiscovery = about;
+			return;
+		}
+		PopulationMemory culprit = seenAround(group, camp);
+		if (culprit != null && group.aggression() >= VENGEFUL) {
+			group.assign(GroupObjective.INVESTIGATE, culprit.x(), culprit.z(), now() + 3000L);
+		}
+	}
+
+	/** Whoever of them saw a survivor near the camp last, and where that was. */
+	private PopulationMemory seenAround(PopulationGroup group, PopulationCamp camp) {
+		PopulationMemory last = null;
+		for (PopulationMember member : group.members()) {
+			for (PopulationMemory memory : member.memories()) {
+				if (memory.kind() == PopulationMemory.Kind.SURVIVOR && now() - memory.observedAt() <= BLAMED && camp.distanceSquared(memory.x(), memory.z()) <= AROUND_CAMP * AROUND_CAMP
+						&& (last == null || memory.observedAt() > last.observedAt())) { last = memory; }
+			}
+		}
+		return last;
 	}
 
 	/** The one way out of a group for whoever is dead. */
@@ -1153,7 +1229,7 @@ public final class PopulationEngine {
 	private List<double[]> sights(PopulationGroup group) {
 		List<double[]> sights = new ArrayList<>();
 		for (PopulationVillage village : this.state.villages.values()) { if (village.state == State.CLEARED) { sight(sights, group, village.x(), village.z()); } }
-		for (PopulationCamp camp : this.state.camps) { if (camp.abandoned) { sight(sights, group, camp.x, camp.z); } }
+		for (PopulationCamp camp : this.state.camps) { if (camp.abandoned && !camp.scorched) { sight(sights, group, camp.x, camp.z); } }
 		return sights;
 	}
 
@@ -1317,7 +1393,7 @@ public final class PopulationEngine {
 		// Somebody has camped near here before.
 		for (PopulationCamp left : this.state.camps) {
 			double away = Math.sqrt(left.distanceSquared(base.x(), base.z()));
-			if (left.abandoned && left.built && away >= CAMP_DISTANCE - 40.0D && away <= CAMP_DISTANCE + 80.0D) {
+			if (left.abandoned && !left.scorched && left.built && away >= CAMP_DISTANCE - 40.0D && away <= CAMP_DISTANCE + 80.0D) {
 				x = left.x;
 				z = left.z;
 				break;
@@ -1773,6 +1849,10 @@ public final class PopulationEngine {
 			double distance = camp.distanceSquared(x, z);
 			// Rags and a fire are in nobody's way who can plan.
 			if (temporary(camp) && !simple) { continue; }
+			if (camp.scorched) {
+				if (distance <= SCORCHED * SCORCHED) { return null; }
+				continue;
+			}
 			if (camp.abandoned && distance <= 64.0D * 64.0D) {
 				if (!siege && !suits(group, camp)) { return null; }
 				// Whoever finds a deserted camp moves in.

@@ -69,7 +69,10 @@ public final class BodyLanguage {
 		boolean fresh = !player.getUuid().equals(this.seen) || this.mob.age - this.seenAt > POINT_AGAIN;
 		this.seen = player.getUuid();
 		this.seenAt = this.mob.age;
-		if (fresh) { spotted(player); }
+		if (fresh) {
+			spotted(player);
+			this.mob.getOutcry().spotted(player);
+		}
 	}
 
 	/** Shows them to those nearby who are not after them yet. */
