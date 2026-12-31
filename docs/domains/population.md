@@ -65,6 +65,18 @@ Everybody else on the road (bands of a Hunter, Named crews, bands with a camp, f
 
 Measure it with `runPopulationSoak -Psoak=roam -Psoak.led`.
 
+## Scene menu
+
+For trying things out without waiting for days. **K** (`SceneScreen`, changed under Controls) opens and closes it. It has to be turned on once per world and needs operator rights. The normal population, its pace and its numbers stay as they are.
+
+- `SceneMenu` only sets people down out of everybody's sight and gives them an errand they could also have come to by themselves; from then on they are an ordinary group. A crew passing by gets `MIGRATE`, since on `PATROL` without a camp it first pitches one where it stands.
+- They start on about the player's level if possible. Down or up a mountain the way is long and some fall to their deaths.
+- The screen sends `/crossednomad scene <name> [size]`, `kit`, `clear` or `enable` and nothing else. What it shows depends on which of these the server offers (`SceneCommands`), so there are no network messages.
+- Whoever the menu brought is `PopulationMember.staged`, also after a save or after joining another group. `clear` takes exactly those away, and ends their raids without counting them as beaten.
+- `marks` moves the clock to nightfall for everybody and gives one night of warning instead of the usual three; the raid follows at the next dusk, about 17 minutes later.
+
+`SceneMenuGameTests` covers what starts, what is refused and what is cleared; `-Psoak=scenes` and `scenes-two` play every scene on natural land and print `[Soak] SCENE-RESULT` lines.
+
 ## Investigating apparent duplicates
 
 Compare entity UUIDs first, then the generation stored on each body, then `/crossednomad population`. The same UUID twice means the generation check failed.

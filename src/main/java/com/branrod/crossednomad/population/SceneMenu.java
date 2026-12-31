@@ -176,7 +176,7 @@ public final class SceneMenu {
 				return yes(what + " with " + people + " people stands " + where(player, middle) + ".");
 			}
 		}
-		return no("No level natural ground for that near here. Go on a little and try again.");
+		return no("That needs a wide stretch of open, level land, and there is none near here. Plains or a desert are best.");
 	}
 
 	// ---------------------------------------------------------------- people

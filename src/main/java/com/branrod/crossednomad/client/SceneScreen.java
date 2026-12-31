@@ -177,7 +177,9 @@ public final class SceneScreen extends Screen {
 
 		float light() {
 			long now = Util.getMeasuringTimeMs();
-			this.light = MathHelper.clamp(this.light + (isSelected() ? 1.0F : -1.0F) * (now - this.at) / 120.0F, 0.0F, 1.0F);
+			// What was clicked last keeps the focus, but only the keyboard needs to see where that is.
+			boolean lit = isHovered() || isFocused() && MinecraftClient.getInstance().getNavigationType().isKeyboard();
+			this.light = MathHelper.clamp(this.light + (lit ? 1.0F : -1.0F) * (now - this.at) / 120.0F, 0.0F, 1.0F);
 			this.at = now;
 			return this.light;
 		}
