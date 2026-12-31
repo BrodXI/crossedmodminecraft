@@ -1,5 +1,15 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-31 - SCENE MENU FOR PLAYTESTING, NOT INSTALLED, NOT MERGED
+
+The user wanted to try any feature in about 20 minutes instead of 20 in-game days, with the pace for players left as it is; he picked a scene menu and asked for a modern screen on a key. How it works: [Population](docs/domains/population.md#scene-menu), design: [scene menu](docs/superpowers/specs/2026-12-31-scene-menu-design.md).
+
+- **K** opens it: Pack, Hunt, Named crew, Raid, Marks, Camp, Stronghold, Boats, group size, gear, clear. Turned on once per world, operators only.
+- **Measured** on natural land with a scripted player (`-Psoak=scenes`, `scenes-two`; four worlds, one run a place): first sight of a passing Pack 19 to 47 s, of a passing crew 9 to 95 s; a hunt reaches the player after 28 to 34 s, boats after 14 to 43 s, a raid after 39 to 156 s. Marks: at the place after 2.5 to 3 minutes, raid after 19 minutes. Nobody appeared in view, `clear` left nobody in any run.
+- **Found by that:** a crew on `PATROL` without a camp pitched one where it stood and never came past (now `MIGRATE`). From a mountain top a hunt never arrived: three of five fell to their deaths. The start now prefers the player's own level.
+- **Limits:** the raid took longer than two minutes once, with water in the way. A stronghold needs wide level land: found at once in 6 places of world 1234, only at the 7th in world 4242. Boats need water at least 14 blocks wide. On a high mountain the first problem can still show.
+- **Tests:** `SceneMenuGameTests` (5), `PopulationMemberTest` (1 more). Seen in the real client: turning it on, choosing, gear, a raid arriving. Not checked: play by hand, a real second client, other languages.
+
 ## 2026-12-31 - BOATS, NOT INSTALLED, NOT MERGED
 
 The user asked for groups that weigh boats against swimming, use as few as they need, take other people's boats first, leave together, chase and search at sea, fight from boats, survive losing one and take them along again. How it works: [Boats](docs/domains/navigation.md#boats).
