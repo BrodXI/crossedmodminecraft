@@ -60,7 +60,7 @@ tasks.named("processGametestResources").configure {
 //   approach: raids on natural land, one place after another; -Psoak.from=N does only the place after the Nth
 //   construction-live: -Psoak.at=x,y,z,yaw,x,y,z is where the command is given and where the onlooker stands then, -Psoak.days=N the days for a whole camp;
 //   more places after that, x,z each, are where a party of four sets out for home
-//   roam: follows bands without a camp (filled up to -Psoak.people=N) for -Psoak.each=N ticks each and writes roam.csv, see tools/roam/measure.py
+//   roam: follows bands without a camp, or with -Psoak.led those behind a Hunter or Named (filled up to -Psoak.people=N) for -Psoak.each=N ticks each and writes roam.csv, see tools/roam/measure.py
 //   -Psoak.at=x,z,bearing (with soak.from) does only this place, with the band coming from that side (degrees, 0 is east)
 def soak = providers.gradleProperty("soak").orNull
 def soakRunDirectory = layout.buildDirectory.dir("run/soak-" + providers.gradleProperty("soak.dir").getOrElse(soak ?: "none"))
@@ -78,6 +78,7 @@ tasks.named("runPopulationSoak").configure {
 	systemProperty "crossed.soak.from", providers.gradleProperty("soak.from").getOrElse("-1")
 	systemProperty "crossed.soak.at", providers.gradleProperty("soak.at").getOrElse("")
 	systemProperty "crossed.soak.each", providers.gradleProperty("soak.each").getOrElse("12000")
+	systemProperty "crossed.soak.led", providers.gradleProperty("soak.led").present
 	systemProperty "crossed.soak.people", providers.gradleProperty("soak.people").getOrElse("3")
 	systemProperty "crossed.soak.days", providers.gradleProperty("soak.days").getOrElse("")
 	systemProperty "crossed.soak.ticks", providers.gradleProperty("soak.ticks").getOrElse("12000")

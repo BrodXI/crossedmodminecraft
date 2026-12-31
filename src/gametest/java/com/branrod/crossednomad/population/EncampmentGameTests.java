@@ -439,6 +439,7 @@ public final class EncampmentGameTests implements FabricGameTest {
 					return true;
 				},
 				tick -> {
+					if (tick < 200) { return false; }
 					for (Crossed body : site.bodies) { context.assertTrue(body.isAlive() && body.getHealth() > body.getMaxHealth() - 6.0F, "off the fire: " + body.getHealth() + " at " + body.getPos().subtract(Vec3d.ofBottomCenter(fire))); }
 					guest.leave();
 					return true;

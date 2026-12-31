@@ -106,6 +106,7 @@ public final class PopulationDirector {
 	private final MarkingVisits markings;
 	final CampLife camps;
 	private final Wayfaring wayfaring;
+	private final LooseOrder order;
 	/** Live bodies of members, by member id. */
 	private final Map<UUID, Crossed> bodies = new LinkedHashMap<>();
 	private final Deque<Crossed> arrivals = new ArrayDeque<>();
@@ -138,6 +139,9 @@ public final class PopulationDirector {
 		net.minecraft.util.math.Vec3d at;
 		long standing;
 		BlockPos waypoint;
+		/** Which way it is from where the leader stood when they chose it. */
+		double wayX = 1.0D;
+		double wayZ;
 		double goalX;
 		double goalZ;
 		double startDistance;
@@ -166,6 +170,7 @@ public final class PopulationDirector {
 		this.markings = new MarkingVisits(world, state, this.engine, config, this.sneaking);
 		this.camps = new CampLife(world, state, this.engine, config);
 		this.wayfaring = new Wayfaring(world, this, this.engine, this.camps);
+		this.order = new LooseOrder(world, this);
 		state.setBeforeSave(ignored -> captureBodies());
 		this.engine.setCameIn(this::cameIn);
 		this.engine.setByHand(this::handsAt);
@@ -357,6 +362,7 @@ public final class PopulationDirector {
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
 			this.camps.forget(this.bodies.keySet());
 			this.wayfaring.forget(this.bodies.keySet(), id -> this.state.group(id) == null);
+			this.order.forget(this.bodies.keySet());
 			this.stragglers.keySet().retainAll(this.bodies.keySet());
 			this.pursuedFromHome.keySet().retainAll(this.bodies.keySet());
 			this.homecomings.keySet().removeIf(id -> this.state.group(id) == null || this.state.group(id).objective() != GroupObjective.HAUL);
@@ -769,6 +775,7 @@ public final class PopulationDirector {
 			return;
 		}
 		this.wayfaring.leave(group, here);
+		for (Crossed body : here) { body.getCampRole().setWayfaring(false); }
 		boolean raiding = group.raidId() != null && raidAtHand(group, here, lead);
 		for (Crossed body : here) { body.setMarching(group.raidId() != null && !raiding); }
 		if (raiding) {
@@ -1265,6 +1272,11 @@ public final class PopulationDirector {
 			if (travel.waypoint == null && this.searching != travel) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
 			travel.since = this.ticks;
 			travel.startDistance = travel.waypoint == null ? 0.0D : Math.sqrt(lead.getBlockPos().getSquaredDistance(travel.waypoint));
+			double ahead = travel.waypoint == null ? 0.0D : Math.hypot(travel.waypoint.getX() + 0.5D - lead.getX(), travel.waypoint.getZ() + 0.5D - lead.getZ());
+			if (ahead > 2.0D) {
+				travel.wayX = (travel.waypoint.getX() + 0.5D - lead.getX()) / ahead;
+				travel.wayZ = (travel.waypoint.getZ() + 0.5D - lead.getZ()) / ahead;
+			}
 		}
 		double pace = switch (group.objective()) {
 			case RAID, REPORT, RETREAT, MARK, STALK, SPY, INVADE_VILLAGE -> 1.12D;
@@ -1272,7 +1284,9 @@ public final class PopulationDirector {
 			default -> 1.0D;
 		};
 		if (lead.isSneaking()) { pace = Sneaking.PACE; }
-		int index = 0;
+		// From cover to cover, and on a way that somebody had to look for, there is less room.
+		double tight = lead.isSneaking() ? 0.5D : travel.route != null || group.objective().evasive() ? 0.7D : 1.0D;
+		List<Crossed> ranks = LooseOrder.ranks(lead, here);
 		LoadedSurface land = travel.route == null ? null : new LoadedSurface(this.world, this.camps, List.of());
 		for (Crossed body : here) {
 			if (group.foraging() && body != lead && (homeward && lookingForWay(body) || body.squaredDistanceTo(lead) > FAR_BEHIND * FAR_BEHIND)) {
@@ -1292,20 +1306,21 @@ public final class PopulationDirector {
 				continue;
 			}
 			BlockPos own = travel.waypoint;
+			double speed = pace;
 			if (own != null && body != lead) {
-				double angle = index * 2.4D;
-				double ring = 1.5D + Math.sqrt(index);
-				own = ground(own.getX() + Math.cos(angle) * ring, own.getY(), own.getZ() + Math.sin(angle) * ring);
-				// Beside the way there may be a drop. Nobody is sent to stand at it.
-				if (own != null && land != null && OverlandRoute.edge(land, own.getX(), own.getZ()) > 0.0D) { own = null; }
+				int rank = ranks.indexOf(body);
+				// Their place keeps them together. Only whoever has lost touch goes to the leader first.
+				body.getCampRole().setWayfaring(!LooseOrder.lost(lead, body));
+				own = this.order.place(lead, body, rank, ranks.size(), own, travel.wayX, travel.wayZ, tight, group.objective().evasive(), land, this.ticks);
+				if (!lead.isSneaking()) { speed = LooseOrder.pace(pace, lead, body, rank, ranks, travel.wayX, travel.wayZ, tight); }
 			}
 			BlockPos gate = body.getTarget() == null ? this.camps.gate(body) : null;
 			if (gate != null) {
 				if (!this.camps.onTheirWay(body)) { continue; }
 				own = gate;
 			}
-			if (own == null || !own.equals(body.getRoamDestination())) { body.setRoamDestination(own == null ? travel.waypoint : own, pace); }
-			index++;
+			if (own == null) { own = travel.waypoint; }
+			if (own == null || !own.equals(body.getRoamDestination()) || speed != body.getRoamSpeed()) { body.setRoamDestination(own, speed); }
 		}
 	}
 

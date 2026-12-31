@@ -29,6 +29,8 @@ final class RoamSoak {
 	private static final int EACH = Integer.getInteger("crossed.soak.each", 12000);
 	/** The bands are filled up to so many. */
 	private static final int PEOPLE = Integer.getInteger("crossed.soak.people", 3);
+	/** Bands behind a Hunter or a Named, with a camp or without, sent from place to place, instead of those nobody leads. */
+	private static final boolean LED = Boolean.getBoolean("crossed.soak.led");
 	private static final double BEHIND = 40.0D;
 	/** Nobody walks into the world close to somebody who might see it. */
 	private static final double WAITING = 100.0D;
@@ -47,13 +49,14 @@ final class RoamSoak {
 		PopulationGroup group = director.state().group(this.band);
 		if (group == null || tick - this.since >= EACH) {
 			group = director.state().groups().stream()
-					.filter(one -> !this.done.contains(one.id()) && one.size() >= 3 && one.size() <= Math.max(9, PEOPLE) && !one.foraging() && one.parent() == null && one.homeVillage() == null
-							&& one.raidId() == null && one.settlement() == Settlement.ENCAMPMENT && director.engine().campOf(one) == null)
+					.filter(one -> !this.done.contains(one.id()) && one.size() >= 3 && one.size() <= Math.max(9, PEOPLE) && !one.foraging() && one.parent() == null && one.homeVillage() == null && one.raidId() == null
+							&& (LED ? one.settlement() != Settlement.ENCAMPMENT : one.settlement() == Settlement.ENCAMPMENT && director.engine().campOf(one) == null))
 					.min(Comparator.comparingDouble(one -> one.distanceSquared(player.getX(), player.getZ()))).orElse(null);
 			if (group == null) { return; }
 			// So large a band is rare. The nearest one gets company.
 			java.util.SplittableRandom random = new java.util.SplittableRandom(tick);
 			while (group.size() < PEOPLE) { PopulationSeeder.add(group, group.highestTier(), random); }
+			director.state().add(group);
 			this.band = group.id();
 			this.done.add(this.band);
 			this.since = tick;
@@ -64,6 +67,10 @@ final class RoamSoak {
 			}
 			CrossedNomad.LOGGER.info("[Soak] ROAM follows {} of {}{} at {}, {}", this.band, group.size(), group.food == 0.0D ? " without food" : "", (int) group.x(), (int) group.z());
 			place(world, player, group.x() + WAITING, group.z());
+		}
+		if (LED && group.raidId() == null && (group.objective() != GroupObjective.MIGRATE || group.distanceSquared(group.targetX(), group.targetZ()) < 24.0D * 24.0D)) {
+			double bearing = this.done.size() * 2.1D + (tick - this.since) / 3000.0D;
+			group.assign(GroupObjective.MIGRATE, group.x() + Math.cos(bearing) * 160.0D, group.z() + Math.sin(bearing) * 160.0D, director.state().clock() + 100_000L);
 		}
 		Crossed lead = director.body(group.leaderId());
 		double x = lead == null ? group.x() : lead.getX();

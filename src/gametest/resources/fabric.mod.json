@@ -13,6 +13,7 @@
       "com.branrod.crossednomad.population.MarkingVisitGameTests",
       "com.branrod.crossednomad.population.CampLifeGameTests",
       "com.branrod.crossednomad.population.WayfaringGameTests",
+      "com.branrod.crossednomad.population.LooseOrderGameTests",
       "com.branrod.crossednomad.population.CampEntryGameTests",
       "com.branrod.crossednomad.population.StructureGameTests",
       "com.branrod.crossednomad.population.LogBenchGameTests",

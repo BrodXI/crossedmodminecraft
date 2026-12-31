@@ -1,5 +1,16 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-31 - LOOSE ORDER BEHIND A LEADER, NOT INSTALLED
+
+The user, on a video with a dozen stacked in a river and fifteen wading in shoulder to shoulder; asked for loose spacing for every group with a leader or a camp. How it works: [Population](docs/domains/population.md#behind-a-leader).
+
+- **Cause:** `PopulationDirector.walk` sent everybody to a ring of 1.5 to 5 blocks around the leader's next stop, all at once and at one pace; where that ring was under water, to the very same block. `GROUP_REJOIN` pulled whoever was more than 8 to 12 blocks off to the block the leader stood on.
+- **Now:** `LooseOrder`. In the GameTest (100 blocks with a river 16 wide): a dozen behind a Hunter 3.0 to 3.5 blocks apart (2.0 before), a Named crew 3.2 to 3.7 (1.1 to 1.9 before); within 1.2 blocks of somebody 1 to 7 % of the time (13 to 51 % before); no slower.
+- **On natural land** (`-Psoak=roam -Psoak.led`, filled up to twelve): before, three groups, 2.5 to 3.0 blocks apart, shoulder to shoulder 14 to 24 % of the time; now 4.4 and 9 % for the one group measured on the final code, 3.0 to 4.5 and 6 to 13 % for four on a version without the dropping back. Whether a run finds a group to follow is luck; some worlds gave none.
+- **Filmed** in the real client, thirteen crossing a river, before and now. The scene (`RoadScenes`, `led-river`) is not in the repository.
+- **Tests:** `LooseOrderTest`, `LooseOrderGameTests` (both fail on the code before). GitHub run 52891748001 on `d440e196`, before the dropping back: 842/842. PR 17 names the run on the final code.
+- **Limits:** only on the way and without a target. Chases, searches for a lost player, standing about after arriving and life in camp are as before. Not checked: play by hand, several players.
+
 ## 2026-12-31 - SCATTERED AND PACKS ON THE ROAD, NOT INSTALLED, NOT MERGED
 
 The user on three videos: groups wander, bunch up, stand about and turn round; they should roam far, loosely, without a leader, hunt when hungry and take breaks. How it works: [Population](docs/domains/population.md#bands-without-a-camp).
@@ -10,7 +21,7 @@ The user on three videos: groups wander, bunch up, stand about and turn round; t
 - **Balance, a change to know about** (`SurvivalSimulation`, ordinary survivor, 56 worlds of 100 days): meetings a day 0.76 before, 0.89 now; raids 0.25 ± 0.07 before, 0.66 ± 0.17 now. About as many worlds are raided at all (12 before, 19 now); the rest comes from a few worlds with a long feud. Exposed survivors (40 worlds) 1.25 before, 1.35 now; concealed ones the same. Longer breaks (65 % instead of 55 % of the halts, 75 to 285 seconds) and slower records brought meetings to 0.83 but not the raids down (0.70 ± 0.25), so they were left out. `SurvivalBalanceTest` averages 16 fixed worlds and is noisy: it failed once on the way (52869540852) and passes on this code.
 - **Tests:** `WanderingTest` (4), `WayfaringGameTests` (8; pack road, scattered road, break and river fail on the code before). GitHub run 52873887075 on `b5e5a594`: all JUnit and GameTests green.
 - **Filmed** in the real client: scattered, a Pack of eleven over a river, search, break, hunt. The scenes (`RoadScenes`, `RoadShow`) are not in the repository.
-- **Limits:** Bands led by a Hunter, Named crews, bands at their camp, raids and warnings move as before. Not checked: play by hand, several players.
+- **Limits:** Bands led by a Hunter, Named crews, raids and warnings: see the section above. Not checked: play by hand, several players.
 
 ## 2026-12-30 - WHOLE BODIES OUT OF THE WATER, AND WADING, NOT INSTALLED, NOT MERGED
 
