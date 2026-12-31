@@ -61,7 +61,7 @@ Target, to be measured: everything but `marks` is under way within two minutes. 
 - What the menu brought is remembered in the save, so `clear` still works after a restart.
 - With `enable` never used, a world behaves exactly as without the menu.
 
-`boats` needs the boat crossings of pull request 21 and is built after that is merged.
+`boats` uses the boat crossings of pull request 21, which is merged.
 
 ## Checks
 
