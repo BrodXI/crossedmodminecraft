@@ -256,7 +256,7 @@ class CrossedMotionTest {
 				}
 				if (y > top - 0.6F && state.out > 0.0F) {
 					bent = Math.max(bent, state.tilt + (state.now[CrossedMotion.HIP_LEAN] + state.now[CrossedMotion.LEAN]) * 57.3F);
-					if (ground) { deepest = Math.min(deepest, 12.0F - state.now[CrossedMotion.DROP] + state.now[CrossedMotion.RAISE]); }
+					if (after > 3) { deepest = Math.min(deepest, 12.0F - state.now[CrossedMotion.DROP] + state.now[CrossedMotion.RAISE]); }
 				}
 				if (state.out <= 0.0F && last == null) { continue; }
 				Vector3f[] now = new Vector3f[5];
@@ -539,6 +539,71 @@ class CrossedMotionTest {
 				swim = toSwim;
 			}
 			assertTrue(on, "no boot was ever set down on the bank, body " + body);
+		}
+	}
+
+	/** Recorded in the game, every other tick: out of deep water onto a bank one block above it. The bank begins at 18, its top is at 12. */
+	private static final String OUT_OF_THE_DEEP_AND_UP = "17.70,9.64,s 17.700,9.640,s 17.70,9.64,s 17.700,9.655,w 17.70,9.67,w 17.615,9.750,w 17.53,9.83,w 17.515,9.930,w 17.50,10.03,w 17.495,10.165,w "
+			+ "17.49,10.30,w 17.490,10.430,w 17.49,10.56,w 17.490,10.670,w 17.49,10.78,w 17.490,10.860,w 17.49,10.94,w 17.490,11.020,a 17.49,11.10,a 17.490,11.180,a "
+			+ "17.49,11.26,a 17.490,11.340,a 17.49,11.42,a 17.490,11.500,a 17.49,11.58,a 17.490,11.660,a 17.49,11.74,a 17.490,11.820,a 17.49,11.90,a 17.490,11.980,a "
+			+ "17.49,12.06,a 17.495,12.085,a 17.50,12.11,a 17.515,12.135,a 17.53,12.16,a 17.555,12.185,a 17.58,12.21,a 17.615,12.235,a 17.65,12.26,a 17.690,12.270,a "
+			+ "17.73,12.28,a 17.775,12.280,a 17.82,12.28,a 17.870,12.280,a 17.92,12.28,a 17.975,12.280,a 18.03,12.28,a 18.085,12.280,a 18.14,12.28,a 18.200,12.280,a "
+			+ "18.26,12.28,a 18.320,12.215,a 18.38,12.15,a 18.440,12.075,g 18.50,12.00,g 18.560,12.000,g 18.62,12.00,g ";
+
+	/** The user: "atleast make his hands have contact with the blocks". */
+	@Test
+	void thePalmsRestOnTheBlockWhileTheyPushUp() {
+		push(OUT_OF_THE_DEEP, 20.0D, 11.0D, 5.0F);
+		push(OUT_OF_THE_DEEP_AND_UP, 18.0D, 12.0D, 12.0F);
+	}
+
+	/** For so many ticks on end both palms have to lie on the block. */
+	private void push(String recorded, double bank, double top, float wanted) {
+		String[] way = recorded.trim().split(" ");
+		for (long body = 0; body < 40; body++) {
+			CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+			float age = 0.0F, swim = 1.0F, rest = 0.0F, longest = 0.0F, inside = 0.0F;
+			double x = Double.parseDouble(way[0].split(",")[0]), y = Double.parseDouble(way[0].split(",")[1]);
+			for (int tick = 0; tick < way.length; tick++) {
+				String[] at = way[tick].split(",");
+				double toX = Double.parseDouble(at[0]), toY = Double.parseDouble(at[1]);
+				float toSwim = Math.clamp(swim + (at[2].equals("s") ? 0.09F : -0.09F), 0.0F, 1.0F);
+				for (int part = 1; part <= 4; part++) {
+					double nowX = x + (toX - x) * part / 4.0D, nowY = y + (toY - y) * part / 4.0D;
+					CrossedMotion.Input in = ground(age += 0.25F);
+					in.front = (toX - x) / 4.0D;
+					in.height = (toY - y) / 4.0D;
+					in.swim = swim + (toSwim - swim) * part / 4.0F;
+					in.tilt = 78.0F * in.swim * (float) Math.clamp((bank - nowX) / 1.5D, 0.0D, 1.0D);
+					in.water = at[2].equals("s") || at[2].equals("w");
+					in.ground = at[2].equals("g");
+					in.depth = in.water ? (float) Math.max(0.0D, 10.89D - nowY) : 0.0F;
+					in.soil = (right, front) -> (float) (((nowX + front / 16.0D < bank ? 8.0D : top) - nowY) * 16.0D);
+					if (part == 1 && in.water && nowX < bank && bank - nowX < 1.7D) {
+						in.felt = true;
+						in.edgeFront[0] = in.edgeFront[1] = (float) (bank - nowX);
+						in.edgeUp[0] = in.edgeUp[1] = (float) (top - nowY);
+					}
+					state.advance(in);
+					whole(state, "body " + body + ", tick " + tick);
+					this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+					Vector3f right = world(hand(this.root, "right"), state, 16.0F, nowX, nowY, 1.0F), left = world(hand(this.root, "left"), state, 16.0F, nowX, nowY, 1.0F);
+					boolean both = true;
+					for (Vector3f palm : new Vector3f[] {right, left}) {
+						double over = palm.y - top * 16.0D, past = palm.z - bank * 16.0D;
+						both &= over > -1.0D && over < 2.0D && past > -1.0D;
+						if (state.out > 0.9F && past > 1.0D && over < -1.0D) { inside += 0.25F; }
+					}
+					rest = both ? rest + 0.25F : 0.0F;
+					longest = Math.max(longest, rest);
+				}
+				x = toX;
+				y = toY;
+				swim = toSwim;
+			}
+			assertTrue(longest >= wanted, "both palms lie on the block for only " + longest + " ticks, body " + body + ", top " + top);
+			// On its way up a hand may brush the corner, no more.
+			assertTrue(inside <= 1.0F, "a hand is inside the block for " + inside + " ticks, body " + body + ", top " + top);
 		}
 	}
 
