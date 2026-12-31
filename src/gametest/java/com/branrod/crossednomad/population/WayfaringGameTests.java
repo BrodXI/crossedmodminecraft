@@ -30,18 +30,20 @@ import net.minecraft.util.math.Vec3d;
 public final class WayfaringGameTests implements FabricGameTest {
 	private static final int ROAD = 96;
 
-	private interface Watch {
+	interface Watch {
 		/** True once it has seen what it wanted to see. */
 		boolean tick(long tick);
 	}
 
 	/** A band without a camp in the middle of open grassland, with a long strip of it to the east. */
-	private static Site band(TestContext context, int road, CrossedArchetype tier, int people) {
+	private static Site band(TestContext context, int road, CrossedArchetype tier, int people) { return band(context, road, i -> tier, people); }
+
+	static Site band(TestContext context, int road, java.util.function.IntFunction<CrossedArchetype> tiers, int people) {
 		Site site = new Site(context, road);
 		site.config.camps.campsEnabled = false;
 		site.director = new PopulationDirector(site.world, site.state, () -> site.config, 1L, true);
 		site.crew = new PopulationGroup(PopulationSeeder.uuid(site.random), site.middle.getX(), site.middle.getZ(), 0L);
-		for (int i = 0; i < people; i++) { PopulationSeeder.add(site.crew, tier, site.random); }
+		for (int i = 0; i < people; i++) { PopulationSeeder.add(site.crew, tiers.apply(i), site.random); }
 		site.crew.leader();
 		site.state.add(site.crew);
 		for (int x = -2; x <= 2; x++) {
@@ -58,7 +60,7 @@ public final class WayfaringGameTests implements FabricGameTest {
 		return site;
 	}
 
-	private static void run(TestContext context, Site site, boolean animals, long limit, String what, Watch watch) {
+	static void run(TestContext context, Site site, boolean animals, long limit, String what, Watch watch) {
 		boolean[] over = {false};
 		context.runAtEveryTick(() -> {
 			if (over[0] || context.getTick() < 2) { return; }
@@ -187,7 +189,7 @@ public final class WayfaringGameTests implements FabricGameTest {
 		});
 	}
 
-	private static void water(Site site, int fromX, int toX, int half) {
+	static void water(Site site, int fromX, int toX, int half) {
 		for (BlockPos pos : BlockPos.iterate(site.middle.add(fromX - 1, -5, -half - 1), site.middle.add(toX + 1, -1, half + 1))) {
 			int x = pos.getX() - site.middle.getX();
 			int z = pos.getZ() - site.middle.getZ();
