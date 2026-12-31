@@ -1,5 +1,18 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-30 - WHOLE BODIES OUT OF THE WATER, AND WADING, NOT INSTALLED, NOT MERGED
+
+The user, with three videos: "Investigate why their upper bodies disappear when transitioning from swimming back onto land. Ensure smooth, anatomically consistent transitions between swimming, wading, walking, and running." Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same.
+
+- **Cause of the missing upper body:** when a climb out of the water is called off (they touch the bottom beside a ragged shore, or drop into the water behind a narrow bank), the climbing pose was still fading while its bank edge had already become `NaN`, "no edge". The springs above the hips (`follow`) took that in and never got rid of it, so head, chest and arms were not drawn any more, on dry land too. It came with `8d1580a` and is in main. Not a rendering mod: it happens in a clean client with Fabric API only.
+- **Fix:** `leave` keeps the last real edge until the pose has faded. As a safety net a spring that holds no number starts anew, so a lost body is whole again with the next picture.
+- **Wading (`wade`, `wading`):** the game bobs everybody up and down in water, however shallow. They were drawn treading water in a pond one block deep, both hands in front, and lay down on its edge to get out. Whoever can reach the bottom with the head above the water is now drawn walking on it, with the step planning of dry land, and steps up a bank one block high. The drawing is then up to about a block and a half below the hitbox (at the top of the hop with which the game throws them out).
+- **Treading water:** the hands sweep beside the body, one ahead while the other is behind.
+- **Unchanged:** walking and running on land, climbing out of deep water by hand, the swimming strokes.
+- **Tests:** `CrossedMotionTest`, five new: `whoeverDropsBackIntoTheWaterKeepsTheUpperBody`, `noWayInOrOutOfTheWaterLosesAnybody` (400 random bodies), `aLostUpperBodyComesBackOnLand`, `shallowWaterIsWadedThroughOnTheBottom`, `nobodyHopsOutOfShallowWater` (a recorded way out). The vanishing and hop tests failed before their fix.
+- **In the real client** (software rendering, four Crossed chasing on a ragged shore, 400 ticks): before, 3,038 of 5,052 drawn bodies had no upper body; now none of 9,255, counted over that scene and a walk in and out of shallow water. The filming code is not on the branch; it comes from `9a5b4f7`.
+- **Limits:** the Brute keeps his own clips and does not wade. A boot sets off up the bank a little faster than on dry land (up to 9 pixels in a quarter of a tick, 7 on land). Not checked: a real graphics card, several players, play by hand.
+
 ## 2026-12-30 - UNEVEN GROUND STEP BY STEP, NOT INSTALLED, NOT MERGED
 
 The user asked for a rework of the lower body on uneven ground: "floaty, stiff, and disconnected from the ground". Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same. It takes the place of `spring` and `descend` in the two sections below.
