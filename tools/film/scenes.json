@@ -2,9 +2,14 @@
   "files": {
     "LandScenes": {"run": "sky"}, "TerrainScenes": {"run": "sky"}, "SwimScenes": {"run": "sky"}, "ShoreScenes": {"run": "sky"},
     "RoadScenes": {"run": "road", "with": ["population/RoadShow"]},
+    "BoatScenes": {"run": "boats", "with": ["population/RoadShow"]},
     "BandScenes": {"run": "band", "with": ["population/CampShow"]}
   },
   "clips": {
+    "boats": {"file": "BoatScenes", "about": "seven cross a lake, and four chase a swimmer over it", "parts": [
+      {"scene": "boat-lake", "title": "Seven Crossed come to a lake", "from": 20, "to": 760},
+      {"scene": "boat-chase", "title": "Four after a player who swims away", "from": 5, "to": 645}
+    ]},
     "fight": {"file": "BandScenes", "about": "six Crossed attack a player who hits back", "parts": [{"scene": "attack", "title": "Group attack: six against a player who hits back", "from": 4, "to": 334}]},
     "yell": {"file": "BandScenes", "about": "one spots the player and yells, the player runs off", "parts": [{"scene": "yell", "title": "One spots the player and yells, the player runs off", "from": 20, "to": 340}]},
     "lava": {"file": "BandScenes", "about": "lava poured onto two of six attackers", "parts": [{"scene": "lava", "title": "Lava poured onto two of them", "align": "lava", "from": -20, "to": 280}]},

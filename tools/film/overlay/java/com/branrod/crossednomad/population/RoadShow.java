@@ -46,6 +46,18 @@ public final class RoadShow {
 
 	public static void go(double x, double z) { band.assign(GroupObjective.ROAM, x, z, 1_000_000L); }
 
+	/** Older versions know nothing of boats and take no notice. */
+	public static void giveBoats(int boats) {
+		for (int i = 0; i < BODIES.size(); i++) {
+			var nbt = BODIES.get(i).writeNbt(new net.minecraft.nbt.NbtCompound());
+			var stack = i < boats ? new net.minecraft.item.ItemStack(net.minecraft.item.Items.OAK_BOAT) : net.minecraft.item.ItemStack.EMPTY;
+			nbt.put("CarriedBoat", stack.encodeAllowEmpty(BODIES.get(i).getRegistryManager()));
+			BODIES.get(i).readNbt(nbt);
+		}
+	}
+
+	public static void hunt(net.minecraft.entity.LivingEntity prey) { BODIES.forEach(body -> body.setTarget(prey)); }
+
 	public static Vec3d middle() {
 		Vec3d sum = Vec3d.ZERO;
 		int alive = 0;

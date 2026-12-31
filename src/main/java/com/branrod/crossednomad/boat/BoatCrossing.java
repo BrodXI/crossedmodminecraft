@@ -38,6 +38,8 @@ public final class BoatCrossing {
 
 	/** As far as a player reaches. */
 	private static final double REACH = 3.0D;
+	/** To put one into the water. They stop up to a block short of where they were going to stand. */
+	private static final double PUTS_IT = 4.2D;
 	/** Whoever is not aboard by then is left to swim. */
 	private static final int CHASE_BOARDING = 260, ROAD_BOARDING = 500;
 	private static final int GATHERING = 260;
@@ -319,7 +321,10 @@ public final class BoatCrossing {
 
 	/** Whether any of them has the player in sight. They all know where that is, since the ones who see them point. */
 	private void watch(long now) {
-		if (now % 5 != 0) { return; }
+		if (now % 5 != 0) {
+			if (this.quarry != null && now - this.seenAt < 5L) { this.lastSeen = this.quarry.getPos(); }
+			return;
+		}
 		if (this.quarry == null || !this.riders.get(0).mob.isValidLiveTarget(this.quarry)) {
 			this.quarry = null;
 			for (Rider rider : this.riders) {
@@ -420,7 +425,7 @@ public final class BoatCrossing {
 			return;
 		}
 		if (craft.boat == null) {
-			if (craft.carrier == rider && near(mob.getPos(), Vec3d.ofCenter(craft.launch), REACH) && hasActed(rider, now, 8)) {
+			if (craft.carrier == rider && near(mob.getPos(), Vec3d.ofCenter(craft.launch), PUTS_IT) && hasActed(rider, now, 8)) {
 				craft.boat = put(mob, craft.launch);
 				if (craft.boat != null) { rider.acts = -1L; }
 			}
@@ -437,9 +442,9 @@ public final class BoatCrossing {
 		return now >= rider.acts;
 	}
 
-	private static boolean reaches(Crossed mob, BoatEntity boat) { return reaches(mob.getEyePos(), boat); }
+	private static boolean reaches(Crossed mob, BoatEntity boat) { return reaches(mob.getEyePos(), boat, REACH); }
 
-	private static boolean reaches(Vec3d eyes, BoatEntity boat) { return boat.getBoundingBox().squaredMagnitude(eyes) <= REACH * REACH; }
+	private static boolean reaches(Vec3d eyes, BoatEntity boat, double reach) { return boat.getBoundingBox().squaredMagnitude(eyes) <= reach * reach; }
 
 	private static boolean near(Vec3d one, Vec3d other, double range) { return other.subtract(one).horizontalLengthSquared() <= range * range; }
 
@@ -859,6 +864,6 @@ public final class BoatCrossing {
 
 	private BlockPos beside(BoatEntity boat) {
 		BlockPos stand = stand(new BlockPos(boat.getBlockX(), this.level, boat.getBlockZ()));
-		return stand != null && reaches(Vec3d.ofBottomCenter(stand).add(0.0D, 1.62D, 0.0D), boat) ? stand : boat.getBlockPos();
+		return stand != null && reaches(Vec3d.ofBottomCenter(stand).add(0.0D, 1.62D, 0.0D), boat, REACH - 0.6D) ? stand : boat.getBlockPos();
 	}
 }

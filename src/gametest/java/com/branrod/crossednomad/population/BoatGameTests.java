@@ -66,7 +66,9 @@ public final class BoatGameTests implements FabricGameTest {
 		void tick(long tick) {
 			int all = all();
 			if (this.boats < 0) { this.boats = all; }
-			this.context.assertTrue(all == this.boats, "boats out of nothing or into it: " + this.boats + " then " + all);
+			// Whoever dies takes their own along, like most of their gear.
+			boolean lost = all < this.boats && this.site.bodies.stream().anyMatch(body -> !body.isAlive());
+			this.context.assertTrue(all == this.boats || lost, "boats out of nothing or into it: " + this.boats + " then " + all);
 			for (Crossed body : this.site.bodies) {
 				if (body.isRemoved()) { continue; }
 				Vec3d was = this.last.put(body.getUuid(), body.getPos());
@@ -101,6 +103,12 @@ public final class BoatGameTests implements FabricGameTest {
 	private static Site sea(TestContext context, int width, int people, IntFunction<CrossedArchetype> tiers, int boats) {
 		Site site = WayfaringGameTests.band(context, width + 48, tiers, people);
 		WayfaringGameTests.water(site, SHORE, SHORE + width - 1, 14);
+		// A shore in steps. Along a straight one everybody finds a place to put their boat in.
+		for (int z = -14; z <= 14; z++) {
+			for (int x = 0; x < 2 + Math.round(2.0D * Math.sin(z / 3.0D)); x++) {
+				for (int y = -4; y < 0; y++) { site.world.setBlockState(site.middle.add(SHORE + x, y, z), net.minecraft.block.Blocks.DIRT.getDefaultState(), 18); }
+			}
+		}
 		site.world.getEntitiesByClass(net.minecraft.entity.Entity.class, area(site), one -> one instanceof BoatEntity || one instanceof ItemEntity).forEach(net.minecraft.entity.Entity::discard);
 		for (int i = 0; i < people; i++) { site.bodies.get(i).setCarriedBoat(i < boats ? new ItemStack(Items.OAK_BOAT) : ItemStack.EMPTY, false); }
 		return site;
@@ -112,7 +120,7 @@ public final class BoatGameTests implements FabricGameTest {
 			try {
 				log.tick(tick);
 				over = watch.tick(tick);
-				context.assertTrue(over || tick < limit - 5, "takes too long");
+				context.assertTrue(over || tick < limit - 5, "takes too long: " + site.bodies.stream().map(body -> body.getPos().subtract(Vec3d.of(site.middle)) + (body.hasVehicle() ? " in a boat" : "") + (body.getTarget() == null ? "" : " after the player")).toList());
 			} catch (RuntimeException failure) {
 				log.afloat().forEach(BoatEntity::discard);
 				throw failure;
@@ -192,9 +200,9 @@ public final class BoatGameTests implements FabricGameTest {
 	public void theyTakeTheBoatsThatLieThereFirst(TestContext context) {
 		int width = 60;
 		Site site = sea(context, width, 5, i -> CrossedArchetype.PACK, 5);
-		BoatEntity mine = boat(site, SHORE + 2.5D, 0.0D, 3.0D);
+		BoatEntity mine = boat(site, SHORE + 6.5D, 0.0D, 3.0D);
 		mine.setCustomName(Text.literal("Mine"));
-		BoatEntity other = boat(site, SHORE + 2.5D, 0.0D, -4.0D);
+		BoatEntity other = boat(site, SHORE + 6.5D, 0.0D, -4.0D);
 		BoatEntity beached = boat(site, SHORE - 5.0D, 0.0D, 6.0D);
 		site.bodies.get(0).setCarriedBoat(ItemStack.EMPTY, false);
 		Log log = new Log(context, site, "stolen");
@@ -285,19 +293,20 @@ public final class BoatGameTests implements FabricGameTest {
 		Log log = new Log(context, site, "chase");
 		boolean[] seen = new boolean[4];
 		long[] hidden = {0L, 0L};
+		int[] hits = {0};
 		run(context, site, log, 2500L, tick -> {
+			if (player.hurtTime == player.maxHurtTime && player.maxHurtTime > 0 && player.getRecentDamageSource() != null && player.getRecentDamageSource().getSource() instanceof Crossed one && one.hasVehicle()) { hits[0]++; }
 			player.setHealth(player.getMaxHealth());
 			player.setAir(player.getMaxAir());
 			if (hidden[0] == 0L || hidden[1] != 0L) { player.baseTick(); }
 			if (tick == 20) { site.bodies.forEach(body -> body.setTarget(player)); }
 			double x = player.getX() - site.middle.getX();
 			if (tick > 20 && hidden[0] == 0L) { player.refreshPositionAndAngles(player.getX() + (x < SHORE + 90 ? 0.11D : 0.0D), site.middle.getY() - 0.6D, site.middle.getZ(), -90.0F, 0.0F); }
-			if (player.getAttacker() instanceof Crossed striker && striker.hasVehicle()) {
-				if (player.getRecentDamageSource() != null && player.getRecentDamageSource().getSource() == striker) { seen[0] = true; }
-			}
+			seen[0] = hits[0] >= 4;
 			seen[1] |= site.world.getEntitiesByClass(PersistentProjectileEntity.class, area(site), arrow -> arrow.getOwner() instanceof Crossed shooter && shooter.hasVehicle()).size() > 0;
 			if (seen[0] && seen[1] && x > SHORE + 70 && hidden[0] == 0L) {
 				hidden[0] = tick;
+				CrossedNomad.LOGGER.info("[Boats] chase: {} strikes from the boats in {} ticks", hits[0], tick - log.from);
 				// Gone without a trace, and turns up again elsewhere.
 				player.setInvisible(true);
 				player.refreshPositionAndAngles(player.getX(), site.middle.getY() + 200.0D, player.getZ(), 0.0F, 0.0F);
@@ -322,7 +331,7 @@ public final class BoatGameTests implements FabricGameTest {
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "boats_called_off", tickLimit = 900, required = true)
 	public void theyGetOutAgainWhenThePlayerComesBack(TestContext context) {
 		Site site = sea(context, 60, 5, i -> CrossedArchetype.PACK, 3);
-		PlayerEntity player = player(context, site, SHORE + 12.0D, -0.6D, 0.0D);
+		PlayerEntity player = player(context, site, SHORE + 20.0D, -0.6D, 0.0D);
 		player.setInvulnerable(true);
 		Log log = new Log(context, site, "called off");
 		boolean[] back = {false};

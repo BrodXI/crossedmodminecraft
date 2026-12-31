@@ -17,6 +17,7 @@ Paths are relative to `src/main/java/com/branrod/crossednomad/`.
 | `entity/ai/CrossedMotionModel.java`, `CrossedMovementKit.java`, `CrossedGroundMoveControl.java` | Jump prediction, climbing, ground locomotion |
 | `entity/ai/PlayerMovementRecorderService.java` | Server-wide player movement recording |
 | `entity/ai/CrossedPursuitSteering.java`, `CrossedGroundCorridor.java` | Certified straight run at a player ([design](../PURSUIT_DIRECT_STEERING_2026-12-22.md)) |
+| `boat/BoatCrossings.java`, `BoatCrossing.java`, `BoatWaters.java`, `Strokes.java`, `mixin/BoatRowingMixin.java` | Boats: whether, how, where a boat floats, the oars |
 | `entity/ai/CrossedSwimSteering.java`, `CrossedShoreRoute.java` | Swimming chase; quickest way past water |
 | `entity/ai/CrossedTraversalGuidance.java` | Shared leader routes and search; advisory only |
 
@@ -50,6 +51,18 @@ Hunters and Named (`isStrongSwimmer`) chase players through water with their own
 - water exit: `tryStartImmediateWaterExit` plans, `waterExitPrefix` keeps only leading `WATER_EXIT` actions, and `CrossedWaterExitService` runs them through `CrossedTerrainActionExecutor`.
 
 Water exit runs before live-path evaluation, but a chase or a walk whose last search found a way on is not interrupted by a new one. It uses the terrain planner but works with mob griefing disabled. It survives target movement only while target, kind, token and dimension match (`canRetainWaterExitForMovingTarget`). Parkour, climb, V3 and custom ground control are all disabled in fluid.
+
+## Boats
+
+- **Whether:** once a second each of them looks along the straight way to their errand (player, last-known place, group target, roam destination; 160 blocks, loaded chunks only). Water from 12 blocks across that begins within 24 is weighed: boat time against swimming, against walking round, and after a player against `CrossedShoreRoute`. A player in open water counts as 40 blocks farther. With seats for less than half of them, a group on a walk stays together and swims.
+- **Whose:** `BoatCrossing.allot` takes boats that lie in the water, then beached ones, then those they carry (`Crossed.getCarriedBoat`, at most one each, saved in NBT), and only as many as they need seats.
+- **Who decides:** nobody leads. Whoever notices the water starts one `BoatCrossing` for all of them that are there. Phases: `BOARDING`, `ROWING`, `ASHORE`, `OVER`. It leaves when everybody with a seat is in, or after 13 seconds in a chase and 25 on a walk without the ones who are not.
+- **Who moves them:** on foot `CrossedTraversalGoal` as always, through `BoatCrossing.objective`. In a boat it stands down, and the rower presses the four keys a player has (`Strokes`); vanilla turns that into movement, so 0.4 blocks a tick is the most they get.
+- **Chase:** the place is live only while one of them sees the player (80 blocks). Else they row to where the player was seen last and sweep around it for a minute, each boat elsewhere. Boats with an archer stay 6 blocks to the side. After a player who stays under water, strong swimmers without a bow dive.
+- **A lost boat:** the free seats of the others within 24 blocks, then an empty boat, then one of their own, then swimming.
+- **No boat traps any more:** the game puts every mob that touches an empty boat into it. `Crossed.startRiding` only allows the seat they were given, and boats in the water do not block them (`collidesWith`).
+- **Not saved:** whoever sits in a boat after a restart starts a new crossing from there.
+- Tests: `BoatGameTests`, `BoatWatersTest`.
 
 ## Regression risks
 
