@@ -46,6 +46,7 @@ public final class CrossedNomad implements ModInitializer {
 		com.branrod.crossednomad.raid.RaidDestruction.register();
 		com.branrod.crossednomad.entity.BodyLanguage.register();
 		PopulationDirector.register();
+		com.branrod.crossednomad.boat.BoatCrossings.register();
 		CrossedTerrainCoordinator.register();
 		ParkourTerrainRevision.register();
 		CrossedDebugManager.register();

@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import com.branrod.crossednomad.boat.BoatCrossings;
 import com.branrod.crossednomad.CrossedNomad;
 import com.branrod.crossednomad.config.ConfigManager;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
@@ -263,6 +264,14 @@ public final class PopulationDirector {
 		return director != null && director.engine.needsMeat(director.state.groupOf(body.getUuid()));
 	}
 
+	/** Where their group is going, however far that is, or null while it stays where it is. */
+	public static BlockPos heading(Crossed body) {
+		PopulationDirector director = ownerOfBody(body);
+		PopulationGroup group = director == null ? null : director.state.groupOf(body.getUuid());
+		return group == null || !group.objective().travels() || group.distanceSquared(group.targetX(), group.targetZ()) <= 20.0D * 20.0D ? null
+				: BlockPos.ofFloored(group.targetX(), body.getY(), group.targetZ());
+	}
+
 	/** Of one group, or one of them out for the other. */
 	public static boolean sameCompany(Crossed one, Crossed other) {
 		PopulationDirector director = ownerOfBody(one);
@@ -479,6 +488,7 @@ public final class PopulationDirector {
 		this.bodies.remove(member.id());
 		this.pursuedFromHome.remove(member.id());
 		this.camps.clearHomeEntry(body);
+		BoatCrossings.stow(body);
 		body.stopRiding();
 		body.removeAllPassengers();
 		member.setPosition(body.getX(), body.getY(), body.getZ());
@@ -1179,6 +1189,11 @@ public final class PopulationDirector {
 	}
 
 	private void walk(PopulationGroup group, Crossed lead, List<Crossed> here) {
+		if (lead.getBoatCrossing() != null) {
+			// Getting into boats or out of them is not being stuck. From the other side they go on afresh.
+			this.travels.remove(group.id());
+			return;
+		}
 		double goalX = group.targetX();
 		double goalZ = group.targetZ();
 		if (!group.objective().travels() || group.distanceSquared(goalX, goalZ) <= 20.0D * 20.0D) {

@@ -70,6 +70,110 @@ class CrossedMotionTest {
 		}
 	}
 
+	/** Rowed as the game turns the oars, 16 ticks a stroke: the hands stay on the grips, and nothing of them moves faster than the oars. */
+	@Test
+	void handsStayOnTheOars() {
+		for (boolean raft : new boolean[] {false, true}) {
+			for (long body = 0; body < 20; body++) {
+				CrossedMotion.State state = new CrossedMotion.State(body * 7919L);
+				float age = walk(state, 0.0F, 0.2F, 30.0F);
+				float[] phase = new float[2];
+				int turns = 0;
+				float lastLean = 0.0F, lastWay = 0.0F, least = 9.0F, most = -9.0F;
+				for (int frame = 0; frame < 1600; frame++) {
+					// Both, both at rest, only the right one as in a turn, both again. An oar at rest jumps back to its first place.
+					int part = frame / 400;
+					CrossedMotion.Input in = ground(age += 0.25F);
+					in.riding = true;
+					in.front = 0.1F;
+					in.oars = new Vector3f[2];
+					for (int hand = 0; hand < 2; hand++) {
+						phase[hand] = part == 1 || part == 2 && hand == 1 ? 0.0F : phase[hand] + (float) Math.PI / 32.0F;
+						in.oars[hand] = CrossedMotion.grip(phase[hand], hand, raft).add(0.0F, 6.6F, -3.2F);
+						in.pushed[hand] = (in.oars[hand].z + 0.2F) / 2.8F;
+						// Getting in, the game draws them far from their boat for a moment.
+						if (frame < 4) { in.oars[hand].add(300.0F, 0.0F, 0.0F); }
+					}
+					state.advance(in);
+					this.rig.apply(state.now, 0.0F, 0.0F, state.standing);
+					if (frame % 400 < 60) { continue; }
+					for (int hand = 0; hand < 2; hand++) {
+						Vector3f palm = hand(this.root, hand == 0 ? "right" : "left");
+						Vector3f at = new Vector3f(-palm.x, state.now[CrossedMotion.RAISE] + 24.0F - palm.y, -palm.z);
+						assertTrue(at.distance(in.oars[hand]) < 0.6F, "a hand is " + at.distance(in.oars[hand]) + " px off its oar, body " + body + " frame " + frame);
+					}
+					float lean = state.now[CrossedMotion.LEAN];
+					if (part == 0) {
+						if (lastWay * (lean - lastLean) < 0.0F) { turns++; }
+						least = Math.min(least, lean);
+						most = Math.max(most, lean);
+					}
+					lastWay = lean - lastLean;
+					lastLean = lean;
+				}
+				// 85 ticks are 5.3 strokes, each once forward and once back.
+				assertTrue(turns >= 10 && turns <= 12, "the back goes to and fro " + turns + " times");
+				assertTrue(most - least > 0.2F, "the back takes no part: " + (most - least));
+			}
+		}
+	}
+
+	/** The game puts the two benches 12.8 px apart. Whatever the rower does, the one behind keeps clear of their back and head. */
+	@Test
+	void theOneBehindKeepsClearOfTheRower() {
+		for (long body = 0; body < 20; body++) {
+			CrossedMotion.State rower = new CrossedMotion.State(body), behind = new CrossedMotion.State(body + 100L);
+			for (int frame = 0; frame < 1200; frame++) {
+				CrossedMotion.Input in = ground(frame * 0.25F);
+				in.riding = in.afloat = true;
+				in.oars = new Vector3f[2];
+				for (int hand = 0; hand < 2; hand++) {
+					in.oars[hand] = CrossedMotion.grip(frame * (float) Math.PI / 32.0F, hand, false).add(0.0F, 6.6F, -3.2F);
+					in.pushed[hand] = (in.oars[hand].z + 0.2F) / 2.8F;
+				}
+				rower.advance(in);
+				this.rig.apply(rower.now, 0.0F, 0.0F, rower.standing);
+				float back = 3.2F - Math.max(at(this.root.getChild("body"), 0.0F, 0.0F, 2.0F).z, at(this.root.getChild("body"), 0.0F, 12.0F, 2.0F).z);
+				float nape = 3.2F - at(this.root.getChild("head"), 0.0F, -4.0F, 4.0F).z;
+				in = ground(frame * 0.25F);
+				in.riding = in.afloat = true;
+				behind.advance(in);
+				this.rig.apply(behind.now, 0.0F, 0.0F, behind.standing);
+				float face = -9.6F - at(this.root.getChild("head"), 0.0F, -4.0F, -4.0F).z;
+				assertTrue(nape - face > 3.0F, "heads " + (nape - face) + " px apart, body " + body + " frame " + frame);
+				for (String side : new String[] {"right", "left"}) {
+					float hand = -9.6F - hand(this.root, side).z, toes = -9.6F - boot(this.root, side).z + 4.0F;
+					assertTrue(back - hand > 1.0F, "a hand " + (back - hand) + " px from the back in front, body " + body + " frame " + frame);
+					assertTrue(back - toes > 0.0F, "a boot " + (back - toes) + " px from the back in front, body " + body + " frame " + frame);
+				}
+			}
+		}
+	}
+
+	private static Vector3f at(ModelPart part, float x, float y, float z) {
+		MatrixStack matrices = new MatrixStack();
+		part.rotate(matrices);
+		return matrices.peek().getPositionMatrix().transformPosition(new Vector3f(x, y, z).div(16.0F)).mul(16.0F);
+	}
+
+	/** The boat covers the ground, not they: at full speed they sit as they do in one that lies still. Once they ran sitting down. */
+	@Test
+	void nobodyRunsInABoat() {
+		for (long body = 0; body < 20; body++) {
+			CrossedMotion.State fast = new CrossedMotion.State(body), still = new CrossedMotion.State(body);
+			for (int frame = 0; frame < 400; frame++) {
+				for (CrossedMotion.State state : new CrossedMotion.State[] {fast, still}) {
+					CrossedMotion.Input in = ground(frame * 0.25F);
+					in.riding = true;
+					in.front = state == fast ? 0.1F : 0.0F;
+					in.turned = state == fast ? 1.0F : 0.0F;
+					state.advance(in);
+				}
+				for (int i = 0; i < CrossedMotion.SIZE; i++) { assertEquals(still.now[i], fast.now[i], 1.0E-4F, "value " + i + " frame " + frame); }
+			}
+		}
+	}
+
 	/** Boots stay on their spot while the body starts, turns, goes sideways and stops. */
 	@Test
 	void bootsHoldTheirSpotWhateverTheBodyDoes() {

@@ -49,7 +49,8 @@ public final class Outcry {
 		for (Crossed mate : mates) { mate.getOutcry().hear(player, seen); }
 	}
 
-	private static boolean together(Crossed one, Crossed other) {
+	/** Of one crew, party or group. */
+	public static boolean together(Crossed one, Crossed other) {
 		return one.getCrewId() != null && one.getCrewId().equals(other.getCrewId())
 				|| one.getHuntingPartyId() != null && one.getHuntingPartyId().equals(other.getHuntingPartyId())
 				|| PopulationDirector.sameCompany(one, other);

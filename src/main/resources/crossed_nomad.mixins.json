@@ -6,6 +6,7 @@
 	"mixins": [
 		"BlockDropsMarkingMixin",
 		"BlockItemMarkingMixin",
+		"BoatRowingMixin",
 		"EntityNavigationAccessor",
 		"EntityNavigationRequestMixin",
 		"FabricLandPathRegistryLookupMixin",

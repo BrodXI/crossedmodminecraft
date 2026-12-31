@@ -148,6 +148,8 @@ final class Wayfaring {
 			body.getCampRole().setWayfaring(true);
 			this.walkers.computeIfAbsent(body.getUuid(), id -> new Walker(id, random()));
 		}
+		// Getting into boats and out of them is not being held up.
+		if (here.stream().anyMatch(body -> body.getBoatCrossing() != null)) { journey.nearestAt = now; }
 		double left = Math.hypot(group.targetX() - middle.x, group.targetZ() - middle.z);
 		boolean travelling = group.objective().travels() && left > ARRIVED;
 		if (travelling != journey.onTheWay || travelling && (journey.goalX != group.targetX() || journey.goalZ != group.targetZ())) {
@@ -160,6 +162,14 @@ final class Wayfaring {
 		for (Crossed body : here) {
 			Walker walker = this.walkers.get(body.getUuid());
 			if (idle.contains(body)) { continue; }
+			if (body.getBoatCrossing() != null) {
+				if (walker.resting) {
+					this.camps.release(body);
+					walker.resting = body.getCampRole().resident();
+				}
+				walker.to = null;
+				continue;
+			}
 			if (body.getTarget() != null) {
 				// The fight or the chase decides. After it they take their bearings afresh.
 				if (walker.resting) { idle.add(body); }
