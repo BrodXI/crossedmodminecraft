@@ -20,9 +20,10 @@ The user, on four findings from his videos: bands trickle in one by one; one who
 | Lava at the player, Pack | 4.3 / 3.8 | 11 / 105 | 0 / 5 | 5.0 / 0.2 |
 | Lava at the player, Hunters | 13.2 / 32.2 | 7 / 134 | 0 / 15 | 3.8 / 0.7 |
 
-- **Tests:** `BandGameTests` (8), `EncampmentGameTests.lavaDrivesThemOutOfTheirCamp`, `CampEngineTest` (2 more). With the new behaviour switched off seven of the GameTests fail; the others are controls. The pull request names the run on the final code.
+- **Filmed** in the real client, before and now: the attack, the yell, lava poured onto two of them, lava in a camp. It showed two faults that are fixed: whoever burned kept stepping back from lava beside the pool instead of getting in, and climbed out of the water into lava. The scenes are not in the repository.
+- **Tests:** `BandGameTests` (10), `EncampmentGameTests.lavaDrivesThemOutOfTheirCamp`, `CampEngineTest` (2 more). With the new behaviour switched off seven of the GameTests fail; the others are controls. The pull request names the run on the final code.
 - **A trap in tests:** a wide arena needs chunk tickets of its own. Without them whoever crosses into the next chunk stands still, only where the arena happens to lie badly (`BandGameTests.floor`).
-- **Limits:** Six fights a scene is little; the small differences for Hunters are within luck. Scattered and Packs hurt a player who stands between lava no more than before. Scattered never crossed the water in the benchmark, before or now. Burning ones with no water near fight on. All who go to look still head for the same block. Lava poured right onto somebody can still kill them. Not checked: play by hand, several players, cost with large numbers.
+- **Limits:** A Pack member notices a player within 24 blocks (Scattered 16) without seeing them, as before, so the yell mostly matters beyond that. Six fights a scene is little; the small differences for Hunters are within luck. Scattered and Packs hurt a player who stands between lava no more than before. Scattered never crossed the water in the benchmark, before or now. Burning ones with no water near fight on. All who go to look still head for the same block. Lava poured right onto somebody can still kill them. Not checked: play by hand, several players, cost with large numbers.
 
 ## 2026-12-31 - LOOSE ORDER BEHIND A LEADER, NOT INSTALLED
 
