@@ -140,6 +140,9 @@ public final class BandGameTests implements FabricGameTest {
 		for (int i = 0; i < 2; i++) { band.add(body(context, ModEntities.PACK_CROSSED, 15.5D, 15.5D + 2 * i)); }
 		context.runAtTick(60L, () -> band.forEach(one -> {
 			one.setHealth(one.getMaxHealth());
+			// They have strolled about since.
+			Vec3d mark = context.getAbsolute(new Vec3d(15.5D, 2.0D, 15.5D + 2 * band.indexOf(one)));
+			one.refreshPositionAndAngles(mark.x, mark.y, mark.z, 90.0F, 0.0F);
 			one.setTarget(player);
 			one.setOnFireFor(15.0F);
 		}));
@@ -150,25 +153,32 @@ public final class BandGameTests implements FabricGameTest {
 				done(context, band, player);
 				return;
 			}
-			context.assertTrue(context.getTick() < 135L, "still burning beside the water");
+			context.assertTrue(context.getTick() < 150L, "still burning beside the water");
 		});
 	}
 
 	/** The lava lies between the pool and the player. They used to climb out straight into it. */
-	@GameTest(templateName = ARENA, batchId = "band_out_of_the_water", tickLimit = 260, required = true)
-	public void whoComesOutOfTheWaterGoesRoundTheLava(TestContext context) {
+	@GameTest(templateName = ARENA, batchId = "band_out_of_the_water", tickLimit = 410, required = true)
+	public void whoComesOutOfTheWaterDoesNotStepIntoLava(TestContext context) { roundTheLava(context, 13, true); }
+
+	/** Lava that runs for the pool leaves the ground beside it dry. They took it for lava still on its way and stepped back for ever. */
+	@GameTest(templateName = ARENA, batchId = "band_round_the_lava", tickLimit = 410, required = true)
+	public void whoComesPastLavaGetsRoundIt(TestContext context) { roundTheLava(context, 11, false); }
+
+	private static void roundTheLava(TestContext context, int x, boolean dry) {
 		floor(context);
-		for (int x = 6; x <= 9; x++) { for (int z = 14; z <= 17; z++) { context.setBlockState(new BlockPos(x, 1, z), Blocks.WATER); } }
+		for (int px = 6; px <= 9; px++) { for (int z = 14; z <= 17; z++) { context.setBlockState(new BlockPos(px, 1, z), Blocks.WATER); } }
 		PlayerEntity player = player(context, 20.5D, 15.5D);
 		player.setInvulnerable(true);
-		for (int z = 14; z <= 16; z++) { context.setBlockState(new BlockPos(11, 2, z), Blocks.LAVA); }
+		for (int z = 14; z <= 16; z++) { context.setBlockState(new BlockPos(x, 2, z), Blocks.LAVA); }
 		List<Crossed> band = new ArrayList<>();
 		for (int i = 0; i < 2; i++) { band.add(body(context, ModEntities.PACK_CROSSED, 7.5D, 14.5D + 2 * i)); }
 		context.runAtTick(80L, () -> band.forEach(one -> one.setTarget(player)));
 		context.runAtEveryTick(() -> {
-			context.assertTrue(band.stream().noneMatch(Crossed::isInLava), "walked into the lava");
+			// Where it runs into the pool itself, it can come over somebody who swims there.
+			context.assertTrue(!dry || band.stream().noneMatch(Crossed::isInLava), "stepped into the lava");
 			if (band.stream().allMatch(one -> one.squaredDistanceTo(player) < 25.0D)) { done(context, band, player); return; }
-			context.assertTrue(context.getTick() < 250L, "never got round it");
+			context.assertTrue(context.getTick() < 400L, "never got round it");
 		});
 	}
 

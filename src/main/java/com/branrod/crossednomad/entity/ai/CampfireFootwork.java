@@ -109,18 +109,23 @@ final class CampfireFootwork {
 		return false;
 	}
 
-	/** Lava touches the ground they stand on, or is about to run over it. */
+	/**
+	 * Lava is about to run over the ground they stand on. It is when it still has a step to make; lava that has settled may be
+	 * passed closely, or they never get round it.
+	 */
 	private static boolean lavaComing(ServerWorld world, Crossed mob, Vec3d at) {
 		Box box = mob.getBoundingBox().offset(at.subtract(mob.getPos())).expand(TOO_CLOSE, 0, TOO_CLOSE);
 		if (!loaded(world, box.expand(1, 0, 1))) { return false; }
 		int runsOut = world.getDimension().ultrawarm() ? 1 : 2;
 		int y = MathHelper.floor(box.minY + 0.2D);
 		for (BlockPos pos : BlockPos.iterate(MathHelper.floor(box.minX), y, MathHelper.floor(box.minZ), MathHelper.floor(box.maxX), y, MathHelper.floor(box.maxZ))) {
-			if (molten(world.getBlockState(pos))) { return true; }
+			if (molten(world.getBlockState(pos))) { continue; }
 			for (Direction side : Direction.values()) {
 				if (side == Direction.DOWN) { continue; }
-				var fluid = world.getFluidState(pos.offset(side));
-				if (fluid.isIn(FluidTags.LAVA) && (side == Direction.UP || fluid.getLevel() > runsOut)) { return true; }
+				BlockPos from = pos.offset(side);
+				var fluid = world.getFluidState(from);
+				if (fluid.isIn(FluidTags.LAVA) && (side == Direction.UP || fluid.getLevel() > runsOut)
+						&& world.getFluidTickScheduler().isQueued(from, fluid.getFluid())) { return true; }
 			}
 		}
 		return false;

@@ -38,7 +38,11 @@ final class WaterRun {
 			return null;
 		}
 		long now = world.getTime();
-		if (this.water != null && !isWater(world, this.water)) { this.water = null; }
+		if (this.water != null && !isWater(world, this.water)) {
+			// Gone, or lava has run over it. There may be more, and no time to stand about.
+			this.water = null;
+			this.nextLook = now;
+		}
 		if (this.water == null && now >= this.nextLook && mob.isOnGround() && mayLook(now)) {
 			this.nextLook = now + LOOK_AGAIN;
 			this.water = find(world, mob);
@@ -67,7 +71,10 @@ final class WaterRun {
 		return way != null && way.reachesTarget() ? way.getTarget() : null;
 	}
 
+	/** Water they can get into. With lava on top of it they cannot. */
 	private static boolean isWater(ServerWorld world, BlockPos pos) {
-		return world.isChunkLoaded(pos) && world.getFluidState(pos).isIn(FluidTags.WATER) && world.getBlockState(pos.up()).getCollisionShape(world, pos.up()).isEmpty();
+		if (!world.isChunkLoaded(pos) || !world.getFluidState(pos).isIn(FluidTags.WATER)) { return false; }
+		BlockPos above = pos.up();
+		return !world.getFluidState(above).isIn(FluidTags.LAVA) && world.getBlockState(above).getCollisionShape(world, above).isEmpty();
 	}
 }
