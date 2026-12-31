@@ -201,8 +201,9 @@ final class CrossedMotion {
 		final float[] edgeFront = {Float.NaN, Float.NaN}, edgeUp = {Float.NaN, Float.NaN};
 		/** Blocks from the middle of the body to the near side of whoever is right ahead of it; NaN is nobody. */
 		float victim = Float.NaN;
-		/** Whether there is still water a whole block below the feet. */
+		/** Whether there is still water a whole block below the feet, and how high it stands above them, in blocks. */
 		boolean deep;
+		float depth;
 		float hurt;
 		/** Where the last blow came from, seen from the body; length 0 when unknown. */
 		float fromFront, fromRight;
@@ -260,12 +261,25 @@ final class CrossedMotion {
 		float out;
 		private boolean leaving, ashore;
 		private float stood, idle, hauled, pivot, trailing;
+		/** How far below their feet the bank is, 0 or less: the game hops higher than it, and calls them landed before they are down. */
+		private float beyond;
+		/** How far below its real place the body is drawn while it presses itself up, 0 or less, and for how long the palms have borne it. */
+		private float press, borne, last = 99.0F;
+		/** With the edge this high above the boots the arms are straight and the shoulders right above it. */
+		private static final float REACHED = 12.0F;
+		/** How much the hands of a wader rest on the bank they stand before. */
+		private float touch;
 		/** The edge of the bank for each hand, seen from the feet. It stays where it is in the world. Model pixels, as all of these. */
 		private final float[] edgeFront = {Float.NaN, Float.NaN}, edgeUp = {Float.NaN, Float.NaN};
 		/** Where a hand has hold. */
 		private final float[] gripRight = new float[2], gripFront = new float[2], gripUp = new float[2], grip = new float[2];
 		private final boolean[] holds = new boolean[2];
 		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
+		/** Walks on the bottom of shallow water: how far below its real place it is drawn for that, and how much of the legs is under water. */
+		boolean wading;
+		float bottom, wet;
+		/** Ticks since the game threw them up out of the water. */
+		private float thrown;
 		private float airTime;
 		private float level = 9.0F;
 		private boolean leading;
@@ -290,7 +304,7 @@ final class CrossedMotion {
 		private float fallFront, fallRight;
 		private final float[] dying = new float[SIZE];
 		/** What the upper body really does: it is pulled after the pose, comes late and swings past it. */
-		private final float[] flesh = new float[SPRUNG.length];
+		final float[] flesh = new float[SPRUNG.length];
 		private final float[] pull = new float[SPRUNG.length];
 		/** Where the boots really are, to the right and to the front of the body in model pixels, and where a stepping one left the ground. */
 		private final float[] footRight = new float[2], footFront = new float[2], leftRight = new float[2], leftFront = new float[2];
@@ -466,6 +480,10 @@ final class CrossedMotion {
 			}
 			boolean dead = in.death >= 0.0F;
 			leave(in, ticks, fresh);
+			boolean ground = in.ground;
+			double height = in.height;
+			Soil soil = in.soil;
+			wade(in, ticks, fresh, dead);
 			boolean climbing = in.climbing || this.steadyRise > 3.0F && !this.leaving && !this.hopping && !this.gait;
 			float drawn = this.heave;
 			boolean lost = fresh || ticks > MISSED;
@@ -493,7 +511,7 @@ final class CrossedMotion {
 			this.alert = to(this.alert, in.attacking || in.windingUp ? 1.0F : 0.0F, in.attacking ? 0.35F : 0.1F, ticks, fresh);
 			this.air = to(this.air, aloft && this.airTime > 1.5F ? 1.0F : 0.0F, 0.5F, ticks, fresh);
 			this.sunk = to(this.sunk, in.deep ? 1.0F : 0.0F, 0.12F, ticks, fresh);
-			this.tread = to(this.tread, in.water && !in.ground && !in.riding ? 1.0F : 0.0F, 0.2F, ticks, fresh);
+			this.tread = to(this.tread, in.water && !in.ground && !in.riding && !this.wading ? 1.0F : 0.0F, this.wading ? 0.4F : 0.2F, ticks, fresh);
 			this.climb = to(this.climb, climbing && !in.ground ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.ride = to(this.ride, in.riding ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.sneak = to(this.sneak, in.sneaking ? 1.0F : 0.0F, 0.3F, ticks, fresh);
@@ -548,12 +566,59 @@ final class CrossedMotion {
 			this.now[HIP_TWIST] += 0.35F * this.now[TWIST];
 			this.now[HIP_SWAY] += 0.35F * this.now[SWAY];
 			if (!dead) { follow(ticks, fresh); }
-			if (!dead && this.out > 0.0F) { holdOn(this.now); }
+			if (!dead && (this.out > 0.0F || this.touch > 0.01F)) { holdOn(this.now); }
 			if (!dead && this.vault > 0.0F) { holdBar(this.now); }
 			if (!dead && this.peek > 0.0F) { holdGlass(this.now); }
 			this.blink = dead ? in.death > 13.0F && this.a > 0.35F : blinks(in.age) || this.hit < 3.5F;
 			this.standing = !dead && (this.out <= 0.0F || this.ashore) && this.air < 0.5F && this.climb < 0.5F && this.tread < 0.5F && this.ride < 0.5F && in.swim <= 0.0F;
 			if (dead) { die(in); } else { this.fall = -1; }
+			in.ground = ground;
+			in.height = height;
+			in.soil = soil;
+		}
+
+		/** Deeper than this nobody wades: it would come up to the neck. And so far off the bottom the game lifts whoever bobs in there. */
+		private static final float NECK = 25.0F, BOBS = 18.0F, THROWN = 34.0F;
+
+		/**
+		 * The game lets nobody stand in water: they bob up and down in it, however shallow it is. Whoever can reach the bottom is
+		 * drawn walking on it. From here on the ground below the water is simply the ground, so they step down into it, stride
+		 * through it and stand in it as they do on land. At a bank the game throws them out of the water, higher than the bank, and
+		 * sets them down with no more than an elbow over its edge: until the middle of the body is over the bank they still go by the
+		 * ground below them, and then take it with one step.
+		 */
+		private void wade(Input in, float ticks, boolean fresh, boolean dead) {
+			float unit = 16.0F / in.size;
+			float below = 0.0F;
+			this.thrown = in.water ? 0.0F : this.thrown + ticks;
+			boolean out = !in.water && this.wading && !fresh && (in.ground || this.thrown < 16.0F);
+			boolean able = (in.water || out) && in.soil != null && !dead && !in.riding && !in.climbing && !in.brute && in.swim < 0.5F && !this.leaving;
+			if (able) {
+				float high = in.soil.at(0.0F, 0.0F);
+				below = Math.max(0.0F, -high);
+				able = high < STEP && (out ? below < (this.thrown < 16.0F ? THROWN : STEP) && (below > 3.0F || !in.ground) : below < BOBS && in.depth * unit + below < NECK);
+			}
+			this.wading = able;
+			float before = this.bottom;
+			if (!in.water && !able && before > 0.0F && !fresh && in.soil != null && !dead && !in.riding && !in.climbing) {
+				// Out of the water they go on from where they are drawn, as over any other step.
+				this.bottom = 0.0F;
+				this.wet = to(this.wet, 0.0F, 0.35F, ticks, false);
+				in.height += before / unit;
+				return;
+			}
+			float want = able ? below : 0.0F;
+			this.bottom = fresh ? want : MathHelper.clamp(want, before - (able ? 6.0F : 1.6F) * ticks, before + (out ? 6.0F : 3.0F) * ticks);
+			this.wet = to(this.wet, in.water && able ? ramp(in.depth * unit + this.bottom, 3.0F, 13.0F) : 0.0F, 0.35F, ticks, fresh);
+			if (!able) { return; }
+			float drawn = this.bottom;
+			Soil soil = in.soil;
+			in.soil = (right, front) -> {
+				float high = soil.at(right, front);
+				return high == Soil.WALL || high == Soil.NOTHING ? high : high + drawn;
+			};
+			in.height -= (drawn - before) / unit;
+			in.ground = below - drawn < 3.0F;
 		}
 
 		private void strike(Input in, float ticks, boolean fresh) {
@@ -624,7 +689,8 @@ final class CrossedMotion {
 			for (int i = 0; i < SPRUNG.length; i++) {
 				int at = SPRUNG[i];
 				float aim = this.now[at];
-				if (fresh) {
+				// A spring never gets rid of a value that is no number by itself, and the part would stay invisible.
+				if (fresh || !Float.isFinite(this.flesh[i] + this.pull[i])) {
 					this.flesh[i] = aim;
 					this.pull[i] = 0.0F;
 					continue;
@@ -1347,6 +1413,8 @@ final class CrossedMotion {
 			}
 			plant(v, this.ticks);
 			slope(v);
+			v[RAISE] -= this.bottom;
+			if (this.wet > 0.0F) { wading(v, t); }
 			if (this.sneak > 0.0F) {
 				v[DROP] += 2.2F * this.sneak;
 				v[LEAN] += 0.35F * this.sneak;
@@ -1762,7 +1830,23 @@ final class CrossedMotion {
 			foot(v, LEFT_FOOT, 0.7F, 3.1F + 2.7F * pull, 2.2F);
 		}
 
-		/** Upright in deep water: legs circling, hands pressing down. */
+		/** The legs push against the water, so the chest goes ahead and turns farther; the arms swing as on land, only out to the side and over the water. */
+		private void wading(float[] v, float t) {
+			float w = this.wet;
+			v[LEAN] += 0.09F * w * this.moving * Math.max(0.0F, this.forward);
+			v[TWIST] *= 1.0F + 0.45F * w;
+			v[SWAY] *= 1.0F + 0.35F * w;
+			v[SHRUG] += 0.45F * w;
+			for (int arm = RIGHT_ARM; arm <= LEFT_ARM; arm += 4) {
+				float way = arm == RIGHT_ARM ? 1.0F : -1.0F;
+				v[arm] *= 1.0F - 0.25F * w;
+				v[arm + 1] *= 1.0F - w;
+				v[arm + 2] += w * (0.50F + 0.12F * way * wave(t, 31.0F, this.c));
+				v[arm + 3] -= 0.40F * w;
+			}
+		}
+
+		/** Upright in deep water: legs circling, hands sweeping beside the body. */
 		private void treading(float[] v, float t) {
 			clear(v);
 			float round = t / 19.0F;
@@ -1775,8 +1859,9 @@ final class CrossedMotion {
 			foot(v, RIGHT_FOOT, 1.3F + 0.9F * sin(round), 2.6F + 1.6F * sin(round), 2.8F * sin(round + 0.25F) - 0.6F);
 			foot(v, LEFT_FOOT, 1.3F - 0.9F * sin(round), 2.6F - 1.6F * sin(round), -2.8F * sin(round + 0.25F) - 0.6F);
 			v[RIGHT_FOOT + 3] = v[LEFT_FOOT + 3] = 0.6F;
-			arm(v, RIGHT_ARM, -0.95F + 0.3F * sin(round), 0.25F * sin(round + 0.25F), 0.55F, -0.55F);
-			arm(v, LEFT_ARM, -0.95F - 0.3F * sin(round), -0.25F * sin(round + 0.25F), 0.55F, -0.55F);
+			// The hands sweep to and fro beside the body, one ahead while the other is behind.
+			arm(v, RIGHT_ARM, -0.12F + 0.62F * sin(round), 0.0F, 0.80F + 0.18F * sin(round + 0.25F), -0.65F + 0.25F * sin(round + 0.15F));
+			arm(v, LEFT_ARM, -0.12F - 0.62F * sin(round), 0.0F, 0.80F - 0.18F * sin(round + 0.25F), -0.65F - 0.25F * sin(round + 0.15F));
 		}
 
 		/** A brutal crawl. The body is already laid level, so what is behind the back is above the water. */
@@ -1844,7 +1929,8 @@ final class CrossedMotion {
 				this.gripRight[i] = right * cos - front * sin;
 				this.gripFront[i] = front * cos + right * sin;
 				this.gripUp[i] -= up;
-				if (in.felt && (!Float.isNaN(in.edgeFront[i]) || !this.leaving)) {
+				// The pose needs its edge until the last of it has faded, also when they have dropped back into the water by then.
+				if (in.felt && (!Float.isNaN(in.edgeFront[i]) || !this.leaving && this.out <= 0.0F)) {
 					this.edgeFront[i] = in.edgeFront[i] * unit;
 					this.edgeUp[i] = in.edgeUp[i] * unit;
 				}
@@ -1852,11 +1938,17 @@ final class CrossedMotion {
 			if (this.ashore && in.water && !in.ground && !this.leaving) { this.ashore = false; }
 			float front = nearer(this.edgeFront);
 			float height = higher(this.edgeUp);
+			float over = Float.isNaN(height) ? 0.0F : MathHelper.clamp(height, -13.0F, 0.0F);
+			this.beyond = !this.leaving && this.out <= 0.0F ? 0.0F : this.ashore ? Math.max(this.beyond, over) : over;
+			float drawn = press(height, ticks, fresh);
+			this.last = this.leaving && !Float.isNaN(drawn) ? drawn : 99.0F;
 			boolean able = in.death < 0.0F && !in.riding && !in.climbing && !fresh;
 			boolean near = front < 26.0F && front > -4.0F && height < 40.0F;
 			float toward = ticks > 0.0F ? (float) in.front * unit / ticks : 0.0F;
 			this.idle = toward > 0.25F || this.rise > 0.02F ? 0.0F : this.idle + ticks;
-			if (!this.leaving && able && !this.ashore && in.water && !in.ground && near && height > 5.0F && this.idle <= 0.0F) {
+			// Whoever stands on the bottom takes a bank as low as this with a step, as on land.
+			boolean step = this.wading && height + this.bottom < STEP;
+			if (!this.leaving && able && !step && !this.ashore && in.water && !in.ground && near && height > 5.0F && this.idle <= 0.0F) {
 				this.leaving = true;
 				this.stood = 0.0F;
 				this.hauled = height;
@@ -1869,7 +1961,7 @@ final class CrossedMotion {
 			}
 			if (this.ashore && this.leaving) {
 				// The faster they come and the lower the bank, the sooner they are on their feet.
-				float time = 8.0F + 3.0F * this.a + 0.12F * Math.min(24.0F, this.hauled) - 1.1F * Math.min(4.0F, this.speed);
+				float time = 5.0F + 2.0F * this.a + 0.08F * Math.min(24.0F, this.hauled) - 0.7F * Math.min(4.0F, this.speed);
 				this.stood = Math.min(1.0F, this.stood + ticks / time);
 				this.trailing = Math.max(0.0F, this.trailing - ticks / TRAIL);
 				if (!able || this.stood >= 1.0F || in.water && !in.ground) { this.leaving = false; }
@@ -1886,22 +1978,50 @@ final class CrossedMotion {
 
 			// As far forward as the edge lets the chest: hardly at all right below a high bank, and over it once that is under the ribs.
 			float limit = 90.0F;
-			float low = -5.5F * low(height);
+			float low = -SINK * low(drawn);
 			if (this.leaving && !this.ashore) {
-				float above = height - low - this.pivot;
+				float above = drawn - low - this.pivot;
 				if (above > 0.0F) { limit = (float) Math.toDegrees(Math.atan2(Math.max(0.0F, front - 3.4F), above)); }
 			}
-			float lean = MathHelper.lerp(this.out, in.tilt, Math.min(limit, 62.0F));
+			// They push themselves up and stand up over the boot on the bank; nobody crawls onto it.
+			float lean = MathHelper.lerp(this.out, in.tilt, Math.min(limit, this.ashore || Float.isNaN(drawn) ? 14.0F : MathHelper.lerp(smooth(ramp(drawn, 8.0F, 1.0F)), 36.0F, 14.0F)));
 			if (this.out > 0.0F) { lean = Math.min(MathHelper.clamp(lean, this.tilt - 14.0F * ticks, this.tilt + 9.0F * ticks), Math.max(limit, this.tilt - 14.0F * ticks)); }
 			this.tilt = lean;
-			hands(in, ticks, fresh, front, height);
+			hands(in, ticks, fresh, front, height, drawn);
+		}
+
+		/** As fast as this they rise over the boot on the bank, and so long they bear on their hands before. */
+		private static final float RISES = 2.6F, BEARS = 3.0F;
+
+		/**
+		 * The game shoots them up over the edge within three ticks, and no palm would lie on it for longer than one. So the body is
+		 * drawn below its real place there: it stays on straight arms for a moment and then comes up over the boot, at its own pace.
+		 * Returns how high the edge is above the boots of the drawn body.
+		 */
+		private float press(float height, float ticks, boolean fresh) {
+			if (fresh || Float.isNaN(height) || !this.leaving) {
+				this.press = fresh ? 0.0F : Math.min(0.0F, this.press + RISES * ticks);
+				this.borne = 0.0F;
+				return height - this.press;
+			}
+			// The edge comes down to the boots by itself as far as the arms reach.
+			float before = this.last;
+			// In a hurry they are up sooner.
+			float rises = RISES + 0.6F * Math.min(4.0F, this.speed) + (this.ashore ? 1.0F : 0.0F);
+			if (before <= REACHED && (this.holds[0] || this.holds[1])) { this.borne += ticks; }
+			float least = this.borne < BEARS - 0.8F * Math.min(3.0F, this.speed) && !this.ashore ? Math.min(before, REACHED) : Math.min(before, REACHED) - rises * ticks;
+			float drawn = Math.max(Math.max(height, 0.0F), least);
+			this.press = Math.max(-13.0F, height - drawn);
+			return height - this.press;
 		}
 
 		/** Both edges count, whichever the body meets first. */
 		private static float nearer(float[] edge) { return Float.isNaN(edge[0]) ? edge[1] : Float.isNaN(edge[1]) ? edge[0] : Math.min(edge[0], edge[1]); }
 		private static float higher(float[] edge) { return Float.isNaN(edge[0]) ? edge[1] : Float.isNaN(edge[1]) ? edge[0] : Math.max(edge[0], edge[1]); }
 
-		/** On all fours once the edge is below the hips. */
+		/** So far the knees give once the edge is below the hips. */
+		private static final float SINK = 1.5F;
+		/** How far they are up: 1 with the edge at their boots. */
 		private static float low(float height) { return smooth(ramp(height, 14.0F, 2.0F)); }
 
 		private int leading() { return this.e > 0.5F ? 0 : 1; }
@@ -1923,13 +2043,16 @@ final class CrossedMotion {
 			}
 		}
 
-		private void hands(Input in, float ticks, boolean fresh, float front, float height) {
+		private void hands(Input in, float ticks, boolean fresh, float front, float height, float drawn) {
 			float tilt = this.tilt * MathHelper.RADIANS_PER_DEGREE;
 			// Where the shoulders were in the last frame: over the hips, the waist and the turned chest.
 			Quaternionf torso = new Quaternionf().rotationZYX(this.now[SWAY], this.now[TWIST], this.now[LEAN]);
 			Vector3f neck = new Vector3f(0.0F, -WAIST, 0.0F).rotate(new Quaternionf().rotationZYX(this.now[HIP_SWAY], this.now[HIP_TWIST], this.now[HIP_LEAN]))
 					.add(new Vector3f(0.0F, WAIST - HIP, 0.0F).rotate(torso)).add(this.now[HIP_X], HIP + this.now[DROP], -this.now[PUSH]);
-			boolean busy = this.leaving && (!this.ashore || this.stood < 0.4F);
+			// Above the hips an edge is something to push on, below them only something to bend down for.
+			boolean wades = this.wading && front < 13.0F && front > -3.0F && drawn < STEP + 1.0F && height + this.bottom > 6.0F && height + this.bottom < STEP;
+			this.touch = to(this.touch, wades ? 1.0F : 0.0F, 0.5F, ticks, fresh);
+			boolean busy = this.leaving && !this.ashore && drawn > 6.0F || wades;
 			for (int turn = 0; turn < 2; turn++) {
 				int i = turn == 0 ? leading() : 1 - leading();
 				float side = i == 0 ? 1.0F : -1.0F;
@@ -1945,7 +2068,7 @@ final class CrossedMotion {
 					// Lets go before it would be dragged along, or be right below the shoulder without room for the elbow.
 					if (!busy || away < 4.0F && this.grip[i] > 0.5F || this.gripFront[i] < shoulderFront - 5.0F || away > (this.grip[i] >= 1.0F ? ARM : 16.0F)) { this.holds[i] = false; }
 				} else if (busy && this.grip[i] <= 0.15F) {
-					boolean over = height < 12.0F;
+					boolean over = this.leaving && drawn < 12.0F;
 					float edge = Float.isNaN(this.edgeFront[i]) ? front : this.edgeFront[i];
 					float top = Float.isNaN(this.edgeUp[i]) ? height : this.edgeUp[i];
 					// First the edge; once the chest is over it the hands go on, one after the other, on top of the bank.
@@ -1953,42 +2076,44 @@ final class CrossedMotion {
 					if (over) { to = Math.max(to, shoulderFront + 3.0F + 2.0F * share(42 + i) + 2.5F * this.speed); }
 					float far = (float) Math.hypot(to - shoulderFront, top - shoulderUp);
 					boolean first = turn == 0 || this.holds[1 - i] && this.grip[1 - i] > 0.5F;
-					if (far < 14.0F && far > 4.8F && first) {
+					if (far < (over || wades ? ARM - 0.6F : 14.0F) && far > 4.8F && first) {
 						this.holds[i] = true;
 						this.gripRight[i] = side * (5.6F + 2.0F * share(44 + i));
 						this.gripFront[i] = to;
-						this.gripUp[i] = top + 0.4F;
+						this.gripUp[i] = top + 0.6F;
 					}
 				}
-				float most = (this.holds[i] ? 0.26F + 0.06F * this.speed : 0.30F) * ticks;
+				float most = (this.holds[i] ? 0.42F + 0.06F * this.speed : 0.30F) * ticks;
 				// Stretched out for it is not yet there.
 				this.grip[i] = this.holds[i] ? Math.min(away < ARM - 0.4F ? 1.0F : 0.95F, this.grip[i] + most) : Math.max(0.0F, this.grip[i] - most);
 			}
 		}
 
-		/** Everything but the hands: the chest over the edge, one knee up beside it, the other leg still in the water. */
+		/** Everything but the hands: the chest over the hands on the edge, then one boot on top with the knee high, the other leg pushing out of the water. */
 		private void clambering(float[] v, float t) {
 			float[] p = this.layer;
 			clear(p);
 			float height = higher(this.edgeUp);
-			float low = this.ashore ? 1.0F : low(height);
+			float edge = height - this.press;
+			float low = this.ashore ? 1.0F : low(edge);
 			float lean = this.tilt * MathHelper.RADIANS_PER_DEGREE;
 			float pull = smooth(this.grip[0]) - smooth(this.grip[1]);
 			float effort = 1.0F - low;
-			p[RAISE] = -5.5F * low;
-			p[LEAN] = 0.12F + 0.22F * low;
+			p[RAISE] = -SINK * low + this.press;
+			p[LEAN] = 0.10F;
 			p[TWIST] = -0.24F * pull;
 			p[SWAY] = 0.10F * pull;
 			p[HIP_TWIST] = 0.16F * pull;
 			// They look where they are going, not at the ground.
 			p[NOD] = Math.max(-1.15F, -0.75F * (lean + p[LEAN]) - 0.1F);
 			p[TILT] = 0.12F * pull + 0.05F * effort * wave(t, 5.0F, 0.0F);
-			p[LOOK] = 0.35F;
+			p[LOOK] = 0.35F * effort;
 			p[SHRUG] = 0.4F + 0.9F * effort;
 			p[JAW] = 0.12F + 0.16F * effort;
-			arm(p, RIGHT_ARM, -2.1F, 0.0F, 0.35F, -0.8F);
-			arm(p, LEFT_ARM, -2.1F, 0.0F, 0.35F, -0.8F);
 			int first = leading();
+			// Off the edge the arms swing against the legs: the one beside the lifted knee goes back.
+			arm(p, RIGHT_ARM, MathHelper.lerp(low, -2.1F, first == 0 ? 0.75F : -0.65F), 0.0F, 0.35F, -0.8F + 0.2F * low);
+			arm(p, LEFT_ARM, MathHelper.lerp(low, -2.1F, first == 0 ? -0.65F : 0.75F), 0.0F, 0.35F, -0.8F + 0.2F * low);
 			int lead = first == 0 ? RIGHT_FOOT : LEFT_FOOT;
 			int rear = first == 0 ? LEFT_FOOT : RIGHT_FOOT;
 			float kick = wave(t, 9.0F, 0.0F) * effort;
@@ -2000,11 +2125,11 @@ final class CrossedMotion {
 			mix(v, p, w);
 			if (this.ashore) {
 				// Boots that stand on the ground stay there however far the body leans, so here the pose has no say.
-				ground(v, lead, kept[0], kept[1], kept[2], kept[3], 1.0F);
-				ground(v, rear, kept[4], kept[5], kept[6], kept[7], 1.0F - smooth(this.trailing) * w);
+				ground(v, lead, kept[0], kept[1] + this.beyond, kept[2], kept[3], 1.0F);
+				ground(v, rear, kept[4], kept[5] + this.beyond, kept[6], kept[7], 1.0F - smooth(this.trailing) * w);
 			} else {
 				// The knee comes up as the edge comes down to it.
-				float knee = smooth(ramp(height, 18.0F, 8.0F));
+				float knee = smooth(ramp(edge, 13.0F, 7.0F));
 				float arc = MathHelper.sin(MathHelper.PI * knee);
 				ground(v, lead, 0.9F, height + 3.0F * arc, nearer(this.edgeFront) + 3.5F, 0.35F * (1.0F - knee), knee * w);
 			}
@@ -2044,12 +2169,12 @@ final class CrossedMotion {
 			for (int i = 0; i < 2; i++) {
 				int at = i == 0 ? RIGHT_GRIP : LEFT_GRIP;
 				float w = smooth(this.grip[i]);
-				// Down onto the spot from above.
-				float up = this.gripUp[i] + (this.holds[i] ? 4.0F : 2.5F) * (1.0F - w);
+				// Down onto the spot from well above, or the hand would come through the corner of the block.
+				float up = this.gripUp[i] + (this.holds[i] ? 8.0F : 2.5F) * (1.0F - w);
 				v[at] = -this.gripRight[i];
 				v[at + 1] = 2.0F * HIP - upright(this.gripFront[i], up, v[RAISE]);
 				v[at + 2] = -forward(this.gripFront[i], up, v[RAISE]);
-				v[at + 3] = w * free * ramp(this.out, 0.0F, 0.4F);
+				v[at + 3] = w * free * Math.max(this.touch, ramp(this.out, 0.0F, 0.4F));
 			}
 		}
 
@@ -2069,7 +2194,7 @@ final class CrossedMotion {
 		 * footholds of their own. Nothing is a clip: height, distance and speed shape every step.
 		 */
 		private void terrain(Input in, float ticks, boolean fresh, boolean unable) {
-			boolean able = in.soil != null && !unable && !in.water && !in.riding && in.swim <= 0.0F && this.out <= 0.0F && !this.vaulting && this.vault <= 0.0F && !in.brute;
+			boolean able = in.soil != null && !unable && (!in.water || this.wading) && !in.riding && in.swim <= 0.0F && this.out <= 0.0F && !this.vaulting && this.vault <= 0.0F && !in.brute;
 			this.soil = able ? in.soil : null;
 			float unit = 16.0F / in.size;
 			float up = able && this.air <= 0.6F ? (float) in.height * unit : 0.0F;
@@ -2941,6 +3066,7 @@ final class CrossedMotion {
 		in.ground = body.isOnGround();
 		in.water = body.isTouchingWater();
 		in.deep = in.water && body.getWorld().getFluidState(body.getBlockPos().down()).isIn(net.minecraft.registry.tag.FluidTags.WATER);
+		in.depth = in.water ? (float) body.getFluidHeight(net.minecraft.registry.tag.FluidTags.WATER) : 0.0F;
 		in.climbing = body.isClimbing();
 		in.riding = body.hasVehicle();
 		in.sneaking = body.isInSneakingPose();
