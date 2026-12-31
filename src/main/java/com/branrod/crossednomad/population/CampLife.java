@@ -21,6 +21,7 @@ import com.branrod.crossednomad.camp.CampSpots;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.NamedCrewCrossedEntity;
+import com.branrod.crossednomad.entity.ai.CrossedGroundMoveControl;
 import com.branrod.crossednomad.entity.NamedCrewNames;
 import com.branrod.crossednomad.marking.BaseMarkings;
 import com.branrod.crossednomad.marking.MarkDesign;
@@ -620,6 +621,13 @@ final class CampLife {
 				drop(body);
 				body.setRoamDestination(null, 1.0D);
 				if (body.getTarget() == null && !role.steppingOut() && burns(body)) { stepOut(body); }
+				continue;
+			}
+			if (body.getMoveControl() instanceof CrossedGroundMoveControl feet && feet.seesLava()) {
+				// Whatever they were at, and however comfortable: up, and out of its way.
+				drop(body);
+				role.disturb(200 + this.random().nextInt(200));
+				body.setRoamDestination(null, 1.0D);
 				continue;
 			}
 			if (role.rising() || role.steppingOut()) { continue; }

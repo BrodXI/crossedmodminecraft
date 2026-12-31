@@ -45,7 +45,6 @@ final class CrossedPursuitSteering {
 	private static final double MIN_FLANK_GAP = 3.0D;
 	private static final double MIN_CIRCLING_GAP = 1.2D;
 	private static final double CIRCLING_RADIUS = 2.5D;
-	private static final double HOLD_GAP = 5.0D;
 	private static final double MAX_FLANK_GAP = 16.0D;
 	private static final double FLANK_DONE = Math.toRadians(22.0D);
 	private static final double FLANK_STEP = Math.toRadians(60.0D);
@@ -154,7 +153,7 @@ final class CrossedPursuitSteering {
 		if (flank(terrain, player, targetVelocity, gap)) {
 			aim(player, targetVelocity, groundSpeed, false);
 			if (!wasFlanking) { this.flankStarts++; }
-		} else if (gap <= HOLD_GAP && gap >= MIN_FLANK_GAP && this.mob.isHoldingApproach(player)
+		} else if (gap <= this.mob.getHoldDistance() && gap >= MIN_FLANK_GAP && this.mob.isHoldingApproach(player)
 				&& openingSpeed(player, targetVelocity, gap) <= FLANK_FLEE_SPEED) {
 			this.holding = true;
 			aim(player, targetVelocity, groundSpeed, false);
@@ -191,7 +190,8 @@ final class CrossedPursuitSteering {
 			return false;
 		}
 		double bearing = own + Math.max(-FLANK_STEP, Math.min(FLANK_STEP, turn));
-		double radius = Math.max(CIRCLING_RADIUS, gap * 0.85D);
+		// Whoever is to wait goes round at that distance instead of closing in on the way.
+		double radius = Math.max(this.mob.isHoldingApproach(player) ? this.mob.getHoldDistance() / Math.cos(FLANK_STEP / 2.0D) : CIRCLING_RADIUS, gap * 0.85D);
 		double x = Math.cos(bearing) * radius;
 		double z = Math.sin(bearing) * radius;
 		CrossedGroundCorridor.Result detour = sweepWide(terrain, player.getX() + x, player.getZ() + z, MAX_DIRECT_DISTANCE);

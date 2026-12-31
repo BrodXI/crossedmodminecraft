@@ -263,6 +263,15 @@ public final class PopulationDirector {
 		return director != null && director.engine.needsMeat(director.state.groupOf(body.getUuid()));
 	}
 
+	/** Of one group, or one of them out for the other. */
+	public static boolean sameCompany(Crossed one, Crossed other) {
+		PopulationDirector director = ownerOfBody(one);
+		PopulationGroup group = director == null ? null : director.state.groupOf(one.getUuid());
+		PopulationGroup others = group == null ? null : director.state.groupOf(other.getUuid());
+		return others != null && (group == others || group.id().equals(others.parent()) || others.id().equals(group.parent())
+				|| group.parent() != null && group.parent().equals(others.parent()));
+	}
+
 	/** Consume only whole items from the actual victim's loot roll, up to the group's carrying capacity. */
 	public static void harvestMeat(Crossed hunter, ItemStack drop) {
 		if (!drop.isIn(ItemTags.MEAT) || !drop.contains(DataComponentTypes.FOOD)) { return; }
@@ -345,6 +354,7 @@ public final class PopulationDirector {
 		for (Crossed body : List.copyOf(this.bodies.values())) { observe(body); }
 		if (this.ticks % STEP_TICKS == 0L) {
 			talk(present);
+			lookForLava(present);
 			this.travels.keySet().removeIf(id -> this.state.group(id) == null);
 			this.nextEntry.keySet().removeIf(id -> this.state.group(id) == null);
 			this.sneaking.forget(id -> this.state.group(id) == null || !this.state.group(id).objective().evasive());
@@ -360,6 +370,24 @@ public final class PopulationDirector {
 		this.markings.settle();
 		this.camps.raise(this, this.ticks);
 		bringIn();
+	}
+
+	/** Somebody has to be there to see it. A camp that was left over it is a place like any other once the lava is gone. */
+	private void lookForLava(Map<PopulationGroup, List<Crossed>> present) {
+		for (PopulationCamp camp : List.copyOf(this.state.camps())) {
+			if (camp.abandoned()) {
+				if (camp.scorched && CrossedNavigationHelper.isTerrainLoaded(this.world, (int) camp.x >> 4, (int) camp.z >> 4) && !CampLava.in(this.world, camp)) {
+					camp.scorched = false;
+					this.state.markDirty();
+				}
+				continue;
+			}
+			if (!camp.built()) { continue; }
+			double sight = camp.reach() + 16.0D;
+			boolean seen = present.entrySet().stream().anyMatch(entry -> (entry.getKey().id().equals(camp.owner()) || camp.owner().equals(entry.getKey().parent()))
+					&& entry.getValue().stream().anyMatch(body -> camp.distanceSquared(body.getX(), body.getZ()) <= sight * sight));
+			if (seen && CampLava.in(this.world, camp)) { this.engine.lavaIn(camp); }
+		}
 	}
 
 	// ---------------------------------------------------------------- who is where

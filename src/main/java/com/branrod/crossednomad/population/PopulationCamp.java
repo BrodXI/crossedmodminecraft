@@ -31,6 +31,8 @@ public final class PopulationCamp {
 	boolean built;
 	/** Nobody belongs here any more. What stands stays standing. */
 	boolean abandoned;
+	/** They left because of lava on its ground. Nobody lives here or comes to look until that is gone. */
+	boolean scorched;
 	long nextPartyAt;
 	CampRoutine.Mood mood = CampRoutine.Mood.EVERYDAY;
 	long moodUntil;
@@ -73,6 +75,7 @@ public final class PopulationCamp {
 	public boolean siege() { return this.siege; }
 	public boolean built() { return this.built; }
 	public boolean abandoned() { return this.abandoned; }
+	public boolean scorched() { return this.scorched; }
 	public Direction facing() { return this.facing; }
 	public CampPlan plan() { return this.plan; }
 
@@ -242,6 +245,7 @@ public final class PopulationCamp {
 		nbt.putDouble("Food", this.food);
 		nbt.putDouble("Supplies", this.supplies);
 		nbt.putDouble("Neglect", this.neglect);
+		if (this.scorched) { nbt.putBoolean("Scorched", true); }
 		if (this.until != 0L) { nbt.putLong("Until", this.until); }
 		nbt.putLongArray("Barren", this.barren.entrySet().stream().flatMapToLong(entry -> java.util.stream.LongStream.of(entry.getKey(), entry.getValue())).toArray());
 		if (this.plan != null) {
@@ -263,6 +267,7 @@ public final class PopulationCamp {
 		camp.facing = Direction.fromHorizontal(nbt.getByte("Facing"));
 		camp.built = nbt.getBoolean("Built");
 		camp.abandoned = nbt.getBoolean("Abandoned");
+		camp.scorched = nbt.getBoolean("Scorched");
 		camp.nextPartyAt = nbt.getLong("NextParty");
 		camp.mood = CampRoutine.Mood.read(nbt.getByte("Mood"));
 		camp.moodUntil = nbt.getLong("MoodUntil");

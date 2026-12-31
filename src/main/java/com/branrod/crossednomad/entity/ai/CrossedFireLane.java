@@ -43,8 +43,9 @@ public final class CrossedFireLane {
 	private static final int[] TURNS = {0, 15, -15, 30, -30, 50, -50, 75, -75, 110, -110, 150, -150};
 	/** Nearer than that and it is a matter for blades. */
 	private static final double NEAREST_STAND = 4.5D;
-	/** Those who only shoot back off from anybody closer. */
-	private static final double NEAREST_DEDICATED_STAND = 7.5D;
+	/** Those who only shoot back off within seven blocks, and the ground they find can be a block and more off. */
+	private static final double NEAREST_DEDICATED_STAND = 8.5D;
+	private static final double BACKS_OFF = 7.0D;
 	private static final double ARMS_LENGTH = 3.0D;
 	private static final double FARTHEST_WALK = 18.0D;
 	private static final int STANDS_LOOKED_AT = 4;
@@ -145,9 +146,9 @@ public final class CrossedFireLane {
 
 	/**
 	 * How close somebody without any place to shoot from walks up, in steps along the grid. Most take to blades there.
-	 * Those who only shoot back off from anybody within seven blocks, and ten steps are at least that much on a diagonal.
+	 * Those who only shoot back off from anybody within seven blocks. On a diagonal, and stopping most of a step further on, eleven steps are still that much; with ten they turned back at once.
 	 */
-	static int closeInTo(Crossed shooter) { return shooter.isDedicatedRangedRole() ? 10 : 2; }
+	static int closeInTo(Crossed shooter) { return shooter.isDedicatedRangedRole() ? 11 : 2; }
 
 	private record Stand(Vec3d feet, double walk, double risk, boolean good) {}
 
@@ -168,6 +169,8 @@ public final class CrossedFireLane {
 				feet = new Vec3d(feet.x, shooter.getY(), feet.z);
 				double walk = feet.distanceTo(shooter.getPos());
 				if (walk < 1.0D || walk > FARTHEST_WALK) { continue; }
+				// Right past the target they would turn back half way.
+				if (shooter.isDedicatedRangedRole() && closest(shooter.getPos(), feet, target.getPos()) < Math.min(distance - 0.1D, BACKS_OFF)) { continue; }
 				Vec3d launch = launchFrom(feet, shooter);
 				double risk = risk(shooter, launch, target, others, false);
 				stands.add(new Stand(feet, walk, risk, risk <= accepted(shooter, launch, target) * BETTER));
@@ -183,6 +186,14 @@ public final class CrossedFireLane {
 			stands.sort(Comparator.comparingDouble(Stand::risk));
 		}
 		return stands.stream().limit(STANDS_LOOKED_AT).map(stand -> groundAt(shooter, target, stand.feet())).flatMap(Optional::stream).findFirst();
+	}
+
+	/** How near a straight walk comes to somebody, on the level. */
+	static double closest(Vec3d from, Vec3d to, Vec3d somebody) {
+		Vec3d way = to.subtract(from).multiply(1.0D, 0.0D, 1.0D);
+		Vec3d there = somebody.subtract(from).multiply(1.0D, 0.0D, 1.0D);
+		double along = way.lengthSquared() < 1.0E-6D ? 0.0D : MathHelper.clamp(there.dotProduct(way) / way.lengthSquared(), 0.0D, 1.0D);
+		return there.subtract(way.multiply(along)).length();
 	}
 
 	private static Optional<BlockPos> groundAt(Crossed shooter, LivingEntity target, Vec3d at) {

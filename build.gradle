@@ -47,7 +47,7 @@ tasks.named("processGametestResources").configure {
 				return line
 			}
 			filter { line -> line.contains('"fabric-gametest": [') && pursuitBench != null
-					? line + '"com.branrod.crossednomad.bench.PursuitBenchmark","com.branrod.crossednomad.bench.CrewSkirmishBenchmark"' : line }
+					? line + '"com.branrod.crossednomad.bench.PursuitBenchmark","com.branrod.crossednomad.bench.CrewSkirmishBenchmark","com.branrod.crossednomad.bench.BandSkirmishBenchmark"' : line }
 		}
 		doLast {
 			def manifest = new File(destinationDir, "fabric.mod.json")

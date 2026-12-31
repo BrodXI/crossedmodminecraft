@@ -22,7 +22,7 @@ A hunting-party member needs a fresh line-of-sight observation of its *assigned*
 
 ## Objective order
 
-`CrossedObjectiveProviders.defaults()`, first non-null wins: pursuit, formation, raid wrecking, withdrawal, leader support, own search, warning/activity, hunt or raid operation, village disruption, roaming. Whoever has something to wreck is excused from formation. A live target therefore overrides raid travel, and a personal search overrides the operation. Providers must not steer or edit terrain.
+`CrossedObjectiveProviders.defaults()`, first non-null wins: water for somebody on fire, pursuit, formation, raid wrecking, withdrawal, leader support, own search, warning/activity, hunt or raid operation, village disruption, roaming. Whoever has something to wreck is excused from formation. A live target therefore overrides raid travel, and a personal search overrides the operation. Providers must not steer or edit terrain.
 
 A player who is out of sight, not reachable and has kept somebody standing still for a minute is given up (`Crossed.hasLostPursuit`); they then search where they last saw them.
 
@@ -30,11 +30,23 @@ While somebody searches on their own account, `entity/WindowPeek.java` may give 
 
 ## Combat
 
-Melee and ranged goals hold LOOK only; movement stays with traversal. Range and visibility are rechecked at firing. Ranged specialists have limited shots, stored on the entity.
+Melee and ranged goals hold LOOK only; movement stays with traversal. Range and visibility are rechecked at firing. Ranged specialists have limited shots, stored on the entity. The ranged goal runs every tick, so its draw and reload times are real ticks. Specialists come on to 17 blocks once they can shoot (for 2 seconds at most) and stand there.
 
 Before the shot `entity/ai/CrossedFireLane.java` weighs how likely the arrow hits a teammate (arc, spread, where they are going) against how likely it hits the target. If a teammate is in the way they keep aiming. After half a second `CrossedTraversalGoal.moveToClearFireLane` walks to a better place around the target. After about 50 ticks they may shoot at somebody a teammate is fighting; their own target, memory and movement stay as they are. With no place at all, or none they can reach, for 60 ticks they walk in on foot. Whoever has the ranged role stops at ten blocks; after 200 ticks without a shot within twelve blocks, standing or moving about, they put the bow aside for 300 ticks (`Crossed.putTheBowAside`) and fight like somebody without arrows. At arm's length with others around nobody shoots. Damage between Crossed is not switched off. Shooting and striking are two goals of the same priority, so `CrossedRangedAttackGoal` has to end by itself once somebody is close enough to strike.
 
 For animals they only hold fire. Walking nearer would start the patience with prey out of reach (`Crossed.tickPrey`) again.
+
+### Fighting together
+
+- **Named crews** take orders from their leader (`entity/CrewCommand.java`).
+- **Everybody else** has no leader for this (`entity/BandTactics.java`). Whoever has heard nothing for ten ticks looks at who else within 32 blocks of the player is after the same one, and gives all of them a side to come from. The first to get near keep seven blocks away until about three quarters are there and near their side, or their patience ends (Scattered 3.5 seconds, Packs 5, Hunters 6.5). Once per 12 seconds at most. Contact, a blow or a running player ends the wait. Only advice: `CrossedPursuitSteering` bends or stops an approach that is already certified, so it does nothing where there is no straight way.
+- **The yell** (`entity/Outcry.java`): a fresh sighting is news for those of the same crew, hunting party or population group within 32 blocks. After 6 to 28 ticks each looks up. Whoever sees the player takes them as target. The others know only the place where the player was at the time of the yell: Scattered go and look there in 50 % of cases, Packs in 70 %, Hunters and Named in 85 %. While they do, `formation` does not call them back. Nobody yells while hiding, retreating or in a raid.
+
+### Fire and lava
+
+- `entity/ai/WaterRun.java`: whoever burns runs to water that can be reached within 14 blocks, before anything else. Without any they carry on.
+- `entity/ai/CampfireFootwork.java`: within two blocks of lava or fire, steps into it are cut off, and they step back from lava that is about to run over the ground they stand on. Knockback still throws them in.
+- Lava in a camp: [Population](population.md#lava-in-a-camp).
 
 ## Regression risks
 
@@ -47,4 +59,4 @@ For animals they only hold fire. Walking nearer would start the patience with pr
 ## Tests
 
 - JUnit: `CrossedFireLaneTest`, `CrossedPursuitSafetyPolicyTest`, `TerrainObjectiveWatchdogTest`, `CrossedIntelligenceCapabilitiesTest`
-- GameTests: `Phase5TargetingGameTests`, `HiddenPlayerPriorityGameTests`, `StalledPursuitGameTests`, `CrossedSearchPriorityGameTests`, `OperationIdentityPrecedenceGameTests`, `ActivityProviderGameTests`, `RangedV2IntegrationGameTests`, `CrossbowFriendlyFireGameTests`
+- GameTests: `Phase5TargetingGameTests`, `HiddenPlayerPriorityGameTests`, `StalledPursuitGameTests`, `CrossedSearchPriorityGameTests`, `OperationIdentityPrecedenceGameTests`, `ActivityProviderGameTests`, `RangedV2IntegrationGameTests`, `CrossbowFriendlyFireGameTests`, `BandGameTests` (gathering, yell, fire)

@@ -520,6 +520,42 @@ public final class EncampmentGameTests implements FabricGameTest {
 				});
 	}
 
+	/** Somebody empties a bucket between their beds. They get out of it, leave, and nobody comes back. */
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "encampment_lava", tickLimit = 3000, required = true)
+	public void lavaDrivesThemOutOfTheirCamp(TestContext context) {
+		Site site = stand(context, 48, CrossedArchetype.PACK, 6, Encampment.PACK, 12, Direction.SOUTH);
+		Guest watcher = watcher(site);
+		site.world.setTimeOfDay(1000L);
+		BlockPos poured = at(site, new BlockPos(free(site.camp.blueprint()).get(14).x(), 0, free(site.camp.blueprint()).get(14).z()));
+		when(context, site, 2000L,
+				tick -> {
+					if (tick < 100) { return false; }
+					context.assertTrue(!site.camp.abandoned(), "at home until then");
+					site.world.setBlockState(poured, Blocks.LAVA.getDefaultState());
+					return true;
+				},
+				tick -> {
+					if (!site.camp.abandoned()) {
+						context.assertTrue(tick < 260, "still living with it");
+						return false;
+					}
+					context.assertTrue(site.camp.scorched() && site.director.engine().campOf(site.crew) == null, "and is nobody's");
+					return true;
+				},
+				tick -> {
+					if (site.crew.objective() != GroupObjective.ROAM || site.crew.targetX < site.middle.getX() + 40.0D) { site.crew.assign(GroupObjective.ROAM, site.middle.getX() + 50.0D, site.middle.getZ(), 1_000_000L); }
+					if (site.bodies.stream().anyMatch(body -> !body.isRemoved() && site.camp.distanceSquared(body.getX(), body.getZ()) < 20.0D * 20.0D)) { return false; }
+					context.assertTrue(site.bodies.stream().filter(body -> body.isAlive()).count() >= 5, "they got out of it alive: " + site.bodies.stream().filter(body -> body.isAlive()).count());
+					for (BlockPos pos : BlockPos.iterate(site.middle.add(-20, -1, -20), site.middle.add(20, 4, 20))) { if (site.world.getFluidState(pos).isIn(net.minecraft.registry.tag.FluidTags.LAVA)) { site.world.setBlockState(pos, Blocks.AIR.getDefaultState()); } }
+					return true;
+				},
+				tick -> {
+					if (site.camp.scorched()) { return false; }
+					watcher.leave();
+					return true;
+				});
+	}
+
 	/** A palisade from before there were encampments, with nobody left who can plan: still their home, block for block. */
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "encampment_old_camp", tickLimit = 1500, required = true)
 	public void aCampThatWasThereBeforeStaysWhatItIs(TestContext context) {

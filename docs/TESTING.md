@@ -61,6 +61,8 @@ python3 tools/pursuit_bench/analyze.py before=/dir/a after=/dir/b
 
 `-Pbench.mob=hunter_crossed` (or `pack_crossed`, `scattered_crossed`) changes the pursuer. `tools/pursuit_bench/stalls.py DIR` lists long stalls. Use the same seed for both trees, and run crowd scenarios alone when comparing tick times. `-PgametestClasses=<class,...>` limits a normal GameTest run to selected classes.
 
+`BandSkirmishBenchmark` lets six Crossed fight a player in iron who strikes back: `-PpursuitBench=line_pack,shore_hunter,lava_scattered` (scenes `line`, `shore`, `lava`; tiers `scattered`, `pack`, `hunter`). Each fight prints one `BAND,...` line: damage done, ticks with three or more at the player, ticks around the player, ticks on fire.
+
 ## Living population (opt-in checks)
 
 `SurvivalBalanceTest` runs the shipped population rules for 100 days over several seeds and is part of the normal JUnit run. For the full table (it is a model of player behaviour, not gameplay evidence), run `SurvivalSimulation <seeds> <days>` from the test classpath.

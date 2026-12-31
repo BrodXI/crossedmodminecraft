@@ -47,6 +47,12 @@ Scattered and Packs that neither have a camp or crew nor are out on a raid, warn
 
 Measure it on natural land with `runPopulationSoak -Psoak=roam` and `tools/roam/measure.py`.
 
+## Lava in a camp
+
+Every five seconds `PopulationDirector.lookForLava` looks at camps with one of their own people nearby. `CampLava` goes through the blocks of the camp's ground only where the chunk holds any lava. `PopulationEngine.lavaIn` then makes them leave with what they can carry: bands without anybody who plans go on the road, the others move their ground elsewhere and build again there. If one of them saw a survivor within 64 blocks of the camp in the last minute, about two groups in three go to that place first. A raid, warning or errand that is under way goes on.
+
+The camp is marked `scorched` (saved). Nobody moves in, settles within 48 blocks or comes to look until its chunks are loaded and the lava is gone.
+
 ## Behind a leader
 
 Everybody else on the road (bands of a Hunter, Named crews, bands with a camp, foraging parties, warnings, the march to a raid) goes through `PopulationDirector.walk`. The leader alone chooses the next stretch.
@@ -67,5 +73,6 @@ Compare entity UUIDs first, then the generation stored on each body, then `/cros
 
 - JUnit: `PopulationEngineTest`, `PopulationMemberTest`, `PopulationHeatTest`, `PopulationWarningTest`, `PopulationWatchTest`, `CampEngineTest`, `CampConstructionTest`, `OverlandRouteTest`, `EcosystemTest`, `SurvivalBalanceTest`, `VillagerConversionManagerTest`
 - GameTests: `PopulationGameTests`, `CampLifeGameTests`, `StructureGameTests`, `CampEntryGameTests`, `CampConstructionGameTests`, `MarkingVisitGameTests`, `RetreatGameTests`, `GroupFactionGameTests`, `VillagerConversionGameTests`
+- Lava in a camp: `CampEngineTest`, `EncampmentGameTests.lavaDrivesThemOutOfTheirCamp`
 - Bands without a camp: `WanderingTest` (JUnit), `WayfaringGameTests`. Behind a leader: `LooseOrderTest` (JUnit), `LooseOrderGameTests`
 - Real server: `PopulationSoak`, see [Testing](../TESTING.md)
