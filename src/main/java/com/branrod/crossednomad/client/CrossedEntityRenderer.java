@@ -46,6 +46,7 @@ public class CrossedEntityRenderer<T extends Crossed> extends BipedEntityRendere
 		this.addFeature(new HeldItemFeatureRenderer<>(this, context.getHeldItemRenderer()) {
 			@Override
 			protected void renderItem(LivingEntity entity, ItemStack stack, ModelTransformationMode mode, Arm arm, MatrixStack matrices, VertexConsumerProvider vertexConsumers, int light) {
+				if (model.motion != null && model.motion.stowed) { return; }
 				super.renderItem(entity, CampTools.shown(entity, stack, arm), mode, arm, matrices, vertexConsumers, light);
 			}
 		});

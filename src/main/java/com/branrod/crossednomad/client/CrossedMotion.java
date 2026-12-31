@@ -13,6 +13,7 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.projectile.ProjectileEntity;
+import net.minecraft.entity.vehicle.BoatEntity;
 import net.minecraft.item.RangedWeaponItem;
 import net.minecraft.util.Arm;
 import net.minecraft.util.hit.BlockHitResult;
@@ -46,7 +47,9 @@ final class CrossedMotion {
 	static final int HIP_LEAN = 31, HIP_TWIST = 32, HIP_SWAY = 33;
 	/** Four values each: where the hand has hold of something, as a point of the model, and how firmly (0 is not at all). */
 	static final int RIGHT_GRIP = 34, LEFT_GRIP = 38;
-	static final int SIZE = 42;
+	/** How much the elbows hang below the grips instead of standing off to the sides. */
+	static final int HANG = 42;
+	static final int SIZE = 43;
 	private static final float WAIST = 5.0F;
 	/** As wide as a mouth goes. */
 	private static final float SCREAM = 0.46F;
@@ -64,6 +67,9 @@ final class CrossedMotion {
 	static final float DEATH = 20.0F;
 	/** What the game pulls everybody down with, in pixels a tick, and the farthest anybody leans into a bend. */
 	private static final float GRAVITY = 1.28F, LEAN_IN = 0.40F;
+
+	/** How far ahead of the middle of a boat its oars turn, and how fast a hand goes after one that jumped, in pixels and pixels a tick. */
+	private static final float OAR_AHEAD = 3.0F, OAR_CATCH = 2.5F;
 
 	private static final Map<Crossed, State> STATES = new WeakHashMap<>();
 
@@ -221,6 +227,12 @@ final class CrossedMotion {
 		/** Ticks since death, or below 0. */
 		float death = -1.0F;
 		boolean armed, ranged, leftHanded;
+		/** In a boat, at the oars or not. */
+		boolean afloat;
+		/** Set for whoever sits at the oars of a boat: the grip of each oar as seen from the feet (right, up, front, in model pixels), right hand first. */
+		Vector3f[] oars;
+		/** How far each grip is pushed to the front (1) or drawn to the chest (-1). */
+		final float[] pushed = new float[2];
 		/** The ground round about; null when nobody is near enough to see where the boots go, or it was not looked for. */
 		Soil soil;
 		/** Somebody else animates blows and gaits on top. */
@@ -275,6 +287,14 @@ final class CrossedMotion {
 		private final float[] gripRight = new float[2], gripFront = new float[2], gripUp = new float[2], grip = new float[2];
 		private final boolean[] holds = new boolean[2];
 		float moving, alert, air, tread, climb, ride, sneak, aim, sunk;
+		/** In a boat weapons and shields are put away until there is somebody to use them on: the next bench is too near. */
+		boolean stowed;
+		/** Sits behind the one at the oars. */
+		float behind;
+		/** Sits at the oars, with each hand on its way after the grip. */
+		float row;
+		private final Vector3f[] oar = {new Vector3f(), new Vector3f()};
+		private final float[] pushed = new float[2];
 		/** Walks on the bottom of shallow water: how far below its real place it is drawn for that, and how much of the legs is under water. */
 		boolean wading;
 		float bottom, wet;
@@ -417,6 +437,8 @@ final class CrossedMotion {
 		 * through piece by piece, as if nothing had been missed: in one go the hips would be thrown far past where they belong.
 		 */
 		void advance(Input in) {
+			// The boat covers the ground, not their legs.
+			if (in.riding) { in.front = in.right = in.height = in.turned = 0.0F; }
 			float ticks = in.age - this.lastAge;
 			int pieces = in.soil != null && ticks > 1.01F && ticks <= MISSED ? MathHelper.ceil(ticks / PIECE) : 1;
 			if (pieces == 1) {
@@ -514,6 +536,8 @@ final class CrossedMotion {
 			this.tread = to(this.tread, in.water && !in.ground && !in.riding && !this.wading ? 1.0F : 0.0F, this.wading ? 0.4F : 0.2F, ticks, fresh);
 			this.climb = to(this.climb, climbing && !in.ground ? 1.0F : 0.0F, 0.4F, ticks, fresh);
 			this.ride = to(this.ride, in.riding ? 1.0F : 0.0F, 0.4F, ticks, fresh);
+			oars(in, ticks, fresh);
+			this.behind = to(this.behind, in.afloat && in.oars == null ? 1.0F : 0.0F, 0.35F, ticks, fresh);
 			this.sneak = to(this.sneak, in.sneaking ? 1.0F : 0.0F, 0.3F, ticks, fresh);
 
 			if (in.attacking && !this.wasAttacking && !fresh) { this.noticed = -3.0F * this.d; } else { this.noticed += ticks; }
@@ -569,6 +593,8 @@ final class CrossedMotion {
 			if (!dead && (this.out > 0.0F || this.touch > 0.01F)) { holdOn(this.now); }
 			if (!dead && this.vault > 0.0F) { holdBar(this.now); }
 			if (!dead && this.peek > 0.0F) { holdGlass(this.now); }
+			if (!dead && this.row > 0.0F) { holdOars(this.now); }
+			this.stowed = in.afloat && !dead && blowWeight() + this.aim < 0.5F;
 			this.blink = dead ? in.death > 13.0F && this.a > 0.35F : blinks(in.age) || this.hit < 3.5F;
 			this.standing = !dead && (this.out <= 0.0F || this.ashore) && this.air < 0.5F && this.climb < 0.5F && this.tread < 0.5F && this.ride < 0.5F && in.swim <= 0.0F;
 			if (dead) { die(in); } else { this.fall = -1; }
@@ -1426,6 +1452,8 @@ final class CrossedMotion {
 			if (this.out > 0.0F) { clambering(v, t); }
 			if (this.vault > 0.0F) { vaulting(v); }
 			if (this.ride > 0.0F) { riding(v, this.ride); }
+			if (this.row > 0.0F) { rowing(v, smooth(this.row)); }
+			if (this.behind > 0.0F) { sternward(v, smooth(this.behind)); }
 			if (this.landed < 9.0F) {
 				float give = this.landing * (this.landed < 1.6F ? this.landed / 1.6F : 1.0F - smooth(ramp(this.landed, 1.6F, 9.0F)));
 				if (!this.caught) { v[DROP] += 4.6F * give; }
@@ -2520,6 +2548,54 @@ final class CrossedMotion {
 			limb(v, LEFT_ARM, -0.6F, 0.2F, 0.05F, -0.6F, 0.7F * w);
 		}
 
+		/** An oar that stops or starts jumps to its place. The hand gets there quickly, but on a way of its own. */
+		private void oars(Input in, float ticks, boolean fresh) {
+			boolean first = fresh || this.row <= 0.0F;
+			this.row = to(this.row, in.oars != null ? 1.0F : 0.0F, 0.35F, ticks, fresh);
+			if (in.oars == null) { return; }
+			for (int i = 0; i < 2; i++) {
+				float far = this.oar[i].distance(in.oars[i]);
+				// Farther than any stroke: a moment ago body and boat were not drawn together yet.
+				this.oar[i].lerp(in.oars[i], first || far < 0.01F || far > 8.0F ? 1.0F : Math.min(1.0F, OAR_CATCH * ticks / far));
+				this.pushed[i] = to(this.pushed[i], in.pushed[i], 1.2F, ticks, first);
+			}
+		}
+
+		/** The oars of the game are pushed: the back comes forward with the grips while the blades are in the water, and goes back with them after. */
+		private void rowing(float[] v, float w) {
+			float push = 0.5F * (this.pushed[0] + this.pushed[1]);
+			v[LEAN] = MathHelper.lerp(w, v[LEAN], 0.06F + 0.20F * push);
+			v[TWIST] = MathHelper.lerp(w, v[TWIST], 0.16F * (this.pushed[1] - this.pushed[0]));
+			v[SWAY] = MathHelper.lerp(w, v[SWAY], 0.0F);
+			// Back on the bench, or the grips would end in the ribs, but not into the lap of the one behind.
+			v[PUSH] = MathHelper.lerp(w, v[PUSH], -1.0F + 0.5F * push);
+			v[RAISE] = MathHelper.lerp(w, v[RAISE], 3.0F);
+			v[NOD] += 0.05F * push * w;
+			v[SHRUG] = MathHelper.lerp(w, v[SHRUG], 0.1F + 0.2F * push);
+		}
+
+		/** Leaning back on the stern, knees drawn up and hands on them: the back and the elbows of the rower come close with every stroke. */
+		private void sternward(float[] v, float w) {
+			v[PUSH] = MathHelper.lerp(w, v[PUSH], -2.0F);
+			v[LEAN] = MathHelper.lerp(w, v[LEAN], 0.3F * v[LEAN] - 0.20F);
+			v[RIGHT_FOOT + 2] = MathHelper.lerp(w, v[RIGHT_FOOT + 2], 1.5F);
+			v[LEFT_FOOT + 2] = MathHelper.lerp(w, v[LEFT_FOOT + 2], 1.5F);
+			limb(v, RIGHT_ARM, -0.15F, 0.0F, 0.12F, -0.8F, 0.9F * w);
+			limb(v, LEFT_ARM, -0.15F, 0.0F, 0.12F, -0.8F, 0.9F * w);
+		}
+
+		private void holdOars(float[] v) {
+			float w = smooth(this.row) * (1.0F - blowWeight()) * (1.0F - this.aim);
+			for (int i = 0; i < 2; i++) {
+				int at = i == 0 ? RIGHT_GRIP : LEFT_GRIP;
+				v[at] = -this.oar[i].x;
+				v[at + 1] = 2.0F * HIP - (this.oar[i].y - v[RAISE]);
+				v[at + 2] = -this.oar[i].z;
+				v[at + 3] = w;
+			}
+			v[HANG] = w;
+		}
+
 		/** The jolt of having found somebody: up, back, then everything forward. */
 		private void notice(float[] v) {
 			if (this.noticed > 16.0F) { return; }
@@ -3071,6 +3147,8 @@ final class CrossedMotion {
 		in.riding = body.hasVehicle();
 		in.sneaking = body.isInSneakingPose();
 		in.size = size;
+		in.afloat = body.getVehicle() instanceof BoatEntity;
+		if (body.getVehicle() instanceof BoatEntity boat && boat.getFirstPassenger() == body) { oars(boat, in, new Vec3d(x, y, z), bodyYaw, tickDelta); }
 		in.swim = body.getLeaningPitch(tickDelta);
 		if (in.swim > 0.0F) {
 			float free = room(body, x, y + body.getHeight() * 0.5D, z, -sin, cos, 2.0F * REACH * size);
@@ -3139,6 +3217,32 @@ final class CrossedMotion {
 		in.brute = body instanceof com.branrod.crossednomad.entity.NamedCrewCrossedEntity named && named.isBrute();
 		state.advance(in);
 		return state;
+	}
+
+	/**
+	 * Where the game draws the grip of an oar, from the middle of the boat: right, up, front, in pixels.
+	 * The same turns as in BoatEntityModel and RaftEntityModel.
+	 */
+	static Vector3f grip(float phase, int hand, boolean raft) {
+		float pitch = MathHelper.lerp((MathHelper.sin(-phase) + 1.0F) / 2.0F, -MathHelper.PI / 3.0F, -MathHelper.PI / 12.0F);
+		float yaw = MathHelper.lerp((MathHelper.sin(-phase + 1.0F) + 1.0F) / 2.0F, -MathHelper.PI / 4.0F, MathHelper.PI / 4.0F);
+		Vector3f at = new Quaternionf().rotationZYX(MathHelper.PI / 16.0F, hand == 0 ? MathHelper.PI - yaw : yaw, pitch).transform(new Vector3f(0.0F, 1.0F, -4.0F));
+		return new Vector3f(-at.z + (hand == 0 ? 9.0F : -9.0F), 6.0F - (at.y - (raft ? 4.0F : 5.0F)), at.x + OAR_AHEAD);
+	}
+
+	private static void oars(BoatEntity boat, Input in, Vec3d feet, float bodyYaw, float tickDelta) {
+		float yaw = bodyYaw * MathHelper.RADIANS_PER_DEGREE;
+		double x = MathHelper.lerp(tickDelta, boat.lastRenderX, boat.getX()) - feet.x;
+		double y = MathHelper.lerp(tickDelta, boat.lastRenderY, boat.getY()) - feet.y;
+		double z = MathHelper.lerp(tickDelta, boat.lastRenderZ, boat.getZ()) - feet.z;
+		Vector3f middle = new Vector3f((float) (-MathHelper.cos(yaw) * x - MathHelper.sin(yaw) * z), (float) y, (float) (-MathHelper.sin(yaw) * x + MathHelper.cos(yaw) * z)).mul(16.0F);
+		float off = (MathHelper.lerpAngleDegrees(tickDelta, boat.prevYaw, boat.getYaw()) - bodyYaw) * MathHelper.RADIANS_PER_DEGREE;
+		in.oars = new Vector3f[2];
+		for (int hand = 0; hand < 2; hand++) {
+			Vector3f grip = grip(boat.interpolatePaddlePhase(1 - hand, tickDelta), hand, boat.getVariant() == BoatEntity.Type.BAMBOO);
+			in.pushed[hand] = MathHelper.clamp((grip.z - OAR_AHEAD) / 2.8F, -1.0F, 1.0F);
+			in.oars[hand] = grip.rotateY(off).add(middle).div(in.size);
+		}
 	}
 
 	/** Farther away nobody can tell where a boot is put. */
@@ -3371,7 +3475,7 @@ final class CrossedMotion {
 			float w = v[grip + 3];
 			this.goal.set(aside, upper + this.forearm * MathHelper.cos(elbow.pitch), this.forearm * MathHelper.sin(elbow.pitch)).rotate(this.turn)
 					.lerp(this.reach.set(v[grip] - part.pivotX, v[grip + 1] - part.pivotY, v[grip + 2] - part.pivotZ), w);
-			this.pole.set(0.0F, 0.0F, 1.0F).rotate(this.turn).lerp(this.reach.set(-0.85F * side, -0.2F, 0.35F), w);
+			this.pole.set(0.0F, 0.0F, 1.0F).rotate(this.turn).lerp(this.reach.set(-0.85F * side, -0.2F, 0.35F).lerp(this.out.set(-0.45F * side, 0.7F, 0.55F), v[HANG]), w);
 			this.hinge.set(1.0F, 0.0F, 0.0F).rotate(this.turn);
 			float bend = 0.0F;
 			// The elbow sits a little beside the line of the arm, which the first round cannot know.

@@ -40,6 +40,7 @@ import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.entity.ai.pathing.Path;
 import net.minecraft.entity.ai.pathing.PathNodeType;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.vehicle.BoatEntity;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.registry.tag.FluidTags;
 import net.minecraft.server.world.ServerWorld;
@@ -231,6 +232,7 @@ public final class CrossedTraversalGoal extends Goal {
 	private boolean ownedTaskApproach;
 	private static final double MIN_SHORE_ROUTE_DISTANCE = 6.0D;
 	private int shoreRouteStarts;
+	private boolean aboard;
 	private boolean lastRouteSwam;
 	private boolean lastSearchUsable;
 	private TraversalObjective terminalEdgeHoldObjective;
@@ -593,6 +595,10 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public boolean canStart() {
+		if (this.mob.getVehicle() instanceof BoatEntity) {
+			clearSchedulerPreflight();
+			return true;
+		}
 		if (this.construction.isCommittedJumping() || this.construction.isLanding()
 				|| this.breach.isSettling() || this.opening.isCommittedFall()
 				|| this.villageDisruption.isActive()) {
@@ -710,6 +716,13 @@ public final class CrossedTraversalGoal extends Goal {
 
 	@Override
 	public void tick() {
+		if (this.mob.getVehicle() instanceof BoatEntity) {
+			// The boat moves them, and their BoatCrossing the boat.
+			if (!this.aboard) { stop(); }
+			this.aboard = true;
+			return;
+		}
+		this.aboard = false;
 		// Early-return movement/terrain owners must not inherit a crowd lease.
 		if (this.crowdObservedTarget != null && !crowdPassageEligible(this.crowdObservedTarget)) {
 			resetCrowdPassageState();

@@ -22,7 +22,7 @@ A hunting-party member needs a fresh line-of-sight observation of its *assigned*
 
 ## Objective order
 
-`CrossedObjectiveProviders.defaults()`, first non-null wins: water for somebody on fire, pursuit, formation, raid wrecking, withdrawal, leader support, own search, warning/activity, hunt or raid operation, village disruption, roaming. Whoever has something to wreck is excused from formation. A live target therefore overrides raid travel, and a personal search overrides the operation. Providers must not steer or edit terrain.
+`CrossedObjectiveProviders.defaults()`, first non-null wins: water for somebody on fire, a boat to get into, pursuit, formation, raid wrecking, withdrawal, leader support, own search, warning/activity, hunt or raid operation, village disruption, roaming. Whoever has something to wreck is excused from formation. A live target therefore overrides raid travel, and a personal search overrides the operation. Providers must not steer or edit terrain.
 
 A player who is out of sight, not reachable and has kept somebody standing still for a minute is given up (`Crossed.hasLostPursuit`); they then search where they last saw them.
 

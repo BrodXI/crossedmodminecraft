@@ -7,6 +7,7 @@ import java.util.PriorityQueue;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
+import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.util.CrossedTerrainGeometry;
 
 import net.minecraft.block.BlockState;
@@ -28,7 +29,7 @@ import net.minecraft.world.chunk.ChunkStatus;
  * and records from every cell the quickest way to them in travel time. All pursuers of one player share the
  * survey. It only supplies a waypoint: vanilla still finds, and the traversal goal still certifies, each path.</p>
  */
-final class CrossedShoreRoute {
+public final class CrossedShoreRoute {
 	static final int CELL = 2;
 	static final int RADIUS = 28;
 	static final int SIZE = RADIUS * 2 + 1;
@@ -53,6 +54,14 @@ final class CrossedShoreRoute {
 	record Waypoint(BlockPos pos, float ticks, boolean crossesWater) { }
 
 	private CrossedShoreRoute() { }
+
+	/** The quickest they could get to that player on foot and swimming, or infinitely long if this survey does not reach that far. */
+	public static double ticksTo(Crossed mob, PlayerEntity player) {
+		ServerWorld world = (ServerWorld) mob.getWorld();
+		Survey survey = survey(world, player, world.getTime(), mob.isStrongSwimmer());
+		Waypoint way = survey == null ? null : survey.from(mob.getPos());
+		return way == null ? Double.POSITIVE_INFINITY : way.ticks();
+	}
 
 	static float swimTicks(boolean strongSwimmer) { return strongSwimmer ? STRONG_SWIM_TICKS : SWIM_TICKS; }
 

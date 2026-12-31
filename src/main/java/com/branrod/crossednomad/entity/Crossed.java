@@ -13,6 +13,8 @@ import com.branrod.crossednomad.camp.CampActivity;
 import com.branrod.crossednomad.camp.CampPosture;
 import com.branrod.crossednomad.camp.CampRole;
 import com.branrod.crossednomad.CrossedNomad;
+import com.branrod.crossednomad.boat.BoatCrossing;
+import com.branrod.crossednomad.boat.BoatCrossings;
 import com.branrod.crossednomad.cohesion.CohesionState;
 import com.branrod.crossednomad.cohesion.CrewCohesionData;
 import com.branrod.crossednomad.cohesion.CrewCohesionManager;
@@ -63,6 +65,8 @@ import net.minecraft.entity.passive.PassiveEntity;
 import net.minecraft.entity.passive.VillagerEntity;
 import net.minecraft.entity.passive.WanderingTraderEntity;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.entity.vehicle.BoatEntity;
+import net.minecraft.entity.vehicle.ChestBoatEntity;
 import net.minecraft.entity.projectile.PersistentProjectileEntity;
 import net.minecraft.entity.projectile.ProjectileUtil;
 import net.minecraft.item.Item;
@@ -259,6 +263,12 @@ import net.minecraft.util.math.MathHelper;
 	private boolean swimsFreely;
 	private static final Identifier CROSSING_WATER = Identifier.of(CrossedNomad.MOD_ID, "crossing_water");
 	private boolean crossingWater;
+	/** Folded up in their pack. At most one, since nobody carries two. */
+	private ItemStack carriedBoat = ItemStack.EMPTY;
+	/** It was somebody else's or lay about before, so it is not lost when they die. */
+	private boolean boatTaken;
+	private BoatCrossing boatCrossing;
+	private int nextBoatLook;
 
 		protected Crossed(EntityType<? extends Crossed> entityType, World world, int experiencePoints) {
 			super(entityType, world);
@@ -386,6 +396,7 @@ import net.minecraft.util.math.MathHelper;
 			tickPriorityTargeting();
 			tickPrey();
 			tickCrossingWater();
+			BoatCrossings.consider(this);
 				tickThreatAudio();
 			tickTerrainDebugLogging();
 		}
@@ -396,7 +407,7 @@ import net.minecraft.util.math.MathHelper;
 	 * manage less than half a block a second and look as if they meant to stay in there. A chase has its own way of swimming.
 	 */
 	private void tickCrossingWater() {
-		boolean crossing = this.roamDestination != null && this.isTouchingWater() && getTarget() == null && !isSwimPursuing();
+		boolean crossing = (this.roamDestination != null || this.boatCrossing != null && !this.boatCrossing.isChase()) && this.isTouchingWater() && getTarget() == null && !isSwimPursuing();
 		if (crossing == this.crossingWater) { return; }
 		this.crossingWater = crossing;
 		EntityAttributeInstance efficiency = this.getAttributeInstance(EntityAttributes.GENERIC_WATER_MOVEMENT_EFFICIENCY);
@@ -489,6 +500,7 @@ import net.minecraft.util.math.MathHelper;
 			this.initEquipment(random, difficulty);
 			this.updateEnchantments(world, random, difficulty);
 			refreshBuildBlockBudget();
+			packBoat();
 				return CrossedTierGroups.onNaturalSpawn(this, spawnReason, entityData == null ? initializedData : entityData);
 		}
 
@@ -810,6 +822,68 @@ import net.minecraft.util.math.MathHelper;
 	protected float getOffGroundSpeed() {
 		return this.getMoveControl() instanceof CrossedGroundMoveControl control && control.getSteeredAirSpeed() > 0.0F
 				? control.getSteeredAirSpeed() : super.getOffGroundSpeed();
+	}
+
+	public ItemStack getCarriedBoat() { return this.carriedBoat; }
+
+	public void setCarriedBoat(ItemStack boat, boolean taken) {
+		this.carriedBoat = boat;
+		this.boatTaken = taken;
+	}
+
+	/** Folds up an empty boat and puts it away. The one in the world is gone then. */
+	public boolean takeBoat(BoatEntity boat) {
+		if (!this.carriedBoat.isEmpty() || boat.isRemoved() || boat instanceof ChestBoatEntity) { return false; }
+		ItemStack stack = new ItemStack(boat.asItem());
+		stack.set(net.minecraft.component.DataComponentTypes.CUSTOM_NAME, boat.getCustomName());
+		boat.discard();
+		swingHand(Hand.MAIN_HAND);
+		setCarriedBoat(stack, true);
+		return true;
+	}
+
+	/** The better organised they are, the more of them have thought of one. */
+	private void packBoat() {
+		float chance = switch (getArchetype()) {
+			case SCATTERED -> 0.25F;
+			case PACK -> 0.5F;
+			case HUNTER -> 0.6F;
+			case NAMED_CREW -> 0.75F;
+		};
+		setCarriedBoat(getRandom().nextFloat() < chance ? new ItemStack(Items.OAK_BOAT) : ItemStack.EMPTY, false);
+	}
+
+	@Override
+	protected void dropInventory() {
+		super.dropInventory();
+		// Their own is worth no more than the rest of their gear. A stolen one can always be got back.
+		if (!this.carriedBoat.isEmpty() && (this.boatTaken || getRandom().nextFloat() < 0.085F)) { dropStack(this.carriedBoat); }
+		setCarriedBoat(ItemStack.EMPTY, false);
+	}
+
+	public BoatCrossing getBoatCrossing() { return this.boatCrossing; }
+	public void setBoatCrossing(BoatCrossing crossing) { this.boatCrossing = crossing; }
+	public int getNextBoatLook() { return this.nextBoatLook; }
+	public void lookForBoatsAgainIn(int ticks) { this.nextBoatLook = this.age + ticks; }
+
+	/** A boat in the water gives way. They would stand on it, with no way down that their legs know of. */
+	@Override
+	public boolean collidesWith(Entity other) { return !(other instanceof BoatEntity && other.isTouchingWater()) && super.collidesWith(other); }
+
+	/** The game puts any mob that touches an empty boat into it, and there it stays. They get into the one they mean to take. */
+	@Override
+	public boolean startRiding(Entity vehicle, boolean force) {
+		if (!force && vehicle instanceof BoatEntity boat && (this.boatCrossing == null || !this.boatCrossing.expects(this, boat))) { return false; }
+		return super.startRiding(vehicle, force);
+	}
+
+	/** Whoever pulls the oars sits square to them; only the head looks about. */
+	@Override
+	public void tickRiding() {
+		super.tickRiding();
+		if (this.getVehicle() instanceof BoatEntity boat && boat.getFirstPassenger() == this && (boat.isPaddleMoving(0) || boat.isPaddleMoving(1))) {
+			this.bodyYaw = MathHelper.stepUnwrappedAngleTowards(this.prevBodyYaw, boat.getYaw(), 20.0F);
+		}
 	}
 
 	/** Hunter tier and above chase through water; the lower tiers keep vanilla's paddling. */
@@ -1942,6 +2016,11 @@ import net.minecraft.util.math.MathHelper;
 				this.getZ());
 	}
 
+	/** Whom they are looking for, or null if that is not known or no longer in the world. */
+	public PlayerEntity getSearchedPlayer() {
+		return this.lastKnownTargetPlayerUuid == null ? null : this.getWorld().getPlayerByUuid(this.lastKnownTargetPlayerUuid);
+	}
+
 	public void clearLastKnownTargetSearch() {
 		if (this.lastKnownTargetPos != null) { this.traversalEvidenceRevision++; }
 		this.lastKnownTargetPos = null;
@@ -2646,6 +2725,8 @@ import net.minecraft.util.math.MathHelper;
 		}
 		decayTerrainBreakChain();
 		this.campRole.writeNbt(nbt);
+		nbt.put("CarriedBoat", this.carriedBoat.encodeAllowEmpty(getRegistryManager()));
+		nbt.putBoolean("BoatTaken", this.boatTaken);
 		nbt.putString("CrossedRole", this.crossedRole.name());
 		nbt.putBoolean("HuntLeaderStatsApplied", this.huntLeaderStatsApplied);
 		nbt.putInt("CohesionValue", this.persistedCohesionValue);
@@ -2756,6 +2837,12 @@ import net.minecraft.util.math.MathHelper;
 				|| this.coordinateObjectiveDimension.equals(nbt.getString("CoordinateObjectiveDimension"));
 		clearPriorityCivilianTarget();
 		this.campRole.readNbt(nbt);
+		if (nbt.contains("CarriedBoat")) {
+			setCarriedBoat(ItemStack.fromNbtOrEmpty(getRegistryManager(), nbt.getCompound("CarriedBoat")), nbt.getBoolean("BoatTaken"));
+		} else {
+			// From before they had any.
+			packBoat();
+		}
 		this.crossedRole = readRole(nbt.getString("CrossedRole"));
 		this.huntLeaderStatsApplied = nbt.getBoolean("HuntLeaderStatsApplied");
 		this.persistedCohesionValue = nbt.contains("CohesionValue")
