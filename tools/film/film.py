@@ -140,6 +140,9 @@ def keep(shots, scene, text, target):
             (folder / name).write_text("".join(l + "\n" for l in (shots / name).read_text().splitlines() if l.startswith(scene + ",")))
         (folder / "info.json").write_text(json.dumps({"start": times[0], "end": times[-1], "pictures": len(times), "gap": round(max(b - a for a, b in zip(times, times[1:])), 2), "marks": marks}))
         target.mkdir(parents=True, exist_ok=True)
+        seen = [{l.split(",")[2] for l in (folder / name).read_text().splitlines()} for name in ("track.csv", "drawn.csv")]
+        # A stage that stayed empty must not be kept as somebody's BEFORE.
+        if len(seen[0] & seen[1]) * 2 <= len(seen[0]) or not seen[0]: stop(f"{scene}: {len(seen[0] & seen[1])} of {len(seen[0])} Crossed ever came into the picture; not kept")
         # The note comes last: without it the folder does not count as filmed.
         for name in ("film.mkv", "track.csv", "drawn.csv", "info.json"): shutil.copyfile(folder / name, target / name)
 

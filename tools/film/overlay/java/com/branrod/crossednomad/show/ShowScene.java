@@ -36,12 +36,13 @@ record ShowScene(String name, int ticks, Consumer<ServerWorld> stage, BiFunction
 		this(name, ticks, stage, cast, prey, follows, view, camera, true, NOTHING);
 	}
 
-	/** How many bodies this take has so far. */
+	/** The take that is being filmed, and how many bodies it has so far. */
+	static String take;
 	static int people;
 
 	/** Gives the next body of a take the same looks in every film of it. Before it is spawned. */
 	static <T extends Entity> T same(T body) {
-		body.setUuid(new UUID(0x5A17L + 77L * people, 0xC0A57L + 31L * people));
+		body.setUuid(new UUID(0x5A17L + 0x1_0000_0000L * take.hashCode() + 77L * people, 0xC0A57L + 31L * people));
 		people++;
 		return body;
 	}

@@ -22,7 +22,7 @@ public final class RoadShow {
 
 	public static void start(ServerWorld world, CrossedArchetype tier, int people, BlockPos at, boolean hungry) {
 		if (director != null) { PopulationDirector.detach(director); }
-		SplittableRandom random = new SplittableRandom(at.asLong());
+		SplittableRandom random = new SplittableRandom(at.asLong() * 31L + people);
 		PopulationState state = new PopulationState();
 		CrossedNomadConfig config = CrossedNomadConfig.createDefault();
 		config.camps.campsEnabled = false;

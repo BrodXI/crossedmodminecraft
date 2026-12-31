@@ -7,9 +7,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -78,6 +81,9 @@ public final class ClientShow implements ClientModInitializer {
 	/** How often each body was drawn since the last tick, and how often with a part that has no place. */
 	private final Map<Integer, int[]> drawn = new HashMap<>();
 	private PrintWriter bodies;
+	/** The people of this scene, and those of earlier ones: whoever ran out of the loaded chunks comes back with them. */
+	private final Set<UUID> here = new HashSet<>();
+	private final Set<UUID> gone = new HashSet<>();
 
 	@Override
 	public void onInitializeClient() {
@@ -131,6 +137,7 @@ public final class ClientShow implements ClientModInitializer {
 		}
 		if (at == 0) {
 			server.getTickManager().setTickRate(Stage.rate(scene.name()));
+			ShowScene.take = scene.name();
 			ShowScene.people = 0;
 			world.getRandom().setSeed(20261231L);
 			MobEntity mob = scene.cast().apply(world, player);
@@ -147,6 +154,12 @@ public final class ClientShow implements ClientModInitializer {
 			scene.act().at(world, player, crossed, at);
 		}
 		for (Entity entity : world.iterateEntities()) {
+			if (entity == null || entity == player) { continue; }
+			if (this.gone.contains(entity.getUuid())) {
+				entity.discard();
+				continue;
+			}
+			this.here.add(entity.getUuid());
 			if (entity instanceof Crossed one) { track(scene.name(), at, one, spot); }
 		}
 		if (at >= scene.ticks()) {
@@ -182,6 +195,8 @@ public final class ClientShow implements ClientModInitializer {
 
 	private void begin(MinecraftServer server, ServerWorld world, ServerPlayerEntity player, int next) {
 		server.getTickManager().setTickRate(20.0F);
+		this.gone.addAll(this.here);
+		this.here.clear();
 		for (Entity entity : world.iterateEntities()) {
 			if (entity != player && entity != null) { entity.discard(); }
 		}
