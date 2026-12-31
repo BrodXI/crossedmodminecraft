@@ -15,5 +15,6 @@ public final class ModNetworking {
 
 		commonRegistered = true;
 		PayloadTypeRegistry.playS2C().register(DebugOverlayPayload.ID, DebugOverlayPayload.CODEC);
+		SameBuild.register();
 	}
 }

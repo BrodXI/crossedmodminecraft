@@ -1,6 +1,19 @@
 # Crossed Nomad - Claude Handoff
 
-## 2026-12-31 - BOATS, NOT INSTALLED, NOT MERGED
+## 2026-12-31 - SEVERAL PLAYERS, NOT INSTALLED, NOT MERGED
+
+The user: "entirely multiplayer compatible". Tested with a real dedicated server and two real games (`tools/multiplayer/run.py`, [Testing](docs/TESTING.md#several-players)).
+
+- **Worked already:** a chase in which one is killed and one leaves and comes back; one log and one cot for two; marks, a stake and a camp seen by who was there, who came later and who joined later; a band in boats after two, one of whom leaves. Positions, poses, equipment, vehicles, blocks and marks were the same in both games as on the server.
+- **Fixed:**
+  - A raid was over as soon as one defender was killed, for everybody. Now it takes the last one; each counts once.
+  - With more than 150 Crossed about, players who came later on the list got none: six far apart had 0 (ocean), 60, 60, 30, 0, 0. Now 25, 25, 25, 25, 23, 14. Alone or together nothing changes (60).
+  - Games with another build of the mod could join, since the version is always 0.1.1. Now they are told to use the same file.
+- **Server time** with six far apart and about 140 bodies on a cloud machine: 34 to 38 ms a tick (median) of the 50 there are, before and after alike.
+- **Tests:** all JUnit tests passed. Two full GameTest runs on GitHub (53038832335, 53041910633) failed in 3 and 2 tests; only `theScatteredAreSpreadWiderAndStillArrive` failed in both (by chance: 3 of 30 repeats here, 3 of 30 on main). Three failed once each and never in repeats, neither here nor on main: `whoeverHasSeenSomebodyInsideComesOutAfterThem` and `arsonBurnsALittleAndGoesOut` (15 each), `theyKeepCountAndSitByTheFire` (30). Why is not known; none of them runs the changed code.
+- **Limits:** not checked: a real raid from start to end with two games, a LAN world opened to others (singleplayer was), play over a real network with delay, more than two real games, mods beside Fabric API. A Crossed near a player in creative mode mutters for nobody else while it searches.
+
+## 2026-12-31 - BOATS, MERGED, NOT INSTALLED
 
 The user asked for groups that weigh boats against swimming, use as few as they need, take other people's boats first, leave together, chase and search at sea, fight from boats, survive losing one and take them along again. How it works: [Boats](docs/domains/navigation.md#boats).
 

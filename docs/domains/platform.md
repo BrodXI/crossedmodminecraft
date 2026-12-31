@@ -21,7 +21,7 @@ Tests: `CrossedBaseMigrationSaveCompatGameTests`, `CrossedRaidTest`, `TerrainObj
 
 ## Networking
 
-`network/ModNetworking.java` registers one server-to-client payload, `DebugOverlayPayload`. Register payload types in `registerCommon()` so both sides know them. There are no client-to-server packets. Test: `DebugOverlayPayloadTest`.
+`network/ModNetworking.java` registers one server-to-client payload, `DebugOverlayPayload`. Register payload types in `registerCommon()` so both sides know them. There are no client-to-server packets. `network/SameBuild.java` turns away a game whose copy of the mod differs in any file, because the version number stays the same between builds: the game announces a channel named after the checksum of its mod files. Test: `DebugOverlayPayloadTest`.
 
 ## Commands and debugging
 

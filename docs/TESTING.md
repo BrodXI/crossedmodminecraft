@@ -102,3 +102,7 @@ Preferences that could become over-broad should have guard tests. For example:
 - progress thresholds are real blocks, never squared distance,
 - a run-up must stay on a continuously supported crown top,
 - route search must stay inside its corridor-validation and safe-stand budgets on dense canopies.
+
+## Several players
+
+`python3 tools/multiplayer/run.py chase,seats,marks,boats` starts a dedicated server and two real games on this machine (about 4 minutes, needs `xvfb-run`), has them killed, thrown out and brought back in the middle of things, and compares what each game sees with what the server has. `run.py apart` puts six players without games far from each other in a natural world, `run.py chase --other-build` tries to join with another build. Logs and pictures: `build/run/multiplayer`.
