@@ -79,6 +79,9 @@ public final class BoatGameTests implements FabricGameTest {
 			for (BoatEntity boat : afloat()) {
 				if (boat.hasPassengers()) { this.rowed.add(boat); }
 				if (tick % 20 != 0) { continue; }
+				if (boat.getFirstPassenger() instanceof Crossed rower && rower.age > 40) {
+					this.context.assertTrue(boat.getY() - rower.getY() > 0.35D, "sits as deep as a player, not on top: " + (rower.getY() - boat.getY()));
+				}
 				// Over a second, since boats that bump into each other get a push.
 				Vec3d was = this.last.put(boat.getUuid(), boat.getPos());
 				double speed = was == null ? 0.0D : was.subtract(boat.getPos()).horizontalLength() / 20.0D;

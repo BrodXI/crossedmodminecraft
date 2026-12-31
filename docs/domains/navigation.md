@@ -62,7 +62,8 @@ Water exit runs before live-path evaluation, but a chase or a walk whose last se
 - **A lost boat:** the free seats of the others within 24 blocks, then an empty boat, then one of their own, then swimming.
 - **No boat traps any more:** the game puts every mob that touches an empty boat into it. `Crossed.startRiding` only allows the seat they were given, and boats in the water do not block them (`collidesWith`).
 - **Not saved:** whoever sits in a boat after a restart starts a new crossing from there.
-- Tests: `BoatGameTests`, `BoatWatersTest`.
+- **How it looks:** `CrossedMotion.oars` and rule 15 in [ANIMATION.md](../ANIMATION.md).
+- Tests: `BoatGameTests`, `BoatWatersTest`, `CrossedMotionTest`.
 
 ## Regression risks
 

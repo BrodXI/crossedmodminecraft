@@ -10,7 +10,8 @@ The user asked for groups that weigh boats against swimming, use as few as they 
 - **Who carries one:** Named 75 %, Hunters 60 %, Packs 50 %, Scattered 25 %; people from older saves get theirs when they are loaded. A stolen boat always drops when they die, their own in 8.5 % of cases.
 - **Limits:** a player in a boat rows as fast as they do. One arrow can break a boat, also theirs. Boats with a chest are used but left behind. A route is searched over 5000 places at most, so a maze of islands can end on the wrong shore. Rivers under 12 blocks are swum. Not checked: play by hand, several players, currents and ice, a real ocean, more than one crossing at a time.
 - **Tests on the final code:** 921 JUnit passed; 868 of 871 GameTests in the full run. The three others: two `DRY_SETTLE` tests of `NamedCrewWaterPursuitGameTests` (their setup fails when the machine is busy; 6 of 6 passed alone) and `WayfaringGameTests.theScatteredAreSpreadWiderAndStillArrive` (by chance: 1 of 6 repeats here, 1 of 6 on main).
-- **Film:** `tools/film/film.py boats`.
+- **Rowing** (after the user saw the first clip: "The current animation is significantly too fast"): the oars always turned at the game's own pace, but the bodies played their sprint while sitting, since the boat covers 6.4 px a tick. Now riders cover no ground, the hands hold the real grips, they sit as deep as a player (`vehicleAttachment`, they were 0.6 blocks too high), square to the oars, with weapons put away until they strike. Tests: `handsStayOnTheOars`, `nobodyRunsInABoat`.
+- **Film:** `tools/film/film.py boats`, `rowing` (close up, next to a player who rows).
 
 ## 2026-12-31 - BANDS THAT FIGHT TOGETHER, THE YELL, AND LAVA, NOT INSTALLED, NOT MERGED
 

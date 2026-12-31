@@ -53,6 +53,18 @@ Use the best model for the **risk, ambiguity, and evidence demands** of each tas
 - For bugs, identify the first wrong transition, add the smallest focused RED regression, then make the smallest owner-level fix.
 - Do not weaken safety rules or acceptance tests to make a change pass.
 
+## Animation work
+
+For every new or changed animation, without being asked:
+
+1. **Reference and timing first.** Look up how the game itself moves the same thing (the decompiled model or renderer) and how long one round takes there, in ticks. Without a counterpart in the game, take the pace of a real body. Nothing moves faster than what it moves or is moved by.
+2. **Tied to what really moves.** Limbs that hold or push something follow its real position in every frame (oar, edge, wall, ground), also while it starts, turns and stops. Never a loop of its own beside it. Whoever is carried plays no walking.
+3. **A number for it.** A JUnit test on the drawn joints: the hand stays on the thing (under 1 pixel), and the rhythm is the one of the thing. See it fail without the change.
+4. **Seen in the real client.** Film it with `tools/film/film.py`, before next to now, from at least two sides, at normal speed and slowed down, next to the game's own version where there is one. Look at a whole round picture by picture, fix, film again. Tests alone have missed hands that hung in the air.
+5. **Say what was seen.** Report what was looked at and what was not, and attach the clip.
+
+The rules for the movement itself are in `docs/ANIMATION.md`.
+
 ## Validation
 
 Use the Gradle wrapper in this repo. For gameplay-affecting traversal changes, the expected broad gate is:

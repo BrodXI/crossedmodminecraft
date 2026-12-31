@@ -3,6 +3,7 @@
     "LandScenes": {"run": "sky"}, "TerrainScenes": {"run": "sky"}, "SwimScenes": {"run": "sky"}, "ShoreScenes": {"run": "sky"},
     "RoadScenes": {"run": "road", "with": ["population/RoadShow"]},
     "BoatScenes": {"run": "boats", "with": ["population/RoadShow"]},
+    "RowingScenes": {"run": "rowing", "with": ["population/RoadShow"]},
     "BandScenes": {"run": "band", "with": ["population/CampShow"]}
   },
   "clips": {
@@ -10,6 +11,13 @@
       {"scene": "boat-lake", "title": "Seven Crossed come to a lake", "from": 20, "to": 760},
       {"scene": "boat-chase", "title": "Four after a player who swims away", "from": 5, "to": 645}
     ]},
+    "rowing": {"file": "RowingScenes", "close": true, "about": "two in a boat close up from several sides, next to a player who rows", "parts": [
+      {"scene": "row-side", "title": "From the side", "from": 30, "to": 120},
+      {"scene": "row-side", "title": "From the side, 4x slower", "from": 60, "to": 92, "slow": 4},
+      {"scene": "row-front", "title": "From the front", "from": 30, "to": 120},
+      {"scene": "row-behind", "title": "From behind", "from": 30, "to": 120},
+      {"scene": "row-above", "title": "From above", "from": 30, "to": 120},
+      {"scene": "row-turn", "title": "Turning, then stopping beside the player", "from": 110, "to": 320}]},
     "fight": {"file": "BandScenes", "about": "six Crossed attack a player who hits back", "parts": [{"scene": "attack", "title": "Group attack: six against a player who hits back", "from": 4, "to": 334}]},
     "yell": {"file": "BandScenes", "about": "one spots the player and yells, the player runs off", "parts": [{"scene": "yell", "title": "One spots the player and yells, the player runs off", "from": 20, "to": 340}]},
     "lava": {"file": "BandScenes", "about": "lava poured onto two of six attackers", "parts": [{"scene": "lava", "title": "Lava poured onto two of them", "align": "lava", "from": -20, "to": 280}]},

@@ -49,6 +49,8 @@ public final class ModEntities {
 				EntityType.Builder.create(factory, SpawnGroup.MONSTER)
 						.dimensions(0.6F, 1.95F)
 						.eyeHeight(1.74F)
+						// Without it they stand in a boat up to the ankles. A player sits this deep.
+						.vehicleAttachment(-0.6F)
 						.maxTrackingRange(8)
 						.build(null));
 	}

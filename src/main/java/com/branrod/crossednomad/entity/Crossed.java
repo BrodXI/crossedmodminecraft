@@ -877,6 +877,15 @@ import net.minecraft.util.math.MathHelper;
 		return super.startRiding(vehicle, force);
 	}
 
+	/** Whoever pulls the oars sits square to them; only the head looks about. */
+	@Override
+	public void tickRiding() {
+		super.tickRiding();
+		if (this.getVehicle() instanceof BoatEntity boat && boat.getFirstPassenger() == this && (boat.isPaddleMoving(0) || boat.isPaddleMoving(1))) {
+			this.bodyYaw = MathHelper.stepUnwrappedAngleTowards(this.prevBodyYaw, boat.getYaw(), 20.0F);
+		}
+	}
+
 	/** Hunter tier and above chase through water; the lower tiers keep vanilla's paddling. */
 	public boolean isStrongSwimmer() {
 		return this.getArchetype() == CrossedArchetype.HUNTER || this.getArchetype() == CrossedArchetype.NAMED_CREW;

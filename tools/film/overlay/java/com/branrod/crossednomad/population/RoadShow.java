@@ -58,6 +58,8 @@ public final class RoadShow {
 
 	public static void hunt(net.minecraft.entity.LivingEntity prey) { BODIES.forEach(body -> body.setTarget(prey)); }
 
+	public static List<Crossed> bodies() { return BODIES; }
+
 	public static Vec3d middle() {
 		Vec3d sum = Vec3d.ZERO;
 		int alive = 0;
