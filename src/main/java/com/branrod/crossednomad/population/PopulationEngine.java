@@ -52,6 +52,12 @@ public final class PopulationEngine {
 	private static final int MAX_CAMPS = 256;
 	/** How far from the middle of their ground a band stops for a few days. */
 	private static final double STOPPING_RANGE = 200.0D;
+	/** As far as a band on the road goes from the ground it knows before the way bends back. */
+	private static final double WANDER_RANGE = 240.0D;
+	/** They stand about, wait for each other and look into things on the way, and with that get on this much slower than whoever means to arrive. */
+	private static final double STROLLING = 0.55D;
+	/** What used to lie between two decisions of a band without a camp, on average. The odds in {@link #wander} are per this much time. */
+	private static final double WANDER_ROUTINE = 7300.0D;
 	/** Work a camp can fall behind with while nobody has the material or a hand free. More than that is lost time. */
 	private static final double MOST_LABOUR = 0.04D;
 	private static final int MAX_PENDING_MARKS = 32;
@@ -408,7 +414,7 @@ public final class PopulationEngine {
 		if (distance <= ARRIVAL_DISTANCE) { return true; }
 		if (group.physical() || this.world.ticking(group.x, group.z)) { return false; }
 		double pace = group.objective == GroupObjective.RAID || group.objective == GroupObjective.REPORT
-				|| group.objective.visits() ? 1.7D : 1.0D;
+				|| group.objective.visits() ? 1.7D : group.objective == GroupObjective.ROAM && wanders(group) ? STROLLING : 1.0D;
 		double reach = Math.min(distance, settings().travelSpeed * pace * elapsed);
 		for (double walked = 0.0D; walked < reach; ) {
 			double stride = Math.min(24.0D, reach - walked);
@@ -452,6 +458,12 @@ public final class PopulationEngine {
 			return;
 		}
 		group.warning = null;
+		if (wanders(group) && !Double.isNaN(group.heading)) {
+			// Not that way, then.
+			group.heading += (this.random.nextBoolean() ? 1.0D : -1.0D) * (1.0D + this.random.nextDouble());
+			group.assign(GroupObjective.REST, group.x, group.z, now() + 200L);
+			return;
+		}
 		group.assign(GroupObjective.REST, group.x, group.z, now() + (home == null ? 1000L : 200L));
 	}
 
@@ -725,6 +737,11 @@ public final class PopulationEngine {
 			case ROAM -> {
 				group.objectiveUntil = now() + 400L + this.random.nextInt(2400);
 				PopulationCamp camp = campOf(group);
+				if (camp == null && wanders(group)) {
+					// They go through the place, and on.
+					group.beenTo(GroupEconomy.patchAt(group.x, group.z));
+					group.objectiveUntil = now() + 400L + this.random.nextInt(900);
+				}
 				if (temporary(camp) && athome(group, camp)) { cameBack(group, camp); }
 			}
 			default -> group.objectiveUntil = now() + 400L + this.random.nextInt(2400);
@@ -1007,6 +1024,10 @@ public final class PopulationEngine {
 			liveAt(group, camp, roll);
 			return;
 		}
+		if (camp == null && wanders(group)) {
+			wander(group);
+			return;
+		}
 		if (group.hunger > 0.5D && now() >= group.recoveringUntil && this.random.nextDouble() < 0.5D && huntElsewhere(group)) { return; }
 		if (camp != null) {
 			stopAt(group, camp, roll);
@@ -1039,6 +1060,128 @@ public final class PopulationEngine {
 		} else if (roll < 0.99D || !occupyRuin(group)) {
 			migrate(group);
 		}
+	}
+
+	/**
+	 * Scattered and Packs without a place of their own: on the road, all of them together and nobody in front. Whoever is
+	 * after a sighting, a raid or a village is not wandering.
+	 */
+	public boolean wanders(PopulationGroup group) {
+		return !group.crew && group.crewId == null && !group.foraging && group.parent == null && group.homeVillage == null && group.raidId == null && group.warning == null
+				&& group.settlement() == Settlement.ENCAMPMENT;
+	}
+
+	/**
+	 * What comes next for a band on the road. Mostly the next stretch, roughly the way they were going, and now and then a
+	 * break. They think about it far more often than they used to, so whatever changes the world for good (moving away,
+	 * taking over a ruin, following the food) goes by the time that has passed and not by how often they are asked.
+	 */
+	private void wander(PopulationGroup group) {
+		double passed = group.wanderedAt <= 0L ? 1.0D : Math.min(1.5D, (now() - group.wanderedAt) / WANDER_ROUTINE);
+		group.wanderedAt = now();
+		boolean rested = group.objective == GroupObjective.REST || group.objective == GroupObjective.REGROUP;
+		if (now() < group.recoveringUntil) {
+			group.assign(GroupObjective.REST, group.x, group.z, now() + 2000L + this.random.nextInt(4000));
+			return;
+		}
+		if (group.hunger > 0.5D && this.random.nextDouble() < 0.5D * passed && huntElsewhere(group)) { return; }
+		if (this.random.nextDouble() < 0.01D * passed && occupyRuin(group)) { return; }
+		boolean crowded = crowding(PopulationState.regionAt(group.x, group.z)) > settings().groupsPerRegion * 1.5D;
+		if (this.random.nextDouble() < (crowded ? 0.055D : 0.02D) * passed) {
+			migrate(group);
+			return;
+		}
+		boolean hungry = lowOnFood(group);
+		if (!rested && this.random.nextDouble() < (hungry ? 0.2D : 0.55D)) {
+			group.assign(GroupObjective.REST, group.x, group.z, now() + 1200L + this.random.nextInt(hungry ? 1200 : 3600));
+			return;
+		}
+		pressOn(group, hungry);
+	}
+
+	/**
+	 * The next stretch of the way. Straight on is best, unless something worth a look lies to one side, the food is
+	 * elsewhere, or they are getting too far from the ground they know: then the way bends round, so a band goes in wide
+	 * circles and nobody's land empties by drift.
+	 */
+	private void pressOn(PopulationGroup group, boolean hungry) {
+		double heading = Double.isNaN(group.heading) ? this.random.nextDouble() * Math.PI * 2.0D : group.heading;
+		double best = -Double.MAX_VALUE;
+		double[] to = null;
+		for (int look = 0; look < 12; look++) {
+			double turn = (look < 8 ? 1.1D : Math.PI) * (this.random.nextDouble() * 2.0D - 1.0D);
+			double distance = 130.0D + this.random.nextInt(170);
+			double x = group.x + Math.cos(heading + turn) * distance;
+			double z = group.z + Math.sin(heading + turn) * distance;
+			if (!open(x, z) || this.world.suitability((int) (group.x + x) / 2, (int) (group.z + z) / 2) <= 0.0D
+					|| lossesAt(x, z) > 9.0D && this.random.nextDouble() < 0.85D) { continue; }
+			double worth = worth(group, x, z, heading, hungry) + 0.35D * this.random.nextDouble();
+			if (worth > best) {
+				best = worth;
+				to = new double[] {x, z};
+			}
+		}
+		for (double[] sight : sights(group)) {
+			if (!open(sight[0], sight[1])) { continue; }
+			double worth = worth(group, sight[0], sight[1], heading, hungry) + 0.7D;
+			if (worth > best) {
+				best = worth;
+				to = sight;
+			}
+		}
+		if (to == null) {
+			// Hemmed in. Any way out will do.
+			head(group, GroupObjective.ROAM, group.territoryX, group.territoryZ, this.random.nextDouble() * Math.PI * 2.0D, 60.0D + this.random.nextInt(340), DAY);
+			return;
+		}
+		setOut(group, to[0], to[1]);
+	}
+
+	private double worth(PopulationGroup group, double x, double z, double heading, boolean hungry) {
+		double onward = Math.cos(Math.atan2(z - group.z, x - group.x) - heading);
+		// The pull back begins early and grows slowly, so the way bends and does not break off.
+		double far = Math.sqrt(square(x - group.territoryX) + square(z - group.territoryZ)) / WANDER_RANGE;
+		long patch = GroupEconomy.patchAt(x, z);
+		double food = this.economy.enabled() ? this.economy.foodIn(patch) / Math.max(1.0D, this.economy.settings().landFood) : 0.0D;
+		return 1.2D * onward - square(Math.max(0.0D, far - 0.3D)) * 1.3D + (hungry ? 1.8D : 0.3D) * food - (group.knows(patch) ? 0.8D : 0.0D);
+	}
+
+	/**
+	 * Places nearby worth going to see: villages nobody lives in and camps somebody has left. Not where people have died:
+	 * that is mostly round a survivor's door, and would bring band after band there without any of them having found it.
+	 */
+	private List<double[]> sights(PopulationGroup group) {
+		List<double[]> sights = new ArrayList<>();
+		for (PopulationVillage village : this.state.villages.values()) { if (village.state == State.CLEARED) { sight(sights, group, village.x(), village.z()); } }
+		for (PopulationCamp camp : this.state.camps) { if (camp.abandoned) { sight(sights, group, camp.x, camp.z); } }
+		return sights;
+	}
+
+	private static void sight(List<double[]> sights, PopulationGroup group, double x, double z) {
+		double distance = group.distanceSquared(x, z);
+		if (distance > square(64.0D) && distance < square(320.0D) && !group.knows(GroupEconomy.patchAt(x, z))) { sights.add(new double[] {x, z}); }
+	}
+
+	private void setOut(PopulationGroup group, double x, double z) {
+		group.heading = Math.atan2(z - group.z, x - group.x);
+		group.assign(GroupObjective.ROAM, x, z, now() + DAY);
+	}
+
+	/** Ground a band would walk to by itself. Nobody sets out for a living village by accident. */
+	private boolean open(double x, double z) {
+		return this.state.regions.containsKey(PopulationState.regionAt(x, z)) && this.world.suitability((int) x, (int) z) > 0.0D && peacefulVillageNear(x, z, 48) == null;
+	}
+
+	/** Less than they like to have on them. */
+	private boolean lowOnFood(PopulationGroup group) {
+		return this.economy.enabled() && group.food >= 0.0D && group.food < this.economy.needPerDay(group) * GroupEconomy.LOW_FOOD_DAYS;
+	}
+
+	private static double square(double value) { return value * value; }
+
+	/** Something to eat has come into sight. The break is over. */
+	void cutShort(PopulationGroup group) {
+		if (group.objective == GroupObjective.REST) { group.objectiveUntil = Math.min(group.objectiveUntil, now()); }
 	}
 
 	/** The ground here is picked clean. They look around and go where there are more tracks. */

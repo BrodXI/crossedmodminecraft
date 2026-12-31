@@ -1,5 +1,17 @@
 # Crossed Nomad - Claude Handoff
 
+## 2026-12-31 - SCATTERED AND PACKS ON THE ROAD, NOT INSTALLED, NOT MERGED
+
+The user on three videos: groups wander, bunch up, stand about and turn round; they should roam far, loosely, without a leader, hunt when hungry and take breaks. How it works: [Population](docs/domains/population.md#bands-without-a-camp).
+
+- **Causes, measured on natural land:** everybody walked to the leader's next waypoint, so they stood 1.4 to 1.7 blocks apart; 74 to 91 % of the starts in a Pack fell into the same second; they stood still about half the time; a new destination could lie in any direction; resting and strolling did not care about water, and roaming mobs swim at 0.4 blocks a second.
+- **Now, same measurement (two worlds, 15 minutes each):** Packs 3.0 blocks apart, still 26 %, 30 % of starts together; Scattered 7.9 apart, still 28 %, 19 % together. No body appeared in sight. Longest swim 72 seconds, over 90 blocks of water. Bands filled up to twelve keep moving too (4.0 to 6.5 apart, still 17 to 39 %).
+- **Where to and why:** the way they were going, away from where they were lately, towards more game (much more so when hungry), past cleared villages and deserted camps, bending back before they lose touch with their ground. Arrived, they spread out and search the place.
+- **Balance, a change to know about** (`SurvivalSimulation`, ordinary survivor, 56 worlds of 100 days): meetings a day 0.76 before, 0.89 now; raids 0.25 ± 0.07 before, 0.66 ± 0.17 now. About as many worlds are raided at all (12 before, 19 now); the rest comes from a few worlds with a long feud. Exposed survivors (40 worlds) 1.25 before, 1.35 now; concealed ones the same. Longer breaks (65 % instead of 55 % of the halts, 75 to 285 seconds) and slower records brought meetings to 0.83 but not the raids down (0.70 ± 0.25), so they were left out. `SurvivalBalanceTest` averages 16 fixed worlds and is noisy: it failed once on the way (52869540852) and passes on this code.
+- **Tests:** `WanderingTest` (4), `WayfaringGameTests` (8; pack road, scattered road, break and river fail on the code before). GitHub run 52873887075 on `b5e5a594`: all JUnit and GameTests green.
+- **Filmed** in the real client: scattered, a Pack of eleven over a river, search, break, hunt. The scenes (`RoadScenes`, `RoadShow`) are not in the repository.
+- **Limits:** Bands led by a Hunter, Named crews, bands at their camp, raids and warnings move as before. Not checked: play by hand, several players.
+
 ## 2026-12-30 - WHOLE BODIES OUT OF THE WATER, AND WADING, NOT INSTALLED, NOT MERGED
 
 The user, with three videos: "Investigate why their upper bodies disappear when transitioning from swimming back onto land. Ensure smooth, anatomically consistent transitions between swimming, wading, walking, and running." Drawing only (`CrossedMotion`): speed, paths, jumps and hitboxes are the same.

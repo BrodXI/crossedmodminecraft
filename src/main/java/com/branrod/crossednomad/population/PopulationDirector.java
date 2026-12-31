@@ -105,6 +105,7 @@ public final class PopulationDirector {
 	private final BaseEvidence evidence;
 	private final MarkingVisits markings;
 	final CampLife camps;
+	private final Wayfaring wayfaring;
 	/** Live bodies of members, by member id. */
 	private final Map<UUID, Crossed> bodies = new LinkedHashMap<>();
 	private final Deque<Crossed> arrivals = new ArrayDeque<>();
@@ -164,6 +165,7 @@ public final class PopulationDirector {
 		this.sneaking = new Sneaking(world);
 		this.markings = new MarkingVisits(world, state, this.engine, config, this.sneaking);
 		this.camps = new CampLife(world, state, this.engine, config);
+		this.wayfaring = new Wayfaring(world, this, this.engine, this.camps);
 		state.setBeforeSave(ignored -> captureBodies());
 		this.engine.setCameIn(this::cameIn);
 		this.engine.setByHand(this::handsAt);
@@ -344,6 +346,7 @@ public final class PopulationDirector {
 			this.failedEntries.keySet().removeIf(id -> this.state.group(id) == null);
 			this.lastFight.keySet().retainAll(this.bodies.keySet());
 			this.camps.forget(this.bodies.keySet());
+			this.wayfaring.forget(this.bodies.keySet(), id -> this.state.group(id) == null);
 			this.stragglers.keySet().retainAll(this.bodies.keySet());
 			this.pursuedFromHome.keySet().retainAll(this.bodies.keySet());
 			this.homecomings.keySet().removeIf(id -> this.state.group(id) == null || this.state.group(id).objective() != GroupObjective.HAUL);
@@ -683,10 +686,13 @@ public final class PopulationDirector {
 		// A leader who has run after something does not take the camp along. After a player they all go.
 		boolean dwelling = this.engine.staying(group, home);
 		boolean staying = dwelling && !(lead.getTarget() instanceof ServerPlayerEntity);
-		this.engine.setPhysicalPosition(group, staying ? home.x : lead.getX(), staying ? home.z : lead.getZ());
+		// On the road nobody is in front, so the band is where most of them are.
+		boolean road = this.wayfaring.applies(group);
+		net.minecraft.util.math.Vec3d middle = road ? Wayfaring.middle(present) : lead.getPos();
+		this.engine.setPhysicalPosition(group, staying ? home.x : middle.x, staying ? home.z : middle.z);
 		boolean settled = this.engine.hasWork(group, home);
 
-		boolean leaderAway = !lead.getUuid().equals(group.leaderId());
+		boolean leaderAway = !road && !lead.getUuid().equals(group.leaderId());
 		boolean evasive = group.objective().evasive();
 		List<Crossed> here = new ArrayList<>();
 		for (Crossed body : present) {
@@ -705,7 +711,7 @@ public final class PopulationDirector {
 				this.camps.clearHomeEntry(body);
 			}
 			// Left behind out of sight, or led by somebody who has already gone: they catch up as records.
-			if ((leaderAway || (staying ? home.distanceSquared(body.getX(), body.getZ()) : body.squaredDistanceTo(lead)) > 96.0D * 96.0D) && body.getTarget() == null
+			if ((leaderAway || (staying ? home.distanceSquared(body.getX(), body.getZ()) : body.squaredDistanceTo(middle)) > 96.0D * 96.0D) && body.getTarget() == null
 					&& this.terrain.nearestSurvivorSquared(body.getX(), body.getZ()) > STRAGGLER_RANGE * STRAGGLER_RANGE
 					&& HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) {
 				fold(member, body);
@@ -725,6 +731,16 @@ public final class PopulationDirector {
 			here.add(body);
 		}
 		if (here.isEmpty()) { return; }
+		if (road) {
+			this.travels.remove(group.id());
+			for (Crossed body : here) {
+				body.setMarching(false);
+				body.setSneaking(false);
+			}
+			this.wayfaring.conduct(group, here, this.ticks);
+			return;
+		}
+		this.wayfaring.leave(group, here);
 		boolean raiding = group.raidId() != null && raidAtHand(group, here, lead);
 		for (Crossed body : here) { body.setMarching(group.raidId() != null && !raiding); }
 		if (raiding) {
@@ -913,7 +929,7 @@ public final class PopulationDirector {
 	 * The others are there already. Whoever fell behind walks after them, stretch by stretch, tries another way when they
 	 * get no closer, and in the end finds it out of sight, which takes them as long as the walk would.
 	 */
-	private void catchUp(PopulationGroup group, Crossed body, double x, double z) {
+	void catchUp(PopulationGroup group, Crossed body, double x, double z) {
 		if (group.foraging() && !this.camps.onTheirWay(body)) { return; }
 		BlockPos off = offFence(body, x, z);
 		if (off != null) {
@@ -972,6 +988,7 @@ public final class PopulationDirector {
 
 
 	String campBusiness(Crossed body) { return this.camps.describe(body); }
+	String roadBusiness(Crossed body) { return this.wayfaring.describe(body); }
 
 	/** Makes room for a camp that is about to be put up. Returns false while somebody of ours stands there in plain sight. */
 	boolean clearOut(BlockPos middle, double radius) {
@@ -1134,7 +1151,10 @@ public final class PopulationDirector {
 			this.travels.remove(group.id());
 			for (Crossed body : here) {
 				boolean strayed = body != lead && body.squaredDistanceTo(lead) > 28.0D * 28.0D;
-				body.setRoamDestination(strayed ? ground(lead.getX(), lead.getY(), lead.getZ()) : null, 0.95D);
+				BlockPos to = strayed ? ground(lead.getX(), lead.getY(), lead.getZ()) : null;
+				// Nobody makes themselves at home in the water.
+				if (to == null && body.isTouchingWater() && body.getTarget() == null) { to = dry(body.getRoamDestination()) ? body.getRoamDestination() : ashore(body.getPos()); }
+				body.setRoamDestination(to, 0.95D);
 			}
 			return;
 		}
@@ -1265,7 +1285,7 @@ public final class PopulationDirector {
 	 * Boxed in by terrain, or held up by some animal out of reach, with no player anywhere near: they find their way round
 	 * as records, at the same walking pace as any group out of sight, and come back as bodies farther along.
 	 */
-	private boolean goRound(PopulationGroup group, List<Crossed> here) {
+	boolean goRound(PopulationGroup group, List<Crossed> here) {
 		for (Crossed body : here) {
 			if (body.getTarget() instanceof ServerPlayerEntity
 					|| !HiddenGround.unseen(this.world, body.getBlockPos(), STRAGGLER_RANGE)) {
@@ -1371,7 +1391,7 @@ public final class PopulationDirector {
 		return null;
 	}
 
-	private BlockPos nextWaypoint(Crossed lead, double goalX, double goalZ, int blocked, boolean careful) {
+	BlockPos nextWaypoint(Crossed lead, double goalX, double goalZ, int blocked, boolean careful) {
 		BlockPos front = this.camps.front(goalX, goalZ);
 		if (front != null) {
 			goalX = front.getX() + 0.5D;
@@ -1402,7 +1422,7 @@ public final class PopulationDirector {
 	}
 
 	/** From the top of a fence or a wall there is no way along, only down. Where to, or null for whoever stands anywhere else. */
-	private BlockPos offFence(Crossed body, double goalX, double goalZ) {
+	BlockPos offFence(Crossed body, double goalX, double goalZ) {
 		if (!body.isOnGround() || body.getTarget() != null) { return null; }
 		BlockPos on = BlockPos.ofFloored(body.getX(), body.getY() - 1.0D, body.getZ());
 		if (this.world.getBlockState(on).getCollisionShape(this.world, on).getMax(net.minecraft.util.math.Direction.Axis.Y) <= 1.0D) { return null; }
@@ -1423,8 +1443,27 @@ public final class PopulationDirector {
 		return best;
 	}
 
-	private BlockPos ground(double x, double y, double z) {
+	BlockPos ground(double x, double y, double z) {
 		return CrossedNavigationHelper.findNearestLoadedGroundPos(this.world, BlockPos.ofFloored(x, y, z), 3, 4).orElse(null);
+	}
+
+	private boolean dry(BlockPos at) { return at != null && this.world.getFluidState(at).isEmpty(); }
+
+	/** The nearest dry land, or null if there is none in sight. */
+	BlockPos ashore(net.minecraft.util.math.Vec3d from) {
+		double start = this.world.getRandom().nextDouble() * Math.PI * 2.0D;
+		for (double out = 3.0D; out <= 60.0D; out *= 1.35D) {
+			for (int i = 0; i < 12; i++) {
+				double x = from.x + Math.cos(start + i * Math.PI / 6.0D) * out;
+				double z = from.z + Math.sin(start + i * Math.PI / 6.0D) * out;
+				if (!this.world.isChunkLoaded(ChunkPos.toLong(BlockPos.ofFloored(x, 0.0D, z)))) { continue; }
+				BlockPos top = this.world.getTopPosition(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, BlockPos.ofFloored(x, 0.0D, z));
+				if (Math.abs(top.getY() - from.y) > 5.0D || !this.world.getFluidState(top.down()).isEmpty()) { continue; }
+				BlockPos at = ground(x, top.getY(), z);
+				if (dry(at)) { return at; }
+			}
+		}
+		return null;
 	}
 
 	// ---------------------------------------------------------------- seeing and telling

@@ -25,6 +25,7 @@ public final class CampRole {
 	/** The last shuffle from the end of the path onto the seat itself. */
 	public static final double SHUFFLE = 3.2D;
 	private static final int SETTLE_LIMIT = 120;
+	private static final double HOP = 1.35D;
 	private static final int RISE_LIMIT = 80;
 	private static final double SHUFFLE_STEP = 0.055D;
 	private static final float TURN = 9.0F;
@@ -59,6 +60,7 @@ public final class CampRole {
 	/** The bed that is theirs while they lie in it. */
 	private BlockPos bed;
 	private boolean foraging;
+	private boolean wayfaring;
 	private boolean resident;
 	// A physical return order is renewed by the population director, never saved or transferred on folding.
 	private long homewardUntil = -1L;
@@ -91,6 +93,11 @@ public final class CampRole {
 	public void setForaging(boolean foraging) { this.foraging = foraging; }
 
 	public boolean resident() { return this.resident; }
+
+	/** On the road with a band that nobody leads: goes its own way beside the others and does not fall in behind anybody. */
+	public boolean wayfaring() { return this.wayfaring; }
+
+	public void setWayfaring(boolean wayfaring) { this.wayfaring = wayfaring; }
 
 	/** True only on the handoff: the previous roam waypoint may belong to an entirely different job. */
 	public boolean orderHome(int leaseTicks) {
@@ -455,6 +462,12 @@ public final class CampRole {
 		double dz = to.z - this.mob.getZ();
 		double left = Math.sqrt(dx * dx + dz * dz);
 		if (left > SHUFFLE + 0.4D || !this.mob.isOnGround()) { return false; }
+		if (to.y - this.mob.getY() > 0.7D && left < HOP && left > 0.12D) {
+			// Up onto a trunk that lies about. Too high for a step.
+			this.mob.setVelocity(dx * 0.13D, 0.42D, dz * 0.13D);
+			this.mob.velocityDirty = true;
+			return true;
+		}
 		if (left > 0.03D) {
 			double step = Math.min(SHUFFLE_STEP, left);
 			Vec3d next = this.mob.getPos().add(dx / left * 0.3D, 0.0D, dz / left * 0.3D);
