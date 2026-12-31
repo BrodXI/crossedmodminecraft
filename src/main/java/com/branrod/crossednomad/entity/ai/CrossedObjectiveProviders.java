@@ -186,7 +186,9 @@ public final class CrossedObjectiveProviders {
 			@Override
 			public TraversalObjective currentObjective(Crossed mob, TargetSnapshot targetSnapshot) {
 				TraversalObjective burning = water.objective(mob);
-				return burning != null ? burning : aroundOrStraight(mob, targetSnapshot);
+				if (burning != null) { return burning; }
+				TraversalObjective boat = mob.getBoatCrossing() == null ? null : mob.getBoatCrossing().objective(mob);
+				return boat != null ? boat : aroundOrStraight(mob, targetSnapshot);
 			}
 		};
 	}
