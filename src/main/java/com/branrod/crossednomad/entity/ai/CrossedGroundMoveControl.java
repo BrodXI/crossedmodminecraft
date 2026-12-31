@@ -45,6 +45,8 @@ public final class CrossedGroundMoveControl extends MoveControl {
 	/** Genuine damage only arms a short local watch; it is never cancelled or reduced. */
 	public void noticeCampfireContact() { this.campfireFootwork.notice(); }
 
+	public boolean seesLava() { return this.campfireFootwork.seesLava(); }
+
 	/** Apply local ground footwork after actual travel has combined movement inputs. */
 	public Vec3d avoidCampfireStep(Vec3d movement) {
 		return this.campfireFootwork.avoidEntry(this.mob, movement);
@@ -144,6 +146,8 @@ public final class CrossedGroundMoveControl extends MoveControl {
 			super.moveTo(cool.x, cool.y, cool.z, 1.0D);
 			this.state = State.MOVE_TO;
 			super.tick();
+			// A mob wades through lava with a third of the strength a player has there, and burns up in it.
+			if (this.mob.isInLava()) { this.mob.setForwardSpeed(1.0F); }
 			this.targetX = x;
 			this.targetY = y;
 			this.targetZ = z;

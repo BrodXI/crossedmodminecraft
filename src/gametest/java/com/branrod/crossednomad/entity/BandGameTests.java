@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.entity;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -11,9 +12,11 @@ import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.block.Blocks;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.server.world.ChunkTicketType;
 import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.GameMode;
 
@@ -21,6 +24,7 @@ import net.minecraft.world.GameMode;
 public final class BandGameTests implements FabricGameTest {
 	private static final String ARENA = "crossed_nomad_gametest:large_empty";
 	private static final double CONTACT = 3.6D;
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("crossed_nomad_band_test", Comparator.comparingLong(ChunkPos::toLong), 400);
 
 	@GameTest(templateName = ARENA, batchId = "band_scattered", tickLimit = 260, required = true)
 	public void scatteredWaitForEachOtherAndComeFromSeveralSides(TestContext context) { gather(context, ModEntities.SCATTERED_CROSSED); }
@@ -213,6 +217,13 @@ public final class BandGameTests implements FabricGameTest {
 			for (int z = 0; z <= 31; z++) {
 				context.setBlockState(new BlockPos(x, 1, z), Blocks.STONE);
 				for (int y = 2; y < 7; y++) { context.setBlockState(new BlockPos(x, y, z), Blocks.AIR); }
+			}
+		}
+		// The arena reaches into chunks the test itself does not keep going. Whoever steps into one of those stands still.
+		for (int x = 0; x <= 31; x += 15) {
+			for (int z = 0; z <= 31; z += 15) {
+				ChunkPos chunk = new ChunkPos(context.getAbsolutePos(new BlockPos(x, 2, z)));
+				context.getWorld().getChunkManager().addTicket(TICKET, chunk, 31, chunk);
 			}
 		}
 	}

@@ -27,11 +27,15 @@ final class CampfireFootwork {
 	private Vec3d step;
 	private int stepTicks;
 	private boolean detour;
+	private boolean lava;
 	/** How often somebody looks out for lava, which flows and is poured, and how close they let it come. */
 	private static final int LOOK_OUT = 4;
 	private static final double WARY = 2.0D, TOO_CLOSE = 0.30D;
 
 	void notice() { this.watch = 60; }
+
+	/** There is lava or fire within a step or two. */
+	boolean seesLava() { return this.lava; }
 
 	Vec3d avoidEntry(Crossed mob, Vec3d movement) {
 		if (movement.horizontalLengthSquared() < TOUCH * TOUCH
@@ -123,7 +127,10 @@ final class CampfireFootwork {
 	}
 
 	Vec3d steer(Crossed mob) {
-		if (((mob.age + mob.getId()) % LOOK_OUT) == 0 && mob.getWorld() instanceof ServerWorld near && !mob.isTouchingWater() && moltenNear(near, mob)) { this.watch = Math.max(this.watch, 2 * LOOK_OUT); }
+		if ((mob.age + mob.getId()) % LOOK_OUT == 0 && mob.getWorld() instanceof ServerWorld near) {
+			this.lava = !mob.isTouchingWater() && moltenNear(near, mob);
+			if (this.lava) { this.watch = Math.max(this.watch, 2 * LOOK_OUT); }
+		}
 		boolean watching = this.watch > 0;
 		if (watching) { this.watch--; }
 		if (!watching && this.step == null) { this.detour = false; }
@@ -131,7 +138,7 @@ final class CampfireFootwork {
 		// the first hit; any other actor can react to a *confirmed* campfire hit.
 		if (!watching && this.step == null && (mob.getTarget() == null || !mob.getCampRole().resident()
 				|| ((mob.age + mob.getId()) & 3) != 0)) { return null; }
-		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() || mob.isTouchingWater()
+		if (!(mob.getWorld() instanceof ServerWorld world) || !mob.isOnGround() && !mob.isInLava() || mob.isTouchingWater()
 				|| mob.hasVehicle()) { this.step = null; return null; }
 		Vec3d at = mob.getPos();
 		// Do not interpret an unknown starting footprint as contact or choose a direction from it.
@@ -173,6 +180,11 @@ final class CampfireFootwork {
 				Vec3d sample = at.add(dx * stride, 0, dz * stride);
 				if (!clearStep(world, mob, sample)) { break; }
 				boolean touches = hot(world, mob, sample, 0);
+				if (touches && mob.isInLava()) {
+					// All around them. Then at least towards where it runs thin, away from where it comes from.
+					double deep = 100.0D + 4.0D * world.getFluidState(BlockPos.ofFloored(sample.x, sample.y + 0.2D, sample.z)).getLevel() - stride * 0.20D;
+					if (deep < bestCost) { best = sample; bestCost = deep; }
+				}
 				if (leftFire && touches) { break; } // do not exit across a second fire
 				leftFire |= !touches;
 				if (!leftFire || hot(world, mob, sample, 0.35D) || detour && stride < 6
@@ -203,7 +215,8 @@ final class CampfireFootwork {
 		// wall or into a low ceiling. A 7/16-high hearth can be safely stepped down from.
 		// Block-collision queries also consult neighboring cells for overhanging shapes.
 		if (!loaded(world, body.expand(1.0D, 0, 1.0D))) { return false; }
-		Box support = new Box(sample.x - 0.12D, sample.y - 0.60D, sample.z - 0.12D,
+		// In lava they float. What counts there is whether there is a bottom.
+		Box support = new Box(sample.x - 0.12D, sample.y - (mob.isInLava() ? 1.60D : 0.60D), sample.z - 0.12D,
 				sample.x + 0.12D, sample.y + EPS, sample.z + 0.12D);
 		if (!world.getBlockCollisions(mob, support).iterator().hasNext()) { return false; }
 		// If another body has shoved us partly into the pot/rail, only a step that
