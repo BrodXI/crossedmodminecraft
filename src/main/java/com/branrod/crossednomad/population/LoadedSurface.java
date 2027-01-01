@@ -40,6 +40,8 @@ final class LoadedSurface implements OverlandRoute.Land {
 		int y = this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z);
 		BlockState under = this.world.getBlockState(this.at.set(x, y - 1, z));
 		BlockState in = this.world.getBlockState(this.at.set(x, y, z));
+		// The crown of a tree lower down a slope fills the steps beside it.
+		if (in.isIn(BlockTags.LEAVES) || this.world.getBlockState(this.at.set(x, y + 1, z)).isIn(BlockTags.LEAVES)) { return OverlandRoute.NOWHERE; }
 		boolean deadly = under.getFluidState().isIn(FluidTags.LAVA) || under.isOf(Blocks.MAGMA_BLOCK) || under.isOf(Blocks.CACTUS)
 				|| under.isIn(BlockTags.CAMPFIRES) || under.isOf(Blocks.POWDER_SNOW) || in.isOf(Blocks.POWDER_SNOW) || in.isIn(BlockTags.FIRE);
 		// Nobody steps onto a fence from the ground, but from a bank beside it they do.

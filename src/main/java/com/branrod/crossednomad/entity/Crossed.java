@@ -199,6 +199,7 @@ import net.minecraft.util.math.MathHelper;
 	private double roamSpeed = 1.0D;
 	private boolean withdrawing;
 	private boolean marching;
+	private boolean knowingTheWay;
 	private boolean settled;
 	private UUID prey;
 	private double preyClosest;
@@ -1572,6 +1573,10 @@ import net.minecraft.util.math.MathHelper;
 	public double getRoamSpeed() {
 		return this.roamSpeed;
 	}
+
+	/** Whether the next waypoint is on a way round whatever lies between here and the place they want to search. */
+	public boolean isKnowingTheWay() { return this.knowingTheWay; }
+	public void setKnowingTheWay(boolean knowing) { this.knowingTheWay = knowing; }
 
 	boolean isMarching() { return this.marching; }
 

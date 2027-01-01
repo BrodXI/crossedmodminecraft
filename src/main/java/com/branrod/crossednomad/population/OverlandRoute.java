@@ -6,6 +6,8 @@ import java.util.PriorityQueue;
 
 import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 
 /**
  * The way round lakes, cliffs and ravines for a band that walks farther than vanilla can search. It only looks at the
@@ -31,8 +33,14 @@ final class OverlandRoute {
 	private static final int SPLASH = 8;
 	/** The place itself may be walled in or under a roof. That is for the raid to deal with. */
 	private static final double NEAR = 16.0D;
+	/** On top of a cliff above it or at the foot of one below it nobody is there yet. */
+	static final int LEVEL = 8;
+	/** How much longer to look for a way to that height. Up a tower there may be none, and right below it is as good as it gets. */
+	private static final int LOOK_ON = 20000;
 	/** A way that ends early has to be worth walking. */
 	private static final double WORTHWHILE = 12.0D;
+	/** Whoever gets this far is not shut in. */
+	private static final int AWAY = 48;
 
 	interface Land {
 		/** Height of the feet of somebody standing or swimming here, or {@link #NOWHERE}. Swimmers' feet are in the topmost water. */
@@ -79,6 +87,7 @@ final class OverlandRoute {
 		private final Land land;
 		private final int toX;
 		private final int toZ;
+		private final int toY;
 		private final Long2DoubleOpenHashMap cost = new Long2DoubleOpenHashMap();
 		private final Long2DoubleOpenHashMap edges = new Long2DoubleOpenHashMap();
 		private final Long2LongOpenHashMap before = new Long2LongOpenHashMap();
@@ -89,11 +98,15 @@ final class OverlandRoute {
 		private double nearestLeft;
 		private int looked;
 		private boolean there;
+		/** The first place right above or below it, and how many had been looked at by then. */
+		private long beside;
+		private int besideAt = MAX_LOOKED_AT;
 
 		Search(Land land, int fromX, int fromZ, int toX, int toZ) {
 			this.land = land;
 			this.toX = toX;
 			this.toZ = toZ;
+			this.toY = land.height(toX, toZ);
 			this.start = key(fromX, fromZ);
 			this.first = left(fromX, fromZ, toX, toZ);
 			this.nearest = this.start;
@@ -121,7 +134,7 @@ final class OverlandRoute {
 			return edge;
 		}
 
-		private boolean done() { return this.there || this.open.isEmpty() || this.looked >= MAX_LOOKED_AT; }
+		private boolean done() { return this.there || this.open.isEmpty() || this.looked >= Math.min(MAX_LOOKED_AT, this.besideAt + LOOK_ON); }
 
 		private void look() {
 			Open next = this.open.poll();
@@ -135,11 +148,18 @@ final class OverlandRoute {
 				this.nearest = next.at;
 				this.nearestLeft = left;
 			}
-			if (left <= NEAR) {
-				this.there = true;
-				return;
-			}
 			int y = this.land.height(x, z);
+			if (left <= NEAR) {
+				if (this.toY == NOWHERE || Math.abs(y - this.toY) <= LEVEL) {
+					this.nearest = next.at;
+					this.there = true;
+					return;
+				}
+				if (this.besideAt == MAX_LOOKED_AT) {
+					this.beside = next.at;
+					this.besideAt = this.looked;
+				}
+			}
 			boolean wet = this.land.water(x, z);
 			for (int[] way : WAYS) {
 				int nx = x + way[0];
@@ -159,6 +179,10 @@ final class OverlandRoute {
 		}
 
 		OverlandRoute result() {
+			if (!this.there && this.besideAt < MAX_LOOKED_AT) {
+				this.nearest = this.beside;
+				this.there = true;
+			}
 			if (!this.there && this.first - this.nearestLeft < WORTHWHILE) { return null; }
 			List<Step> steps = new ArrayList<>();
 			for (long at = this.nearest; at != this.start; at = this.before.get(at)) { steps.add(new Step(x(at), this.land.height(x(at), z(at)), z(at))); }
@@ -184,6 +208,29 @@ final class OverlandRoute {
 			}
 		}
 		return worst;
+	}
+
+	/** Whether nobody can walk away from here: down in a pit, or up on a rock with sheer sides. */
+	static boolean shutIn(Land land, int x, int z) {
+		LongOpenHashSet seen = new LongOpenHashSet();
+		LongArrayList open = new LongArrayList();
+		seen.add(key(x, z));
+		open.add(key(x, z));
+		while (!open.isEmpty()) {
+			// The last one first: straight away from here where the land is open.
+			long at = open.removeLong(open.size() - 1);
+			int ax = x(at);
+			int az = z(at);
+			if (Math.max(Math.abs(ax - x), Math.abs(az - z)) >= AWAY) { return false; }
+			int y = land.height(ax, az);
+			if (y == NOWHERE) { continue; }
+			for (int i = 0; i < 4; i++) {
+				int nx = ax + WAYS[i][0];
+				int nz = az + WAYS[i][1];
+				if (step(land, y, false, nx, nz) >= 0.0D && seen.add(key(nx, nz))) { open.add(key(nx, nz)); }
+			}
+		}
+		return true;
 	}
 
 	/** What this step costs, or less than nothing if nobody can take it. */

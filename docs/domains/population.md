@@ -66,6 +66,18 @@ Everybody else on the road (bands of a Hunter, Named crews, bands with a camp, f
 
 Measure it with `runPopulationSoak -Psoak=roam -Psoak.led`.
 
+### A way round
+
+On a raid, a hunt after somebody they have seen (`INVESTIGATE`), a retreat or an attack on a village the leader follows an `OverlandRoute` over the loaded surface.
+
+- While the way is known, everybody keeps to it (`Crossed.isKnowingTheWay`), ahead of their own search for the player, which goes straight at the place. Near the place and on its level their own search takes over, and seeing the player always comes first.
+- While the way is being looked for they stay where they are: straight on may be down into a pit.
+- No way leads through leaves at head height (`LoadedSurface`).
+- The next stretch is no longer than that leader can search on rough ground: the Scattered find paths up to 16 blocks only.
+- Right above or below the place is not there yet: the way goes on to within 8 blocks of its height, if there is such a way.
+- Whoever is under an overhang or in a cave comes out first.
+- Nobody is set down where there is no way out on foot within 48 blocks (`OverlandRoute.shutIn`), by the menu or by `bringIn`. Homes and camps are exempt.
+
 ## Scene menu
 
 For trying things out without waiting for days. **K** or the command `/scenes` opens it (`SceneScreen`). Opened by the command, its key control at the top right is marked: another key, or none (`menu.sceneMenuKeyEnabled` in `crossed_nomad.json`, also `/scenes key on|off`). `/scenes` belongs to the client and works either way. It has to be turned on once per world and needs operator rights. The normal population, its pace and its numbers stay as they are.
