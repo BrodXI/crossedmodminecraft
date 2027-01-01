@@ -7,7 +7,7 @@ The user asked for a command or setting that toggles the menu, more control, a b
 - **New:** live map to click on; people, leader, direction, distance, time and "clear first" for each scene; heal and freeze; refusals in the menu; `/scenes` with the key control marked.
 - **Seen in the real client:** the command, changing the key and turning it off, map click, refusal, a Named crew's raid, Enter to repeat, freeze, a 320 x 240 window without the map, keyboard focus.
 - **Measured** on natural land with chosen directions, distances and every kind of leader (worlds 1234 and 77, scripted player): 20 of 23 hunts, raids and boat chases reached the player, after 13 to 112 s. Nobody appeared in view, `clear` was clean every time.
-- **Limits:** three never arrived in five minutes. In two the way was steep and the leader stood still with `probe=FAILED` for a minute or two; the third was not looked into. That is the walking, not the menu. Not checked: play by hand, a second real client, other languages.
+- **Limits:** three never arrived in five minutes, at two steep places (world 1234 at -1010 189, world 77 at -141 520): the leader stood still with `probe=FAILED` for a minute or two until the errand ran out. That is the walking, not the menu. Not checked: play by hand, a second real client, other languages.
 
 ## 2026-12-31 - SCENE MENU FOR PLAYTESTING, MERGED, NOT INSTALLED
 
