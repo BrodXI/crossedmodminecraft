@@ -6,6 +6,7 @@ The user asked for precise choice of the spawn spot as a toggle, and for scenes 
 
 - **New:** "Exact spot" in the menu (map click or drag, X and Z by the block) and `/crossednomad scene <name> <size> at <x> <z> [leader]`. The check that nobody sees the place is gone from scenes only; the normal population still never appears in view.
 - **Tests:** `SceneMenuGameTests` 13 of 13 (2 new). The one on directions now looks straight at the place and fails that way on main `d51761d6`.
+- **Full runs on GitHub** (53187653813, two attempts): all JUnit passed; 884 and 883 of 885 GameTests. Three different tests failed once each and passed in the other run, all known to fail by chance on main too: `realMovingSurvivalPlayerRevealsActualStarvationOrDuplicateWork`, `aPackOnTheRoadKeepsTogetherWithoutWalkingInStep`, `theScatteredAreSpreadWiderAndStillArrive`.
 - **Seen in the real client:** the toggle, a map click, X by one block, a hunt started 20 blocks in front of the player with one of them on the very block, Marks without the toggle.
 - **Limits:** the spot is on the surface, not in caves. Not checked: play by hand, a second real client.
 
