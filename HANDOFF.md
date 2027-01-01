@@ -1,5 +1,14 @@
 # Crossed Nomad - Claude Handoff
 
+## 2027-01-01 - SCENE MENU: EXACT SPOT, NO NEED TO LOOK AWAY, NOT MERGED, NOT INSTALLED
+
+The user asked for precise choice of the spawn spot as a toggle, and for scenes to start whichever way one looks. How it works: [Population](docs/domains/population.md#scene-menu).
+
+- **New:** "Exact spot" in the menu (map click or drag, X and Z by the block) and `/crossednomad scene <name> <size> at <x> <z> [leader]`. The check that nobody sees the place is gone from scenes only; the normal population still never appears in view.
+- **Tests:** `SceneMenuGameTests` 13 of 13 (2 new). The one on directions now looks straight at the place and fails that way on main `d51761d6`.
+- **Seen in the real client:** the toggle, a map click, X by one block, a hunt started 20 blocks in front of the player with one of them on the very block, Marks without the toggle.
+- **Limits:** the spot is on the surface, not in caves. Not checked: play by hand, a second real client.
+
 ## 2027-01-01 - GROUPS THAT STOPPED ON STEEP GROUND, FIXED, NOT MERGED, NOT INSTALLED
 
 Found while testing the scene menu; the user chose to have it fixed. How it works now: [Population](docs/domains/population.md#a-way-round).

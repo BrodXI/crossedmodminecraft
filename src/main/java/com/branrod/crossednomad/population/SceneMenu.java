@@ -9,6 +9,7 @@ import com.branrod.crossednomad.config.ConfigManager;
 import com.branrod.crossednomad.config.CrossedNomadConfig;
 import com.branrod.crossednomad.entity.Crossed;
 import com.branrod.crossednomad.entity.CrossedArchetype;
+import com.branrod.crossednomad.util.CrossedNavigationHelper;
 
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -17,6 +18,7 @@ import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.ColumnPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.GameRules;
@@ -52,6 +54,8 @@ public final class SceneMenu {
 		public int distance() { return this.distance; }
 		/** Who may lead them, the usual one first. */
 		public List<CrossedArchetype> leaders() { return this.leaders; }
+		/** Whether they can be put on a chosen block. Marks are made from a camp beyond the land that is loaded. */
+		public boolean takesSpot() { return this != MARKS; }
 	}
 
 	/** Where they come from. The winds follow each other clockwise. */
@@ -65,15 +69,19 @@ public final class SceneMenu {
 		private String text() { return name().toLowerCase(Locale.ROOT).replace("north", "north-").replace("south", "south-").replaceAll("-$", ""); }
 	}
 
-	/** What somebody has asked for. */
-	public record Wish(Scene scene, int people, int distance, From from, CrossedArchetype leader) {
+	/** What somebody has asked for. @param spot the very block they start on, whatever distance and direction say, or null */
+	public record Wish(Scene scene, int people, int distance, From from, CrossedArchetype leader, ColumnPos spot) {
+		public Wish(Scene scene, int people, int distance, From from, CrossedArchetype leader) { this(scene, people, distance, from, leader, null); }
 		public static Wish usual(Scene scene, int people) { return new Wish(scene, people, scene.distance(), From.ANYWHERE, scene.leaders().getFirst()); }
+		public Wish at(ColumnPos spot) { return new Wish(this.scene, this.people, this.distance, this.from, this.leader, this.scene.takesSpot() ? spot : null); }
 		public String command() {
+			if (this.spot != null) { return "crossednomad scene " + this.scene.id() + " " + this.people + " at " + this.spot.x() + " " + this.spot.z() + " " + this.leader.name().toLowerCase(Locale.ROOT); }
 			return "crossednomad scene " + this.scene.id() + " " + this.people + (this.scene.distance() == 0 ? "" : " " + this.distance) + " " + this.from.id() + " " + this.leader.name().toLowerCase(Locale.ROOT);
 		}
 		/** Whether the place was left to the menu, which then may look farther round for one. */
 		private boolean anyPlace() { return this.from == From.ANYWHERE && this.distance == this.scene.distance(); }
-		private double angle(ServerPlayerEntity player) { return this.from == From.ANYWHERE ? Math.toRadians(player.getYaw()) - Math.PI / 2.0D : this.from.angle(); }
+		/** The direction they come from, as {@code atan2(z, x)} gives it: from behind somebody who looks along {@code yaw} if it was left open. */
+		public double angle(float yaw) { return this.from == From.ANYWHERE ? Math.toRadians(yaw) - Math.PI / 2.0D : this.from.angle(); }
 	}
 
 	/** @param text what to tell whoever asked, also why nothing came of it */
@@ -87,7 +95,8 @@ public final class SceneMenu {
 	private static final double PASSING = 40.0D;
 	private static final int WIDE_WATER = 14, FARTHEST_SHORE = 150;
 	private static final long NIGHTFALL = 13000L, DAWN = 23000L;
-	private static final String IN_VIEW = "Whoever comes would appear in front of somebody here. Go on a little or turn around, and try again.";
+	/** How far from the chosen block somebody may still be put, if nobody can stand on it, and how far round it the others. */
+	private static final int BESIDE = 3, AROUND = 12;
 
 	private SceneMenu() { }
 
@@ -173,12 +182,13 @@ public final class SceneMenu {
 
 	private static Outcome boats(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
 		boolean[] water = {false};
-		List<BlockPos> spots = overWater(director, player, wish, water);
+		List<BlockPos> spots = wish.spot() == null ? overWater(director, player, wish, water) : exactly(player.getServerWorld(), wish.spot(), wish.people());
+		if (spots == null && wish.spot() != null) { return no(nowhere(wish)); }
 		if (spots == null) { return no(water[0] ? nowhere(wish) : "No water at least " + WIDE_WATER + " blocks wide with land behind it " + (wish.from() == From.ANYWHERE ? "near here" : "to the " + wish.from().text()) + ". Go to a lake or a river."); }
 		PopulationGroup group = bring(director, wish.leader(), wish.people(), spots);
 		for (PopulationMember member : group.members()) { director.body(member.id()).setCarriedBoat(new ItemStack(Items.OAK_BOAT), false); }
 		sendAfter(director, group, player);
-		return yes(band(wish) + " of " + wish.people() + " with boats has seen you from across the water, " + where(player, spots.getFirst()) + ".");
+		return yes(band(wish) + " of " + wish.people() + " with boats has seen you from " + (wish.spot() == null ? "across the water, " : "") + where(player, spots.getFirst()) + ".");
 	}
 
 	private static Outcome raid(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, Wish wish, int people) {
@@ -198,7 +208,7 @@ public final class SceneMenu {
 		Outcome obstacle = obstacle(director, config, player);
 		if (obstacle != null) { return obstacle; }
 		ServerWorld world = player.getServerWorld();
-		double angle = wish.angle(player);
+		double angle = wish.angle(player.getYaw());
 		PopulationGroup group = band(director, wish.leader(), people, player.getX() + Math.cos(angle) * NIGHT_CAMP, player.getZ() + Math.sin(angle) * NIGHT_CAMP);
 		// One night is enough to see it, and their camp is where they are.
 		director.engine().beginWarning(group, base(director, group, player), 1);
@@ -210,6 +220,12 @@ public final class SceneMenu {
 	}
 
 	private static Outcome settlement(PopulationDirector director, ServerPlayerEntity player, Wish wish, String what) {
+		if (wish.spot() != null) {
+			BlockPos middle = director.settle(player, wish.spot().x(), wish.spot().z(), 0, wish.people(), false, wish.leader());
+			// A few blocks over is better than nothing.
+			if (middle == null) { middle = director.settle(player, wish.spot().x(), wish.spot().z(), 8, wish.people(), false, wish.leader()); }
+			return middle == null ? no("There is no room for it on that spot. It needs a wide stretch of open, level land that you are not standing on.") : settled(director, player, wish, what, middle);
+		}
 		boolean chosen = wish.from() != From.ANYWHERE;
 		// Not in front of anybody, if there is room elsewhere.
 		int[] turns = chosen ? new int[] {0, 15, -15} : new int[] {180, 135, -135, 90, -90, 45, -45, 0};
@@ -218,12 +234,16 @@ public final class SceneMenu {
 			for (int turn : turns) {
 				BlockPos middle = director.settle(player, ahead + turn, off, wish.people(), false, wish.leader());
 				if (middle == null) { continue; }
-				PopulationCamp camp = director.state().camps.getLast();
-				director.state().group(camp.owner()).members().forEach(member -> member.staged = true);
-				return yes(what + " with " + wish.people() + " people stands " + where(player, middle) + ".");
+				return settled(director, player, wish, what, middle);
 			}
 		}
 		return no("That needs a wide stretch of open, level land, and there is none " + (wish.anyPlace() ? "near here. Plains or a desert are best." : "there. Pick another direction or distance."));
+	}
+
+	private static Outcome settled(PopulationDirector director, ServerPlayerEntity player, Wish wish, String what, BlockPos middle) {
+		PopulationCamp camp = director.state().camps.getLast();
+		director.state().group(camp.owner()).members().forEach(member -> member.staged = true);
+		return yes(what + " with " + wish.people() + " people stands " + where(player, middle) + ".");
 	}
 
 	// ---------------------------------------------------------------- people
@@ -276,9 +296,10 @@ public final class SceneMenu {
 
 	// ---------------------------------------------------------------- places
 
-	/** Room for all of them, behind the player if nothing else was asked for, where nobody can see them come. Null if there is none. */
+	/** Room for all of them, first behind the player if nothing else was asked for. Whoever looks there sees them appear. Null if there is none. */
 	private static List<BlockPos> spots(PopulationDirector director, ServerPlayerEntity player, Wish wish, int people) {
-		double middle = wish.angle(player);
+		if (wish.spot() != null) { return exactly(player.getServerWorld(), wish.spot(), people); }
+		double middle = wish.angle(player.getYaw());
 		boolean round = wish.from() == From.ANYWHERE;
 		double distance = wish.distance();
 		List<BlockPos> steep = null;
@@ -301,12 +322,36 @@ public final class SceneMenu {
 		int spread = 3 + people / 2;
 		for (int attempt = 0; attempt < people * 8 && spots.size() < people; attempt++) {
 			BlockPos spot = HiddenGround.at(world, (int) x + world.getRandom().nextBetween(-spread, spread), (int) z + world.getRandom().nextBetween(-spread, spread));
-			if (spot != null && !spots.contains(spot) && HiddenGround.unseen(world, spot, CLOSEST) && !HiddenGround.nearHome(world, spot)
+			if (spot != null && !spots.contains(spot) && !world.isPlayerInRange(spot.getX() + 0.5D, spot.getY(), spot.getZ() + 0.5D, CLOSEST) && !HiddenGround.nearHome(world, spot)
 					&& !OverlandRoute.shutIn(land, spot.getX(), spot.getZ())) { spots.add(spot); }
-			// Water, a cliff, a pit or somebody's view: not worth going on.
+			// Water, a cliff or a pit: not worth going on.
 			if (spots.isEmpty() && attempt >= 8) { return null; }
 		}
 		return spots.size() < people ? null : spots;
+	}
+
+	/** The chosen block first, then those nearest to it, on any surface: whoever picks a block means it, be it a roof or a pit. Null if nobody can stand there. */
+	private static List<BlockPos> exactly(ServerWorld world, ColumnPos spot, int people) {
+		List<BlockPos> spots = new ArrayList<>();
+		for (BlockPos at : BlockPos.iterateOutwards(new BlockPos(spot.x(), 0, spot.z()), AROUND, 0, AROUND)) {
+			int dx = at.getX() - spot.x();
+			int dz = at.getZ() - spot.z();
+			// Every second block, so that they do not stand in each other.
+			if (spots.size() == people || spots.isEmpty() && Math.abs(dx) + Math.abs(dz) > BESIDE) { break; }
+			if (!spots.isEmpty() && Math.floorMod(at.getX() + at.getZ() - spots.getFirst().getX() - spots.getFirst().getZ(), 2) != 0) { continue; }
+			if (!runs(world, at.getX(), at.getZ())) { continue; }
+			BlockPos feet = new BlockPos(at.getX(), world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()), at.getZ());
+			// Not at the foot of the cliff they were to stand on.
+			if (CrossedNavigationHelper.isValidGroundPos(world, feet) && (spots.isEmpty() || Math.abs(feet.getY() - spots.getFirst().getY()) <= 3)) { spots.add(feet); }
+		}
+		if (spots.isEmpty()) { return null; }
+		// On a pillar or a small island they share what there is.
+		for (int i = 0, room = spots.size(); spots.size() < people; i++) { spots.add(spots.get(i % room)); }
+		return spots;
+	}
+
+	private static boolean runs(ServerWorld world, int x, int z) {
+		return world.isChunkLoaded(ChunkPos.toLong(x >> 4, z >> 4)) && world.shouldTickEntity(new BlockPos(x, 0, z));
 	}
 
 	/** Behind the nearest wide enough water. @param found becomes true if there is any, whether or not anybody can come there */
@@ -337,7 +382,7 @@ public final class SceneMenu {
 		LoadedSurface land = new LoadedSurface(world, director.camps, List.of());
 		shores.sort(java.util.Comparator.comparingInt(Shore::at));
 		for (Shore shore : shores) {
-			// The nearer to the bank the better, but behind something if the player looks across.
+			// The nearer to the bank the better.
 			for (int inland = 6; inland <= 48; inland += 7) {
 				double out = shore.at() + inland;
 				if (out < CLOSEST) { continue; }
@@ -364,7 +409,9 @@ public final class SceneMenu {
 	}
 
 	private static String nowhere(Wish wish) {
-		return wish.anyPlace() ? IN_VIEW : "There is no land out of your sight there for them to start from. Turn away from it, or pick another direction or distance.";
+		if (wish.spot() != null) { return "Nobody can stand on that spot, or it is too far off for the world to run there. Pick dry land or a spot nearer to you."; }
+		return wish.anyPlace() ? "There is no open land near here for them to start from. Go on a little and try again."
+				: "There is no open land there for them to start from. Pick another direction or distance.";
 	}
 
 	private static Outcome yes(String text) { return new Outcome(true, text); }

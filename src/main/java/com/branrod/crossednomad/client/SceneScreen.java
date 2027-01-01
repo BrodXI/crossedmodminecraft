@@ -45,6 +45,7 @@ import net.minecraft.util.Formatting;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
 import net.minecraft.util.math.ColorHelper;
+import net.minecraft.util.math.ColumnPos;
 import net.minecraft.util.math.MathHelper;
 import org.lwjgl.glfw.GLFW;
 
@@ -56,7 +57,7 @@ public final class SceneScreen extends Screen {
 	// Scorched wood and map paper. Red is for the Crossed and for what sends them.
 	private static final int PANEL = 0xF21C1815, WOOD = 0xFF2C2621, WOOD_LIT = 0xFF413830, PAPER = 0xFFD9C39A, INK = 0xFF2A2018, BRIGHT = 0xFFF3E9D6, SOFT = 0xFFB7A98F, FAINT = 0xFF847862,
 			BLOOD = 0xFF9E2A20, BLOOD_LIT = 0xFFBF3528;
-	private static final int EDGE = 10, HEADER = 26, BODY = 159, FOOTER = 32, LIST = 100, GAP = 8, BUTTON = 18, ROW = 17, VALUE = 86;
+	private static final int EDGE = 10, HEADER = 26, BODY = 176, FOOTER = 32, LIST = 100, GAP = 8, BUTTON = 18, ROW = 17, VALUE = 86;
 	private static final long OPENING = 160L, PATIENCE = 1500L;
 	private static final int STEP = 8;
 
@@ -75,6 +76,8 @@ public final class SceneScreen extends Screen {
 	private static Scene scene = Scene.PACK;
 	private static Hour hour = Hour.NOW;
 	private static boolean clearFirst = true;
+	/** The very block they start on, for every scene that takes one, or null while only distance and direction count. */
+	private static ColumnPos spot;
 
 	private final long openedAt = Util.getMeasuringTimeMs();
 	private Access access;
@@ -90,6 +93,7 @@ public final class SceneScreen extends Screen {
 	private boolean listening;
 	private int keyAt;
 	private final boolean byCommand;
+	private final Row[] roughly = new Row[2], exactly = new Row[2];
 
 	private SceneScreen(boolean byCommand) {
 		super(Text.translatable("screen.crossed_nomad.scenes"));
@@ -133,9 +137,10 @@ public final class SceneScreen extends Screen {
 		return client.getNetworkHandler() == null ? null : client.getNetworkHandler().getCommandDispatcher().getRoot().getChild(command);
 	}
 
-	private static Wish wish() { return WISHES.computeIfAbsent(scene, one -> Wish.usual(one, one.people())); }
+	private static Wish wish() { return WISHES.computeIfAbsent(scene, one -> Wish.usual(one, one.people())).at(spot); }
 
 	private void wish(Wish wish) {
+		if (wish.spot() != null) { spot = wish.spot(); }
 		WISHES.put(wish.scene(), wish);
 		this.refusal = null;
 	}
@@ -155,6 +160,24 @@ public final class SceneScreen extends Screen {
 			addDrawableChild(new Button(this.left + EDGE, this.top + this.down - BUTTON - EDGE, this.across - 2 * EDGE, () -> Text.translatable("screen.crossed_nomad.scenes.enable"), true, () -> send("enable")));
 		}
 		if (on) { choices(right); }
+	}
+
+	/** Whether the block is on the map, which shows the land as it lies around the player now. */
+	private boolean near(ColumnPos at) { return Math.abs(at.x() - this.client.player.getBlockX()) < SceneMap.REACH && Math.abs(at.z() - this.client.player.getBlockZ()) < SceneMap.REACH; }
+
+	private void move(int x, int z) {
+		int by = hasShiftDown() ? STEP : 1;
+		ColumnPos to = new ColumnPos(spot.x() + x * by, spot.z() + z * by);
+		if (near(to)) { wish(wish().at(to)); }
+	}
+
+	/** Distance and direction, or the block itself. */
+	private void exact() {
+		boolean exact = wish().spot() != null;
+		for (int i = 0; i < 2; i++) {
+			this.roughly[i].visible = !exact;
+			this.exactly[i].visible = exact;
+		}
 	}
 
 	/** Which key opens the menu, and whether it does. */
@@ -187,6 +210,8 @@ public final class SceneScreen extends Screen {
 	}
 
 	private void choices(int right) {
+		// From somewhere else, or from another world.
+		if (spot != null && !near(spot)) { spot = SceneMap.planned(this.client, wish()); }
 		int y = this.top + HEADER;
 		for (Scene one : Scene.values()) { addDrawableChild(new Entry(this.left + EDGE, y + one.ordinal() * 20, one)); }
 		this.options = this.left + EDGE + LIST + GAP;
@@ -208,19 +233,28 @@ public final class SceneScreen extends Screen {
 			List<CrossedArchetype> all = scene.leaders();
 			wish(new Wish(scene, now.people(), now.distance(), now.from(), all.get(Math.floorMod(all.indexOf(now.leader()) + step, all.size()))));
 		}));
-		addDrawableChild(new Row(row + 2 * ROW, wide, "from", () -> Text.translatable("scene.crossed_nomad.from." + wish().from().id()), () -> true, step -> {
+		addDrawableChild(new Row(row + 2 * ROW, wide, "exact", () -> ScreenTexts.onOrOff(wish().spot() != null), () -> scene.takesSpot(), step -> {
+			spot = spot == null ? SceneMap.planned(this.client, wish()) : null;
+			this.refusal = null;
+			exact();
+		}));
+		this.exactly[0] = addDrawableChild(new Row(row + 3 * ROW, wide, "x", () -> Text.literal(String.valueOf(spot.x())), () -> true, step -> move(step, 0)));
+		this.exactly[1] = addDrawableChild(new Row(row + 4 * ROW, wide, "z", () -> Text.literal(String.valueOf(spot.z())), () -> true, step -> move(0, step)));
+		this.roughly[0] = addDrawableChild(new Row(row + 3 * ROW, wide, "from", () -> Text.translatable("scene.crossed_nomad.from." + wish().from().id()), () -> true, step -> {
 			Wish now = wish();
 			wish(new Wish(scene, now.people(), now.distance(), From.values()[Math.floorMod(now.from().ordinal() + step, From.values().length)], now.leader()));
 		}));
-		addDrawableChild(new Row(row + 3 * ROW, wide, "distance", () -> scene.distance() == 0 ? Text.translatable("scene.crossed_nomad.distance." + scene.id())
+		this.roughly[1] = addDrawableChild(new Row(row + 4 * ROW, wide, "distance", () -> scene.distance() == 0 ? Text.translatable("scene.crossed_nomad.distance." + scene.id())
 				: Text.translatable("scene.crossed_nomad.distance", wish().distance()), () -> scene.distance() != 0, step -> {
 			Wish now = wish();
 			wish(new Wish(scene, now.people(), MathHelper.clamp(now.distance() + step * STEP, SceneMenu.NEAREST, SceneMenu.FARTHEST), now.from(), now.leader()));
 		}));
-		addDrawableChild(new Row(row + 4 * ROW, wide, "time", () -> Text.translatable("scene.crossed_nomad.time." + (scene == Scene.MARKS ? Hour.DUSK : hour).name().toLowerCase(Locale.ROOT)), () -> scene != Scene.MARKS,
+		addDrawableChild(new Row(row + 5 * ROW, wide, "time", () -> Text.translatable("scene.crossed_nomad.time." + (scene == Scene.MARKS ? Hour.DUSK : hour).name().toLowerCase(Locale.ROOT)), () -> scene != Scene.MARKS,
 				step -> hour = Hour.values()[Math.floorMod(hour.ordinal() + step, Hour.values().length)]));
-		addDrawableChild(new Row(row + 5 * ROW, wide, "clear_first", () -> Text.translatable(clearFirst ? "options.on" : "options.off"), () -> true, step -> clearFirst = !clearFirst));
+		addDrawableChild(new Row(row + 6 * ROW, wide, "clear_first", () -> Text.translatable(clearFirst ? "options.on" : "options.off"), () -> true, step -> clearFirst = !clearFirst));
 		addDrawableChild(new Button(this.options, y + BODY - 20, wide, () -> Text.translatable("screen.crossed_nomad.scenes.start"), true, this::start)).setHeight(20);
+
+		exact();
 
 		int low = y + BODY + 8;
 		int at = this.left + EDGE;
@@ -354,7 +388,10 @@ public final class SceneScreen extends Screen {
 			if (this.map != null) {
 				int near = SceneMap.near(this.client);
 				context.drawText(this.textRenderer, Text.translatable("screen.crossed_nomad.scenes.near", near), this.map.getX(), y + SceneMap.SIZE + 5, near == 0 ? SOFT : BRIGHT, false);
-				context.drawText(this.textRenderer, Text.translatable("screen.crossed_nomad.scenes.map.hint"), this.map.getX(), y + SceneMap.SIZE + 16, FAINT, false);
+				ColumnPos at = wish().spot();
+				Text hint = at == null ? Text.translatable("screen.crossed_nomad.scenes.map.hint")
+						: Text.translatable("screen.crossed_nomad.scenes.map.spot", Math.round(Math.hypot(at.x() + 0.5D - this.client.player.getX(), at.z() + 0.5D - this.client.player.getZ())));
+				context.drawText(this.textRenderer, hint, this.map.getX(), y + SceneMap.SIZE + 16, FAINT, false);
 			}
 			if (this.refusal != null) { refusal(context); }
 		}
@@ -430,6 +467,7 @@ public final class SceneScreen extends Screen {
 		public void onPress() {
 			scene = this.one;
 			SceneScreen.this.refusal = null;
+			exact();
 		}
 
 		@Override

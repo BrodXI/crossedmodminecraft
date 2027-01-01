@@ -8,6 +8,7 @@ import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 
+import net.minecraft.command.argument.ColumnPosArgumentType;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.text.Text;
@@ -46,10 +47,17 @@ final class SceneCommands {
 		return scene;
 	}
 
-	/** {@code <size> [<distance>] [<from> [<leader>]]}; the distance only for scenes that have one. */
+	/** {@code <size> [<distance>] [<from> [<leader>]]} or {@code <size> at <x> <z> [<leader>]}; the distance only for scenes that have one. */
 	private static RequiredArgumentBuilder<ServerCommandSource, Integer> size(SceneMenu.Scene scene) {
 		var size = CommandManager.argument("size", IntegerArgumentType.integer(SceneMenu.FEWEST, SceneMenu.MOST))
 				.executes(context -> start(context.getSource(), SceneMenu.Wish.usual(scene, IntegerArgumentType.getInteger(context, "size"))));
+		if (scene.takesSpot()) {
+			var spot = CommandManager.argument("spot", ColumnPosArgumentType.columnPos()).executes(context -> startAt(context, scene, scene.leaders().getFirst()));
+			for (CrossedArchetype leader : scene.leaders()) {
+				spot.then(CommandManager.literal(leader.name().toLowerCase(java.util.Locale.ROOT)).executes(context -> startAt(context, scene, leader)));
+			}
+			size.then(CommandManager.literal("at").then(spot));
+		}
 		if (scene.distance() == 0) { return from(scene, size); }
 		return size.then(from(scene, CommandManager.argument("distance", IntegerArgumentType.integer(SceneMenu.NEAREST, SceneMenu.FARTHEST))
 				.executes(context -> start(context, scene, SceneMenu.From.ANYWHERE, scene.leaders().getFirst()))));
@@ -69,6 +77,11 @@ final class SceneCommands {
 	private static int start(CommandContext<ServerCommandSource> context, SceneMenu.Scene scene, SceneMenu.From from, CrossedArchetype leader) throws CommandSyntaxException {
 		int distance = scene.distance() == 0 ? 0 : IntegerArgumentType.getInteger(context, "distance");
 		return start(context.getSource(), new SceneMenu.Wish(scene, IntegerArgumentType.getInteger(context, "size"), distance, from, leader));
+	}
+
+	private static int startAt(CommandContext<ServerCommandSource> context, SceneMenu.Scene scene, CrossedArchetype leader) throws CommandSyntaxException {
+		return start(context.getSource(), new SceneMenu.Wish(scene, IntegerArgumentType.getInteger(context, "size"), scene.distance(), SceneMenu.From.ANYWHERE, leader,
+				ColumnPosArgumentType.getColumnPos(context, "spot")));
 	}
 
 	private static int enable(ServerCommandSource source, boolean on) {
