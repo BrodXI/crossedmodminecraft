@@ -148,7 +148,7 @@ public final class SceneMenu {
 	// ---------------------------------------------------------------- the scenes
 
 	private static Outcome passing(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
-		List<BlockPos> spots = spots(player, wish, wish.people());
+		List<BlockPos> spots = spots(director, player, wish, wish.people());
 		if (spots == null) { return no(nowhere(wish)); }
 		PopulationGroup group = bring(director, wish.leader(), wish.people(), spots);
 		BlockPos from = spots.getFirst();
@@ -165,7 +165,7 @@ public final class SceneMenu {
 	}
 
 	private static Outcome hunt(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
-		List<BlockPos> spots = spots(player, wish, wish.people());
+		List<BlockPos> spots = spots(director, player, wish, wish.people());
 		if (spots == null) { return no(nowhere(wish)); }
 		sendAfter(director, bring(director, wish.leader(), wish.people(), spots), player);
 		return yes(band(wish) + " of " + wish.people() + " has seen you and comes from " + where(player, spots.getFirst()) + ".");
@@ -173,7 +173,7 @@ public final class SceneMenu {
 
 	private static Outcome boats(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
 		boolean[] water = {false};
-		List<BlockPos> spots = overWater(player, wish, water);
+		List<BlockPos> spots = overWater(director, player, wish, water);
 		if (spots == null) { return no(water[0] ? nowhere(wish) : "No water at least " + WIDE_WATER + " blocks wide with land behind it " + (wish.from() == From.ANYWHERE ? "near here" : "to the " + wish.from().text()) + ". Go to a lake or a river."); }
 		PopulationGroup group = bring(director, wish.leader(), wish.people(), spots);
 		for (PopulationMember member : group.members()) { director.body(member.id()).setCarriedBoat(new ItemStack(Items.OAK_BOAT), false); }
@@ -184,7 +184,7 @@ public final class SceneMenu {
 	private static Outcome raid(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, Wish wish, int people) {
 		Outcome obstacle = obstacle(director, config, player);
 		if (obstacle != null) { return obstacle; }
-		List<BlockPos> spots = spots(player, wish, people);
+		List<BlockPos> spots = spots(director, player, wish, people);
 		if (spots == null) { return no(nowhere(wish)); }
 		PopulationGroup group = bring(director, wish.leader(), people, spots);
 		if (director.engine().startRaid(group, base(director, group, player)) == null) {
@@ -273,15 +273,16 @@ public final class SceneMenu {
 	// ---------------------------------------------------------------- places
 
 	/** Room for all of them, behind the player if nothing else was asked for, where nobody can see them come. Null if there is none. */
-	private static List<BlockPos> spots(ServerPlayerEntity player, Wish wish, int people) {
+	private static List<BlockPos> spots(PopulationDirector director, ServerPlayerEntity player, Wish wish, int people) {
 		double middle = wish.angle(player);
 		boolean round = wish.from() == From.ANYWHERE;
 		double distance = wish.distance();
 		List<BlockPos> steep = null;
+		LoadedSurface land = new LoadedSurface(player.getServerWorld(), director.camps, List.of());
 		for (double out : distance == wish.scene().distance() ? new double[] {distance, distance + 12.0D, distance + 24.0D, 68.0D, 56.0D} : new double[] {distance, distance + 6.0D, distance - 6.0D}) {
 			for (int i = 0; i < (round ? 24 : 9); i++) {
 				double angle = middle + (i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * Math.PI / (round ? 12.0D : 32.0D);
-				List<BlockPos> spots = around(player.getServerWorld(), player.getX() + Math.cos(angle) * out, player.getZ() + Math.sin(angle) * out, people);
+				List<BlockPos> spots = around(player.getServerWorld(), land, player.getX() + Math.cos(angle) * out, player.getZ() + Math.sin(angle) * out, people);
 				if (spots == null) { continue; }
 				// Up or down a mountain the way is long and people fall to their deaths on it, so only if there is nothing else.
 				if (Math.abs(spots.getFirst().getY() - player.getY()) <= LEVEL) { return spots; }
@@ -291,20 +292,21 @@ public final class SceneMenu {
 		return steep;
 	}
 
-	private static List<BlockPos> around(ServerWorld world, double x, double z, int people) {
+	private static List<BlockPos> around(ServerWorld world, LoadedSurface land, double x, double z, int people) {
 		List<BlockPos> spots = new ArrayList<>();
 		int spread = 3 + people / 2;
 		for (int attempt = 0; attempt < people * 8 && spots.size() < people; attempt++) {
 			BlockPos spot = HiddenGround.at(world, (int) x + world.getRandom().nextBetween(-spread, spread), (int) z + world.getRandom().nextBetween(-spread, spread));
-			if (spot != null && !spots.contains(spot) && HiddenGround.unseen(world, spot, CLOSEST) && !HiddenGround.nearHome(world, spot)) { spots.add(spot); }
-			// Water, a cliff or somebody's view: not worth going on.
+			if (spot != null && !spots.contains(spot) && HiddenGround.unseen(world, spot, CLOSEST) && !HiddenGround.nearHome(world, spot)
+					&& !OverlandRoute.shutIn(land, spot.getX(), spot.getZ())) { spots.add(spot); }
+			// Water, a cliff, a pit or somebody's view: not worth going on.
 			if (spots.isEmpty() && attempt >= 8) { return null; }
 		}
 		return spots.size() < people ? null : spots;
 	}
 
 	/** Behind the nearest wide enough water. @param found becomes true if there is any, whether or not anybody can come there */
-	private static List<BlockPos> overWater(ServerPlayerEntity player, Wish wish, boolean[] found) {
+	private static List<BlockPos> overWater(PopulationDirector director, ServerPlayerEntity player, Wish wish, boolean[] found) {
 		ServerWorld world = player.getServerWorld();
 		record Shore(double angle, int at) { }
 		List<Shore> shores = new ArrayList<>();
@@ -328,13 +330,14 @@ public final class SceneMenu {
 			}
 		}
 		found[0] = !shores.isEmpty();
+		LoadedSurface land = new LoadedSurface(world, director.camps, List.of());
 		shores.sort(java.util.Comparator.comparingInt(Shore::at));
 		for (Shore shore : shores) {
 			// The nearer to the bank the better, but behind something if the player looks across.
 			for (int inland = 6; inland <= 48; inland += 7) {
 				double out = shore.at() + inland;
 				if (out < CLOSEST) { continue; }
-				List<BlockPos> spots = around(world, player.getX() + Math.cos(shore.angle()) * out, player.getZ() + Math.sin(shore.angle()) * out, wish.people());
+				List<BlockPos> spots = around(world, land, player.getX() + Math.cos(shore.angle()) * out, player.getZ() + Math.sin(shore.angle()) * out, wish.people());
 				if (spots != null) { return spots; }
 			}
 		}

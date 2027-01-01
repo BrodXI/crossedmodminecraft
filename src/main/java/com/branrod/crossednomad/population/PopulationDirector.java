@@ -40,6 +40,7 @@ import net.minecraft.component.DataComponentTypes;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnReason;
+import net.minecraft.entity.attribute.EntityAttributes;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
@@ -151,6 +152,8 @@ public final class PopulationDirector {
 		OverlandRoute route;
 		long routedAt = Long.MIN_VALUE / 2;
 		int refused;
+		/** The waypoint is on a way that somebody has looked for. */
+		boolean known;
 		/** As near to the goal as they have got, and when that was. */
 		double nearest = Double.MAX_VALUE;
 		long nearestAt;
@@ -656,6 +659,7 @@ public final class PopulationDirector {
 			if (!member.physical() && member.couldHaveReached(x, z, this.state.clock())) { waiting.add(member); }
 		}
 		waiting.sort(Comparator.comparing(member -> member != leader));
+		LoadedSurface land = new LoadedSurface(this.world, this.camps, List.of());
 		for (PopulationMember member : waiting) {
 			if (came >= budget) { break; }
 			for (int attempt = 0; attempt < ARRIVAL_ATTEMPTS; attempt++) {
@@ -671,7 +675,7 @@ public final class PopulationDirector {
 				}
 				BlockPos spot = HiddenGround.at(this.world, (int) x + this.world.getRandom().nextBetween(-spread, spread),
 						(int) z + this.world.getRandom().nextBetween(-spread, spread));
-				if (spot != null && walkedTo(member, spot) && HiddenGround.unseen(this.world, spot, minimum) && (atHome || !HiddenGround.nearHome(this.world, spot))) {
+				if (spot != null && walkedTo(member, spot) && HiddenGround.unseen(this.world, spot, minimum) && (atHome || !HiddenGround.nearHome(this.world, spot) && !OverlandRoute.shutIn(land, spot.getX(), spot.getZ()))) {
 					if (embody(group, member, spot) != null) { came++; }
 					break;
 				}
@@ -820,6 +824,7 @@ public final class PopulationDirector {
 			}
 			body.setWithdrawing(evasive);
 			body.setSettled(settled);
+			body.setKnowingTheWay(false);
 			here.add(body);
 		}
 		if (here.isEmpty()) { return; }
@@ -1244,7 +1249,7 @@ public final class PopulationDirector {
 		}
 		double goalX = group.targetX();
 		double goalZ = group.targetZ();
-		if (!group.objective().travels() || group.distanceSquared(goalX, goalZ) <= 20.0D * 20.0D) {
+		if (!group.objective().travels() || group.distanceSquared(goalX, goalZ) <= 20.0D * 20.0D && !wayLeft(group, lead)) {
 			// Nowhere to be. Ordinary wandering takes over, but nobody drifts away from the others.
 			this.travels.remove(group.id());
 			for (Crossed body : here) {
@@ -1324,12 +1329,14 @@ public final class PopulationDirector {
 		if (travel.waypoint == null || changedMind || reached || stuck || this.ticks - travel.since > 600L) {
 			travel.goalX = goalX;
 			travel.goalZ = goalZ;
+			travel.known = false;
 			// With a player about, somebody who would rather not be seen goes from cover to cover.
 			travel.waypoint = group.objective().evasive() && travel.blocked == 0
 					&& this.terrain.nearestSurvivorSquared(lead.getX(), lead.getZ()) < 96.0D * 96.0D ? this.sneaking.next(lead, goalX, goalZ) : null;
 			if (travel.waypoint == null) { travel.waypoint = this.camps.gate(lead); }
-			if (travel.waypoint == null && (group.objective() == GroupObjective.RAID || group.objective() == GroupObjective.RETREAT || group.objective() == GroupObjective.INVADE_VILLAGE)) {
+			if (travel.waypoint == null && looksForWays(group)) {
 				travel.waypoint = alongRoute(travel, lead, goalX, goalZ, changedMind, stuck);
+				travel.known = travel.waypoint != null;
 			}
 			// Better a moment's thought than the first thing that comes to mind.
 			if (travel.waypoint == null && this.searching != travel) { travel.waypoint = nextWaypoint(lead, goalX, goalZ, stuck ? travel.blocked : 0, group.foraging()); }
@@ -1363,6 +1370,9 @@ public final class PopulationDirector {
 				continue;
 			}
 			this.stragglers.remove(body.getUuid());
+			BlockPos sought = body.getLastKnownTargetPos();
+			body.setKnowingTheWay(travel.known && (body.squaredDistanceTo(goalX, body.getY(), goalZ) > IN_SIGHT * IN_SIGHT || !level(body, goalX, goalZ))
+					&& (sought == null || Math.hypot(sought.getX() - goalX, sought.getZ() - goalZ) <= IN_SIGHT));
 			BlockPos off = offFence(body, goalX, goalZ);
 			if (off != null) {
 				body.setRoamDestination(off, pace, 0.5D);
@@ -1421,6 +1431,22 @@ public final class PopulationDirector {
 		this.search = null;
 	}
 
+	private static boolean looksForWays(PopulationGroup group) {
+		return group.objective() == GroupObjective.RAID || group.objective() == GroupObjective.INVESTIGATE || group.objective() == GroupObjective.RETREAT || group.objective() == GroupObjective.INVADE_VILLAGE;
+	}
+
+	/** Right above or below the place, with a way to it that they know or are still looking for. */
+	private boolean wayLeft(PopulationGroup group, Crossed lead) {
+		Travel travel = this.travels.get(group.id());
+		if (travel == null || !looksForWays(group) || level(lead, group.targetX(), group.targetZ())) { return false; }
+		return travel.route == null ? this.searching == travel || travel.routedAt < 0L : travel.route.complete && !travel.route.finished();
+	}
+
+	private boolean level(Crossed body, double x, double z) {
+		BlockPos at = BlockPos.ofFloored(x, 0.0D, z);
+		return !this.world.isChunkLoaded(ChunkPos.toLong(at)) || Math.abs(surface(at.getX(), at.getZ()) - body.getY()) <= OverlandRoute.LEVEL;
+	}
+
 	/** Those who come to attack know the land and go round what is in the way. Null where no way is known. */
 	private BlockPos alongRoute(Travel travel, Crossed lead, double goalX, double goalZ, boolean changedMind, boolean stuck) {
 		if (changedMind) { travel.trouble.clear(); }
@@ -1431,6 +1457,10 @@ public final class PopulationDirector {
 		if (changedMind || stuck || travel.route != null && (travel.route.finished() || travel.route.lost(lead.getX(), lead.getZ()))) {
 			travel.route = null;
 			travel.routedAt = Long.MIN_VALUE / 2;
+		}
+		if (travel.route == null) {
+			BlockPos out = intoTheOpen(lead);
+			if (out != null) { return out; }
 		}
 		if (travel.route != null) {
 			BlockPos spot = onRoute(travel.route, lead);
@@ -1459,13 +1489,35 @@ public final class PopulationDirector {
 		return null;
 	}
 
+	/** Ways are only known on the surface. Whoever is in a cave or under an overhang comes out first. Null for everybody else, or if there is no way out. */
+	private BlockPos intoTheOpen(Crossed lead) {
+		if (!lead.isOnGround() || surface(lead.getBlockX(), lead.getBlockZ()) <= lead.getBlockY() + 2) { return null; }
+		java.util.Set<BlockPos> spots = new java.util.HashSet<>();
+		for (int out = 6; out <= 18; out += 6) {
+			for (int i = 0; i < 8; i++) {
+				double angle = (i + out / 12.0D) * Math.PI / 4.0D;
+				int x = lead.getBlockX() + (int) Math.round(Math.cos(angle) * out);
+				int z = lead.getBlockZ() + (int) Math.round(Math.sin(angle) * out);
+				if (!this.world.isChunkLoaded(ChunkPos.toLong(x >> 4, z >> 4)) || Math.abs(surface(x, z) - lead.getBlockY()) > out) { continue; }
+				BlockPos spot = new BlockPos(x, surface(x, z), z);
+				if (CrossedNavigationHelper.isValidGroundPos(this.world, spot)) { spots.add(spot); }
+			}
+		}
+		var path = CrossedNaturalPathProbe.findFreshPathToAny(lead, spots, 0);
+		return path != null && path.reachesTarget() && CrossedNavigationHelper.isEntireTerrainSafePath(lead, path, lead.getMaximumPlannedDrop()) ? path.getEnd().getBlockPos() : null;
+	}
+
+	private int surface(int x, int z) { return this.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, x, z); }
+
 	private static void avoid(Travel travel, OverlandRoute.Step step) {
 		if (travel.trouble.size() >= 8) { travel.trouble.remove(0); }
 		travel.trouble.add(new BlockPos(step.x(), step.y(), step.z()));
 	}
 
 	private BlockPos onRoute(OverlandRoute route, Crossed lead) {
-		for (int ahead = ROUTE_STRIDE; ahead <= ROUTE_STRIDE * 3; ahead += 3) {
+		// No farther than they can search on rough ground. Else every good way looks barred to the Scattered, who see 16 blocks.
+		int stride = Math.min(ROUTE_STRIDE, (int) (lead.getAttributeValue(EntityAttributes.GENERIC_FOLLOW_RANGE) * 0.6D));
+		for (int ahead = stride; ahead <= ROUTE_STRIDE * 3; ahead += 3) {
 			OverlandRoute.Step step = route.next(lead.getX(), lead.getZ(), ahead);
 			BlockPos spot = ground(step.x(), step.y(), step.z());
 			// Too wide to see across: they head for the open water first.

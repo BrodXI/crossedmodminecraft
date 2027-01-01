@@ -14,6 +14,7 @@ import com.mojang.authlib.GameProfile;
 
 import io.netty.channel.embedded.EmbeddedChannel;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.block.Blocks;
 import net.minecraft.network.ClientConnection;
 import net.minecraft.network.NetworkSide;
 import net.minecraft.server.network.ConnectedClientData;
@@ -33,7 +34,7 @@ import net.minecraft.world.Heightmap;
 public final class SceneMenuGameTests implements FabricGameTest {
 	/** Ticks fly by in tests, but the land is loaded in real time: on a busy machine 400 were over within a second. */
 	private static final int LOADING = 6000;
-	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("scene_menu", Comparator.comparingLong(ChunkPos::toLong), LOADING + 200);
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("scene_menu", Comparator.comparingLong(ChunkPos::toLong), LOADING + 3200);
 
 	/** Somebody alone on the open ground of the test world, in a population of its own without anybody in it. */
 	private static final class Site {
@@ -75,14 +76,18 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		void onceItTicks(TestContext context, Runnable then) {
 			boolean[] begun = {false};
 			context.forEachRemainingTick(() -> {
-				if (begun[0]) { return; }
-				for (int dx = -128; dx <= 128; dx += 16) {
-					for (int dz = -128; dz <= 128; dz += 16) { if (!this.world.shouldTickEntity(this.player.getBlockPos().add(dx, 0, dz))) { return; } }
-				}
+				if (begun[0] || !ticks()) { return; }
 				begun[0] = true;
 				try { then.run(); } finally { leave(); }
 				context.complete();
 			});
+		}
+
+		boolean ticks() {
+			for (int dx = -128; dx <= 128; dx += 16) {
+				for (int dz = -128; dz <= 128; dz += 16) { if (!this.world.shouldTickEntity(this.player.getBlockPos().add(dx, 0, dz))) { return false; } }
+			}
+			return true;
 		}
 
 		void leave() {
@@ -221,6 +226,83 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		SceneMenu.Outcome outcome = site.start(scene, scene.people());
 		context.assertTrue(!outcome.started() && outcome.text().contains(why), scene + " should be refused for " + why + ", not: " + outcome.text());
 		context.assertTrue(site.state.groups().isEmpty() && site.director.bodyCount() == 0, scene + " must not bring anybody then");
+	}
+
+	/** Stone this high nobody climbs. */
+	private static void wall(Site site, int fromX, int toX, int fromZ, int toZ, boolean there) {
+		BlockPos at = site.player.getBlockPos().withY(site.world.getBottomY() + 4);
+		for (BlockPos pos : BlockPos.iterate(at.add(fromX, 0, fromZ), at.add(toX, 6, toZ))) {
+			site.world.setBlockState(pos, there ? Blocks.STONE.getDefaultState() : Blocks.AIR.getDefaultState());
+		}
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_cliff_pack", tickLimit = LOADING + 3000, required = true)
+	public void aPackGoesRoundTheCliffBetweenThemAndThePlayer(TestContext context) { roundTheCliff(context, CrossedArchetype.PACK); }
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_cliff_scattered", tickLimit = LOADING + 3000, required = true)
+	public void theScatteredGoRoundTheCliffBetweenThemAndThePlayer(TestContext context) { roundTheCliff(context, CrossedArchetype.SCATTERED); }
+
+	/** They come from the north, and straight on is a bay in a cliff with no way through. */
+	private static void roundTheCliff(TestContext context, CrossedArchetype leader) {
+		Site site = new Site(context);
+		int[] gone = {-1};
+		context.forEachRemainingTick(() -> {
+			if (gone[0] < 0) {
+				if (!site.ticks()) { return; }
+				cliff(site, true);
+				PopulationDirector.attach(site.director);
+				gone[0] = 0;
+				SceneMenu.Outcome outcome = SceneMenu.start(site.director, site.config, site.player, new SceneMenu.Wish(Scene.HUNT, 5, 72, From.NORTH, leader));
+				if (!outcome.started()) { end(site); }
+				context.assertTrue(outcome.started(), outcome.text());
+			}
+			double nearest = site.state.groups().stream().flatMap(group -> group.members().stream()).map(member -> site.director.body(member.id()))
+					.filter(java.util.Objects::nonNull).mapToDouble(body -> body.distanceTo(site.player)).min().orElse(Double.MAX_VALUE);
+			if (nearest <= 24.0D) {
+				end(site);
+				context.complete();
+			} else if (++gone[0] > 2400) {
+				end(site);
+				context.throwGameTestException("nobody has come round the cliff in two minutes, the nearest is " + Math.round(nearest) + " blocks away");
+			}
+		});
+	}
+
+	private static void cliff(Site site, boolean there) {
+		wall(site, -32, 32, -34, -33, there);
+		wall(site, -32, -31, -46, -35, there);
+		wall(site, 31, 32, -46, -35, there);
+	}
+
+	private static void end(Site site) {
+		cliff(site, false);
+		site.leave();
+		PopulationDirector.detach(site.director);
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_pit", tickLimit = LOADING, required = true)
+	public void nobodyIsSetDownWhereThereIsNoWayOut(TestContext context) {
+		Site site = new Site(context);
+		site.onceItTicks(context, () -> {
+			BlockPos player = site.player.getBlockPos();
+			try {
+				pit(site, true);
+				SceneMenu.Outcome outcome = SceneMenu.start(site.director, site.config, site.player, new SceneMenu.Wish(Scene.HUNT, 5, Scene.HUNT.distance(), From.NORTH, CrossedArchetype.PACK));
+				context.assertTrue(outcome.started(), "there is room beside the pit: " + outcome.text());
+				for (PopulationMember member : site.state.groups().iterator().next().members()) {
+					BlockPos at = site.director.body(member.id()).getBlockPos().subtract(player);
+					context.assertTrue(Math.abs(at.getX()) > 14 || Math.abs(at.getZ() + Scene.HUNT.distance()) > 14, "set down in the pit, at " + at);
+				}
+			} finally { pit(site, false); }
+		});
+	}
+
+	private static void pit(Site site, boolean there) {
+		int middle = -Scene.HUNT.distance();
+		wall(site, -14, 14, middle - 14, middle - 14, there);
+		wall(site, -14, 14, middle + 14, middle + 14, there);
+		wall(site, -14, -14, middle - 14, middle + 14, there);
+		wall(site, 14, 14, middle - 14, middle + 14, there);
 	}
 
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_marks", required = true)

@@ -1,6 +1,7 @@
 package com.branrod.crossednomad.population;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -76,6 +77,23 @@ final class OverlandRouteTest {
 	}
 
 	@Test
+	void downToThePlaceAndNotOnlyToTheCliffAboveIt() {
+		Drawn land = new Drawn((x, z) -> x >= 90 ? 64 : z < -40 ? 64 + Math.min(24, 90 - x) : 88, (x, z) -> false);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		walkable(route, land);
+		assertTrue(route.steps.getLast().y() <= 64 + OverlandRoute.LEVEL);
+	}
+
+	@Test
+	void toTheFootOfATowerNobodyCanClimb() {
+		Drawn land = new Drawn((x, z) -> x == 100 && z == 0 ? 84 : 64, (x, z) -> false);
+		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
+		assertTrue(route.complete);
+		assertTrue(route.steps.getLast().distanceSquared(100.5D, 0.5D) <= 17.0D * 17.0D);
+	}
+
+	@Test
 	void awayFromTheEdgeOfADrop() {
 		Drawn land = new Drawn((x, z) -> z < 0 ? 40 : 64, (x, z) -> false);
 		OverlandRoute route = OverlandRoute.find(land, 0, 0, 100, 0);
@@ -97,6 +115,20 @@ final class OverlandRouteTest {
 		OverlandRoute route = OverlandRoute.find(gorge, 0, 0, 100, 0);
 		assertNotNull(route);
 		assertTrue(!route.complete && route.steps.get(route.steps.size() - 1).x() >= 55);
+	}
+
+	@Test
+	void shutInIsWhoeverCannotWalkAway() {
+		java.util.function.BiPredicate<Integer, Integer> dry = (x, z) -> false;
+		Drawn pit = new Drawn((x, z) -> Math.max(Math.abs(x), Math.abs(z)) <= 12 ? 62 : 64, dry);
+		assertTrue(OverlandRoute.shutIn(pit, 3, -5));
+		assertFalse(OverlandRoute.shutIn(pit, 14, 0));
+		Drawn rock = new Drawn((x, z) -> Math.max(Math.abs(x), Math.abs(z)) <= 6 ? 70 : 64, dry);
+		assertTrue(OverlandRoute.shutIn(rock, 0, 0));
+		Drawn pitWithARamp = new Drawn((x, z) -> Math.max(Math.abs(x), Math.abs(z)) <= 12 ? 62 : x == 13 && z == 0 ? 63 : 64, dry);
+		assertFalse(OverlandRoute.shutIn(pitWithARamp, 3, -5));
+		Drawn hillside = new Drawn((x, z) -> 64 + x, dry);
+		assertFalse(OverlandRoute.shutIn(hillside, 0, 0));
 	}
 
 	@Test

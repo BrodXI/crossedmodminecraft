@@ -19,11 +19,14 @@ import net.minecraft.util.math.Vec3d;
 /**
  * Starts every scene of the menu at one place after another on natural land and writes down how long it takes until the player has
  * something of it. {@code -Psoak=scenes}, or {@code scenes-two} for a second player close by; {@code -Psoak.from=N} does only the scene with that number.
+ * {@code -Psoak.at=x,z} stays at that place instead and sends hunts and raids there from all eight directions, with every kind of leader.
  */
 final class SceneSoak {
 	private static final int ONLY = Integer.getInteger("crossed.soak.from", -1);
 	/** Two minutes were promised. It goes on for longer, to see whether it still comes. */
 	private static final int LONGEST = 6000, NIGHT = 30000;
+	private static final int[] AT = System.getProperty("crossed.soak.at", "").isEmpty() ? null
+			: java.util.Arrays.stream(System.getProperty("crossed.soak.at").split(",")).mapToInt(Integer::parseInt).toArray();
 	private int number = Math.max(0, ONLY);
 	private int place;
 	private int tries;
@@ -40,12 +43,13 @@ final class SceneSoak {
 	/** @param put sets the first player down on the land there */
 	void tick(ServerWorld world, PopulationDirector director, List<ServerPlayerEntity> players, java.util.function.BiConsumer<Double, Double> put) {
 		ServerPlayerEntity player = players.getFirst();
-		Scene scene = Scene.values()[this.number % Scene.values().length];
+		Scene scene = AT == null ? Scene.values()[this.number % Scene.values().length] : this.number / 8 % 2 == 0 ? Scene.HUNT : Scene.RAID;
 		if (!this.running) {
 			if (--this.wait > 0) { return; }
 			if (this.wait == 0) {
 				double angle = this.place * 2.4D;
 				double out = 220.0D * Math.sqrt(this.place++);
+				if (AT != null) { put.accept((double) AT[0], (double) AT[1]); return; }
 				put.accept(world.getSpawnPos().getX() + Math.cos(angle) * out, world.getSpawnPos().getZ() + Math.sin(angle) * out);
 				if (player.isTouchingWater() || !world.getFluidState(player.getBlockPos().down()).isEmpty()) { this.wait = 1; }
 				return;
@@ -107,13 +111,13 @@ final class SceneSoak {
 		if (scene != Scene.MARKS && scene != Scene.BOATS) { world.setTimeOfDay(1000L + 24000L * this.number); }
 		if (scene == Scene.MARKS) { world.setTimeOfDay(6000L + 24000L * this.number); }
 		long started = System.nanoTime();
-		SceneMenu.Outcome outcome = SceneMenu.start(director, ConfigManager.get(), player, SceneMenu.Wish.usual(scene, scene.people()));
+		SceneMenu.Outcome outcome = SceneMenu.start(director, ConfigManager.get(), player, wish(scene));
 		double cost = (System.nanoTime() - started) / 1.0e6D;
 		CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] SCENE %d %s at %s: %s (%.0f ms) %s", this.number, scene, player.getBlockPos().toShortString(), outcome.started() ? "started" : "REFUSED", cost, outcome.text()));
 		if (!outcome.started()) {
 			// Somewhere else, as the player is told to.
 			this.wait = 1;
-			if (++this.tries >= 40) { next(); }
+			if (AT != null || ++this.tries >= 40) { next(); }
 			return;
 		}
 		this.running = true;
@@ -128,6 +132,11 @@ final class SceneSoak {
 				if (one.canSee(body) && one.getRotationVec(1.0F).dotProduct(toward) > 0.35D) { this.inView++; }
 			}
 		}
+	}
+
+	private SceneMenu.Wish wish(Scene scene) {
+		return AT == null ? SceneMenu.Wish.usual(scene, scene.people())
+				: new SceneMenu.Wish(scene, scene.people(), scene.distance(), SceneMenu.From.values()[1 + this.number % 8], scene.leaders().get(this.number / 16 % scene.leaders().size()));
 	}
 
 	private void end(ServerWorld world, PopulationDirector director, Scene scene, boolean over, int took) {

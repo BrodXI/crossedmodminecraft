@@ -42,7 +42,7 @@ public final class CrossedObjectiveProviders {
 
 	public static List<CrossedObjectiveProvider> defaults() {
 		return List.of(pursuitProvider(), unlessWrecking(formationProvider()), CrossedObjectiveProviders::wrecking, CrossedObjectiveProviders::withdrawal,
-				CrossedObjectiveProviders::homeward, CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
+				CrossedObjectiveProviders::homeward, CrossedObjectiveProviders::wayToSearch, CrossedObjectiveProviders::leaderSupport, CrossedObjectiveProviders::search,
 				new WarningActivityProvider(), CrossedObjectiveProviders::operation,
 				new VillageDisruptionProvider(), CrossedObjectiveProviders::roaming);
 	}
@@ -96,6 +96,9 @@ public final class CrossedObjectiveProviders {
 		// Wait on the current ground for the director's next pulse, rather than taking an unrelated clue.
 		return route != null ? route : coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, mob.getBlockPos(), 4.0D, false, 1.0D);
 	}
+
+	/** The place where somebody was seen may be behind a cliff. Straight at it they would stand in front of that until they have forgotten. */
+	private static TraversalObjective wayToSearch(Crossed mob) { return mob.isKnowingTheWay() ? roaming(mob) : null; }
 
 	/** Everyday travel of the living population. Never builds or breaks anything. */
 	private static TraversalObjective roaming(Crossed mob) {
