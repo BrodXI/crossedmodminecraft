@@ -28,22 +28,58 @@ import net.minecraft.world.Heightmap;
  */
 public final class SceneMenu {
 	public enum Scene {
-		PACK(5), HUNT(5), CREW(6), RAID(9), MARKS(7), CAMP(9), STRONGHOLD(9), BOATS(4);
+		PACK(5, 84, CrossedArchetype.PACK),
+		HUNT(5, 84, CrossedArchetype.PACK, CrossedArchetype.SCATTERED, CrossedArchetype.HUNTER, CrossedArchetype.NAMED_CREW),
+		CREW(6, 84, CrossedArchetype.NAMED_CREW),
+		RAID(9, 112, CrossedArchetype.HUNTER, CrossedArchetype.NAMED_CREW),
+		MARKS(7, 0, CrossedArchetype.HUNTER, CrossedArchetype.NAMED_CREW),
+		CAMP(9, 60, CrossedArchetype.HUNTER),
+		STRONGHOLD(9, 60, CrossedArchetype.NAMED_CREW),
+		BOATS(4, 0, CrossedArchetype.PACK, CrossedArchetype.SCATTERED, CrossedArchetype.HUNTER, CrossedArchetype.NAMED_CREW);
 
-		private final int people;
+		private final int people, distance;
+		private final List<CrossedArchetype> leaders;
 
-		Scene(int people) { this.people = people; }
+		Scene(int people, int distance, CrossedArchetype... leaders) {
+			this.people = people;
+			this.distance = distance;
+			this.leaders = List.of(leaders);
+		}
 
 		public String id() { return name().toLowerCase(Locale.ROOT); }
 		public int people() { return this.people; }
+		/** How far off they usually start, or 0 if the land or the scene decides that. */
+		public int distance() { return this.distance; }
+		/** Who may lead them, the usual one first. */
+		public List<CrossedArchetype> leaders() { return this.leaders; }
+	}
+
+	/** Where they come from. The winds follow each other clockwise. */
+	public enum From {
+		ANYWHERE, NORTH, NORTHEAST, EAST, SOUTHEAST, SOUTH, SOUTHWEST, WEST, NORTHWEST;
+
+		public String id() { return name().toLowerCase(Locale.ROOT); }
+		/** As {@code atan2(z, x)} gives it. Not for {@link #ANYWHERE}. */
+		public double angle() { return (ordinal() - 3) * Math.PI / 4.0D; }
+		public static From of(double x, double z) { return values()[1 + Math.floorMod(Math.round(Math.atan2(z, x) / (Math.PI / 4.0D)) + 2, 8)]; }
+		private String text() { return name().toLowerCase(Locale.ROOT).replace("north", "north-").replace("south", "south-").replaceAll("-$", ""); }
+	}
+
+	/** What somebody has asked for. */
+	public record Wish(Scene scene, int people, int distance, From from, CrossedArchetype leader) {
+		public static Wish usual(Scene scene, int people) { return new Wish(scene, people, scene.distance(), From.ANYWHERE, scene.leaders().getFirst()); }
+		public String command() {
+			return "crossednomad scene " + this.scene.id() + " " + this.people + (this.scene.distance() == 0 ? "" : " " + this.distance) + " " + this.from.id() + " " + this.leader.name().toLowerCase(Locale.ROOT);
+		}
+		/** Whether the place was left to the menu, which then may look farther round for one. */
+		private boolean anyPlace() { return this.from == From.ANYWHERE && this.distance == this.scene.distance(); }
+		private double angle(ServerPlayerEntity player) { return this.from == From.ANYWHERE ? Math.toRadians(player.getYaw()) - Math.PI / 2.0D : this.from.angle(); }
 	}
 
 	/** @param text what to tell whoever asked, also why nothing came of it */
 	public record Outcome(boolean started, String text) { }
 
-	public static final int FEWEST = 2, MOST = 16;
-	/** Farther off than this it is enough that nobody looks that way, see {@link HiddenGround#unseen}. */
-	private static final double NEAR = 84.0D, FAR = 112.0D;
+	public static final int FEWEST = 2, MOST = 16, NEAREST = 56, FARTHEST = 120;
 	private static final double CLOSEST = 48.0D;
 	private static final double LEVEL = 12.0D;
 	private static final double NIGHT_CAMP = 240.0D;
@@ -57,14 +93,15 @@ public final class SceneMenu {
 
 	public static boolean enabled() { return PopulationDirector.get() != null && PopulationDirector.get().state().scenes; }
 
-	public static void enable() {
-		PopulationDirector.get().state().scenes = true;
+	public static void enable(boolean on) {
+		PopulationDirector.get().state().scenes = on;
 		PopulationDirector.get().state().markDirty();
 	}
 
-	public static Outcome start(ServerPlayerEntity player, Scene scene, int people) { return start(PopulationDirector.get(), ConfigManager.get(), player, scene, people); }
+	public static Outcome start(ServerPlayerEntity player, Wish wish) { return start(PopulationDirector.get(), ConfigManager.get(), player, wish); }
 
-	static Outcome start(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, Scene scene, int people) {
+	static Outcome start(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, Wish wish) {
+		int people = wish.people();
 		ServerWorld world = player.getServerWorld();
 		if (!director.keeps(world)) { return no("Scenes only work in the Overworld."); }
 		if (world.getDifficulty() == Difficulty.PEACEFUL) { return no("Nobody comes in Peaceful. Raise the difficulty first."); }
@@ -73,15 +110,14 @@ public final class SceneMenu {
 					: "The living population is switched off in config/crossed_nomad.json.");
 		}
 		if (director.bodyCount() + people > config.population.maxPhysicalTotal) { return no("Too many Crossed are about already. Clear them first."); }
-		return switch (scene) {
-			case PACK -> passing(director, player, CrossedArchetype.PACK, people, "A Pack");
-			case CREW -> passing(director, player, CrossedArchetype.NAMED_CREW, people, "A Named crew");
-			case HUNT -> hunt(director, player, people);
-			case RAID -> raid(director, config, player, Math.max(people, config.raids.minRaidMembers));
-			case MARKS -> marks(director, config, player, Math.max(people, config.raids.minRaidMembers));
-			case CAMP -> settlement(director, player, CrossedArchetype.HUNTER, people, "A Hunter's camp");
-			case STRONGHOLD -> settlement(director, player, CrossedArchetype.NAMED_CREW, people, "A Named crew's stronghold");
-			case BOATS -> boats(director, player, people);
+		return switch (wish.scene()) {
+			case PACK, CREW -> passing(director, player, wish);
+			case HUNT -> hunt(director, player, wish);
+			case RAID -> raid(director, config, player, wish, Math.max(people, config.raids.minRaidMembers));
+			case MARKS -> marks(director, config, player, wish, Math.max(people, config.raids.minRaidMembers));
+			case CAMP -> settlement(director, player, wish, "A Hunter's camp");
+			case STRONGHOLD -> settlement(director, player, wish, "A Named crew's stronghold");
+			case BOATS -> boats(director, player, wish);
 		};
 	}
 
@@ -99,14 +135,22 @@ public final class SceneMenu {
 		}
 	}
 
+	public static void heal(ServerPlayerEntity player) {
+		player.setHealth(player.getMaxHealth());
+		player.getHungerManager().setFoodLevel(20);
+		player.getHungerManager().setSaturationLevel(20.0F);
+		player.extinguish();
+		player.setAir(player.getMaxAir());
+	}
+
 	public static int clear() { return PopulationDirector.get().dismissStaged(); }
 
 	// ---------------------------------------------------------------- the scenes
 
-	private static Outcome passing(PopulationDirector director, ServerPlayerEntity player, CrossedArchetype leader, int people, String who) {
-		List<BlockPos> spots = spots(player, NEAR, people);
-		if (spots == null) { return no(IN_VIEW); }
-		PopulationGroup group = bring(director, leader, people, spots);
+	private static Outcome passing(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
+		List<BlockPos> spots = spots(player, wish, wish.people());
+		if (spots == null) { return no(nowhere(wish)); }
+		PopulationGroup group = bring(director, wish.leader(), wish.people(), spots);
 		BlockPos from = spots.getFirst();
 		double dx = player.getX() - from.getX();
 		double dz = player.getZ() - from.getZ();
@@ -116,67 +160,70 @@ public final class SceneMenu {
 		double x = player.getX() - dz / away * PASSING * side;
 		double z = player.getZ() + dx / away * PASSING * side;
 		// A crew on patrol without a camp would first pitch one where it stands.
-		group.assign(leader == CrossedArchetype.NAMED_CREW ? GroupObjective.MIGRATE : GroupObjective.ROAM, 2.0D * x - from.getX(), 2.0D * z - from.getZ(), director.state().clock() + 6000L);
-		return yes(who + " of " + people + " comes past from " + where(player, from) + ". They do not know that you are here.");
+		group.assign(wish.leader() == CrossedArchetype.NAMED_CREW ? GroupObjective.MIGRATE : GroupObjective.ROAM, 2.0D * x - from.getX(), 2.0D * z - from.getZ(), director.state().clock() + 6000L);
+		return yes(band(wish) + " of " + wish.people() + " comes past from " + where(player, from) + ". They do not know that you are here.");
 	}
 
-	private static Outcome hunt(PopulationDirector director, ServerPlayerEntity player, int people) {
-		List<BlockPos> spots = spots(player, NEAR, people);
-		if (spots == null) { return no(IN_VIEW); }
-		sendAfter(director, bring(director, CrossedArchetype.PACK, people, spots), player);
-		return yes("A Pack of " + people + " has seen you and comes from " + where(player, spots.getFirst()) + ".");
+	private static Outcome hunt(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
+		List<BlockPos> spots = spots(player, wish, wish.people());
+		if (spots == null) { return no(nowhere(wish)); }
+		sendAfter(director, bring(director, wish.leader(), wish.people(), spots), player);
+		return yes(band(wish) + " of " + wish.people() + " has seen you and comes from " + where(player, spots.getFirst()) + ".");
 	}
 
-	private static Outcome boats(PopulationDirector director, ServerPlayerEntity player, int people) {
+	private static Outcome boats(PopulationDirector director, ServerPlayerEntity player, Wish wish) {
 		boolean[] water = {false};
-		List<BlockPos> spots = overWater(player, people, water);
-		if (spots == null) { return no(water[0] ? IN_VIEW : "No water at least " + WIDE_WATER + " blocks wide with land behind it near here. Go to a lake or a river."); }
-		PopulationGroup group = bring(director, CrossedArchetype.PACK, people, spots);
+		List<BlockPos> spots = overWater(player, wish, water);
+		if (spots == null) { return no(water[0] ? nowhere(wish) : "No water at least " + WIDE_WATER + " blocks wide with land behind it " + (wish.from() == From.ANYWHERE ? "near here" : "to the " + wish.from().text()) + ". Go to a lake or a river."); }
+		PopulationGroup group = bring(director, wish.leader(), wish.people(), spots);
 		for (PopulationMember member : group.members()) { director.body(member.id()).setCarriedBoat(new ItemStack(Items.OAK_BOAT), false); }
 		sendAfter(director, group, player);
-		return yes("A Pack of " + people + " with boats has seen you from across the water, " + where(player, spots.getFirst()) + ".");
+		return yes(band(wish) + " of " + wish.people() + " with boats has seen you from across the water, " + where(player, spots.getFirst()) + ".");
 	}
 
-	private static Outcome raid(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, int people) {
+	private static Outcome raid(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, Wish wish, int people) {
 		Outcome obstacle = obstacle(director, config, player);
 		if (obstacle != null) { return obstacle; }
-		List<BlockPos> spots = spots(player, FAR, people);
-		if (spots == null) { return no(IN_VIEW); }
-		PopulationGroup group = bring(director, CrossedArchetype.HUNTER, people, spots);
+		List<BlockPos> spots = spots(player, wish, people);
+		if (spots == null) { return no(nowhere(wish)); }
+		PopulationGroup group = bring(director, wish.leader(), people, spots);
 		if (director.engine().startRaid(group, base(director, group, player)) == null) {
 			director.dismiss(group);
 			return no("The raid could not start.");
 		}
-		return yes("A Hunter's band of " + group.size() + " is on its way to this place from " + where(player, spots.getFirst()) + ".");
+		return yes(band(wish) + " of " + group.size() + " is on its way to this place from " + where(player, spots.getFirst()) + ".");
 	}
 
-	private static Outcome marks(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, int people) {
+	private static Outcome marks(PopulationDirector director, CrossedNomadConfig config, ServerPlayerEntity player, Wish wish, int people) {
 		Outcome obstacle = obstacle(director, config, player);
 		if (obstacle != null) { return obstacle; }
 		ServerWorld world = player.getServerWorld();
-		double angle = Math.toRadians(player.getYaw()) - Math.PI / 2.0D;
-		PopulationGroup group = band(director, CrossedArchetype.HUNTER, people, player.getX() + Math.cos(angle) * NIGHT_CAMP, player.getZ() + Math.sin(angle) * NIGHT_CAMP);
+		double angle = wish.angle(player);
+		PopulationGroup group = band(director, wish.leader(), people, player.getX() + Math.cos(angle) * NIGHT_CAMP, player.getZ() + Math.sin(angle) * NIGHT_CAMP);
 		// One night is enough to see it, and their camp is where they are.
 		director.engine().beginWarning(group, base(director, group, player), 1);
 		director.engine().setPhysicalPosition(group, group.targetX(), group.targetZ());
 		long time = world.getTimeOfDay();
 		long hour = Math.floorMod(time, PopulationEngine.DAY);
 		if (hour < NIGHTFALL || hour >= DAWN) { world.setTimeOfDay(time + Math.floorMod(NIGHTFALL - hour, PopulationEngine.DAY)); }
-		return yes("Night falls. A Hunter's band of " + people + " camps out of sight, and some of them come to mark this place. They attack at the next dusk.");
+		return yes("Night falls. " + band(wish) + " of " + people + " camps out of sight, and some of them come to mark this place. They attack at the next dusk.");
 	}
 
-	private static Outcome settlement(PopulationDirector director, ServerPlayerEntity player, CrossedArchetype leader, int people, String what) {
+	private static Outcome settlement(PopulationDirector director, ServerPlayerEntity player, Wish wish, String what) {
+		boolean chosen = wish.from() != From.ANYWHERE;
 		// Not in front of anybody, if there is room elsewhere.
-		for (double off : new double[] {60.0D, 95.0D}) {
-			for (int turn : new int[] {180, 135, -135, 90, -90, 45, -45, 0}) {
-				BlockPos middle = director.settle(player, player.getYaw() + turn, off, people, false, leader);
+		int[] turns = chosen ? new int[] {0, 15, -15} : new int[] {180, 135, -135, 90, -90, 45, -45, 0};
+		float ahead = chosen ? (float) Math.toDegrees(wish.from().angle()) - 90.0F : player.getYaw();
+		for (double off : wish.distance() == wish.scene().distance() ? new double[] {60.0D, 95.0D} : new double[] {wish.distance()}) {
+			for (int turn : turns) {
+				BlockPos middle = director.settle(player, ahead + turn, off, wish.people(), false, wish.leader());
 				if (middle == null) { continue; }
 				PopulationCamp camp = director.state().camps.getLast();
 				director.state().group(camp.owner()).members().forEach(member -> member.staged = true);
-				return yes(what + " with " + people + " people stands " + where(player, middle) + ".");
+				return yes(what + " with " + wish.people() + " people stands " + where(player, middle) + ".");
 			}
 		}
-		return no("That needs a wide stretch of open, level land, and there is none near here. Plains or a desert are best.");
+		return no("That needs a wide stretch of open, level land, and there is none " + (wish.anyPlace() ? "near here. Plains or a desert are best." : "there. Pick another direction or distance."));
 	}
 
 	// ---------------------------------------------------------------- people
@@ -225,13 +272,15 @@ public final class SceneMenu {
 
 	// ---------------------------------------------------------------- places
 
-	/** Room for all of them about this far off, behind the player if possible, where nobody can see them come. Null if there is none. */
-	private static List<BlockPos> spots(ServerPlayerEntity player, double distance, int people) {
-		double behind = Math.toRadians(player.getYaw()) - Math.PI / 2.0D;
+	/** Room for all of them, behind the player if nothing else was asked for, where nobody can see them come. Null if there is none. */
+	private static List<BlockPos> spots(ServerPlayerEntity player, Wish wish, int people) {
+		double middle = wish.angle(player);
+		boolean round = wish.from() == From.ANYWHERE;
+		double distance = wish.distance();
 		List<BlockPos> steep = null;
-		for (double out : new double[] {distance, distance + 12.0D, distance + 24.0D, 68.0D, 56.0D}) {
-			for (int i = 0; i < 24; i++) {
-				double angle = behind + (i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * Math.PI / 12.0D;
+		for (double out : distance == wish.scene().distance() ? new double[] {distance, distance + 12.0D, distance + 24.0D, 68.0D, 56.0D} : new double[] {distance, distance + 6.0D, distance - 6.0D}) {
+			for (int i = 0; i < (round ? 24 : 9); i++) {
+				double angle = middle + (i % 2 == 0 ? 1 : -1) * (i + 1) / 2 * Math.PI / (round ? 12.0D : 32.0D);
 				List<BlockPos> spots = around(player.getServerWorld(), player.getX() + Math.cos(angle) * out, player.getZ() + Math.sin(angle) * out, people);
 				if (spots == null) { continue; }
 				// Up or down a mountain the way is long and people fall to their deaths on it, so only if there is nothing else.
@@ -255,12 +304,13 @@ public final class SceneMenu {
 	}
 
 	/** Behind the nearest wide enough water. @param found becomes true if there is any, whether or not anybody can come there */
-	private static List<BlockPos> overWater(ServerPlayerEntity player, int people, boolean[] found) {
+	private static List<BlockPos> overWater(ServerPlayerEntity player, Wish wish, boolean[] found) {
 		ServerWorld world = player.getServerWorld();
 		record Shore(double angle, int at) { }
 		List<Shore> shores = new ArrayList<>();
 		for (int i = 0; i < 48; i++) {
 			double angle = i * Math.PI / 24.0D;
+			if (wish.from() != From.ANYWHERE && From.of(Math.cos(angle), Math.sin(angle)) != wish.from()) { continue; }
 			int wet = 0;
 			for (int out = 0; out <= FARTHEST_SHORE; out++) {
 				int x = MathHelper.floor(player.getX() + Math.cos(angle) * out);
@@ -284,7 +334,7 @@ public final class SceneMenu {
 			for (int inland = 6; inland <= 48; inland += 7) {
 				double out = shore.at() + inland;
 				if (out < CLOSEST) { continue; }
-				List<BlockPos> spots = around(world, player.getX() + Math.cos(shore.angle()) * out, player.getZ() + Math.sin(shore.angle()) * out, people);
+				List<BlockPos> spots = around(world, player.getX() + Math.cos(shore.angle()) * out, player.getZ() + Math.sin(shore.angle()) * out, wish.people());
 				if (spots != null) { return spots; }
 			}
 		}
@@ -294,8 +344,20 @@ public final class SceneMenu {
 	private static String where(ServerPlayerEntity player, BlockPos at) {
 		double dx = at.getX() + 0.5D - player.getX();
 		double dz = at.getZ() + 0.5D - player.getZ();
-		String[] winds = {"east", "south-east", "south", "south-west", "west", "north-west", "north", "north-east"};
-		return Math.round(Math.hypot(dx, dz)) + " blocks to the " + winds[Math.floorMod(Math.round(Math.atan2(dz, dx) / (Math.PI / 4.0D)), 8)];
+		return Math.round(Math.hypot(dx, dz)) + " blocks to the " + From.of(dx, dz).text();
+	}
+
+	private static String band(Wish wish) {
+		return switch (wish.leader()) {
+			case SCATTERED -> "A Scattered band";
+			case PACK -> "A Pack";
+			case HUNTER -> "A Hunter's band";
+			case NAMED_CREW -> "A Named crew";
+		};
+	}
+
+	private static String nowhere(Wish wish) {
+		return wish.anyPlace() ? IN_VIEW : "There is no land out of your sight there for them to start from. Turn away from it, or pick another direction or distance.";
 	}
 
 	private static Outcome yes(String text) { return new Outcome(true, text); }
