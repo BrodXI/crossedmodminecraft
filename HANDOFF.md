@@ -7,7 +7,8 @@ Found while testing the scene menu; the user chose to have it fixed. How it work
 - **Measured** with hunts and raids from all eight directions, a scripted player, at the two places (world 1234 at -1010 189, world 77 at -141 520; `-Psoak=scenes -Psoak.at=x,z`): main `e7843f0` 104 of 115 arrived, now 127 of 127. Median 33 s before, 37 s now; slowest 234 s.
 - **Causes:** only raids looked for a way round, a hunt went straight at the place and stood before the cliff. Ways were checked over stretches longer than the Scattered can search (16 blocks), so good ones were given up. Ways led through the leaves of trees lower down. Groups were set down in a closed pit, or ran into it while the way was still being looked for. On a cliff right above the player they took themselves for arrived.
 - **Tests:** `SceneMenuGameTests` (4 more) and `OverlandRouteTest` (2 more that fail without the change, 1 that keeps the old way to the foot of a tower).
-- **Limits:** where no way on foot exists they still stop. Not checked: play by hand.
+- **Full runs on GitHub:** all JUnit passed; 881 of 882 GameTests (53088709403, before the last two causes were fixed) and 880 of 883 (53090133248, final code). Four different tests failed once each: `theyGetOutToWhoeverShowsUp` (8 of 8 passed in repeats, also on main), `hunterRecoversFromShorelineKnockbackIntoShallowWater` and `originalsThatPursuedJustBeyondTheRearWallActuallyComeBackInside` (4 of 4, also on main), `theScatteredAreSpreadWiderAndStillArrive` (known to fail by chance on main).
+- **Limits:** where no way on foot exists they still stop. A roaming Pack that knows of nobody walks by other code and can still wander about on steep ground (world 2026, 82 blocks south of 0 0). Not checked: play by hand, server time.
 
 ## 2027-01-01 - SCENE MENU: MAP, MORE CONTROL, `/scenes`, NOT MERGED, NOT INSTALLED
 
