@@ -1356,6 +1356,8 @@ public final class PopulationDirector {
 		if (lead.isSneaking()) { pace = Sneaking.PACE; }
 		// From cover to cover, and on a way that somebody had to look for, there is less room.
 		double tight = lead.isSneaking() ? 0.5D : travel.route != null || group.objective().evasive() ? 0.7D : 1.0D;
+		// Straight on may be down into a pit. Nobody runs ahead while the way is being looked for.
+		boolean thinking = travel.waypoint == null && this.searching == travel;
 		List<Crossed> ranks = LooseOrder.ranks(lead, here);
 		LoadedSurface land = travel.route == null ? null : new LoadedSurface(this.world, this.camps, List.of());
 		for (Crossed body : here) {
@@ -1371,7 +1373,7 @@ public final class PopulationDirector {
 			}
 			this.stragglers.remove(body.getUuid());
 			BlockPos sought = body.getLastKnownTargetPos();
-			body.setKnowingTheWay(travel.known && (body.squaredDistanceTo(goalX, body.getY(), goalZ) > IN_SIGHT * IN_SIGHT || !level(body, goalX, goalZ))
+			body.setKnowingTheWay((travel.known || thinking) && (body.squaredDistanceTo(goalX, body.getY(), goalZ) > IN_SIGHT * IN_SIGHT || !level(body, goalX, goalZ))
 					&& (sought == null || Math.hypot(sought.getX() - goalX, sought.getZ() - goalZ) <= IN_SIGHT));
 			BlockPos off = offFence(body, goalX, goalZ);
 			if (off != null) {

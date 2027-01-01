@@ -251,7 +251,11 @@ public final class SceneMenu {
 		group.assign(GroupObjective.INVESTIGATE, player.getX(), player.getZ(), director.state().clock() + 6000L);
 		for (PopulationMember member : group.members()) {
 			Crossed body = director.body(member.id());
-			if (body != null) { body.startLastKnownTargetSearch(player.getBlockPos()); }
+			if (body != null) {
+				body.startLastKnownTargetSearch(player.getBlockPos());
+				// Nobody sets out before they have looked for the way, which begins with the next pulse.
+				body.setKnowingTheWay(true);
+			}
 		}
 	}
 

@@ -311,6 +311,7 @@ public final class CrossedObjectiveProviders {
 	}
 
 	private static TraversalObjective search(Crossed mob) {
+		if (mob.isKnowingTheWay()) { return null; }
 		BlockPos window = mob.getWindowPeek().stand();
 		if (window != null && mob.hasActiveLastKnownTargetSearch()) {
 			return coordinate(mob, TraversalObjective.Kind.ACTIVITY, null, window, 0.81D, false,

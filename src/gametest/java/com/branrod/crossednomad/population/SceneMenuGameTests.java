@@ -297,6 +297,21 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_leaves", required = true)
+	public void noWayLeadsThroughLeavesAtHeadHeight(TestContext context) {
+		// On top of the test's own lid.
+		BlockPos at = context.getWorld().getTopPosition(Heightmap.Type.MOTION_BLOCKING, context.getAbsolutePos(new BlockPos(2, 0, 2))).up();
+		for (int dx = 0; dx <= 4; dx += 2) { context.getWorld().setBlockState(at.add(dx, -1, 0), Blocks.STONE.getDefaultState()); }
+		context.getWorld().setBlockState(at.add(2, 1, 0), Blocks.OAK_LEAVES.getDefaultState());
+		context.getWorld().setBlockState(at.add(4, 2, 0), Blocks.OAK_LEAVES.getDefaultState());
+		PopulationDirector director = new PopulationDirector(context.getWorld(), new PopulationState(), CrossedNomadConfig::createDefault, 1L, true);
+		LoadedSurface land = new LoadedSurface(context.getWorld(), director.camps, java.util.List.of());
+		context.assertTrue(land.height(at.getX(), at.getZ()) == at.getY(), "open ground is at " + at.getY() + ", not " + land.height(at.getX(), at.getZ()));
+		context.assertTrue(land.height(at.getX() + 2, at.getZ()) == OverlandRoute.NOWHERE, "leaves at head height are in the way");
+		context.assertTrue(land.height(at.getX() + 4, at.getZ()) == at.getY(), "leaves above their heads are not");
+		context.complete();
+	}
+
 	private static void pit(Site site, boolean there) {
 		int middle = -Scene.HUNT.distance();
 		wall(site, -14, 14, middle - 14, middle - 14, there);
