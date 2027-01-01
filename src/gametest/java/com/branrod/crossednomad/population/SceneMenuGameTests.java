@@ -31,7 +31,9 @@ import net.minecraft.world.Heightmap;
 
 /** What the scene menu brings, what it takes away again, and when it says no. How the scenes play out on natural land is for the soak. */
 public final class SceneMenuGameTests implements FabricGameTest {
-	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("scene_menu", Comparator.comparingLong(ChunkPos::toLong), 1200);
+	/** Ticks fly by in tests, but the land is loaded in real time: on a busy machine 400 were over within a second. */
+	private static final int LOADING = 6000;
+	private static final ChunkTicketType<ChunkPos> TICKET = ChunkTicketType.create("scene_menu", Comparator.comparingLong(ChunkPos::toLong), LOADING + 200);
 
 	/** Somebody alone on the open ground of the test world, in a population of its own without anybody in it. */
 	private static final class Site {
@@ -90,7 +92,7 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		}
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_start", tickLimit = 400, required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_start", tickLimit = LOADING, required = true)
 	public void theyComeOutOfSightAndKnowWhatTheyAreAfter(TestContext context) {
 		Site site = new Site(context);
 		site.onceItTicks(context, () -> {
@@ -121,7 +123,7 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		});
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_clear", tickLimit = 400, required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_clear", tickLimit = LOADING, required = true)
 	public void clearingLeavesThoseAloneWhoWereThereBefore(TestContext context) {
 		Site site = new Site(context);
 		site.onceItTicks(context, () -> {
@@ -169,7 +171,7 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		context.complete();
 	}
 
-	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_wish", tickLimit = 400, required = true)
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_wish", tickLimit = LOADING, required = true)
 	public void theyComeFromWhereTheyWereAskedToAndLedByWhomWasAskedFor(TestContext context) {
 		Site site = new Site(context);
 		site.onceItTicks(context, () -> {
@@ -177,6 +179,8 @@ public final class SceneMenuGameTests implements FabricGameTest {
 				if (from == From.ANYWHERE) { continue; }
 				// Looking the other way, or they would be seen.
 				site.player.setYaw((float) Math.toDegrees(from.angle()) + 90.0F);
+				// What they see goes by the head, which only follows in the next tick.
+				site.player.setHeadYaw(site.player.getYaw());
 				for (CrossedArchetype leader : Scene.HUNT.leaders()) {
 					SceneMenu.Outcome outcome = SceneMenu.start(site.director, site.config, site.player, new SceneMenu.Wish(Scene.HUNT, 6, 100, from, leader));
 					context.assertTrue(outcome.started(), from + " " + leader + ": " + outcome.text());
