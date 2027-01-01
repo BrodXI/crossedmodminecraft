@@ -68,11 +68,14 @@ Measure it with `runPopulationSoak -Psoak=roam -Psoak.led`.
 
 ## Scene menu
 
-For trying things out without waiting for days. **K** (`SceneScreen`, changed under Controls) opens and closes it. It has to be turned on once per world and needs operator rights. The normal population, its pace and its numbers stay as they are.
+For trying things out without waiting for days. **K** or the command `/scenes` opens it (`SceneScreen`). Opened by the command, its key control at the top right is marked: another key, or none (`menu.sceneMenuKeyEnabled` in `crossed_nomad.json`, also `/scenes key on|off`). `/scenes` belongs to the client and works either way. It has to be turned on once per world and needs operator rights. The normal population, its pace and its numbers stay as they are.
 
 - `SceneMenu` only sets people down out of everybody's sight and gives them an errand they could also have come to by themselves; from then on they are an ordinary group. A crew passing by gets `MIGRATE`, since on `PATROL` without a camp it first pitches one where it stands.
 - They start on about the player's level if possible. Down or up a mountain the way is long and some fall to their deaths.
-- The screen sends `/crossednomad scene <name> [size]`, `kit`, `clear` or `enable` and nothing else. What it shows depends on which of these the server offers (`SceneCommands`), so there are no network messages.
+- What can be chosen is a `SceneMenu.Wish`: how many, how far off, from which of eight directions, who leads them. Left as it is, the menu looks all round and farther out for a place. Once a direction or distance is chosen it keeps to that, or says no. They never appear in view, whatever was chosen.
+- The screen sends `/crossednomad scene <name> [size] [distance] [from] [leader]` (no distance for `marks` and `boats`), `kit`, `heal`, `clear`, `enable`, and vanilla's `time set` and `tick freeze`. `scene disable` takes the scenes out of the world's commands again. What it shows depends on which of these the server offers (`SceneCommands`), so there are no network messages.
+- After Start the screen waits for the answer in chat: a refusal (red) is shown over the map and it stays open, anything else closes it.
+- `SceneMap` draws the chunks the client has with vanilla's map colors, once each time the menu opens, and every Crossed the client knows of as a dot.
 - Whoever the menu brought is `PopulationMember.staged`, also after a save or after joining another group. `clear` takes exactly those away, and ends their raids without counting them as beaten.
 - `marks` moves the clock to nightfall for everybody and gives one night of warning instead of the usual three; the raid follows at the next dusk, about 17 minutes later.
 

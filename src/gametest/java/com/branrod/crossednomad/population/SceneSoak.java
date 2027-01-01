@@ -107,7 +107,7 @@ final class SceneSoak {
 		if (scene != Scene.MARKS && scene != Scene.BOATS) { world.setTimeOfDay(1000L + 24000L * this.number); }
 		if (scene == Scene.MARKS) { world.setTimeOfDay(6000L + 24000L * this.number); }
 		long started = System.nanoTime();
-		SceneMenu.Outcome outcome = SceneMenu.start(director, ConfigManager.get(), player, scene, scene.people());
+		SceneMenu.Outcome outcome = SceneMenu.start(director, ConfigManager.get(), player, SceneMenu.Wish.usual(scene, scene.people()));
 		double cost = (System.nanoTime() - started) / 1.0e6D;
 		CrossedNomad.LOGGER.info(String.format(Locale.ROOT, "[Soak] SCENE %d %s at %s: %s (%.0f ms) %s", this.number, scene, player.getBlockPos().toShortString(), outcome.started() ? "started" : "REFUSED", cost, outcome.text()));
 		if (!outcome.started()) {

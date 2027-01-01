@@ -12,6 +12,7 @@ import java.nio.file.StandardCopyOption;
 import com.branrod.crossednomad.CrossedNomad;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -65,7 +66,7 @@ public final class ConfigManager {
 		}
 
 		try {
-			save(path);
+			save(path, config);
 		} catch (RuntimeException saveException) {
 			// A read-only or temporarily unwritable config directory must not discard a
 			// successfully loaded configuration for the rest of this server session.
@@ -92,13 +93,31 @@ public final class ConfigManager {
 		return FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
 	}
 
-	private static void save(Path path) {
+	/** Sets this one line of the file and leaves the rest as it was written. @return whether it will still be so after a restart */
+	public static synchronized boolean setSceneMenuKey(boolean enabled) { return setSceneMenuKey(getConfigPath(), enabled); }
+
+	static synchronized boolean setSceneMenuKey(Path path, boolean enabled) {
+		config.menu.sceneMenuKeyEnabled = enabled;
+		try {
+			JsonObject written;
+			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) { written = GSON.fromJson(reader, JsonObject.class); }
+			if (!written.has("menu")) { written.add("menu", new JsonObject()); }
+			written.getAsJsonObject("menu").addProperty("sceneMenuKeyEnabled", enabled);
+			save(path, written);
+			return true;
+		} catch (Exception exception) {
+			CrossedNomad.LOGGER.warn("The scene menu's key is only set until the game closes; failed to write {} ({})", path, describeLoadFailure(exception));
+			return false;
+		}
+	}
+
+	private static void save(Path path, Object what) {
 		Path temporary = path.resolveSibling(FILE_NAME + ".tmp");
 
 		try {
 			Files.createDirectories(path.getParent());
 			try (Writer writer = Files.newBufferedWriter(temporary, StandardCharsets.UTF_8)) {
-				GSON.toJson(config, writer);
+				GSON.toJson(what, writer);
 			}
 			try {
 				Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

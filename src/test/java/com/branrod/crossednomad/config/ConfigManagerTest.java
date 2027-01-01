@@ -2,6 +2,7 @@ package com.branrod.crossednomad.config;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -52,5 +53,33 @@ final class ConfigManagerTest {
 
 		assertEquals(25, ConfigManager.get().population.packWeight);
 		assertArrayEquals(malformed, Files.readAllBytes(configPath));
+	}
+
+	@Test
+	void theMenuKeyIsRememberedAndTheRestOfTheFileStaysAsItWas() throws Exception {
+		Path configPath = this.tempDir.resolve("crossed_nomad.json");
+		Files.writeString(configPath, "{ \"population\": { \"packWeight\": 99 }, \"futureSection\": { \"sentinel\": 123 } }");
+		ConfigManager.load(configPath);
+		assertTrue(ConfigManager.get().menu.sceneMenuKeyEnabled);
+
+		assertTrue(ConfigManager.setSceneMenuKey(configPath, false));
+		String written = Files.readString(configPath);
+		ConfigManager.load(configPath);
+
+		assertFalse(ConfigManager.get().menu.sceneMenuKeyEnabled);
+		assertEquals(99, ConfigManager.get().population.packWeight);
+		assertTrue(written.contains("\"sentinel\": 123"));
+		assertFalse(written.contains("loneWeight"));
+	}
+
+	@Test
+	void theMenuKeyDoesNotOverwriteAFileThatCannotBeRead() throws Exception {
+		Path configPath = this.tempDir.resolve("crossed_nomad.json");
+		Files.writeString(configPath, "{ \"population\": {");
+		ConfigManager.load(configPath);
+
+		assertFalse(ConfigManager.setSceneMenuKey(configPath, false));
+		assertFalse(ConfigManager.get().menu.sceneMenuKeyEnabled);
+		assertEquals("{ \"population\": {", Files.readString(configPath));
 	}
 }

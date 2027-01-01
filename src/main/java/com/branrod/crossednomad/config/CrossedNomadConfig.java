@@ -17,6 +17,7 @@ public final class CrossedNomadConfig {
 	public Economy economy = new Economy();
 	public Progression progression = new Progression();
 	public RaidDestruction raidDestruction = new RaidDestruction();
+	public Menu menu = new Menu();
 	public Debug debug = new Debug();
 
 	public static CrossedNomadConfig createDefault() {
@@ -76,6 +77,9 @@ public final class CrossedNomadConfig {
 			this.camps = new Camps();
 		}
 
+		if (this.menu == null) {
+			this.menu = new Menu();
+		}
 		if (this.debug == null) {
 			this.debug = new Debug();
 		}
@@ -627,6 +631,12 @@ public final class CrossedNomadConfig {
 			this.maxBurnedBlocks = clampInt(this.maxBurnedBlocks, 12, 0, 256);
 			this.fireSpreadChance = clampDouble(this.fireSpreadChance, 0.35D, 0.0D, 1.0D);
 		}
+	}
+
+	/** Only for the game it is read in, not for a server. */
+	public static final class Menu {
+		/** Whether the scene menu opens with its key. The command {@code /scenes} opens it either way. */
+		public boolean sceneMenuKeyEnabled = true;
 	}
 
 	public static final class Debug {

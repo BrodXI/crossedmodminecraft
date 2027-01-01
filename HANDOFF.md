@@ -1,5 +1,14 @@
 # Crossed Nomad - Claude Handoff
 
+## 2027-01-01 - SCENE MENU: MAP, MORE CONTROL, `/scenes`, NOT MERGED, NOT INSTALLED
+
+The user asked for a command or setting that toggles the menu, more control, a better look and use, and then for the command to bring up the key's toggle. How it works: [Population](docs/domains/population.md#scene-menu).
+
+- **New:** live map to click on; people, leader, direction, distance, time and "clear first" for each scene; heal and freeze; refusals in the menu; `/scenes` with the key control marked.
+- **Seen in the real client:** the command, changing the key and turning it off, map click, refusal, a Named crew's raid, Enter to repeat, freeze, a 320 x 240 window without the map, keyboard focus.
+- **Measured** on natural land with chosen directions, distances and every kind of leader (worlds 1234 and 77, scripted player): 20 of 23 hunts, raids and boat chases reached the player, after 13 to 112 s. Nobody appeared in view, `clear` was clean every time.
+- **Limits:** three never arrived in five minutes, at two steep places (world 1234 at -1010 189, world 77 at -141 520): the leader stood still with `probe=FAILED` for a minute or two until the errand ran out. That is the walking, not the menu. Not checked: play by hand, a second real client, other languages.
+
 ## 2026-12-31 - SCENE MENU FOR PLAYTESTING, MERGED, NOT INSTALLED
 
 The user wanted to try any feature in about 20 minutes instead of 20 in-game days, with the pace for players left as it is; he picked a scene menu and asked for a modern screen on a key. How it works: [Population](docs/domains/population.md#scene-menu), design: [scene menu](docs/superpowers/specs/2026-12-31-scene-menu-design.md).

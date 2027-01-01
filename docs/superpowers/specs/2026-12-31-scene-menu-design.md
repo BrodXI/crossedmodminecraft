@@ -2,6 +2,8 @@
 
 Status: approved by the user on 2026-12-31 with one change: a real, modern looking menu screen that a key opens and closes, instead of a list in chat. How it works now: [Population](../../domains/population.md#scene-menu).
 
+Extended on 2027-01-01 at the user's request ("more control", "improve the UI and UX", "the command should bring a keybind toggle"): a live map, choices for each scene, `/scenes`, the key control. What follows is the first version.
+
 ## Why
 
 The user wants to try any feature of the mod in a session of about 20 minutes instead of playing for 20 in-game days. The normal pace is right for players and must not change. They picked the scene menu ("I can test what I want and how it would work").
