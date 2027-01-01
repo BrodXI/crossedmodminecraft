@@ -1,5 +1,14 @@
 # Crossed Nomad - Claude Handoff
 
+## 2027-01-01 - GROUPS THAT STOPPED ON STEEP GROUND, FIXED, NOT MERGED, NOT INSTALLED
+
+Found while testing the scene menu; the user chose to have it fixed. How it works now: [Population](docs/domains/population.md#a-way-round).
+
+- **Measured** with hunts and raids from all eight directions, a scripted player, at the two places (world 1234 at -1010 189, world 77 at -141 520; `-Psoak=scenes -Psoak.at=x,z`): main `e7843f0` 104 of 115 arrived, now 127 of 127. Median 33 s before, 37 s now; slowest 234 s.
+- **Causes:** only raids looked for a way round, a hunt went straight at the place and stood before the cliff. Ways were checked over stretches longer than the Scattered can search (16 blocks), so good ones were given up. Ways led through the leaves of trees lower down. Groups were set down in a closed pit, or ran into it while the way was still being looked for. On a cliff right above the player they took themselves for arrived.
+- **Tests:** `SceneMenuGameTests` (4 more) and `OverlandRouteTest` (2 more that fail without the change, 1 that keeps the old way to the foot of a tower).
+- **Limits:** where no way on foot exists they still stop. Not checked: play by hand.
+
 ## 2027-01-01 - SCENE MENU: MAP, MORE CONTROL, `/scenes`, NOT MERGED, NOT INSTALLED
 
 The user asked for a command or setting that toggles the menu, more control, a better look and use, and then for the command to bring up the key's toggle. How it works: [Population](docs/domains/population.md#scene-menu).
@@ -7,7 +16,7 @@ The user asked for a command or setting that toggles the menu, more control, a b
 - **New:** live map to click on; people, leader, direction, distance, time and "clear first" for each scene; heal and freeze; refusals in the menu; `/scenes` with the key control marked.
 - **Seen in the real client:** the command, changing the key and turning it off, map click, refusal, a Named crew's raid, Enter to repeat, freeze, a 320 x 240 window without the map, keyboard focus.
 - **Measured** on natural land with chosen directions, distances and every kind of leader (worlds 1234 and 77, scripted player): 20 of 23 hunts, raids and boat chases reached the player, after 13 to 112 s. Nobody appeared in view, `clear` was clean every time.
-- **Limits:** three never arrived in five minutes, at two steep places (world 1234 at -1010 189, world 77 at -141 520): the leader stood still with `probe=FAILED` for a minute or two until the errand ran out. That is the walking, not the menu. Not checked: play by hand, a second real client, other languages.
+- **Limits:** three never arrived in five minutes, at two steep places (world 1234 at -1010 189, world 77 at -141 520): the leader stood still with `probe=FAILED` for a minute or two until the errand ran out. That is the walking, not the menu; fixed above. Not checked: play by hand, a second real client, other languages.
 
 ## 2026-12-31 - SCENE MENU FOR PLAYTESTING, MERGED, NOT INSTALLED
 
