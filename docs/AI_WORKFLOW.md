@@ -91,4 +91,4 @@ Use local execution when work depends on:
 - current deployment state and hashes,
 - remaining risks and next target.
 
-Archive superseded detailed evidence in dated, indexed files; retrieve only relevant sections. Stable shared rules live in `AGENTS.md`, Claude routing in `CLAUDE.md`, operational procedures in the playbook and design in durable domain docs.
+Archive superseded detailed evidence in dated, indexed files; retrieve only relevant sections. Stable shared rules live in `AGENTS.md`, model routing in `docs/MODEL_ROUTING.md`, operational procedures in the playbook and design in durable domain docs.

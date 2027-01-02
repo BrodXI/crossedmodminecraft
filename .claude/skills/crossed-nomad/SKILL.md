@@ -1,6 +1,6 @@
 ---
 name: crossed-nomad
-description: Use for repository work on Crossed Nomad Fabric 1.21.1: edits, debugging, tests, builds, deployment, traversal, pursuit, parkour, terrain changes, logs and gameplay.
+description: "Use for repository work on Crossed Nomad Fabric 1.21.1: edits, debugging, tests, builds, deployment, traversal, pursuit, parkour, terrain changes, logs and gameplay."
 ---
 
 # Crossed Nomad playbook
