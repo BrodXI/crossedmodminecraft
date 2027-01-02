@@ -4,12 +4,12 @@
 
 The repository should contain enough portable context that a fresh coding agent can clone GitHub and understand the project without receiving a giant chat transcript.
 
-## User-approved quality-first research and implementation policy (2026-10-11)
+## Quality and efficient usage policy (2027-01-02)
 
 These are standing user preferences for **Crossed Nomad** and future Chat On Steroids / Claude / coding-agent handoffs. They change the **depth and resource-allocation workflow**, not the navigation architecture or authorization to start another phase.
 
-- **Do not optimize for token consumption at all.** Do not shorten research, reasoning, context, tests, analysis, or independent review to save tokens, model calls, or context cost. Correctness, completeness, runtime quality, and honest verification always take precedence.
-- **Use the strongest appropriate investigation and verification methods.** Inspect current source, relevant existing work, previous receipts, and the actual installed/deployed artifact. Deliberately invest in specialist workers, external skills, adversarial review, decompilation and reverse engineering where they can improve confidence or uncover root causes. Do not impose arbitrary token-driven depth, agent-count, or tool-use caps.
+- **Maximize verified results per unit of usage.** Correctness, runtime quality and honest verification take priority. Read targeted source and historical sections, reuse valid findings, defer tools/skills until relevant, batch reads/tests, and avoid repeated context and long routine summaries. Preserve necessary investigation and validation.
+- **Use the strongest appropriate investigation and verification methods.** Inspect current source, relevant existing work, previous receipts, and the actual installed/deployed artifact. Deliberately invest in specialist workers, external skills, adversarial review, decompilation and reverse engineering where they can improve confidence or uncover root causes. Use one or two focused workers for routine tasks; expand only for independent work or material risk, and honor explicit user preferences.
 - **Proactively reverse engineer and, where useful, decompile the exact relevant game/mod code before making consequential movement, AI, or engine-behavior changes.** Work from Minecraft 1.21.1 Yarn/mapped sources and relevant engine bytecode/decompilation (e.g. `javap`, Vineflower, Ghidra as appropriate), Universal Modder and Reverse Engineer Anything (REA), instead of guessing physics constants, event/tick order, movement ownership, collisions, sprint impulse, or hidden engine behavior. For simple changes, use focused evidence rather than a pointless whole-game decompile. If a tool is unavailable, use a documented alternative and be candid.
 - **Differentiate evidence clearly:** reading mapped/decompiled source, Java bytecode analysis, static REA JAR/ZIP integrity inspection, and *empirically testing movement in Minecraft* are different activities. A ZIP inventory does not establish behavioral fidelity; mapped source alone does not prove live results. Record exact inspected methods, versions, tool invocations and findings.
 - **Prove the change with tests and the running game.** Find the first wrong transition, add focused RED regression tests when practical, check safety/neighboring conditions, run the necessary JUnit and required Minecraft GameTests, independently review high-risk changes, then perform actual gameplay or automated in-game acceptance where useful. A pass cannot be claimed for an unfinished test run.
@@ -57,7 +57,7 @@ Good uses:
 - performance/static-analysis review based on repository evidence,
 - multiple independent review jobs in parallel.
 
-Cloud agents should begin with `CLAUDE.md`, `HANDOFF.md`, and the project skill. They must not claim to have inspected Prism, local gameplay videos, local logs, or uncommitted files unless those artifacts were deliberately provided.
+Cloud agents should begin with the compact `CLAUDE.md` and shared `AGENTS.md`, then `HANDOFF.md`. Load the project skill and relevant domain documentation for the task, not the entire historical archive. They must not claim to have inspected Prism, local gameplay videos, local logs, or uncommitted files unless those artifacts were deliberately provided.
 
 ### Shortened command output (RTK)
 
@@ -82,7 +82,7 @@ Use local execution when work depends on:
 
 ## Handoff discipline
 
-`HANDOFF.md` is the changing state ledger, not a dumping ground for every durable rule. After a substantial validated milestone, record:
+`HANDOFF.md` is a bounded current checkpoint (roughly 1500 words maximum), not an accumulating historical ledger. After a substantial validated milestone, replace stale state and record:
 
 - what changed,
 - concrete regression/root cause evidence,
@@ -91,4 +91,4 @@ Use local execution when work depends on:
 - current deployment state and hashes,
 - remaining risks and next target.
 
-Stable rules should live in `CLAUDE.md`, the project skill, or the durable docs instead.
+Archive superseded detailed evidence in dated, indexed files; retrieve only relevant sections. Stable shared rules live in `AGENTS.md`, Claude routing in `CLAUDE.md`, operational procedures in the playbook and design in durable domain docs.
