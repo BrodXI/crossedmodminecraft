@@ -23,14 +23,16 @@ import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ColumnPos;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.RotationAxis;
 import net.minecraft.world.Heightmap;
 
-/** The land around the player as a map would show it, north up, with what a scene would do on it. A click says where they come from. */
+/** The land around the player as a map would show it, north up, with what a scene would do on it. A click says where they come from, or the very block. */
 final class SceneMap extends ClickableWidget {
 	static final int SIZE = 132;
-	private static final int EDGE = 2, REACH = 128;
+	static final int REACH = 128;
+	private static final int EDGE = 2;
 	private static final Identifier PAPER = Identifier.ofVanilla("textures/map/map_background.png"), PLAYER = Identifier.ofVanilla("textures/map/decorations/player.png");
 	private static final int RED = 0xFFC2281E, DARK = 0xFF2B1512, WHITE = 0xFFFFFFFF;
 
@@ -80,9 +82,36 @@ final class SceneMap extends ClickableWidget {
 		return near;
 	}
 
+	/** The block that the plan of this wish is drawn on. */
+	static ColumnPos planned(MinecraftClient client, Wish wish) {
+		double angle = wish.angle(client.player.getYaw());
+		double away = away(wish);
+		return new ColumnPos(MathHelper.floor(client.player.getX() + Math.cos(angle) * away), MathHelper.floor(client.player.getZ() + Math.sin(angle) * away));
+	}
+
+	/** Marks are made from a camp beyond the map, and boats set out wherever the other bank is. */
+	private static int away(Wish wish) { return wish.scene() == Scene.MARKS ? REACH - 10 : wish.scene() == Scene.BOATS ? 90 : wish.distance(); }
+
+	private void pick(Wish now, double mouseX, double mouseY) {
+		BlockPos middle = MinecraftClient.getInstance().player.getBlockPos();
+		int x = MathHelper.clamp(MathHelper.floor(2.0D * (mouseX - getX() - EDGE)), 0, 2 * REACH - 1) - REACH;
+		int z = MathHelper.clamp(MathHelper.floor(2.0D * (mouseY - getY() - EDGE)), 0, 2 * REACH - 1) - REACH;
+		this.chosen.accept(now.at(new ColumnPos(middle.getX() + x, middle.getZ() + z)));
+	}
+
+	@Override
+	protected void onDrag(double mouseX, double mouseY, double deltaX, double deltaY) {
+		Wish now = this.wish.get();
+		if (now.spot() != null) { pick(now, mouseX, mouseY); }
+	}
+
 	@Override
 	public void onClick(double mouseX, double mouseY) {
 		Wish now = this.wish.get();
+		if (now.spot() != null) {
+			pick(now, mouseX, mouseY);
+			return;
+		}
 		double x = 2.0D * (mouseX - getX() - SIZE / 2.0D);
 		double z = 2.0D * (mouseY - getY() - SIZE / 2.0D);
 		double away = Math.hypot(x, z);
@@ -124,14 +153,16 @@ final class SceneMap extends ClickableWidget {
 	private void plan(DrawContext context, MinecraftClient client, int middleX, int middleY) {
 		Wish now = this.wish.get();
 		Scene scene = now.scene();
+		ColumnPos spot = now.spot();
 		boolean round = now.from() == From.ANYWHERE;
 		// Nobody knows yet which bank it will be.
-		if (scene == Scene.BOATS && round) { return; }
-		double angle = round ? Math.toRadians(client.player.getYaw()) - Math.PI / 2.0D : now.from().angle();
-		// Marks are made from a camp beyond the map, and boats set out wherever the other bank is.
-		double away = (scene == Scene.MARKS ? REACH - 10 : scene == Scene.BOATS ? 90 : now.distance()) / 2.0D;
+		if (scene == Scene.BOATS && round && spot == null) { return; }
+		double spotX = spot == null ? 0.0D : (spot.x() - client.player.getBlockX()) / 2.0D;
+		double spotY = spot == null ? 0.0D : (spot.z() - client.player.getBlockZ()) / 2.0D;
+		double angle = spot == null ? now.angle(client.player.getYaw()) : Math.atan2(spotY, spotX);
+		double away = spot == null ? away(now) / 2.0D : Math.hypot(spotX, spotY);
 		double half = round ? Math.PI : Math.PI / 8.0D;
-		int marks = (int) (half * away / 2.0D);
+		int marks = spot == null ? (int) (half * away / 2.0D) : -1;
 		for (int i = -marks; i <= marks; i++) {
 			double to = angle + half * i / marks;
 			int x = middleX + (int) Math.round(Math.cos(to) * away);
@@ -156,6 +187,17 @@ final class SceneMap extends ClickableWidget {
 		for (int i = now.people() - 1; i >= 0; i--) {
 			double out = 2.4D * Math.sqrt(i);
 			dot(context, middleX + (int) Math.round(fromX + Math.cos(i * 2.4D) * out), middleY + (int) Math.round(fromY + Math.sin(i * 2.4D) * out), DARK);
+		}
+		if (spot != null) {
+			int x = middleX + MathHelper.floor(spotX);
+			int y = middleY + MathHelper.floor(spotY);
+			// Crosshairs, open in the middle.
+			for (int side = -1; side <= 1; side += 2) {
+				context.fill(x + side * 7 - 3, y - 1, x + side * 7 + 4, y + 2, DARK);
+				context.fill(x - 1, y + side * 7 - 3, x + 2, y + side * 7 + 4, DARK);
+				context.fill(x + side * 7 - 2, y, x + side * 7 + 3, y + 1, WHITE);
+				context.fill(x, y + side * 7 - 2, x + 1, y + side * 7 + 3, WHITE);
+			}
 		}
 	}
 

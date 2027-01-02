@@ -25,6 +25,7 @@ import net.minecraft.test.GameTest;
 import net.minecraft.test.TestContext;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.ColumnPos;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.GameMode;
 import net.minecraft.world.GameRules;
@@ -69,6 +70,8 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		}
 
 		SceneMenu.Outcome start(Scene scene, int people) { return SceneMenu.start(this.director, this.config, this.player, SceneMenu.Wish.usual(scene, people)); }
+
+		SceneMenu.Outcome startAt(Scene scene, ColumnPos spot) { return SceneMenu.start(this.director, this.config, this.player, SceneMenu.Wish.usual(scene, scene.people()).at(spot)); }
 
 		long staged() { return this.state.groups().stream().flatMap(group -> group.members().stream()).filter(member -> member.staged).count(); }
 
@@ -182,8 +185,8 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		site.onceItTicks(context, () -> {
 			for (From from : From.values()) {
 				if (from == From.ANYWHERE) { continue; }
-				// Looking the other way, or they would be seen.
-				site.player.setYaw((float) Math.toDegrees(from.angle()) + 90.0F);
+				// Looking right at the place: nobody has to turn away for a scene.
+				site.player.setYaw((float) Math.toDegrees(from.angle()) - 90.0F);
 				// What they see goes by the head, which only follows in the next tick.
 				site.player.setHeadYaw(site.player.getYaw());
 				for (CrossedArchetype leader : Scene.HUNT.leaders()) {
@@ -202,6 +205,59 @@ public final class SceneMenuGameTests implements FabricGameTest {
 		});
 	}
 
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_spot", tickLimit = LOADING, required = true)
+	public void theyStartOnTheVeryBlockThatWasPicked(TestContext context) {
+		Site site = new Site(context);
+		site.onceItTicks(context, () -> {
+			// In front of the player, who looks south, near and far, and behind them.
+			for (int[] off : new int[][] {{3, 9}, {-17, 41}, {50, -63}}) {
+				ColumnPos spot = new ColumnPos(site.player.getBlockX() + off[0], site.player.getBlockZ() + off[1]);
+				for (Scene scene : new Scene[] {Scene.PACK, Scene.HUNT, Scene.CREW, Scene.RAID, Scene.BOATS}) {
+					SceneMenu.Outcome outcome = site.startAt(scene, spot);
+					context.assertTrue(outcome.started(), scene + ": " + outcome.text());
+					var bodies = site.state.groups().iterator().next().members().stream().map(member -> site.director.body(member.id()).getBlockPos()).toList();
+					context.assertTrue(bodies.size() == scene.people(), scene + " brings " + bodies.size());
+					context.assertTrue(bodies.stream().anyMatch(at -> at.getX() == spot.x() && at.getZ() == spot.z()), scene + ": nobody is on " + spot + " but on " + bodies);
+					context.assertTrue(bodies.stream().distinct().count() == bodies.size(), scene + ": two on one block, " + bodies);
+					context.assertTrue(bodies.stream().allMatch(at -> Math.abs(at.getX() - spot.x()) + Math.abs(at.getZ() - spot.z()) <= 6), scene + ": not round " + spot + " but on " + bodies);
+					site.director.dismissStaged();
+				}
+			}
+			ColumnPos home = new ColumnPos(site.player.getBlockX() - 7, site.player.getBlockZ() + 75);
+			SceneMenu.Outcome outcome = site.startAt(Scene.CAMP, home);
+			context.assertTrue(outcome.started(), outcome.text());
+			PopulationCamp camp = site.state.camps.getLast();
+			context.assertTrue((int) camp.x == home.x() && (int) camp.z == home.z(), "the camp stands at " + camp.x + " " + camp.z + ", not on " + home);
+		});
+	}
+
+	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_no_spot", tickLimit = LOADING, required = true)
+	public void aSpotNobodyCanStandOnIsRefusedAndOneBesideItIsNot(TestContext context) {
+		Site site = new Site(context);
+		site.onceItTicks(context, () -> {
+			ColumnPos far = new ColumnPos(site.player.getBlockX() + 4000, site.player.getBlockZ());
+			SceneMenu.Outcome outcome = site.startAt(Scene.HUNT, far);
+			context.assertTrue(!outcome.started() && outcome.text().contains("too far off") && site.state.groups().isEmpty(), "nobody comes where the world does not run: " + outcome.text());
+			// A pond, as deep as the ground there allows.
+			BlockPos middle = site.player.getBlockPos().add(30, 0, 30);
+			BlockPos pond = new BlockPos(middle.getX(), site.world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, middle.getX(), middle.getZ()) - 1, middle.getZ());
+			java.util.Map<BlockPos, net.minecraft.block.BlockState> before = new java.util.HashMap<>();
+			try {
+				for (BlockPos at : BlockPos.iterate(pond.add(-6, 0, -6), pond.add(6, 0, 6))) {
+					before.put(at.toImmutable(), site.world.getBlockState(at));
+					site.world.setBlockState(at, Blocks.WATER.getDefaultState());
+				}
+				outcome = site.startAt(Scene.HUNT, new ColumnPos(pond.getX(), pond.getZ()));
+				context.assertTrue(!outcome.started() && site.state.groups().isEmpty(), "nobody starts in the middle of a pond: " + outcome.text());
+				outcome = site.startAt(Scene.HUNT, new ColumnPos(pond.getX() + 5, pond.getZ()));
+				context.assertTrue(outcome.started(), "the bank is two blocks away: " + outcome.text());
+				for (PopulationMember member : site.state.groups().iterator().next().members()) {
+					context.assertTrue(!site.world.getBlockState(site.director.body(member.id()).getBlockPos().down()).isOf(Blocks.WATER), "set down on water");
+				}
+			} finally { before.forEach(site.world::setBlockState); }
+		});
+	}
+
 	@GameTest(templateName = EMPTY_STRUCTURE, batchId = "scene_menu_parse", required = true)
 	public void theCommandTakesEveryWishTheMenuCanSend(TestContext context) {
 		var server = context.getWorld().getServer();
@@ -212,9 +268,11 @@ public final class SceneMenuGameTests implements FabricGameTest {
 			for (Scene scene : Scene.values()) {
 				for (From from : From.values()) {
 					for (CrossedArchetype leader : scene.leaders()) {
-						String line = new SceneMenu.Wish(scene, SceneMenu.MOST, scene.distance() == 0 ? 0 : SceneMenu.FARTHEST, from, leader).command();
-						var parsed = server.getCommandManager().getDispatcher().parse(line, server.getCommandSource().withLevel(2));
-						context.assertTrue(!parsed.getReader().canRead() && parsed.getContext().getCommand() != null, "not understood: " + line);
+						SceneMenu.Wish wish = new SceneMenu.Wish(scene, SceneMenu.MOST, scene.distance() == 0 ? 0 : SceneMenu.FARTHEST, from, leader);
+						for (String line : new String[] {wish.command(), wish.at(new ColumnPos(-1203, 77)).command()}) {
+							var parsed = server.getCommandManager().getDispatcher().parse(line, server.getCommandSource().withLevel(2));
+							context.assertTrue(!parsed.getReader().canRead() && parsed.getContext().getCommand() != null, "not understood: " + line);
+						}
 					}
 				}
 			}

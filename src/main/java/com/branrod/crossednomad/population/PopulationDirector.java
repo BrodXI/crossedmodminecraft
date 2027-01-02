@@ -1896,12 +1896,23 @@ public final class PopulationDirector {
 
 	/** @param off how much farther from the player than the camp itself reaches */
 	BlockPos settle(ServerPlayerEntity player, float bearing, double off, int size, boolean building, CrossedArchetype leader) {
+		double yaw = Math.toRadians(bearing);
+		return settle(player, size, building, leader, 24, reach -> new BlockPos((int) (player.getX() - Math.sin(yaw) * (reach + off)), 0, (int) (player.getZ() + Math.cos(yaw) * (reach + off))));
+	}
+
+	/** @param search how far from this column the middle may be */
+	BlockPos settle(ServerPlayerEntity player, int x, int z, int search, int size, boolean building, CrossedArchetype leader) {
+		return settle(player, size, building, leader, search, reach -> new BlockPos(x, 0, z));
+	}
+
+	/** @param where the middle, by how far out the camp reaches */
+	private BlockPos settle(ServerPlayerEntity player, int size, boolean building, CrossedArchetype leader, int search, java.util.function.IntFunction<BlockPos> where) {
 		var kind = com.branrod.crossednomad.settlement.Settlement.of(leader, leader == CrossedArchetype.NAMED_CREW).kind();
 		var random = new java.util.SplittableRandom(this.world.getRandom().nextLong());
 		com.branrod.crossednomad.camp.CampPlan plan = building ? kind.home(random.nextInt(), size, leader) : kind.whole(random.nextInt(), size, leader);
 		int reach = plan.blueprint().reach();
-		double yaw = Math.toRadians(bearing);
-		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, (int) (player.getX() - Math.sin(yaw) * (reach + off)), (int) (player.getZ() + Math.cos(yaw) * (reach + off)), 24, reach);
+		BlockPos wanted = where.apply(reach);
+		BlockPos middle = com.branrod.crossednomad.camp.CampSite.find(this.world, wanted.getX(), wanted.getZ(), search, reach);
 		if (middle == null || player.getBlockPos().isWithinDistance(middle, reach + 1.0D)) { return null; }
 		PopulationGroup crew = new PopulationGroup(PopulationSeeder.uuid(random), middle.getX(), middle.getZ(), this.state.clock());
 		fill(crew, leader, size, random);
