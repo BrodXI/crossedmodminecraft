@@ -25,3 +25,7 @@ This is the canonical repository for the Fabric Minecraft 1.21.1 mod. Explicit u
 - For a genuinely deploy-ready mod change (required tests passing, blockers resolved, reviewed diff, remapped artifact), deploy locally as previously authorized under [deployment](docs/DEPLOYMENT.md): verified backup first; old/new SHA-256 recorded; replace old JAR; verify installed hash and exactly one Crossed JAR; never delete backups or redeploy identical bytes. Do not install exploratory, partial, docs-only or unverified changes.
 - Report concise evidence, limits and relevant next steps. For deploy-ready changes describe player-visible behavior, important differences, limitations and playtest ideas.
 - Commit portable source, tests, docs and project instructions. Exclude private/local settings, secrets, agent memory, build/Gradle/IDE caches, worlds, local logs, generated Graphify data and gameplay videos unless deliberately approved as sanitized evidence.
+
+## Keep context optimization consistent
+
+On every feature or fix, update the affected domain docs and `docs/README.md` routes (system, source entry points, tests), and refresh the bounded checkpoint only if state changed. Archive superseded detailed receipts; never reintroduce full-history startup reads, duplicate rules or sprawling always-loaded files. Review these limits before closing each PR.
